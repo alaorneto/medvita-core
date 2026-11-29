@@ -19,6 +19,24 @@ def _date():
     return forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 
 
+def keep_private(form: forms.Form) -> None:
+    """Clinical text never goes to the browser's form history: the office computer is shared (#120, #153).
+
+    The same rule as ``keep_private`` of med_patients, written again because an app imports
+    only the ``service_api`` of another.
+    """
+    for field in form.fields.values():
+        field.widget.attrs.setdefault("autocomplete", "off")
+
+
+class PrivateForm(forms.Form):
+    """A form whose every field stays out of the browser's history."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        keep_private(self)
+
+
 def apply_service_errors(form: forms.Form, error: Any) -> None:
     """Show an InvalidInput of the service on the form, by field when the form has it."""
     for name, messages in error.errors.items():
@@ -95,7 +113,7 @@ def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
         fields["text"] = forms.CharField(
             label=gettext("Texto"), required=False, widget=forms.Textarea(attrs={"rows": 5})
         )
-    form_class = type("SectionForm", (forms.Form,), fields)
+    form_class = type("SectionForm", (PrivateForm,), fields)
     return form_class(*args, **kwargs)
 
 
@@ -134,11 +152,11 @@ def section_data(section_type: Any, cleaned: dict[str, Any]) -> tuple[tuple[str,
     return tuple(pairs)
 
 
-class AddendumForm(forms.Form):
+class AddendumForm(PrivateForm):
     text = forms.CharField(label=_("Texto do adendo"), widget=forms.Textarea(attrs={"rows": 4}))
 
 
-class AllergyForm(forms.Form):
+class AllergyForm(PrivateForm):
     substance = forms.CharField(label=_("Substância"), max_length=200)
     category = forms.ChoiceField(label=_("Categoria"), choices=Allergy.Category.choices)
     reaction = forms.CharField(label=_("Reação"), max_length=300, required=False)
@@ -146,7 +164,7 @@ class AllergyForm(forms.Form):
     noted_on = forms.DateField(label=_("Desde"), required=False, widget=_date())
 
 
-class MedicationForm(forms.Form):
+class MedicationForm(PrivateForm):
     name = forms.CharField(label=_("Medicamento"), max_length=200)
     dose = forms.CharField(label=_("Dose"), max_length=80, required=False)
     route = forms.CharField(label=_("Via"), max_length=40, required=False)
@@ -169,12 +187,12 @@ class NewDocumentForm(forms.Form):
         self.fields["template"].choices = [("", "—"), *((str(item.sysid), item.name) for item in templates)]
 
 
-class DocumentForm(forms.Form):
+class DocumentForm(PrivateForm):
     title = forms.CharField(label=_("Título"), max_length=200)
     body = forms.CharField(label=_("Texto"), widget=forms.Textarea(attrs={"rows": 12}), required=False)
 
 
-class TemplateForm(forms.Form):
+class TemplateForm(PrivateForm):
     name = forms.CharField(label=_("Nome"), max_length=120)
     specialty = forms.CharField(label=_("Especialidade"), max_length=80, required=False)
     document_kind = forms.ChoiceField(label=_("Tipo de documento"))

@@ -87,7 +87,12 @@ class CloseSessionForm(forms.Form):
 class ChargeForm(forms.Form):
     """Who pays the charge; its lines are ``TableItemForm`` or ``FreeItemForm`` rows (#132)."""
 
-    payer_name = forms.CharField(label=_("Pagador (vazio: o paciente)"), max_length=200, required=False)
+    payer_name = forms.CharField(
+        label=_("Pagador (vazio: o paciente)"),
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
     payer_document = forms.CharField(
         label=_("CPF ou CNPJ do pagador"),
         max_length=18,

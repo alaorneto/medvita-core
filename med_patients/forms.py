@@ -128,6 +128,10 @@ class CoverageForm(forms.Form):
     valid_until = forms.DateField(label=_("Validade"), required=False, widget=_date_input())
     is_primary = forms.BooleanField(label=_("Convênio principal"), required=False)
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        keep_private(self, insurer_code=NUMERIC, card_number={"spellcheck": "false"})
+
 
 class ConsentForm(forms.Form):
     purpose = forms.ChoiceField(label=_("Finalidade"))
