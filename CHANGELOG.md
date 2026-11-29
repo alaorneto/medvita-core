@@ -2,6 +2,65 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.2.0](https://github.com/alaorneto/medvita-core/compare/v0.1.0...v0.2.0) — 2026-11-29
+
+### ⚠ Mudanças incompatíveis
+
+- extension points for Medvita Pro and Medvita Business (PR [#108](https://github.com/alaorneto/medvita-core/pull/108)) — Pontos de extensão novos e aditivos, mas o piso do núcleo sobe de 0.4 para 0.5 nos manifestos: uma instalação no núcleo 0.4 deixa de aceitar a suíte.
+- **scheduling:** book from the patient portal on the v0.6.0 core (PR [#110](https://github.com/alaorneto/medvita-core/pull/110)) — Agendamento online aditivo, mas o piso do núcleo sobe de 0.5 para 0.6.
+- **ui:** safe clinical editing, whole printouts and confirmed irreversible actions (PR [#139](https://github.com/alaorneto/medvita-core/pull/139)) — Confirmações e correções de interface sem remover rota, mas o piso do núcleo sobe de 0.6 para 0.8, com atualização em passos no guia de implantação.
+- **ui:** redesenhos da agenda e do paciente, listas de dados e ícones da suíte (PR [#145](https://github.com/alaorneto/medvita-core/pull/145)) — PatientService.page_tabs muda a saída (a aba detail vira summary e registration, ordens novas) e a rota med_patients:detail passa a abrir o Resumo.
+- **ui:** busca de paciente por POST, caixa fechado na conta e abas sem esconder nenhuma (PR [#151](https://github.com/alaorneto/medvita-core/pull/151)) — PatientService.page_tabs deixa de devolver guardians, coverages e consents, e as buscas de paciente das páginas ignoram o q da URL.
+- **forms:** forms that keep what was typed, tell each error on its field and say their result (PR [#166](https://github.com/alaorneto/medvita-core/pull/166)) — label `breaking-change`
+
+### Funcionalidades
+
+- Dar modalidade presencial ou teleconsulta ao tipo de atendimento e à consulta ([#98](https://github.com/alaorneto/medvita-core/issues/98)) — PR [#108](https://github.com/alaorneto/medvita-core/pull/108)
+- Registrar itens consumidos no atendimento para outras apps ([#101](https://github.com/alaorneto/medvita-core/issues/101)) — PR [#108](https://github.com/alaorneto/medvita-core/pull/108)
+- Permitir consultar horários livres e marcar por um ator externo ([#99](https://github.com/alaorneto/medvita-core/issues/99)) — PR [#110](https://github.com/alaorneto/medvita-core/pull/110)
+- Mostrar o dia como quadro de horários por profissional ([#135](https://github.com/alaorneto/medvita-core/issues/135)) — PR [#145](https://github.com/alaorneto/medvita-core/pull/145)
+- Abrir o paciente pela aba Resumo ([#136](https://github.com/alaorneto/medvita-core/issues/136)) — PR [#145](https://github.com/alaorneto/medvita-core/pull/145)
+- Fixar a faixa clínica nas telas em que o médico decide ([#137](https://github.com/alaorneto/medvita-core/issues/137)) — PR [#145](https://github.com/alaorneto/medvita-core/pull/145)
+
+### Melhorias
+
+- Oferecer registry de painéis na conta e no recibo do financeiro ([#96](https://github.com/alaorneto/medvita-core/issues/96)) — PR [#108](https://github.com/alaorneto/medvita-core/pull/108)
+- Expor os dados fiscais de um pagamento pelo serviço do financeiro ([#97](https://github.com/alaorneto/medvita-core/issues/97)) — PR [#108](https://github.com/alaorneto/medvita-core/pull/108)
+- Oferecer painéis no atendimento e no documento e publicar o tipo do documento emitido ([#100](https://github.com/alaorneto/medvita-core/issues/100)) — PR [#108](https://github.com/alaorneto/medvita-core/pull/108)
+- Pedir confirmação nas ações irreversíveis das quatro apps ([#119](https://github.com/alaorneto/medvita-core/issues/119)) — PR [#139](https://github.com/alaorneto/medvita-core/pull/139)
+- Ajustar os formulários a dados pessoais, de saúde e financeiros ([#120](https://github.com/alaorneto/medvita-core/issues/120)) — PR [#139](https://github.com/alaorneto/medvita-core/pull/139)
+- Dividir a configuração da agenda em subabas ([#138](https://github.com/alaorneto/medvita-core/issues/138)) — PR [#145](https://github.com/alaorneto/medvita-core/pull/145)
+- Dar a cada conceito da suíte um ícone próprio ([#144](https://github.com/alaorneto/medvita-core/issues/144)) — PR [#145](https://github.com/alaorneto/medvita-core/pull/145)
+- Não oferecer o recebimento com o caixa fechado ([#148](https://github.com/alaorneto/medvita-core/issues/148)) — PR [#151](https://github.com/alaorneto/medvita-core/pull/151)
+- Mostrar o formato esperado e dizer o que corrigir nos campos com formato ([#159](https://github.com/alaorneto/medvita-core/issues/159)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Dar verbo às ações, uma ação primária por tela e confirmação ao encerrar ou remover ([#160](https://github.com/alaorneto/medvita-core/issues/160)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Dar nome acessível aos grupos de escolha e mostrar as opções curtas como radios ([#161](https://github.com/alaorneto/medvita-core/issues/161)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+
+### Correções
+
+- Acompanhar a versão da suíte nas faixas da app de referência dos testes ([#104](https://github.com/alaorneto/medvita-core/issues/104)) — PR [#105](https://github.com/alaorneto/medvita-core/pull/105)
+- Impedir que o editor de atendimento perca texto e assine seções não salvas ([#117](https://github.com/alaorneto/medvita-core/issues/117)) — PR [#139](https://github.com/alaorneto/medvita-core/pull/139)
+- Manter timbre, código e avisos na impressão de documentos e recibos ([#118](https://github.com/alaorneto/medvita-core/issues/118)) — PR [#139](https://github.com/alaorneto/medvita-core/pull/139)
+- Aproximar rótulo e valor nas listas de dados ([#143](https://github.com/alaorneto/medvita-core/issues/143)) — PR [#145](https://github.com/alaorneto/medvita-core/pull/145)
+- Buscar paciente sem pôr o termo na URL ([#147](https://github.com/alaorneto/medvita-core/issues/147)) — PR [#151](https://github.com/alaorneto/medvita-core/pull/151)
+- Mostrar todas as abas, com Privacidade sempre à vista ([#149](https://github.com/alaorneto/medvita-core/issues/149)) — PR [#151](https://github.com/alaorneto/medvita-core/pull/151)
+- Tirar do histórico do navegador os dados do convênio e do prontuário ([#153](https://github.com/alaorneto/medvita-core/issues/153)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Gravar o valor digitado nos campos de dinheiro do financeiro ([#154](https://github.com/alaorneto/medvita-core/issues/154)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Não gravar a gravidade da alergia por omissão ([#155](https://github.com/alaorneto/medvita-core/issues/155)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Não esconder o período com erro na alteração de um dia da agenda ([#156](https://github.com/alaorneto/medvita-core/issues/156)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Mostrar no campo os erros do editor de atendimento e não perder o que foi digitado ([#157](https://github.com/alaorneto/medvita-core/issues/157)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+- Devolver o formulário recusado com o digitado e o erro no campo ([#158](https://github.com/alaorneto/medvita-core/issues/158)) — PR [#166](https://github.com/alaorneto/medvita-core/pull/166)
+
+### Documentação
+
+- Chamar a suíte de Medvita Core na documentação ([#102](https://github.com/alaorneto/medvita-core/issues/102)) — PR [#103](https://github.com/alaorneto/medvita-core/pull/103)
+
+### Manutenção
+
+- Subir o núcleo para a v0.6.0 ([#109](https://github.com/alaorneto/medvita-core/issues/109)) — PR [#110](https://github.com/alaorneto/medvita-core/pull/110)
+- Subir o núcleo para a v0.8.0 ([#116](https://github.com/alaorneto/medvita-core/issues/116)) — PR [#139](https://github.com/alaorneto/medvita-core/pull/139)
+- **deps:** bump anthropics/claude-code-action from 1.0.281 to 1.0.286 (PR [#146](https://github.com/alaorneto/medvita-core/pull/146))
+
 ## [0.1.0](https://github.com/alaorneto/medvita-core/releases/tag/v0.1.0) — 2026-11-22
 
 ### ⚠ Mudanças incompatíveis
