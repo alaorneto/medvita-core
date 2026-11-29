@@ -490,6 +490,23 @@ class Boxes(forms.CheckboxSelectMultiple):
         return super().id_for_label(id_, "0" if index is None else index)
 
 
+def _empty_line(form: forms.Form, names: tuple[str, ...]) -> bool:
+    """Whether a line of periods came with nothing typed and no error, so the script may fold it away (#156).
+
+    A mode left at "hora marcada" is not typed: every line sends it.
+    """
+    for name in names:
+        if form.errors.get(name):
+            return False
+        value = form[name].value()
+        if name.startswith("mode_"):
+            if value not in (None, "", Mode.BOOKED.value):
+                return False
+        elif value not in (None, "", [], ()):
+            return False
+    return True
+
+
 class HourLines:
     """Reads a start and end pair of a form as the minutes of a period."""
 
@@ -654,7 +671,7 @@ class PeriodsForm(PeriodBase):
                 "number": line,
                 "start": self[f"start_{line}"],
                 "end": self[f"end_{line}"],
-                "empty": not (self[f"start_{line}"].value() or self[f"end_{line}"].value()),
+                "empty": _empty_line(self, (f"start_{line}", f"end_{line}")),
             }
             for line in self.LINES
         ]
@@ -781,12 +798,12 @@ class DayForm(HourLines, forms.Form):
             )
 
     def lines(self) -> list[dict[str, Any]]:
-        """The lines for the page: the number, the five fields and whether the line came without hours."""
+        """The lines for the page: the number, the five fields and whether the line came with nothing typed."""
         return [
             {
                 "number": line,
                 **{name: self[f"{name}_{line}"] for name in self.FIELDS},
-                "empty": not (self[f"start_{line}"].value() or self[f"end_{line}"].value()),
+                "empty": _empty_line(self, tuple(f"{name}_{line}" for name in self.FIELDS)),
             }
             for line in self.numbers
         ]
