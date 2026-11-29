@@ -9,7 +9,6 @@
   {% if patient %}<input type="hidden" name="revision" value="{{ patient.revision }}">{% else %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% endif %}
   {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
   {% include "skeleton/web/components/form-errors.html" %}
-  <p class="helptext mb-4">{% translate "Campos com * são obrigatórios." %}</p>
   {% for legend, fields in form.groups %}<fieldset class="patient-fieldset">
   <legend>{{ legend }}</legend>
   <div class="form-stack">{% for field in fields %}{% include "med_patients/_field.html" %}{% endfor %}</div>

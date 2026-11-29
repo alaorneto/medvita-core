@@ -1,4 +1,4 @@
 {% load i18n skeleton_format %}{% comment %}The fields of a form as the core's form-fields.html draws them, each
 through med_finance/_field.html (groups as a fieldset, #161). With summarized=True the page shows the error summary
 (form-errors.html) of this form, which already lists the general errors: they are not printed twice (#158).
-{% endcomment %}{% if not summarized %}{{ form.non_field_errors }}{% endif %}{% for hidden in form.hidden_fields %}{{ hidden }}{% for error in hidden.errors %}<p class="errorlist nonfield">{{ error }}</p>{% endfor %}{% endfor %}{% if not hide_marks and form|any_required %}<p class="helptext mb-4">{% translate "Campos com * são obrigatórios." %}</p>{% endif %}<div class="form-stack">{% for field in form.visible_fields %}{% include "med_finance/_field.html" %}{% endfor %}</div>
+{% endcomment %}{% if not summarized %}{{ form.non_field_errors }}{% endif %}{% for hidden in form.hidden_fields %}{{ hidden }}{% for error in hidden.errors %}<p class="errorlist nonfield">{{ error }}</p>{% endfor %}{% endfor %}<div class="form-stack">{% for field in form.visible_fields %}{% include "med_finance/_field.html" %}{% endfor %}</div>

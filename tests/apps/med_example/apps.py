@@ -160,10 +160,16 @@ class MedExampleConfig(AppConfig):
                 access_parent="board",
             )
         )
+        # The core names the app that owns each consumer since v0.11.0.
         register_consumer(
-            "med_scheduling.appointment_completed", "med_example.note_on_completed", on_appointment_completed
+            "med_scheduling.appointment_completed",
+            "med_example.note_on_completed",
+            on_appointment_completed,
+            owner_app="med_example",
         )
-        register_consumer("med_records.encounter_signed", "med_example.note_on_signed", on_encounter_signed)
+        register_consumer(
+            "med_records.encounter_signed", "med_example.note_on_signed", on_encounter_signed, owner_app="med_example"
+        )
         register_patient_section(PatientSection("med_example.notes", "Notas", "med_example:notes", order=90))
         register_summary_panel(
             SummaryPanel(
