@@ -6,12 +6,12 @@
 <section class="card max-w-3xl" aria-labelledby="period-heading"><h2 id="period-heading">{% translate "Alterar o período" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ schedule.revision }}">
 {% include "skeleton/web/components/form-errors.html" %}
-<div class="form-stack">{% include "skeleton/web/components/form-field.html" with field=form.weekday %}<div class="period-line">{% include "skeleton/web/components/form-field.html" with field=form.start %}{% include "skeleton/web/components/form-field.html" with field=form.end %}</div></div>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=form.weekday %}<div class="period-line">{% include "med_scheduling/_field.html" with field=form.start %}{% include "med_scheduling/_field.html" with field=form.end %}</div></div>
 <p class="helptext mb-4">{% translate "Fim às 00:00 vale o fim do dia." %}</p>
-<div class="form-stack">{% include "skeleton/web/components/form-field.html" with field=form.mode hide_marks=True %}<div data-walk-in-only>{% include "skeleton/web/components/form-field.html" with field=form.capacity %}</div></div>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=form.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=form.capacity %}</div></div>
 {% if form.kinds.field.choices %}{% include "med_scheduling/_boxes.html" with field=form.kinds %}{% endif %}
 {% if leaving %}<p class="helptext mb-4">{% blocktranslate with names=leaving|join:", " %}Este período ainda lista tipos que a agenda não atende mais ({{ names }}). Ao salvar, eles saem do período.{% endblocktranslate %}</p>{% endif %}
-<div class="form-stack">{% include "skeleton/web/components/form-field.html" with field=form.valid_from %}{% include "skeleton/web/components/form-field.html" with field=form.valid_until %}</div>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=form.valid_from %}{% include "med_scheduling/_field.html" with field=form.valid_until %}</div>
 {% if split_from %}<p class="helptext mb-4">{% blocktranslate with day=split_from|moment:"date" %}Para não mexer nas consultas já marcadas, a mudança pode valer a partir de {{ day }}: até a véspera o período continua como está. Para mudar um dia antes disso, use “Alterar este dia” na página da agenda.{% endblocktranslate %}</p>{% endif %}
 <div class="form-actions">{% if split_from %}<button type="submit" class="btn btn-primary" name="split_from" value="{{ split_from.isoformat }}">{% blocktranslate with day=split_from|moment:"date" %}Mudar a partir de {{ day }}{% endblocktranslate %}</button>{% endif %}<button type="submit" class="btn {% if split_from %}btn-secondary{% else %}btn-primary{% endif %}">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{% url 'med_scheduling:schedule' organization_id schedule.sysid %}">{% translate "Voltar" %}</a></div></form></section>
 {% endblock %}

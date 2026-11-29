@@ -338,7 +338,7 @@ def test_the_appointment_page_has_one_main_action_and_the_rest_under_alterar(rea
         assert re.search(
             r'<details class="card mb-6 appointment-change">\s*<summary><h2 id="change-heading">Alterar', html
         )
-        assert html.index("<details") < html.index("Trocar a modalidade") < html.index("reschedule-heading")
+        assert html.index("<details") < html.index("Mudar para teleconsulta") < html.index("reschedule-heading")
     step(ready, "check_in", appointment)
     with subtests.test("arrived, without the records app: starting the care is the main action"):
         monkeypatch.setattr(SchedulingService, "appointment_actions", lambda *a, **k: ())

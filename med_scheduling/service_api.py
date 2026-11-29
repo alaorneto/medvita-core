@@ -1247,7 +1247,7 @@ def _book(
     if modality is not None and modality not in Modality.values:
         raise InvalidInput({"modality": [gettext("Modalidade desconhecida.")]})
     if len(str(notes)) > 2000:
-        raise InvalidInput({"notes": [gettext("Texto longo demais.")]})
+        raise InvalidInput({"notes": [gettext("Use até 2.000 caracteres.")]})
     if duration_minutes is not None and (type(duration_minutes) is not int or not 5 <= duration_minutes <= 480):
         raise InvalidInput({"duration_minutes": [gettext("Use de 5 a 480 minutos.")]})
     sysid = common.deterministic_id("appointment", actor, key)

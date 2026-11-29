@@ -214,3 +214,32 @@ def test_the_periods_of_one_day_are_read_line_by_line(subtests):
         form = DayForm(data, kinds=kinds, walk_in_kinds={insured.sysid})
         assert not form.is_valid() and "não atende por ordem de chegada: Particular" in form.errors["kinds_1"][0]
         assert DayForm({**data, "mode_1": "booked"}, kinds=kinds, walk_in_kinds={insured.sysid}).is_valid()
+
+
+def test_a_line_with_something_typed_or_an_error_is_never_folded_away():
+    """#156: the line with the error stays on the page, so the link of the error summary leads to it."""
+    insured = kind()
+    form = DayForm(
+        {
+            "start_1": "08:00",
+            "end_1": "12:00",
+            "mode_1": "booked",
+            "mode_2": "walk_in",
+            "capacity_2": "10",
+            "mode_3": "booked",
+            "kinds_3": [str(insured.sysid)],
+            "mode_4": "booked",
+        },
+        kinds=[insured],
+    )
+    assert not form.is_valid()
+    assert form.errors["start_2"] == ["Informe o início e o fim do período."]
+    empty = {line["number"]: line["empty"] for line in form.lines()}
+    assert empty == {1: False, 2: False, 3: False, 4: True}
+
+
+def test_a_line_of_the_weekly_grid_with_an_error_is_never_folded_away():
+    form = periods_form({"weekdays": ["0"], "start_1": "08:00", "end_1": "12:00", "end_2": "13:00"})
+    assert not form.is_valid()
+    empty = {line["number"]: line["empty"] for line in form.lines()}
+    assert empty == {1: False, 2: False, 3: True}

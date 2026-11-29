@@ -21,11 +21,11 @@
 {% include "skeleton/web/components/form-errors.html" with form=periods_form %}
 {% include "med_scheduling/_boxes.html" with field=periods_form.weekdays %}
 <fieldset class="mb-4" data-period-lines data-add-label="{% translate "Adicionar outro horário" %}"><legend>{% translate "Horários" %}</legend>
-{% for line in periods_form.lines %}<div class="period-line" data-period-line{% if line.empty %} data-empty{% endif %}>{% include "skeleton/web/components/form-field.html" with field=line.start hide_marks=True %}{% include "skeleton/web/components/form-field.html" with field=line.end hide_marks=True %}</div>{% endfor %}
+{% for line in periods_form.lines %}<div class="period-line" data-period-line{% if line.empty %} data-empty{% endif %}>{% include "med_scheduling/_field.html" with field=line.start hide_marks=True %}{% include "med_scheduling/_field.html" with field=line.end hide_marks=True %}</div>{% endfor %}
 <p class="helptext">{% translate "O primeiro horário é obrigatório; os outros são para o dia que tem mais de um período, como manhã e tarde. Fim às 00:00 vale o fim do dia." %}</p></fieldset>
-<div class="form-stack">{% include "skeleton/web/components/form-field.html" with field=periods_form.mode hide_marks=True %}<div data-walk-in-only>{% include "skeleton/web/components/form-field.html" with field=periods_form.capacity %}</div></div>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=periods_form.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=periods_form.capacity %}</div></div>
 {% if periods_form.kinds.field.choices %}{% include "med_scheduling/_boxes.html" with field=periods_form.kinds %}{% endif %}
-<div class="form-stack">{% include "skeleton/web/components/form-field.html" with field=periods_form.valid_from %}{% include "skeleton/web/components/form-field.html" with field=periods_form.valid_until %}</div>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=periods_form.valid_from %}{% include "med_scheduling/_field.html" with field=periods_form.valid_until %}</div>
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Adicionar à grade" %}</button></div></form></section>
 {% endif %}
 {% endblock %}

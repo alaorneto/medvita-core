@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from django import forms
+from django.core.exceptions import NON_FIELD_ERRORS
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
@@ -19,28 +20,71 @@ def _date():
     return forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 
 
-def apply_service_errors(form: forms.Form, error: Any) -> None:
+def keep_private(form: forms.Form) -> None:
+    """Clinical text never goes to the browser's form history: the office computer is shared (#120, #153).
+
+    The same rule as ``keep_private`` of med_patients, written again because an app imports
+    only the ``service_api`` of another.
+    """
+    for field in form.fields.values():
+        field.widget.attrs.setdefault("autocomplete", "off")
+
+
+class PrivateForm(forms.Form):
+    """A form whose every field stays out of the browser's history."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        keep_private(self)
+
+
+# The keys of the service whose field has another name in the forms of the app (#158).
+SERVICE_KEYS = {"member_group_ids": "member_groups"}
+
+
+def apply_service_errors(form: forms.Form, error: Any, aliases: dict[str, str] | None = None) -> None:
     """Show an InvalidInput of the service on the form, by field when the form has it."""
+    names = {**SERVICE_KEYS, **(aliases or {})}
     for name, messages in error.errors.items():
         target = name.removeprefix("data.")
+        target = names.get(target, target)
         field = target if target in form.fields else None
         for message in messages:
             form.add_error(field, message)
 
 
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it).
+
+    The page draws them as a group with ``med_records/_choices.html`` until the core's field
+    component does (alaorneto/skeleton#946).
+    """
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
 class SetupForm(forms.Form):
+    # No option checked: how the chart is organized is decided once, and on purpose (#161).
     mode = forms.ChoiceField(
         label=_("Organização do prontuário"),
         choices=(
             ("shared", _("Um prontuário da clínica, compartilhado pelos grupos escolhidos")),
             ("per_professional", _("Um prontuário por profissional, que só ele lê")),
         ),
+        widget=Radios,
+        error_messages={"required": _("Escolha como o prontuário é organizado.")},
     )
     name = forms.CharField(label=_("Nome do arquivo (prontuário da clínica)"), max_length=120, required=False)
     member_groups = forms.MultipleChoiceField(
-        label=_("Grupos que leem e escrevem (prontuário da clínica)"),
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
+        label=_("Grupos que leem e escrevem (prontuário da clínica)"), required=False, widget=Boxes
     )
 
     def __init__(self, *args, groups=(), **kwargs):
@@ -50,7 +94,10 @@ class SetupForm(forms.Form):
 
 class NewEncounterForm(forms.Form):
     kind = forms.ChoiceField(
-        label=_("Tipo"), choices=[(code, label) for code, label in Encounter.Kind.choices if code != "addendum"]
+        label=_("Tipo"),
+        choices=[(code, label) for code, label in Encounter.Kind.choices if code != "addendum"],
+        initial=Encounter.Kind.CONSULTATION,
+        widget=Radios,
     )
     template = forms.ChoiceField(label=_("Modelo"), required=False)
 
@@ -60,42 +107,64 @@ class NewEncounterForm(forms.Form):
 
 
 def _field(field: Any) -> forms.Field:
+    """The form field of a section field. Numbers are text, so the section's own rules tell the mistake (#157)."""
     label = field.label if not field.unit else f"{field.label} ({field.unit})"
+    # A field the section type requires is marked and refused empty; a boolean is never required to be ticked.
+    options = {
+        "label": label,
+        "required": field.required and field.kind != "boolean",
+        "error_messages": {"required": _("Preencha este campo."), "invalid": _("Informe uma data válida.")},
+    }
     if field.kind == "text":
-        return forms.CharField(label=label, max_length=500, required=False)
+        return forms.CharField(max_length=500, **options)
     if field.kind == "long_text":
-        return forms.CharField(label=label, required=False, widget=forms.Textarea(attrs={"rows": 3}))
-    if field.kind == "integer":
-        return forms.IntegerField(label=label, required=False, min_value=field.min, max_value=field.max)
-    if field.kind == "decimal":
-        return forms.CharField(
-            label=label,
-            required=False,
-            max_length=20,
-            widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
-        )
+        return forms.CharField(widget=forms.Textarea(attrs={"rows": 3}), **options)
+    if field.kind in ("integer", "decimal"):
+        mode = "numeric" if field.kind == "integer" else "decimal"
+        return forms.CharField(max_length=20, widget=forms.TextInput(attrs={"inputmode": mode}), **options)
     if field.kind == "boolean":
-        return forms.BooleanField(label=label, required=False)
+        return forms.BooleanField(**options)
     if field.kind == "choice":
-        return forms.ChoiceField(label=label, required=False, choices=[("", "—"), *field.choices])
+        return forms.ChoiceField(choices=[("", "—"), *field.choices], **options)
     if field.kind == "date":
-        return forms.DateField(label=label, required=False, widget=_date())
+        return forms.DateField(widget=_date(), **options)
     return forms.CharField(
-        label=label,
-        required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
         help_text=_("Um diagnóstico por linha: código CID-10 e descrição (ex.: J45.0 Asma). O primeiro é o principal."),
+        **options,
     )
 
 
+class SectionForm(PrivateForm):
+    """The fields of one section; ``clean`` tells every mistake of the section type's rules on its field (#157)."""
+
+    section_type: Any = None
+
+    def clean(self) -> dict[str, Any]:
+        from .sections import field_errors
+
+        data = super().clean()
+        typed = dict(section_data(self.section_type, data))
+        for name, message in field_errors(self.section_type, typed).items():
+            if name not in self.errors:
+                self.add_error(name, message)
+        return data
+
+
 def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
-    """A form with one field per structured field of the section type, plus the free text."""
-    fields: dict[str, forms.Field] = {field.name: _field(field) for field in section_type.fields}
+    """A form with one field per structured field of the section type, plus the free text.
+
+    A card nobody typed in is not checked (``empty_permitted``): a new section left blank is not a
+    section yet. The browser does not check required fields: every button of the editor saves.
+    """
+    fields: dict[str, Any] = {field.name: _field(field) for field in section_type.fields}
     if section_type.has_text:
         fields["text"] = forms.CharField(
             label=gettext("Texto"), required=False, widget=forms.Textarea(attrs={"rows": 5})
         )
-    form_class = type("SectionForm", (forms.Form,), fields)
+    form_class = type("SectionForm", (SectionForm,), {**fields, "section_type": section_type})
+    kwargs.setdefault("empty_permitted", True)
+    kwargs.setdefault("use_required_attribute", False)
     return form_class(*args, **kwargs)
 
 
@@ -134,19 +203,124 @@ def section_data(section_type: Any, cleaned: dict[str, Any]) -> tuple[tuple[str,
     return tuple(pairs)
 
 
-class AddendumForm(forms.Form):
-    text = forms.CharField(label=_("Texto do adendo"), widget=forms.Textarea(attrs={"rows": 4}))
+class AddendumForm(PrivateForm):
+    text = forms.CharField(
+        label=_("Texto do adendo"),
+        widget=forms.Textarea(attrs={"rows": 4}),
+        error_messages={"required": _("Escreva o texto do adendo.")},
+    )
 
 
-class AllergyForm(forms.Form):
+class ConsumptionForm(PrivateForm):
+    """An item used in the encounter, typed in the editor; kept as typed when the page comes back (#157)."""
+
+    # The service checks the item: the form only draws the options it offers (``offer``).
+    item = forms.CharField(label=_("Item"), required=False, widget=forms.Select(attrs={"id": "consumable"}))
+    quantity = forms.CharField(
+        label=_("Quantidade"),
+        max_length=20,
+        required=False,
+        initial="1",
+        widget=forms.TextInput(attrs={"inputmode": "decimal"}),
+    )
+    lot = forms.CharField(
+        label=_("Lote (opcional)"),
+        max_length=40,
+        required=False,
+        widget=forms.TextInput(attrs={"spellcheck": "false"}),
+    )
+
+    def offer(self, items: Any) -> None:
+        self.fields["item"].widget.choices = [
+            (f"{option.provider}|{option.ref}", f"{option.label} ({option.unit})" if option.unit else option.label)
+            for option in items
+        ]
+
+
+class TemplateNameForm(PrivateForm):
+    """The name of a template made from the editor's sections; kept as typed when the page comes back (#157)."""
+
+    template_name = forms.CharField(label=_("Salvar as seções como modelo"), max_length=120, required=False)
+    personal = forms.BooleanField(label=_("Só para mim"), required=False)
+
+
+class EditorErrors(forms.Form):
+    """Every error of the editor in one form, so the core's error summary (form-errors.html) links each field.
+
+    Not a form anybody posts: its fields stand for the fields with errors of the cards and of the
+    side forms, labelled "Section · Field" and with the id of the field on the page. It stays until
+    the core's summary takes several forms (alaorneto/skeleton#967).
+    """
+
+    def __init__(self, groups: Any, general: Any = ()) -> None:
+        from django.forms.utils import ErrorDict
+
+        super().__init__(data={})
+        errors = ErrorDict()
+        messages = [str(text) for text in general]
+        for title, form in groups:
+            if form is None or not form.is_bound:
+                continue
+            for name, texts in form.errors.items():
+                if name == NON_FIELD_ERRORS:
+                    messages += [str(text) for text in texts]
+                    continue
+                bound = form[name]
+                key = bound.html_name
+                label = f"{title} · {bound.label}" if title else str(bound.label)
+                self.fields[key] = forms.CharField(
+                    label=label, required=False, widget=forms.TextInput(attrs={"id": bound.id_for_label})
+                )
+                errors[key] = self.error_class(texts)
+        if messages:
+            errors[NON_FIELD_ERRORS] = self.error_class(messages)
+        self._errors = errors
+        self.cleaned_data = {}
+
+
+class AttachForm(forms.Form):
+    """An exam or an outside document for the chart; its name is never kept (it may carry the patient's)."""
+
+    file = forms.FileField(
+        label=_("Exame ou documento externo (PDF, JPEG, PNG)"),
+        help_text=_("Até 20 MB."),
+        widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
+        error_messages={"required": _("Escolha um arquivo.")},
+    )
+
+
+class AllergyForm(PrivateForm):
+    """Category and severity are chosen, never taken by default: the severity guides a clinical decision (#155)."""
+
     substance = forms.CharField(label=_("Substância"), max_length=200)
-    category = forms.ChoiceField(label=_("Categoria"), choices=Allergy.Category.choices)
+    category = forms.ChoiceField(
+        label=_("Categoria"),
+        choices=Allergy.Category.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha a categoria.")},
+    )
     reaction = forms.CharField(label=_("Reação"), max_length=300, required=False)
-    severity = forms.ChoiceField(label=_("Gravidade"), choices=Allergy.Severity.choices)
+    severity = forms.ChoiceField(
+        label=_("Gravidade"),
+        choices=[
+            (Allergy.Severity.MILD, Allergy.Severity.MILD.label),
+            (Allergy.Severity.MODERATE, Allergy.Severity.MODERATE.label),
+            (Allergy.Severity.SEVERE, _("Grave: risco à vida")),
+            (Allergy.Severity.UNKNOWN, Allergy.Severity.UNKNOWN.label),
+        ],
+        widget=Radios,
+        error_messages={"required": _("Escolha a gravidade. Se não souber, marque Não informada.")},
+    )
     noted_on = forms.DateField(label=_("Desde"), required=False, widget=_date())
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        from django.utils import timezone
 
-class MedicationForm(forms.Form):
+        super().__init__(*args, **kwargs)
+        self.fields["noted_on"].widget.attrs["max"] = timezone.localdate().isoformat()  # Never in the future (#159).
+
+
+class MedicationForm(PrivateForm):
     name = forms.CharField(label=_("Medicamento"), max_length=200)
     dose = forms.CharField(label=_("Dose"), max_length=80, required=False)
     route = forms.CharField(label=_("Via"), max_length=40, required=False)
@@ -169,12 +343,12 @@ class NewDocumentForm(forms.Form):
         self.fields["template"].choices = [("", "—"), *((str(item.sysid), item.name) for item in templates)]
 
 
-class DocumentForm(forms.Form):
+class DocumentForm(PrivateForm):
     title = forms.CharField(label=_("Título"), max_length=200)
     body = forms.CharField(label=_("Texto"), widget=forms.Textarea(attrs={"rows": 12}), required=False)
 
 
-class TemplateForm(forms.Form):
+class TemplateForm(PrivateForm):
     name = forms.CharField(label=_("Nome"), max_length=120)
     specialty = forms.CharField(label=_("Especialidade"), max_length=80, required=False)
     document_kind = forms.ChoiceField(label=_("Tipo de documento"))

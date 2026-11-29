@@ -606,53 +606,67 @@ def _clean_payer(name: object, document: object) -> tuple[str, str]:
         raise InvalidInput({"payer_name": [gettext("Use até 200 caracteres.")]})
     clean = digits(document)
     if not valid_tax_id(clean):
-        raise InvalidInput({"payer_document": [gettext("Informe um CPF ou CNPJ válido.")]})
+        # Without repeating the document typed (#159).
+        message = (
+            gettext("Informe o CPF (11 dígitos) ou o CNPJ (14 dígitos).")
+            if len(clean) not in (11, 14)
+            else gettext("Os dígitos verificadores não batem. Confira o número.")
+        )
+        raise InvalidInput({"payer_document": [message]})
     return name.strip(), clean
 
 
-def _item_rows(actor: Any, charge: Charge, desk: CashDesk, items: object) -> list[ChargeItem]:
-    from skeleton.access.policies import authorized_queryset
-
+def _item_rows(actor: Any, charge: Charge, desk: CashDesk, items: object, *, keyed: bool = False) -> list[ChargeItem]:
+    """The rows of the items; with ``keyed``, an error names its item: ``items.<index>.<field>`` (#158)."""
     if not isinstance(items, tuple) or not 1 <= len(items) <= 50:
         raise InvalidInput({"items": [gettext("Informe de 1 a 50 itens.")]})
     rows = []
-    for item in items:
-        if not isinstance(item, ChargeItemInput):
-            raise InvalidInput({"items": [gettext("Use ChargeItemInput.")]})
-        if type(item.quantity) is not int or not 1 <= item.quantity <= 1000:
-            raise InvalidInput({"quantity": [gettext("Use uma quantidade de 1 a 1000.")]})
-        price = None
-        if item.code:
-            if desk.price_list_id is None:
-                raise InvalidInput({"code": [gettext("O caixa não tem tabela de preços.")]})
-            price = (
-                authorized_queryset(PriceItem, user=actor, action="read")
-                .filter(price_list_id=desk.price_list_id, code=item.code, is_active=True)
-                .first()
-            )
-            if price is None and item.unit_amount is None:
-                raise InvalidInput({"code": [gettext("Código sem preço ativo na tabela do caixa.")]})
-        unit = _amount(item.unit_amount if item.unit_amount is not None else price.amount, "unit_amount")
-        discount = _amount(item.discount_amount, "discount_amount")
-        if discount > unit * item.quantity:
-            raise InvalidInput({"discount_amount": [gettext("O desconto passa o valor do item.")]})
-        description = (item.description or (price.description if price else "")).strip()
-        if not description or len(description) > 200:
-            raise InvalidInput({"description": [gettext("Informe a descrição do item (até 200 caracteres).")]})
-        rows.append(
-            ChargeItem(
-                organization_id=charge.organization_id,
-                charge=charge,
-                price_item=price,
-                code=item.code[:40],
-                description=description,
-                quantity=item.quantity,
-                unit_amount=unit,
-                discount_amount=discount,
-                total=unit * item.quantity - discount,
-            )
-        )
+    for index, item in enumerate(items):
+        try:
+            rows.append(_item_row(actor, charge, desk, item))
+        except InvalidInput as error:
+            if not keyed:
+                raise
+            raise InvalidInput({f"items.{index}.{name}": texts for name, texts in error.errors.items()}) from None
     return rows
+
+
+def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object) -> ChargeItem:
+    from skeleton.access.policies import authorized_queryset
+
+    if not isinstance(item, ChargeItemInput):
+        raise InvalidInput({"items": [gettext("Use ChargeItemInput.")]})
+    if type(item.quantity) is not int or not 1 <= item.quantity <= 1000:
+        raise InvalidInput({"quantity": [gettext("Use uma quantidade de 1 a 1000.")]})
+    price = None
+    if item.code:
+        if desk.price_list_id is None:
+            raise InvalidInput({"code": [gettext("O caixa não tem tabela de preços.")]})
+        price = (
+            authorized_queryset(PriceItem, user=actor, action="read")
+            .filter(price_list_id=desk.price_list_id, code=item.code, is_active=True)
+            .first()
+        )
+        if price is None and item.unit_amount is None:
+            raise InvalidInput({"code": [gettext("Código sem preço ativo na tabela do caixa.")]})
+    unit = _amount(item.unit_amount if item.unit_amount is not None else price.amount, "unit_amount")
+    discount = _amount(item.discount_amount, "discount_amount")
+    if discount > unit * item.quantity:
+        raise InvalidInput({"discount_amount": [gettext("O desconto passa o valor do item.")]})
+    description = (item.description or (price.description if price else "")).strip()
+    if not description or len(description) > 200:
+        raise InvalidInput({"description": [gettext("Informe a descrição do item (até 200 caracteres).")]})
+    return ChargeItem(
+        organization_id=charge.organization_id,
+        charge=charge,
+        price_item=price,
+        code=item.code[:40],
+        description=description,
+        quantity=item.quantity,
+        unit_amount=unit,
+        discount_amount=discount,
+        total=unit * item.quantity - discount,
+    )
 
 
 def _recalculate(charge: Charge) -> None:
@@ -805,8 +819,16 @@ def _name(value: object, field: str = "name") -> str:
 
 
 def _amount(value: object, field: str = "amount", *, positive: bool = False) -> int:
-    if type(value) is not int or value < (1 if positive else 0) or value > MAX_AMOUNT:
-        raise InvalidInput({field: [gettext("Informe um valor inteiro em centavos.")]})
+    # The integer type is the API's business: the pages send what MoneyField cleaned, so the
+    # range messages are written for whoever types reais (#154).
+    if type(value) is not int:
+        raise InvalidInput({field: [gettext("Informe o valor como um número inteiro de centavos.")]})
+    if positive and value < 1:
+        raise InvalidInput({field: [gettext("Informe um valor maior que zero.")]})
+    if value < 0:
+        raise InvalidInput({field: [gettext("O valor não pode ser negativo.")]})
+    if value > MAX_AMOUNT:
+        raise InvalidInput({field: [gettext("Informe até R$ 1.000.000.000,00.")]})
     return value
 
 
@@ -1383,7 +1405,7 @@ class FinanceService(ServiceAPI):
             note=note.strip(),
         )
         charge.save()
-        for row in _item_rows(actor, charge, desk, items):
+        for row in _item_rows(actor, charge, desk, items, keyed=True):
             row.save()
         _recalculate(charge)
         if confirm:

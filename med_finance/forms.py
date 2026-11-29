@@ -6,6 +6,7 @@ Amounts are typed in reais with a comma ("250,00") and converted to centavos wit
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from django import forms
@@ -14,14 +15,30 @@ from django.utils.translation import gettext_lazy as _
 
 from .models import CashMovement, Payment
 
+# The largest amount the service takes (MAX_AMOUNT of the service), in centavos.
+MAX_AMOUNT = 10**11
+# "1.500" or "12.345.678": dots that group thousands, with no comma and no decimals (#154).
+THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+")
+
 
 class MoneyField(forms.CharField):
-    """Reais typed with a comma or a dot, cleaned to integer centavos."""
+    """Reais typed the Brazilian way, cleaned to integer centavos.
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    "1.500", "1.500,00", "1500" and "R$ 1.500,00" are all R$ 1.500,00: without a comma, dots
+    that group thousands are thousands, and any other dot is the decimal point ("1.50" is
+    R$ 1,50). ``min_amount`` and ``max_amount`` (centavos) bound it as the service does, so the
+    page says what to type instead of the service's message.
+    """
+
+    def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
         kwargs.setdefault("max_length", 20)
-        kwargs.setdefault("widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}))
+        kwargs.setdefault("help_text", _("Em reais, como 1.250,00."))
+        kwargs.setdefault(
+            "widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off", "placeholder": "0,00"})
+        )
         super().__init__(*args, **kwargs)
+        self.min_amount = min_amount
+        self.max_amount = max_amount
 
     def clean(self, value: Any) -> int | None:
         from skeleton.common.money import parse
@@ -33,33 +50,64 @@ class MoneyField(forms.CharField):
         text = str(text).strip().replace("R$", "").replace(" ", "").replace("\u00a0", "")
         if "," in text:
             text = text.replace(".", "").replace(",", ".")
+        elif THOUSANDS.fullmatch(text.lstrip("-")):
+            text = text.replace(".", "")
         try:
             amount = parse(text, "BRL")
         except ValidationError:
-            raise ValidationError(_("Informe um valor em reais, como 250,00.")) from None
+            raise ValidationError(_("Informe um valor em reais, como 1.250,00.")) from None
         if amount < 0:
             raise ValidationError(_("O valor não pode ser negativo."))
+        if amount < self.min_amount:
+            raise ValidationError(_("Informe um valor maior que zero."))
+        if amount > self.max_amount:
+            raise ValidationError(_("Informe até R$ 1.000.000.000,00."))
         return amount
 
 
-def apply_service_errors(form: forms.Form, error: Any) -> None:
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+def apply_service_errors(form: forms.Form, error: Any, rows: Any = ()) -> None:
+    """The errors of the service on the fields; ``items.<n>.<field>`` goes to the field of the n-th row (#158)."""
     for name, messages in error.errors.items():
-        field = name if name in form.fields else None
+        target, field = form, name
+        if name.startswith("items."):
+            _items, index, field = (name.split(".", 2) + ["", ""])[:3]
+            if index.isdigit() and int(index) < len(rows):
+                target = rows[int(index)]
+        field = field if field in target.fields else None
         for message in messages:
-            form.add_error(field, message)
+            if field is None and target is not form:
+                target, field = form, None
+            target.add_error(field, message)
 
 
 class SetupForm(forms.Form):
-    desk_name = forms.CharField(label=_("Nome do caixa"), max_length=120, required=False)
-    price_list_name = forms.CharField(label=_("Nome da tabela de preços"), max_length=120, required=False)
-    writer_groups = forms.MultipleChoiceField(
-        label=_("Grupos que recebem no caixa"), required=False, widget=forms.CheckboxSelectMultiple
+    desk_name = forms.CharField(
+        label=_("Nome do caixa"), max_length=120, required=False, help_text=_("Em branco, fica Caixa da recepção.")
     )
-    reader_groups = forms.MultipleChoiceField(
-        label=_("Grupos que só consultam"), required=False, widget=forms.CheckboxSelectMultiple
+    price_list_name = forms.CharField(
+        label=_("Nome da tabela de preços"),
+        max_length=120,
+        required=False,
+        help_text=_("Em branco, fica Tabela particular."),
     )
+    writer_groups = forms.MultipleChoiceField(label=_("Grupos que recebem no caixa"), required=False, widget=Boxes)
+    reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
     price_manager_groups = forms.MultipleChoiceField(
-        label=_("Grupos que alteram os preços"), required=False, widget=forms.CheckboxSelectMultiple
+        label=_("Grupos que alteram os preços"), required=False, widget=Boxes
     )
 
     def __init__(self, *args, groups=(), **kwargs):
@@ -74,8 +122,14 @@ class OpenSessionForm(forms.Form):
 
 
 class MovementForm(forms.Form):
-    kind = forms.ChoiceField(label=_("Movimento"), choices=CashMovement.Kind.choices)
-    amount = MoneyField(label=_("Valor"))
+    # No option checked: a supply taken for a withdrawal puts the money the wrong way (#161).
+    kind = forms.ChoiceField(
+        label=_("Movimento"),
+        choices=CashMovement.Kind.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha suprimento ou sangria.")},
+    )
+    amount = MoneyField(label=_("Valor"), min_amount=1)
     reason = forms.CharField(label=_("Motivo"), max_length=200)
 
 
@@ -87,12 +141,27 @@ class CloseSessionForm(forms.Form):
 class ChargeForm(forms.Form):
     """Who pays the charge; its lines are ``TableItemForm`` or ``FreeItemForm`` rows (#132)."""
 
-    payer_name = forms.CharField(label=_("Pagador (vazio: o paciente)"), max_length=200, required=False)
+    payer_name = forms.CharField(
+        label=_("Pagador"),
+        max_length=200,
+        required=False,
+        help_text=_("Em branco, a conta sai no nome do paciente."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
     payer_document = forms.CharField(
         label=_("CPF ou CNPJ do pagador"),
         max_length=18,
         required=False,
-        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off", "spellcheck": "false"}),
+        help_text=_("Só números; a pontuação entra sozinha."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "numeric",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "data-mask": "tax-id",
+                "placeholder": "000.000.000-00 ou 00.000.000/0000-00",
+            }
+        ),
     )
 
 
@@ -144,9 +213,9 @@ class PaymentForm(forms.Form):
         choices=Payment.Method.choices,
         widget=forms.Select(attrs={"data-payment-method": ""}),
     )
-    amount = MoneyField(label=_("Valor"))
+    amount = MoneyField(label=_("Valor"), min_amount=1)
     installments = forms.IntegerField(
-        label=_("Parcelas (cartão de crédito)"),
+        label=_("Parcelas"),
         min_value=1,
         max_value=24,
         initial=1,
@@ -155,9 +224,10 @@ class PaymentForm(forms.Form):
         widget=forms.NumberInput(attrs={"data-payment-only": " ".join(INSTALLMENT_METHODS)}),
     )
     authorization_code = forms.CharField(
-        label=_("Código de autorização (cartão)"),
+        label=_("Código de autorização"),
         max_length=40,
         required=False,
+        help_text=_("Só nos cartões: o código do comprovante da maquininha."),
         widget=forms.TextInput(
             attrs={"autocomplete": "off", "spellcheck": "false", "data-payment-only": " ".join(AUTHORIZED_METHODS)}
         ),
@@ -168,11 +238,64 @@ class PaymentForm(forms.Form):
         return self.cleaned_data.get("installments") or 1
 
 
+class ChargesFilterForm(forms.Form):
+    """The filter of the charges list, in the query string: a wrong date is told on its field, never a 404 (#159)."""
+
+    status = forms.ChoiceField(label=_("Situação"), required=False)
+    due_from = forms.DateField(
+        label=_("Vencimento de"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+    due_to = forms.DateField(
+        label=_("Vencimento até"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+
+    def __init__(self, *args: Any, statuses: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["status"].choices = [("", _("Todas")), *statuses]
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        first, last = data.get("due_from"), data.get("due_to")
+        if first and last and first > last:
+            self.add_error("due_to", _("Use uma data igual ou depois de “Vencimento de”."))
+        return data
+
+    def value(self, name: str) -> Any:
+        """The value of a field when it is right; a wrong one does not filter."""
+        return self.cleaned_data.get(name) if name not in self.errors else None
+
+
 class ReasonForm(forms.Form):
-    reason = forms.CharField(label=_("Motivo"), max_length=200)
+    """The reason of a confirmation, as long as the service takes for that action (#158)."""
+
+    def __init__(self, *args: Any, limit: int = 200, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["reason"] = forms.CharField(
+            label=_("Motivo"),
+            max_length=limit,
+            error_messages={
+                "required": _("Informe o motivo."),
+                "max_length": _("Use até %(limit)s caracteres.") % {"limit": limit},
+            },
+        )
+
+    def error(self) -> str:
+        """The one message of the refused reason, for the confirmation page."""
+        return " ".join(self.errors.get("reason", ()))
 
 
 class PriceForm(forms.Form):
-    code = forms.CharField(label=_("Código"), max_length=40)
+    code = forms.CharField(
+        label=_("Código"),
+        max_length=40,
+        help_text=_("O código da cobrança, como no tipo de atendimento da agenda."),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "CONS-01"}),
+    )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))

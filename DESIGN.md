@@ -378,9 +378,9 @@ Line style carries meaning in the schedule: a solid 1 px border is a period with
 ### Buttons
 Quiet and certain: the colour of a button says what it does, never where it sits.
 - **Shape:** gently rounded (8 px), 1 px border, 14 / 20 px text at 500, 10 × 16 px padding; small buttons 6 × 12 px at 12 px.
-- **Primary:** Medvita Blue fill, white text; at most one per page header or form ("Marcar consulta", "Salvar").
+- **Primary:** Medvita Blue fill, white text; one per screen, with a verb that says the result ("Marcar consulta", "Cadastrar paciente", "Salvar alterações", "Registrar alergia"), never a bare "Salvar", "Incluir", "Registrar", "Enviar" or "Configurar" (`tests/test_ui_conventions.py` refuses them, #160). A screen with several forms keeps one primary and makes the others secondary (the practice settings, allergies and medications). In the editors (encounter, document) the primary comes first, in the action bar that stays at the bottom (`.editor-actions`).
 - **Secondary:** white with the control edge and ink text, for neutral, navigational or reversible actions ("Registrar chegada", "Editar").
-- **Danger outline:** white with a soft red border and red text, the entry to a destructive action (a row's "Remover", the link to the confirmation page).
+- **Danger outline:** white with a soft red border and red text, the entry to a destructive action (a row's "Remover", the link to the confirmation page). Every action that ends or removes something passes through a confirmation page that says what changes: "Tirar da lista", removing an item used in an encounter and "Voltar à grade semanal" too (#160).
 - **Danger:** red fill, white text, only for the final submit on the confirmation page.
 - **Ghost:** blue text, no border or fill, tertiary actions ("Limpar").
 - **Hover / Focus:** primary deepens to step 700, secondary takes the strong border and the wash, danger outline takes the red fill, ghost takes the mist; 150 ms colour transitions. Focus is a 2 px ring in the focus colour, 2 px offset. A submitted form marks its buttons `aria-disabled` (opacity .55), never `disabled`.
@@ -405,6 +405,8 @@ Quiet and certain: the colour of a button says what it does, never where it sits
 ### Inputs / Fields
 - **Style:** white fill, 1 px control edge (3.46:1), 8 px corners, 10 × 12 px padding, ink text; 16 px type on phones, 14 px from 640 px. Required fields carry `*`, the others "(opcional)".
 - **Focus:** the border turns Medvita Blue with a 3 px ring of the blue at 22 %.
+- **Choices** (#161): two to five short options are radios, a group named by its legend (`fieldset`, drawn by each app's `_choices.html` until the core's field component does, alaorneto/skeleton#946); a group of checkboxes too (the groups of the settings). A choice that matters opens with no option checked and is refused empty (the direction of a cash movement, the reason of a block, how a consent was collected, the category and severity of an allergy); a sensible one is checked on purpose ("Pedido do paciente" when cancelling, "Normal" priority, "Consulta" for a new encounter).
+- **Format** (#159): the placeholder is an example of the format, never the label (`000.000.000-00`, `(00) 00000-0000`, `0,00`); the help under the field says the rule ("Só números; a pontuação entra sozinha."), and the error says what to fix without repeating what was typed.
 - **Choice of a time** (`slot-option`): a 44 px-tall bordered option; checked, it takes the blue border, the mist fill, blue text at 600, so the choice shows without the radio dot.
 
 ### Navigation

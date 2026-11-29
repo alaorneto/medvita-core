@@ -38,6 +38,19 @@ def valid_tax_id(value: str) -> bool:
     return not value or valid_cpf(value) or valid_cnpj(value)
 
 
+def normalize_phone(value: object) -> str:
+    """Digits with an optional leading ``+`` (country code); empty stays empty."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return ("+" if text.startswith("+") else "") + digits(text)
+
+
+def valid_phone(value: str) -> bool:
+    """Area code and number (10 or 11 digits), with an optional country code; empty is accepted."""
+    return not value or bool(re.fullmatch(r"\+?[0-9]{10,13}", value))
+
+
 def valid_state(value: str) -> bool:
     return not value or value in STATES
 

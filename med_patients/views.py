@@ -99,6 +99,11 @@ def conflict_text(error: Conflict) -> str:
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
 
 
+def _conflict_field(error: Conflict) -> str | None:
+    """The field a conflict of the registration is about: a CPF already used goes to the CPF (#158)."""
+    return "cpf" if error.code == "integrity_conflict" else None
+
+
 def _messages_of(error: InvalidInput) -> str:
     return " ".join(text for texts in error.errors.values() for text in texts)
 
@@ -306,7 +311,7 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except InvalidInput as error:
                 patient_forms.apply_service_errors(form, error)
             except Conflict as error:
-                form.add_error(None, conflict_text(error))
+                form.add_error(_conflict_field(error), conflict_text(error))
     return render(
         request,
         "med_patients/form.html",
@@ -358,11 +363,17 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
 def patient_detail(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Cadastro" tab: the registration data and, behind a disclosure, the status change."""
     patient = _patient_or_404(request, patient_id)
+    form = patient_forms.StatusForm(initial={"status": patient.status, "deceased_on": patient.deceased_on})
+    return _detail_page(request, organization_id, patient, form)
+
+
+def _detail_page(
+    request: HttpRequest, organization_id: UUID, patient: Any, status_form: Any, status: int = 200
+) -> HttpResponse:
+    """The "Cadastro" tab; a refused status change comes back bound, with the disclosure open (#158)."""
     context = patient_context(request, organization_id, patient, "registration")
-    context["status_form"] = patient_forms.StatusForm(
-        initial={"status": patient.status, "deceased_on": patient.deceased_on}
-    )
-    return render(request, "med_patients/detail.html", context)
+    context["status_form"] = status_form
+    return render(request, "med_patients/detail.html", context, status=status)
 
 
 @tenant_page()
@@ -391,7 +402,7 @@ def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
             except InvalidInput as error:
                 patient_forms.apply_service_errors(form, error)
             except Conflict as error:
-                form.add_error(None, conflict_text(error))
+                form.add_error(_conflict_field(error), conflict_text(error))
             else:
                 messages.success(request, gettext("Cadastro atualizado."))
                 return redirect("med_patients:registration", organization_id, patient_id)
@@ -407,12 +418,10 @@ def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
 @tenant_page()
 def patient_status(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     form = patient_forms.StatusForm(request.POST)
+    if form.is_valid() and form.cleaned_data["status"] == "deceased" and not form.cleaned_data["deceased_on"]:
+        form.add_error("deceased_on", gettext("Informe a data do óbito."))
     if not form.is_valid():
-        messages.error(request, gettext("Escolha uma situação válida."))
-        return redirect("med_patients:registration", organization_id, patient_id)
-    if form.cleaned_data["status"] == "deceased" and not form.cleaned_data["deceased_on"]:
-        messages.error(request, gettext("Informe a data do óbito."))
-        return redirect("med_patients:registration", organization_id, patient_id)
+        return _detail_page(request, organization_id, _patient_or_404(request, patient_id), form, status=400)
     if form.cleaned_data["status"] == "deceased" and request.POST.get("confirmed") != "1":
         from django.urls import reverse
 
@@ -448,12 +457,17 @@ def patient_status(request: HttpRequest, organization_id: UUID, patient_id: UUID
     except (Forbidden, NotFound):
         raise Http404 from None
     except InvalidInput as error:
-        messages.error(request, _messages_of(error))
+        patient_forms.apply_service_errors(form, error)
     except Conflict as error:
-        messages.error(request, conflict_text(error))
+        if error.code == "stale_revision":
+            # On purpose: nobody saves over a registration they did not see.
+            messages.error(request, conflict_text(error))
+            return redirect("med_patients:registration", organization_id, patient_id)
+        form.add_error(None, conflict_text(error))
     else:
         messages.success(request, gettext("Situação atualizada."))
-    return redirect("med_patients:registration", organization_id, patient_id)
+        return redirect("med_patients:registration", organization_id, patient_id)
+    return _detail_page(request, organization_id, _patient_or_404(request, patient_id), form, status=400)
 
 
 def _child_page(
@@ -532,10 +546,23 @@ def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: U
     )
 
 
-@tenant_page()
-def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+def _consent_rows(request: HttpRequest, patient_id: UUID) -> list[dict[str, Any]]:
     from skeleton.service_api.files import FileService
 
+    files = FileService()
+    return [
+        {
+            "consent": consent,
+            "attachments": files.list(
+                actor=request.user, table_key="med_patients.consent", record_id=consent.sysid
+            ).items,
+        }
+        for consent in _service().consents(actor=request.user, patient_id=patient_id)
+    ]
+
+
+@tenant_page()
+def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     purposes = _service().consent_purposes(actor=request.user)
 
     def add(data: dict[str, Any]) -> Any:
@@ -544,16 +571,7 @@ def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UU
         )
 
     def rows() -> list[dict[str, Any]]:
-        files = FileService()
-        return [
-            {
-                "consent": consent,
-                "attachments": files.list(
-                    actor=request.user, table_key="med_patients.consent", record_id=consent.sysid
-                ).items,
-            }
-            for consent in _service().consents(actor=request.user, patient_id=patient_id)
-        ]
+        return _consent_rows(request, patient_id)
 
     return _child_page(
         request,
@@ -712,10 +730,10 @@ def consent_revoke(request: HttpRequest, organization_id: UUID, patient_id: UUID
 def consent_term(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
     from skeleton.service_api.files import FileService
 
-    form = patient_forms.TermForm(request.POST, request.FILES)
+    # The id names the row's file field, so the error summary leads to it (#158).
+    form = patient_forms.TermForm(request.POST, request.FILES, auto_id=f"term-{row_id}-%s")
     if not form.is_valid():
-        messages.error(request, gettext("Escolha o arquivo do termo."))
-        return redirect("med_patients:consents", organization_id, patient_id)
+        return _term_refused(request, organization_id, patient_id, row_id, form)
     upload = form.cleaned_data["term"]
     extension = upload.name.rsplit(".", 1)[-1].lower()[:5] if "." in upload.name else "pdf"
     try:
@@ -732,10 +750,30 @@ def consent_term(request: HttpRequest, organization_id: UUID, patient_id: UUID, 
     except (Forbidden, NotFound):
         raise Http404 from None
     except InvalidInput as error:
-        messages.error(request, _messages_of(error))
-    else:
-        messages.success(request, gettext("Termo anexado."))
+        form.add_error("term", _messages_of(error))
+        return _term_refused(request, organization_id, patient_id, row_id, form)
+    messages.success(request, gettext("Termo anexado."))
     return redirect("med_patients:consents", organization_id, patient_id)
+
+
+def _term_refused(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID, term_form: Any
+) -> HttpResponse:
+    """The consents tab again, with the error on the file field of the row (#158)."""
+    patient = _patient_or_404(request, patient_id)
+    purposes = _service().consent_purposes(actor=request.user)
+    context = patient_context(request, organization_id, patient, "consents")
+    context.update(
+        {
+            "rows": _consent_rows(request, patient_id),
+            "form": patient_forms.ConsentForm(purposes=purposes),
+            "idempotency_key": _key(request),
+            "labels": {purpose.code: purpose.label for purpose in purposes},
+            "term_form": term_form,
+            "term_row": row_id,
+        }
+    )
+    return render(request, "med_patients/consents.html", context, status=400)
 
 
 @tenant_page()
@@ -1036,7 +1074,7 @@ def import_detail(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
             except (Forbidden, NotFound):
                 raise Http404 from None
             except InvalidInput as error:
-                patient_forms.apply_service_errors(form, error)
+                patient_forms.apply_service_errors(form, error, {"mapping": "column_0", "full_name": "column_0"})
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
@@ -1096,6 +1134,13 @@ def import_report(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
 
 @tenant_page()
 def patient_privacy(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    return _privacy_page(request, organization_id, patient_id)
+
+
+def _privacy_page(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, anonymize_form: Any = None, status: int = 200
+) -> HttpResponse:
+    """The "Privacidade" tab; a refused anonymization comes back with the error on the code (#158)."""
     patient = _patient_or_404(request, patient_id)
     try:
         report = _service().data_report(actor=request.user, patient_id=patient_id)
@@ -1107,8 +1152,15 @@ def patient_privacy(request: HttpRequest, organization_id: UUID, patient_id: UUI
         vetoes = _service().anonymization_vetoes(actor=request.user, patient_id=patient_id)
     context = patient_context(request, organization_id, patient, "privacy")
     labels = {purpose.code: purpose.label for purpose in _service().consent_purposes(actor=request.user)}
-    context.update({"report": report, "labels": labels, "vetoes": vetoes})
-    return render(request, "med_patients/privacy.html", context)
+    context.update(
+        {
+            "report": report,
+            "labels": labels,
+            "vetoes": vetoes,
+            "anonymize_form": anonymize_form or patient_forms.AnonymizeForm(code=patient.code),
+        }
+    )
+    return render(request, "med_patients/privacy.html", context, status=status)
 
 
 @require_POST
@@ -1135,19 +1187,21 @@ def patient_restrict(request: HttpRequest, organization_id: UUID, patient_id: UU
 @tenant_page()
 def patient_anonymize(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     patient = _patient_or_404(request, patient_id)
-    if request.POST.get("confirm_code", "").strip().upper() != patient.code:
-        messages.error(request, gettext("Digite o código do paciente para confirmar a anonimização."))
-        return redirect("med_patients:privacy", organization_id, patient_id)
+    form = patient_forms.AnonymizeForm(request.POST, code=patient.code)
+    if not form.is_valid():
+        return _privacy_page(request, organization_id, patient_id, form, status=400)
     try:
         with transaction.atomic():
             _service().anonymize(actor=request.user, patient_id=patient_id, expected_revision=_revision(request))
     except (Forbidden, NotFound):
         raise Http404 from None
     except Conflict as error:
-        detail = str(error.detail) if error.code == "retention" else conflict_text(error)
-        messages.error(request, detail)
-    else:
-        messages.success(request, gettext("Paciente anonimizado."))
+        if error.code == "stale_revision":
+            messages.error(request, conflict_text(error))
+            return redirect("med_patients:privacy", organization_id, patient_id)
+        form.add_error(None, str(error.detail) if error.code == "retention" else conflict_text(error))
+        return _privacy_page(request, organization_id, patient_id, form, status=400)
+    messages.success(request, gettext("Paciente anonimizado."))
     return redirect("med_patients:privacy", organization_id, patient_id)
 
 

@@ -137,6 +137,37 @@ def _time() -> forms.TimeInput:
     return forms.TimeInput(attrs={"type": "time"}, format="%H:%M")
 
 
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+def _empty_line(form: forms.Form, names: tuple[str, ...]) -> bool:
+    """Whether a line of periods came with nothing typed and no error, so the script may fold it away (#156).
+
+    A mode left at "hora marcada" is not typed: every line sends it.
+    """
+    for name in names:
+        if form.errors.get(name):
+            return False
+        value = form[name].value()
+        if name.startswith("mode_"):
+            if value not in (None, "", Mode.BOOKED.value):
+                return False
+        elif value not in (None, "", [], ()):
+            return False
+    return True
+
+
 class BookForm(forms.Form):
     """Schedule, kind, day and duration; the kinds offered are the ones the chosen schedule takes.
 
@@ -152,7 +183,7 @@ class BookForm(forms.Form):
         label=_("Tipo de atendimento"),
         error_messages={"invalid_choice": _("Esta agenda não atende este tipo de atendimento. Escolha outro.")},
     )
-    day = forms.DateField(label=_("Data"), widget=_date())
+    day = forms.DateField(label=_("Dia"), widget=_date())
     # The data-* names are the hooks of the optional script, which does on the page what the
     # "Atualizar horários" button does on the server: an untouched duration follows the kind.
     duration = forms.IntegerField(
@@ -194,11 +225,14 @@ class BookForm(forms.Form):
         label=_("Modalidade"),
         choices=[("", _("A do tipo de atendimento")), *Modality.choices],
         required=False,
+        initial="",
+        widget=Radios,
         help_text=_("Presencial ou teleconsulta. Em branco, a consulta segue o tipo de atendimento."),
     )
     notes = forms.CharField(
         label=_("Observação da recepção"),
         required=False,
+        max_length=2000,
         widget=forms.Textarea(attrs={"rows": 2}),
         help_text=_("Fica visível só para quem lê a agenda e nunca sai em notificação."),
     )
@@ -217,31 +251,64 @@ class BookForm(forms.Form):
 class RescheduleForm(forms.Form):
     """The new time of an appointment: a choice of the slot picker of ``day`` (a free time or a walk-in period)."""
 
-    day = forms.DateField(label=_("Data"), widget=_date())
+    day = forms.DateField(label=_("Dia"), widget=_date())
     slot = forms.CharField(label=_("Horário"), required=False, widget=forms.HiddenInput)
+
+    def __init__(self, *args, **kwargs):
+        from django.utils import timezone
+
+        super().__init__(*args, **kwargs)
+        # A past day is not offered (the pages run on the practice's clock, #159).
+        self.fields["day"].widget.attrs["min"] = timezone.localdate().isoformat()
 
 
 class CancelForm(forms.Form):
-    reason = forms.ChoiceField(label=_("Motivo"), choices=Appointment.CancelReason.choices)
+    reason = forms.ChoiceField(
+        label=_("Motivo"),
+        choices=Appointment.CancelReason.choices,
+        initial=Appointment.CancelReason.PATIENT,
+        widget=Radios,
+    )
     note = forms.CharField(label=_("Observação"), required=False, max_length=200)
 
 
 class PracticeForm(forms.Form):
     name = forms.CharField(label=_("Nome do consultório"), max_length=120)
     legal_name = forms.CharField(label=_("Razão social"), max_length=200, required=False)
-    tax_id = forms.CharField(label=_("CPF ou CNPJ"), max_length=18, required=False)
-    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False)
-    email = forms.EmailField(label=_("Email"), required=False)
+    # The widgets say their type when they are built: a type added later is a second attribute (#159).
+    tax_id = forms.CharField(
+        label=_("CPF ou CNPJ"),
+        max_length=18,
+        required=False,
+        help_text=_("Só números; a pontuação entra sozinha."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "numeric",
+                "spellcheck": "false",
+                "data-mask": "tax-id",
+                "placeholder": "000.000.000-00 ou 00.000.000/0000-00",
+            }
+        ),
+    )
+    phone = forms.CharField(
+        label=_("Telefone"),
+        max_length=20,
+        required=False,
+        help_text=_("Com DDD. Só números; a pontuação entra sozinha."),
+        widget=forms.TextInput(
+            attrs={"type": "tel", "inputmode": "tel", "data-mask": "phone", "placeholder": "(00) 0000-0000"}
+        ),
+    )
+    email = forms.EmailField(
+        label=_("E-mail"),
+        required=False,
+        error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")},
+        widget=forms.EmailInput(attrs={"spellcheck": "false", "placeholder": "contato@exemplo.com.br"}),
+    )
     address = forms.CharField(label=_("Endereço"), max_length=300, required=False)
     city = forms.CharField(label=_("Cidade"), max_length=80, required=False)
     state = state_field(_("UF"))
     timezone = timezone_field()
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["tax_id"].widget.attrs.update({"inputmode": "numeric", "spellcheck": "false"})
-        self.fields["phone"].widget.attrs.update({"type": "tel", "inputmode": "tel"})
-        self.fields["email"].widget.attrs.update({"spellcheck": "false"})
 
 
 class ProfessionalForm(forms.Form):
@@ -271,17 +338,27 @@ class ProfessionalForm(forms.Form):
 
 class RoomForm(forms.Form):
     name = forms.CharField(label=_("Nome"), max_length=80)
-    kind = forms.ChoiceField(label=_("Tipo"), choices=Room.Kind.choices)
+    kind = forms.ChoiceField(label=_("Tipo"), choices=Room.Kind.choices, initial=Room.Kind.ROOM, widget=Radios)
+
+
+CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")
 
 
 class TypeForm(forms.Form):
-    code = forms.SlugField(label=_("Código"), max_length=40)
+    code = forms.SlugField(
+        label=_("Código"),
+        max_length=40,
+        help_text=CODE_HELP,
+        error_messages={"invalid": CODE_HELP},
+        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "retorno-30"}),
+    )
     name = forms.CharField(label=_("Nome"), max_length=120)
     duration_minutes = forms.IntegerField(label=_("Duração (minutos)"), min_value=5, max_value=480, initial=30)
     payment_kind = forms.ChoiceField(
         label=_("Forma de pagamento"),
         choices=PaymentKind.choices,
         initial=PaymentKind.PRIVATE,
+        widget=Radios,
         help_text=_("A consulta marcada com este tipo nasce com esta forma de pagamento."),
     )
     modality = forms.ChoiceField(
@@ -289,6 +366,7 @@ class TypeForm(forms.Form):
         choices=Modality.choices,
         initial=Modality.IN_PERSON,
         required=False,
+        widget=Radios,
         help_text=_("A consulta marcada com este tipo nasce presencial ou por teleconsulta; muda até o início."),
     )
     color = forms.ChoiceField(label=_("Cor"), choices=[(color, COLOR_LABELS[color]) for color in COLORS])
@@ -438,12 +516,8 @@ class ScheduleForm(forms.Form):
     professional = forms.ChoiceField(label=_("Profissional"), required=False)
     room = forms.ChoiceField(label=_("Sala"), required=False)
     slot_minutes = forms.IntegerField(label=_("Intervalo (minutos)"), min_value=5, max_value=120, initial=30)
-    writer_groups = forms.MultipleChoiceField(
-        label=_("Grupos que marcam"), required=False, widget=forms.CheckboxSelectMultiple
-    )
-    reader_groups = forms.MultipleChoiceField(
-        label=_("Grupos que só consultam"), required=False, widget=forms.CheckboxSelectMultiple
-    )
+    writer_groups = forms.MultipleChoiceField(label=_("Grupos que marcam"), required=False, widget=Boxes)
+    reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
 
     def __init__(self, *args, professionals=(), rooms=(), groups=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -483,13 +557,6 @@ class Period:
     capacity: int | None = None
 
 
-class Boxes(forms.CheckboxSelectMultiple):
-    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it)."""
-
-    def id_for_label(self, id_, index=None):
-        return super().id_for_label(id_, "0" if index is None else index)
-
-
 class HourLines:
     """Reads a start and end pair of a form as the minutes of a period."""
 
@@ -521,7 +588,7 @@ class PeriodBase(HourLines, forms.Form):
         choices=Mode.choices,
         initial=Mode.BOOKED,
         required=False,  # A form sent without it is of booked time, as every period was before the modes.
-        widget=forms.Select(attrs={"data-period-mode": ""}),
+        widget=Radios(attrs={"data-period-mode": ""}),
         help_text=_(
             "Com hora marcada, cada paciente tem o seu horário. Por ordem de chegada, os pacientes são "
             "marcados para o período e atendidos na ordem em que chegam."
@@ -654,7 +721,7 @@ class PeriodsForm(PeriodBase):
                 "number": line,
                 "start": self[f"start_{line}"],
                 "end": self[f"end_{line}"],
-                "empty": not (self[f"start_{line}"].value() or self[f"end_{line}"].value()),
+                "empty": _empty_line(self, (f"start_{line}", f"end_{line}")),
             }
             for line in self.LINES
         ]
@@ -763,7 +830,7 @@ class DayForm(HourLines, forms.Form):
                 choices=Mode.choices,
                 initial=Mode.BOOKED,
                 required=False,
-                widget=forms.Select(attrs={"data-period-mode": ""}),
+                widget=Radios(attrs={"data-period-mode": ""}),
             )
             self.fields[f"capacity_{line}"] = forms.IntegerField(
                 label=_("Vagas do período %(line)s") % names,
@@ -781,12 +848,12 @@ class DayForm(HourLines, forms.Form):
             )
 
     def lines(self) -> list[dict[str, Any]]:
-        """The lines for the page: the number, the five fields and whether the line came without hours."""
+        """The lines for the page: the number, the five fields and whether the line came with nothing typed."""
         return [
             {
                 "number": line,
                 **{name: self[f"{name}_{line}"] for name in self.FIELDS},
-                "empty": not (self[f"start_{line}"].value() or self[f"end_{line}"].value()),
+                "empty": _empty_line(self, tuple(f"{name}_{line}" for name in self.FIELDS)),
             }
             for line in self.numbers
         ]
@@ -879,7 +946,13 @@ class BlockForm(forms.Form):
         required=False,
         help_text=_("Início e fim em branco bloqueiam o dia inteiro. Fim às 00:00 vale o fim do dia."),
     )
-    reason = forms.ChoiceField(label=_("Motivo"), choices=ScheduleBlock.Reason.choices)
+    # No option checked: the page said "Férias" for every block nobody looked at (#161).
+    reason = forms.ChoiceField(
+        label=_("Motivo"),
+        choices=ScheduleBlock.Reason.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha o motivo do bloqueio.")},
+    )
     note = forms.CharField(label=_("Observação"), max_length=200, required=False)
 
     def clean(self) -> dict[str, Any]:
@@ -906,10 +979,17 @@ class WaitlistForm(forms.Form):
 
     patient = forms.CharField(required=False, widget=forms.HiddenInput)
     appointment_type = forms.ChoiceField(label=_("Tipo de atendimento"), required=False)
-    preferred_period = forms.ChoiceField(label=_("Período"), choices=WaitlistEntry.Period.choices)
+    preferred_period = forms.ChoiceField(
+        label=_("Período"), choices=WaitlistEntry.Period.choices, initial=WaitlistEntry.Period.ANY, widget=Radios
+    )
     earliest_date = forms.DateField(label=_("A partir de"), widget=_date())
     latest_date = forms.DateField(label=_("Até"), required=False, widget=_date())
-    priority = forms.ChoiceField(label=_("Prioridade"), choices=WaitlistEntry.Priority.choices)
+    priority = forms.ChoiceField(
+        label=_("Prioridade"),
+        choices=WaitlistEntry.Priority.choices,
+        initial=WaitlistEntry.Priority.NORMAL,
+        widget=Radios,
+    )
     note = forms.CharField(label=_("Observação"), max_length=200, required=False)
 
     def __init__(self, *args, types=(), **kwargs):
@@ -921,12 +1001,10 @@ class SetupForm(forms.Form):
     practice_name = forms.CharField(label=_("Nome do consultório"), max_length=120)
     timezone = timezone_field(initial="America/Sao_Paulo")
     reader_groups = forms.MultipleChoiceField(
-        label=_("Grupos que consultam a configuração"), required=False, widget=forms.CheckboxSelectMultiple
+        label=_("Grupos que consultam a configuração"), required=False, widget=Boxes
     )
     manager_groups = forms.MultipleChoiceField(
-        label=_("Grupos que gerem a configuração e a lista de espera"),
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
+        label=_("Grupos que gerem a configuração e a lista de espera"), required=False, widget=Boxes
     )
 
     def __init__(self, *args, groups=(), **kwargs):
@@ -936,10 +1014,31 @@ class SetupForm(forms.Form):
         self.fields["manager_groups"].choices = choices
 
 
+# The keys of the service whose field has another name in every form of the app (#158).
+SERVICE_KEYS = {
+    "professional_id": "professional",
+    "room_id": "room",
+    "appointment_type_id": "appointment_type",
+    "duration_minutes": "duration",
+    "ends_at": "end",
+    "starts_at": "start",
+    "start_minute": "start",
+    "end_minute": "end",
+    "windows": "start_1",
+    "writer_group_ids": "writer_groups",
+    "reader_group_ids": "reader_groups",
+    "manager_group_ids": "manager_groups",
+}
+
+
 def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None = None) -> None:
-    """Put the errors of a service on the fields of the form; ``aliases`` names the field of a service key."""
+    """Put the errors of a service on the fields of the form; ``aliases`` names the field of a service key.
+
+    ``SERVICE_KEYS`` hold for every form; a key whose field the form does not have goes to the top.
+    """
+    names = {**SERVICE_KEYS, **(aliases or {})}
     for field, texts in error.errors.items():
-        field = (aliases or {}).get(field, field)
+        field = names.get(field, field)
         target = field if field in form.fields else None
         for text in texts:
             form.add_error(target, text)

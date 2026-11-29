@@ -119,7 +119,7 @@ Com o prontuário dentro do prazo de guarda, a guarda do `med_records` veta a an
 
 ### Telas
 
-Revogar um consentimento, remover um responsável ou um convênio e registrar o óbito passam por uma página de confirmação com o alvo e a consequência (#119): os botões da tela são links para a confirmação; a do óbito exige a data antes. Os campos de dado pessoal e a busca não entram no histórico de formulário do navegador (#120).
+Revogar um consentimento, remover um responsável ou um convênio e registrar o óbito passam por uma página de confirmação com o alvo e a consequência (#119): os botões da tela são links para a confirmação; a do óbito exige a data antes. Os campos de dado pessoal e a busca não entram no histórico de formulário do navegador (#120). Campos com formato (#159): o placeholder mostra um exemplo (`000.000.000-00`, `000 0000 0000 0000`, `(00) 00000-0000`, `00000-000`, `nome@exemplo.com.br`, `000000` no registro ANS), a ajuda diz o formato e o script opcional põe a máscara (CPF, CNS, CEP, telefone). As mensagens dizem o que corrigir sem repetir o valor: "O CPF tem 11 dígitos; faltam 3.", "Os dígitos verificadores não batem. Confira o número.", "O CNS tem 15 dígitos e começa com 1, 2, 7, 8 ou 9.", "Informe DDD e número, com 10 ou 11 dígitos.", "Use até 200 caracteres.". Nascimento e óbito não oferecem data futura; o CSV da importação mostra os limites (10 MB, 20.000 linhas) na ajuda.
 
 Todas em `/o/<org>/apps/med_patients/`, pelo `PatientService`; paciente inexistente, de outra organização ou ilegível responde 404.
 

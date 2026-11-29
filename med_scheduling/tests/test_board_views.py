@@ -309,7 +309,7 @@ def test_a_day_is_blocked_in_two_clicks_from_the_schedule(ready):
     for name in ("schedule", "schedule-types", "schedule-online"):
         # One: "Bloquear um dia", in the header of every sub-tab, opens the form with today filled.
         html = safe(client.get(url(ready, name, ready.schedule.sysid)))
-        assert f'<a class="btn btn-primary" href="{days}#block-heading">Bloquear um dia</a>' in html
+        assert f'<a class="btn btn-secondary" href="{days}#block-heading">Bloquear um dia</a>' in html
     html = safe(client.get(days))
     assert 'id="block-heading"' in html and html.index('id="block-heading"') < html.index("Dias alterados")
     today = re.search(r'name="block-day"[^>]*value="([0-9-]+)"', html).group(1)
@@ -376,12 +376,13 @@ def practice_fields(ready, **values):
 
 def test_the_settings_buttons_say_what_they_save(ready):
     html = safe(client_for(ready.a.reception).get(url(ready, "settings")))
-    buttons = re.findall(r'<button type="submit" class="btn btn-primary">([^<]+)</button>', html)
+    buttons = re.findall(r'<button type="submit" class="btn (btn-[a-z]+)">([^<]+)</button>', html)
+    # One primary action on the page: the practice's data; the other forms are secondary (#160).
     assert buttons == [
-        "Salvar os dados do consultório",
-        "Cadastrar profissional",
-        "Cadastrar sala",
-        "Cadastrar tipo de atendimento",
+        ("btn-primary", "Salvar os dados do consultório"),
+        ("btn-secondary", "Cadastrar profissional"),
+        ("btn-secondary", "Cadastrar sala"),
+        ("btn-secondary", "Cadastrar tipo de atendimento"),
     ]
     assert re.search(r'<select name="practice-timezone"[^>]*>', html)
     assert re.search(r'<option value="America/Sao_Paulo" selected>', html)

@@ -137,7 +137,7 @@ def test_the_grid_editor_takes_the_mode_and_the_capacity_of_a_period(ready, subt
         afternoon = next(rule for rule in grid(ready) if rule.start_minute == 840)
         address = url(ready, "period-edit", ready.schedule.sysid, afternoon.sysid)
         html = assert_safe(client.get(address))
-        assert re.search(r'<option value="booked" selected>', html) and "data-walk-in-only" in html
+        assert re.search(r'value="booked"[^>]*checked', html) and "data-walk-in-only" in html
         fields = {"weekday": "0", "start": "14:00", "end": "18:00", "valid_from": "2026-01-01"}
         response = client.post(
             address, {**fields, "mode": "walk_in", "capacity": "20", "revision": schedule_revision(ready)}
@@ -146,7 +146,7 @@ def test_the_grid_editor_takes_the_mode_and_the_capacity_of_a_period(ready, subt
         changed = next(rule for rule in grid(ready) if rule.start_minute == 840)
         assert (changed.sysid, changed.mode, changed.capacity) == (afternoon.sysid, "walk_in", 20)
         html = assert_safe(client.get(address))
-        assert re.search(r'<option value="walk_in" selected>', html)
+        assert re.search(r'value="walk_in"[^>]*checked', html)
         assert re.search(r'name="capacity"[^>]*value="20"', html)
         response = client.post(
             address, {**fields, "mode": "booked", "capacity": "20", "revision": schedule_revision(ready)}

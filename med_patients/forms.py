@@ -16,11 +16,36 @@ def _date_input() -> forms.DateInput:
 # Personal data never goes to the browser's form history: the reception computer is shared (#120).
 NUMERIC = {"inputmode": "numeric", "autocomplete": "off", "spellcheck": "false"}
 PHONE = {"type": "tel", "inputmode": "tel", "autocomplete": "off"}
-EMAIL = {"autocomplete": "off", "spellcheck": "false"}
+EMAIL = {"autocomplete": "off", "spellcheck": "false", "placeholder": "nome@exemplo.com.br"}
 # The optional masks of med_patients.js (#134): they only format while typing; the server normalizes and validates.
-CPF_MASK = {**NUMERIC, "data-mask": "cpf"}
-CEP_MASK = {**NUMERIC, "data-mask": "cep"}
-PHONE_MASK = {**PHONE, "data-mask": "phone"}
+# The placeholder is an example of the format, never the label (#159).
+CPF_MASK = {**NUMERIC, "data-mask": "cpf", "placeholder": "000.000.000-00"}
+CNS_MASK = {**NUMERIC, "data-mask": "cns", "placeholder": "000 0000 0000 0000"}
+CEP_MASK = {**NUMERIC, "data-mask": "cep", "placeholder": "00000-000"}
+PHONE_MASK = {**PHONE, "data-mask": "phone", "placeholder": "(00) 00000-0000"}
+DIGITS_HELP = _("Só números; a pontuação entra sozinha.")
+
+
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+def _not_after_today(form: forms.Form, *names: str) -> None:
+    """A date that cannot be in the future: the browser offers nothing after today."""
+    from django.utils import timezone
+
+    for name in names:
+        form.fields[name].widget.attrs["max"] = timezone.localdate().isoformat()
 
 
 def keep_private(form: forms.Form, **attrs: dict[str, str]) -> None:
@@ -34,18 +59,25 @@ class PatientForm(forms.Form):
     full_name = forms.CharField(label=_("Nome completo"), max_length=200)
     social_name = forms.CharField(label=_("Nome social"), max_length=200, required=False)
     birth_date = forms.DateField(label=_("Data de nascimento"), required=False, widget=_date_input())
-    sex = forms.ChoiceField(label=_("Sexo"), choices=Patient.Sex.choices, initial=Patient.Sex.UNKNOWN)
-    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False)
-    national_health_card = forms.CharField(label=_("Cartão Nacional de Saúde"), max_length=18, required=False)
+    sex = forms.ChoiceField(label=_("Sexo"), choices=Patient.Sex.choices, initial=Patient.Sex.UNKNOWN, widget=Radios)
+    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False, help_text=DIGITS_HELP)
+    national_health_card = forms.CharField(
+        label=_("Cartão Nacional de Saúde"),
+        max_length=18,
+        required=False,
+        help_text=_("15 dígitos, no verso do cartão do SUS."),
+    )
     identity_document = forms.CharField(label=_("Documento de identidade"), max_length=30, required=False)
     mother_name = forms.CharField(label=_("Nome da mãe"), max_length=200, required=False)
-    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False)
+    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False, help_text=DIGITS_HELP)
     phone_secondary = forms.CharField(label=_("Outro telefone"), max_length=20, required=False)
-    email = forms.EmailField(label=_("Email"), required=False)
-    contact_preference = forms.ChoiceField(
-        label=_("Preferência de contato"), choices=Patient.ContactPreference.choices, initial="phone"
+    email = forms.EmailField(
+        label=_("E-mail"), required=False, error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")}
     )
-    postal_code = forms.CharField(label=_("CEP"), max_length=9, required=False)
+    contact_preference = forms.ChoiceField(
+        label=_("Preferência de contato"), choices=Patient.ContactPreference.choices, initial="phone", widget=Radios
+    )
+    postal_code = forms.CharField(label=_("CEP"), max_length=9, required=False, help_text=DIGITS_HELP)
     street = forms.CharField(label=_("Logradouro"), max_length=120, required=False)
     number = forms.CharField(label=_("Número"), max_length=20, required=False)
     complement = forms.CharField(label=_("Complemento"), max_length=60, required=False)
@@ -66,12 +98,13 @@ class PatientForm(forms.Form):
         keep_private(
             self,
             cpf=CPF_MASK,
-            national_health_card=NUMERIC,
+            national_health_card=CNS_MASK,
             postal_code=CEP_MASK,
             phone=PHONE_MASK,
             phone_secondary=PHONE_MASK,
             email=EMAIL,
         )
+        _not_after_today(self, "birth_date")
 
     # The fieldsets of the page (#134), in order: every field in exactly one of them.
     GROUPS = (
@@ -99,16 +132,22 @@ class PatientForm(forms.Form):
 
 
 class StatusForm(forms.Form):
-    status = forms.ChoiceField(label=_("Situação"), choices=Patient.Status.choices)
+    status = forms.ChoiceField(label=_("Situação"), choices=Patient.Status.choices, widget=Radios)
     deceased_on = forms.DateField(label=_("Data do óbito"), required=False, widget=_date_input())
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _not_after_today(self, "deceased_on")
 
 
 class GuardianForm(forms.Form):
     name = forms.CharField(label=_("Nome"), max_length=200)
     relationship = forms.ChoiceField(label=_("Relação"), choices=PatientGuardian.Relationship.choices)
-    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False)
-    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False)
-    email = forms.EmailField(label=_("Email"), required=False)
+    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False, help_text=DIGITS_HELP)
+    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False, help_text=DIGITS_HELP)
+    email = forms.EmailField(
+        label=_("E-mail"), required=False, error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")}
+    )
     is_legal_representative = forms.BooleanField(label=_("Representante legal"), required=False)
     is_financial_responsible = forms.BooleanField(label=_("Responsável financeiro"), required=False)
 
@@ -121,17 +160,33 @@ class GuardianForm(forms.Form):
 
 class CoverageForm(forms.Form):
     insurer_name = forms.CharField(label=_("Operadora"), max_length=120)
-    insurer_code = forms.CharField(label=_("Registro ANS"), max_length=6, required=False)
+    # The service keeps the digits: "123.456" is 6 digits, so the typed text may be longer (#159).
+    insurer_code = forms.CharField(
+        label=_("Registro ANS"),
+        max_length=10,
+        required=False,
+        help_text=_("Os 6 dígitos do registro da operadora, na carteirinha."),
+    )
     plan_name = forms.CharField(label=_("Plano"), max_length=120, required=False)
     card_number = forms.CharField(label=_("Número da carteirinha"), max_length=40)
     holder_name = forms.CharField(label=_("Titular"), max_length=200, required=False)
     valid_until = forms.DateField(label=_("Validade"), required=False, widget=_date_input())
     is_primary = forms.BooleanField(label=_("Convênio principal"), required=False)
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        keep_private(self, insurer_code={**NUMERIC, "placeholder": "000000"}, card_number={"spellcheck": "false"})
+
 
 class ConsentForm(forms.Form):
     purpose = forms.ChoiceField(label=_("Finalidade"))
-    collected_via = forms.ChoiceField(label=_("Forma de coleta"), choices=Consent.CollectedVia.choices)
+    # No option checked: how the consent was collected is a fact to tell, never a default (#161).
+    collected_via = forms.ChoiceField(
+        label=_("Forma de coleta"),
+        choices=Consent.CollectedVia.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha a forma de coleta.")},
+    )
     term_version = forms.CharField(label=_("Versão do termo"), max_length=40, required=False)
     evidence_note = forms.CharField(
         label=_("Observação da coleta"), required=False, widget=forms.Textarea(attrs={"rows": 2})
@@ -143,17 +198,40 @@ class ConsentForm(forms.Form):
 
 
 class TermForm(forms.Form):
-    term = forms.FileField(label=_("Termo digitalizado (PDF, JPEG ou PNG)"))
+    term = forms.FileField(
+        label=_("Termo digitalizado (PDF, JPEG ou PNG)"),
+        widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
+        error_messages={"required": _("Escolha o arquivo do termo.")},
+    )
+
+
+class AnonymizeForm(forms.Form):
+    """The code of the patient typed again: anonymizing cannot be undone."""
+
+    confirm_code = forms.CharField(
+        max_length=20,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
+        error_messages={"required": _("Digite o código do paciente para confirmar a anonimização.")},
+    )
+
+    def __init__(self, *args, code: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.code = code
+        self.fields["confirm_code"].label = _("Digite %(code)s para confirmar") % {"code": code}
+
+    def clean_confirm_code(self) -> str:
+        typed = self.cleaned_data["confirm_code"].strip().upper()
+        if typed != self.code:
+            raise forms.ValidationError(_("O código não confere. Digite %(code)s.") % {"code": self.code})
+        return typed
 
 
 class SetupForm(forms.Form):
     name = forms.CharField(label=_("Nome do cadastro"), max_length=120, initial=_("Pacientes da clínica"))
     writer_groups = forms.MultipleChoiceField(
-        label=_("Grupos que cadastram e alteram pacientes"), required=False, widget=forms.CheckboxSelectMultiple
+        label=_("Grupos que cadastram e alteram pacientes"), required=False, widget=Boxes
     )
-    reader_groups = forms.MultipleChoiceField(
-        label=_("Grupos que só consultam"), required=False, widget=forms.CheckboxSelectMultiple
-    )
+    reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
 
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -162,16 +240,26 @@ class SetupForm(forms.Form):
         self.fields["reader_groups"].choices = choices
 
 
-def apply_service_errors(form: forms.Form, error) -> None:
+# The keys of the service that name a field of a form by another name (#158).
+SERVICE_KEYS = {"writer_group_ids": "writer_groups", "reader_group_ids": "reader_groups"}
+
+
+def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None = None) -> None:
     """Put the field errors of an InvalidInput on the form (unknown fields go to the top)."""
+    names = {**SERVICE_KEYS, **(aliases or {})}
     for field, texts in error.errors.items():
+        field = names.get(field, field)
         target = field if field in form.fields else None
         for text in texts:
             form.add_error(target, text)
 
 
 class ImportUploadForm(forms.Form):
-    file = forms.FileField(label=_("Arquivo CSV (UTF-8 ou Windows-1252, separado por vírgula ou ponto e vírgula)"))
+    file = forms.FileField(
+        label=_("Arquivo CSV"),
+        help_text=_("UTF-8 ou Windows-1252, separado por vírgula ou ponto e vírgula. Até 10 MB e 20.000 linhas."),
+        widget=forms.ClearableFileInput(attrs={"accept": ".csv,text/csv"}),
+    )
 
 
 class ImportMappingForm(forms.Form):
@@ -186,6 +274,20 @@ class ImportMappingForm(forms.Form):
             self.fields[f"column_{index}"] = forms.ChoiceField(
                 label=column, choices=choices, required=False, initial=mapping.get(column, "")
             )
+
+    def clean(self):
+        """What the service refuses, told on the column (#158): a field fed twice, and the full name not fed."""
+        data = super().clean()
+        chosen: dict[str, list[str]] = {}
+        for index in range(len(self.columns)):
+            if data.get(f"column_{index}"):
+                chosen.setdefault(data[f"column_{index}"], []).append(f"column_{index}")
+        for names in chosen.values():
+            for name in names[1:]:
+                self.add_error(name, _("Este campo já recebe outra coluna. Escolha um campo só para cada coluna."))
+        if self.columns and "full_name" not in chosen:
+            self.add_error("column_0", _("Escolha a coluna do nome completo."))
+        return data
 
     def mapping(self):
         return tuple(

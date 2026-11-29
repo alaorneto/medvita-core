@@ -5,14 +5,14 @@
 <dl class="meta-list mb-6">
   <dt>{% translate "Código" %}</dt><dd translate="no">{{ patient.code }}</dd>
   <dt>{% translate "Nome completo" %}</dt><dd>{{ patient.full_name }}</dd>
-  <dt>{% translate "Nascimento" %}</dt><dd>{{ patient.birth_date|moment:"date" }}</dd>
+  <dt>{% translate "Data de nascimento" %}</dt><dd>{{ patient.birth_date|moment:"date" }}</dd>
   <dt>{% translate "Sexo" %}</dt><dd>{{ patient.sex|patient_label:"sex" }}</dd>
   <dt>{% translate "CPF" %}</dt><dd translate="no">{{ patient.cpf|patient_cpf|default:"—" }}</dd>
   <dt>{% translate "Cartão Nacional de Saúde" %}</dt><dd translate="no">{{ patient.national_health_card|default:"—" }}</dd>
   <dt>{% translate "Documento de identidade" %}</dt><dd translate="no">{{ patient.identity_document|default:"—" }}</dd>
   <dt>{% translate "Nome da mãe" %}</dt><dd>{{ patient.mother_name|default:"—" }}</dd>
   <dt>{% translate "Telefones" %}</dt><dd>{% if patient.phone or patient.phone_secondary %}{% if patient.phone %}<a href="tel:{{ patient.phone }}">{{ patient.phone|patient_phone }}</a>{% endif %}{% if patient.phone and patient.phone_secondary %} · {% endif %}{% if patient.phone_secondary %}<a href="tel:{{ patient.phone_secondary }}">{{ patient.phone_secondary|patient_phone }}</a>{% endif %}{% else %}—{% endif %}</dd>
-  <dt>{% translate "Email" %}</dt><dd>{% if patient.email %}<a href="mailto:{{ patient.email }}">{{ patient.email }}</a>{% else %}—{% endif %}</dd>
+  <dt>{% translate "E-mail" %}</dt><dd>{% if patient.email %}<a href="mailto:{{ patient.email }}">{{ patient.email }}</a>{% else %}—{% endif %}</dd>
   <dt>{% translate "Preferência de contato" %}</dt><dd>{{ patient.contact_preference|patient_label:"contact_preference" }}</dd>
   <dt>{% translate "Endereço" %}</dt><dd>{{ patient|patient_address }}</dd>
   <dt>{% translate "Observações administrativas" %}</dt><dd class="whitespace-pre-line">{{ patient.notes|default:"—" }}</dd>
@@ -20,10 +20,10 @@
 </dl>
 {% if patient.writable and not patient.anonymized_at %}
 {# The status change is rare and one choice registers a death: it waits behind a disclosure (#134); the death still asks for confirmation. #}
-<details class="patient-disclosure card max-w-xl med-patients-no-print"><summary>{% translate "Alterar situação" %}</summary>
+<details class="patient-disclosure card max-w-xl med-patients-no-print"{% if status_form.errors %} open{% endif %}><summary>{% translate "Alterar situação" %}</summary>
 <p class="helptext mt-2">{% translate "Registrar o óbito pede a data e uma confirmação. O prontuário e o histórico continuam guardados." %}</p>
 <form method="post" action="{% url 'med_patients:status' organization_id patient.sysid %}" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ patient.revision }}">
-{% include "skeleton/web/components/form-fields.html" with form=status_form %}
-<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Atualizar situação" %}</button></div></form></details>
+{% include "skeleton/web/components/form-errors.html" with form=status_form %}{% include "med_patients/_fields.html" with form=status_form summarized=True %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Atualizar situação" %}</button></div></form></details>
 {% endif %}
 {% endblock %}

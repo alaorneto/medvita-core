@@ -207,11 +207,14 @@ def desk_view(
             charges=[{"charge": item, "patient": names.get(item.patient_id)} for item in charges],
             more_charges=bool(page.next_cursor),
             outstanding_query=_charges_query(status=OUTSTANDING, due_to=today),
-            open_form=finance_forms.OpenSessionForm(),
-            movement_form=finance_forms.MovementForm(),
-            close_form=finance_forms.CloseSessionForm(),
             idempotency_key=uuid.uuid4().hex,
-            **(forms or {}),
+            # A refused form comes back bound in ``forms`` and replaces its empty one (#154).
+            **{
+                "open_form": finance_forms.OpenSessionForm(),
+                "movement_form": finance_forms.MovementForm(),
+                "close_form": finance_forms.CloseSessionForm(),
+                **(forms or {}),
+            },
         ),
         status=status,
     )
@@ -232,22 +235,23 @@ def session_open(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         charge = _service().charge(actor=request.user, charge_id=UUID(request.POST.get("charge", ""))).charge
     except (ValueError, NotFound, Forbidden):
         charge = None
-    if form.is_valid():
-        _run(
-            request,
-            lambda: _service().open_session(
-                actor=request.user,
-                desk_id=charge.desk_id if charge is not None else None,
-                opening_amount=form.cleaned_data["opening_amount"] or 0,
-                idempotency_key=_key(request),
-            ),
-            gettext("Caixa aberto."),
-        )
-    else:
-        messages.error(request, " ".join(str(error) for errors in form.errors.values() for error in errors))
+    if form.is_valid() and _form_run(
+        form,
+        lambda: _service().open_session(
+            actor=request.user,
+            desk_id=charge.desk_id if charge is not None else None,
+            opening_amount=form.cleaned_data["opening_amount"] or 0,
+            idempotency_key=_key(request),
+        ),
+    ):
+        messages.success(request, gettext("Caixa aberto."))
+        if charge is not None:
+            return redirect("med_finance:charge", organization_id, charge.sysid)
+        return redirect("med_finance:desk", organization_id)
+    # Refused: the page it came from, with what was typed and the error on the field (#158).
     if charge is not None:
-        return redirect("med_finance:charge", organization_id, charge.sysid)
-    return redirect("med_finance:desk", organization_id)
+        return charge_view(request, organization_id, charge.sysid, open_form=form, status=400)
+    return desk_view(request, organization_id=organization_id, forms={"open_form": form}, status=400)
 
 
 @require_POST
@@ -373,9 +377,14 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     from .models import Charge
 
-    status = request.GET.get("status") or ""
-    due_from = _query_date(request, "due_from")
-    due_to = _query_date(request, "due_to")
+    statuses = ((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices)
+    form = finance_forms.ChargesFilterForm(request.GET or None, statuses=statuses, auto_id="%s")
+    valid = form.is_valid() if form.is_bound else True
+    if not form.is_bound:
+        form.cleaned_data = {}
+    status = form.value("status") or ""
+    due_from = form.value("due_from")
+    due_to = form.value("due_to")
     try:
         page = _service().charges(
             actor=request.user,
@@ -402,11 +411,12 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             status=status,
             due_from=due_from,
             due_to=due_to,
-            filtered=bool(query),
-            status_options=((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices),
+            filtered=bool(query) or not valid,
+            filter_form=form,
             next_url=next_url,
             rows=[{"charge": item, "patient": names.get(item.patient_id)} for item in page.items],
         ),
+        status=200 if valid else 400,
     )
 
 
@@ -454,15 +464,6 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         status = 400
         filled = [row for row in rows if row.has_changed()]
         rows_valid = all(row.is_valid() for row in rows)
-        if not filled:
-            item_errors.append(gettext("Informe ao menos um item."))
-        for index, row in enumerate(rows, start=1):
-            for field in row:
-                for error in field.errors:
-                    item_errors.append(
-                        gettext("Item %(number)s · %(field)s: %(error)s")
-                        % {"number": index, "field": field.label, "error": error}
-                    )
         if form.is_valid() and rows_valid and filled:
             values = form.cleaned_data
             items = tuple(
@@ -488,12 +489,22 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except (NotFound, Forbidden):
                 raise Http404 from None
             except InvalidInput as error:
-                finance_forms.apply_service_errors(form, error)
+                finance_forms.apply_service_errors(form, error, rows=filled)
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, gettext("Conta criada."))
                 return redirect("med_finance:charge", organization_id, detail.charge.sysid)
+        if not filled:
+            item_errors.append(gettext("Informe ao menos um item."))
+        # Each error says its item and field, as the service told it on the row (#158).
+        for index, row in enumerate(rows, start=1):
+            for field in row:
+                for error in field.errors:
+                    item_errors.append(
+                        gettext("Item %(number)s · %(field)s: %(error)s")
+                        % {"number": index, "field": field.label, "error": error}
+                    )
     modes = ()
     if patient is not None and prices:
         from django.utils.http import urlencode
@@ -546,7 +557,13 @@ def _item_row(request: HttpRequest, form_class: Any, index: int, prices: Any, *,
 
 @tenant_page()
 def charge_view(
-    request: HttpRequest, organization_id: UUID, charge_id: UUID, *, payment_form: Any = None, status: int = 200
+    request: HttpRequest,
+    organization_id: UUID,
+    charge_id: UUID,
+    *,
+    payment_form: Any = None,
+    open_form: Any = None,
+    status: int = 200,
 ) -> HttpResponse:
     try:
         detail = _service().charge(actor=request.user, charge_id=charge_id)
@@ -584,7 +601,7 @@ def charge_view(
             panels=panels,
             desk_closed=receiving and session is None,
             can_open_desk=desk is not None and desk.writable,
-            open_form=finance_forms.OpenSessionForm(),
+            open_form=open_form or finance_forms.OpenSessionForm(),
         ),
         status=status,
     )
@@ -652,20 +669,22 @@ def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, 
             gettext("Conta confirmada."),
         )
     elif action == "cancel":
-        form = finance_forms.ReasonForm(request.POST)
-        if form.is_valid():
-            _run(
-                request,
-                lambda: _service().cancel_charge(
-                    actor=request.user,
-                    charge_id=charge_id,
-                    reason=form.cleaned_data["reason"],
-                    expected_revision=revision,
-                ),
-                gettext("Conta cancelada."),
-            )
-        else:
-            messages.error(request, gettext("Informe o motivo."))
+        form = finance_forms.ReasonForm(request.POST, limit=200)
+        if not form.is_valid():
+            # The confirmation again, with what to fix (#158); the core does not give the typed text back yet
+            # (alaorneto/skeleton#966).
+            confirmation = _describe_charge_action(request, organization_id, charge_id, action)
+            return confirmation_page(request, confirmation, error=form.error(), status=400)
+        _run(
+            request,
+            lambda: _service().cancel_charge(
+                actor=request.user,
+                charge_id=charge_id,
+                reason=form.cleaned_data["reason"],
+                expected_revision=revision,
+            ),
+            gettext("Conta cancelada."),
+        )
     else:
         raise Http404
     return redirect("med_finance:charge", organization_id, charge_id)
@@ -696,7 +715,7 @@ def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: U
 
     from .templatetags.med_finance_format import brl, finance_label
 
-    charge_id = _uuid(request.GET.get("charge", ""))
+    charge_id = _uuid(request.GET.get("charge") or request.POST.get("charge", ""))
     payment = _payment_of(request, charge_id, payment_id)
     return Confirmation(
         title=gettext("Estornar o pagamento"),
@@ -714,21 +733,21 @@ def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: U
 @confirmation_step(_describe_reverse)
 @require_POST
 def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> HttpResponse:
-    form = finance_forms.ReasonForm(request.POST)
+    form = finance_forms.ReasonForm(request.POST, limit=200)
     charge_id = _uuid(request.POST.get("charge", ""))
-    if form.is_valid():
-        _run(
-            request,
-            lambda: _service().reverse_payment(
-                actor=request.user,
-                payment_id=payment_id,
-                reason=form.cleaned_data["reason"],
-                expected_revision=_revision(request),
-            ),
-            gettext("Pagamento estornado."),
-        )
-    else:
-        messages.error(request, gettext("Informe o motivo."))
+    if not form.is_valid():
+        confirmation = _describe_reverse(request, organization_id, payment_id)
+        return confirmation_page(request, confirmation, error=form.error(), status=400)
+    _run(
+        request,
+        lambda: _service().reverse_payment(
+            actor=request.user,
+            payment_id=payment_id,
+            reason=form.cleaned_data["reason"],
+            expected_revision=_revision(request),
+        ),
+        gettext("Pagamento estornado."),
+    )
     return redirect("med_finance:charge", organization_id, charge_id)
 
 
@@ -832,20 +851,20 @@ def _describe_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID
 @confirmation_step(_describe_void)
 @require_POST
 def receipt_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
-    form = finance_forms.ReasonForm(request.POST)
-    if form.is_valid():
-        _run(
-            request,
-            lambda: _service().void_receipt(
-                actor=request.user,
-                receipt_id=receipt_id,
-                reason=form.cleaned_data["reason"],
-                idempotency_key=_key(request),
-            ),
-            gettext("Recibo anulado."),
-        )
-    else:
-        messages.error(request, gettext("Informe o motivo."))
+    form = finance_forms.ReasonForm(request.POST, limit=300)
+    if not form.is_valid():
+        confirmation = _describe_void(request, organization_id, receipt_id)
+        return confirmation_page(request, confirmation, error=form.error(), status=400)
+    _run(
+        request,
+        lambda: _service().void_receipt(
+            actor=request.user,
+            receipt_id=receipt_id,
+            reason=form.cleaned_data["reason"],
+            idempotency_key=_key(request),
+        ),
+        gettext("Recibo anulado."),
+    )
     return redirect("med_finance:receipt", organization_id, receipt_id)
 
 
