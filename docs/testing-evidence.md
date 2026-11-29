@@ -105,3 +105,34 @@ Local: Windows 11, Python 3.14, virtualenv próprio com o núcleo instalado da t
 - `python -m django check --fail-level WARNING` → sem problemas; `makemigrations --check --dry-run` → nada pendente.
 - `python -m pytest -q -n 8` → 467 passed, 712 subtests passed em 716 s.
 - `ruff check .` e `ruff format --check .` → limpos.
+
+## Publicação e instalação limpa da v0.2.0 (2026-11-29, #49)
+
+**Publicação.** `gh workflow run publish.yml -f tag=v0.2.0` (run 46314130211, núcleo `v0.8.0`, o que a tag fixa) → sucesso. Anexados à release: os quatro `.skapp`, `index.json`, `medvita-theme-0.2.0.zip` e `katua-tech.pub.pem`. O job validou cada pacote (`tools/check_package.py` e `package validate` com o trust store) e montou o índice assinado. O log da execução foi inspecionado: nenhuma ocorrência de `PRIVATE KEY`. A chave pública anexada é idêntica à variável `SKAPP_PUBLIC_KEY`.
+
+**Ambiente da instalação limpa.** WSL Debian 13, CPython 3.14.4 (python-build-standalone, pelo `uv`; o alvo do lock e do pacote de release do núcleo é `cp314-manylinux_2_28_x86_64`), PostgreSQL 17 num cluster próprio provisionado com o `deploy/postgres/bootstrap.sql` do núcleo, Redis 8 do Debian, perfil `config.settings.production`. O projeto base é o `manage.py`, `config` e `applications` da tag `v0.8.0` do núcleo; o núcleo e o agente vieram dos assets da release `v0.8.0` do núcleo, conferidos pelo `SHA256SUMS` dela, e nunca do PyPI (lá o nome `django-skeleton` é de outro projeto). Backend diretório do agente, com um script de supervisor que reinicia o gunicorn no release pedido.
+
+**Pacotes** (assets da release `v0.2.0`, trust store só com a chave `katua-tech` tirada da variável do repositório):
+
+| Pacote | SHA-256 | Arquivos | `validate` |
+|---|---|---|---|
+| `med_patients-0.2.0.skapp` | `1224f702a61309d5e45502606cee11fd7a74485e66cecf388bd34e3b93e8e019` | 88 | `trusted: true` |
+| `med_scheduling-0.2.0.skapp` | `fbe3cb15cd3fe99989c286882cd1d1a790bd36918411dd3d93a7c35ce0d0a207` | 124 | `trusted: true` |
+| `med_records-0.2.0.skapp` | `9326c450cd2ee4ad88adbc3d4fb2b644259e42cff695f0bfde9dc7536e51b96e` | 97 | `trusted: true` |
+| `med_finance-0.2.0.skapp` | `86c10b49ccdc990e238f5e74bfdacbc37a8f895aed83c14e731b4a24aee30fc2` | 82 | `trusted: true` |
+
+- `package extract` de cada um num diretório novo: nenhum `AGENTS.md`, `.gitattributes`, `tests/apps/` nem arquivo da raiz; cada pacote leva só os próprios testes.
+- `package validate` com outra chave no lugar de `katua-tech` → recusado.
+
+**Instalação** (`docs/deployment.md` e `docs/updates.md` do núcleo `v0.8.0`):
+
+1. Base: `migrate`, `sync_table_catalog` (125 tabelas) e `check_skeleton_schema` (válido) com a role owner; `skeleton-deployment-agent initialize --inventory {"apps":[]} --core-package django-skeleton-0.8.0.skapp` → geração 0, núcleo `installed`.
+2. Web e `serve` no ar; `/health/live/` e `/health/ready/` → 200.
+3. `upload` dos quatro pacotes (o digest devolvido é o SHA-256 acima), `preview install` com os quatro → plano `install` com os quatro em 0.2.0, publicador `katua-tech`, núcleo 0.8.0, 70 migrations, janela de manutenção.
+4. `submit` → a primeira execução terminou `failed` com `worker_release_mismatch`: o script de supervisor do ensaio dependia de `$HOME`, que o agente não repassa aos comandos, e o web não reiniciou no release novo. Corrigido o script, com o daemon parado, `recover <operação> complete` → `state=succeeded`, `stage=ready`, `traffic_released=true`. A falha foi do ensaio, não dos pacotes.
+5. `/health/release/` → `{"status": "ok", "generation": 1, "core": {"version": "0.8.0", "origin": "installed", ...}}`; o inventário lista as quatro apps `installed`; manutenção liberada.
+6. Organização nova ("Clínica Ensaio") com o dono criado pelo serviço do núcleo; `manage.py set_app_availability <app> --mode all --enable clinica-ensaio` nas quatro, em ordem de dependência → "enabled in 1" em cada uma.
+7. Lista de configuração da clínica (`PatientService.setup_steps`, como o dono): `med_patients.registry`, `med_scheduling.practice`, `med_records.archives` e `med_finance.desk`, os quatro pendentes, como deve ser numa organização nova.
+8. `check_skeleton_schema` → válido; `check --deploy` → só os avisos W035 (`SKELETON_PUBLIC_URL` vazio) e W049 (prefixo do cache), que são da configuração do ensaio.
+
+Não rodou: a interface no navegador (o perfil de produção exige HTTPS e MFA do administrador) e o backend Compose do agente, que o núcleo diz não ser coberto por um ensaio em diretório.
