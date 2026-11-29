@@ -1,6 +1,6 @@
 # Guia de implantação
 
-Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.8.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.8.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
+Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/updates.md)); este guia só cobre o que é próprio da suíte.
 
 ## 1. Operador da plataforma
 
@@ -67,4 +67,10 @@ A partir do núcleo `v0.6.0`, o MFA é exigido em produção do administrador da
 
 ## 8. Ao atualizar para o núcleo `v0.8.0`
 
-O agente não pula uma linha minor do núcleo: de `0.6.x` o caminho é `0.6.x → 0.7.0 → 0.8.0`, cada passo com as migrations dele ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.8.0/docs/updates.md)). Instale a suíte compatível com a `v0.8.0` só depois do último passo. A partir da `v0.7.0`, a agenda e o livro contábil do núcleo são bibliotecas first-party instaladas sozinhas com as apps que as exigem, e os avisos (como "Paciente chegou") têm texto de fábrica que a organização pode ligar, desligar e editar em **Configurações → Notificações** ([notificações](https://github.com/alaorneto/skeleton/blob/v0.8.0/docs/notifications.md)).
+O agente não pula uma linha minor do núcleo: de `0.6.x` o caminho é `0.6.x → 0.7.0 → 0.8.0`, cada passo com as migrations dele ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/updates.md)). Instale a suíte compatível com a `v0.8.0` só depois do último passo. A partir da `v0.7.0`, a agenda e o livro contábil do núcleo são bibliotecas first-party instaladas sozinhas com as apps que as exigem, e os avisos (como "Paciente chegou") têm texto de fábrica que a organização pode ligar, desligar e editar em **Configurações → Notificações** ([notificações](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/notifications.md)).
+
+## 9. Ao atualizar para o núcleo `v0.11.1`
+
+De `0.8.x` o caminho é `0.8.x → 0.9.0 → 0.10.0 → 0.11.0 → 0.11.1`, um passo por vez, cada um com as migrations dele ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/updates.md)); a `0.11.1` corrige a atualização da `0.11.0` em instalações com dados de fluxos, então não pare na `0.11.0`. Instale a suíte compatível com a `v0.11.1` só depois do último passo: ela traz em cada app a migration `*_record_infrastructure` que o núcleo pede desde a `0.11.0` (proteção de `created_at`/`created_by`), aplicada pelo `migrate` da instalação.
+
+A `v0.11.0` endurece a segurança com padrões novos que valem sem mudança do lado da instalação (envelopes de clientes nativos sem assinatura recusados, entre outros): leia as mudanças incompatíveis no [CHANGELOG do núcleo](https://github.com/alaorneto/skeleton/blob/v0.11.1/CHANGELOG.md) antes de atualizar. A suíte não tem cliente nativo nem consumidor de eventos próprio; a app de referência dos testes passou a dizer o dono de cada consumidor (`owner_app`).

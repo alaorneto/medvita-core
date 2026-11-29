@@ -35,7 +35,7 @@ def test_the_page_draws_the_choices_as_named_groups_and_keeps_what_was_typed(cha
     client.force_login(ready.a.doctor)
     url = reverse("med_records:lists", args=(ready.org_a.pk, chart.sysid))
     page = client.get(url).content.decode()
-    assert '<legend>Gravidade<span class="required" aria-hidden="true"> *</span></legend>' in page
+    assert "<legend>Gravidade</legend>" in page  # required: no mark, as the core since v0.11.0
     assert 'for=""' not in page
 
     response = client.post(
