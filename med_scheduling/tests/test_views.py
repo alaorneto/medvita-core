@@ -496,7 +496,9 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
         assert "Convênio" in html and edit in html
     with subtests.test("the edit page comes filled"):
         html = assert_safe(client.get(edit))
-        assert 'value="Unimed"' in html and 'value="insurance" selected' in html and 'name="code"' not in html
+        assert (
+            'value="Unimed"' in html and re.search(r'value="insurance"[^>]*checked', html) and 'name="code"' not in html
+        )
     values = {
         "name": "Unimed Retorno",
         "duration_minutes": "15",
@@ -935,10 +937,12 @@ def test_the_script_is_an_optional_static_file_bound_by_data_attributes(ready):
     assert len(re.findall(r"<div class=\"period-line\" data-period-line data-empty>", schedule)) == 3
     day = assert_safe(client.get(url(ready, "day-exception", ready.schedule.sysid), {"date": ready.monday}))
     # Each period of the day is a scope of its own for the script: its mode folds its own "Vagas".
-    assert script.search(day) and day.count("data-period-mode") == day.count("data-walk-in-only") == 4
+    assert (
+        script.search(day) and day.count("data-period-mode") == 2 * day.count("data-walk-in-only") == 8
+    )  # two radios per line (#161)
     assert len(re.findall(r"<fieldset[^>]*data-period data-period-line", day)) == 4
     source = (APP_DIR / "static" / "med_scheduling" / "med_scheduling.js").read_text(encoding="utf-8")
-    assert 'select.closest("[data-period]")' in source
+    assert 'control.closest("[data-period]")' in source
     assert source.startswith('"use strict";')
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|XMLHttpRequest", source)
     # The one request of the script (#129): the reception asks its own address again, on the same origin.

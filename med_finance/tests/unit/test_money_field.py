@@ -30,7 +30,7 @@ def test_reais_are_read_as_typed(typed, centavos):
 def test_a_format_that_is_not_reais_says_the_format(typed):
     with pytest.raises(ValidationError) as error:
         MoneyField().clean(typed)
-    assert error.value.messages == ["Informe um valor em reais, com vírgula nos centavos, como 1.250,00."]
+    assert error.value.messages == ["Informe um valor em reais, como 1.250,00."]
 
 
 def test_zero_where_the_service_wants_a_positive_amount():

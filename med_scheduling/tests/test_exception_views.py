@@ -124,7 +124,7 @@ def test_the_periods_of_a_day_are_changed_on_its_page(ready, subtests):
         html = assert_safe(client.get(page(ready)))
         assert "Este dia já foi alterado" in html and "Voltar à grade semanal" in html
         assert re.search(r'name="capacity_2"[^>]*value="6"', html)
-        assert re.search(r'<select name="mode_2".*?<option value="walk_in" selected>', html, re.S)
+        assert re.search(r'name="mode_2" value="walk_in"[^>]*checked', html)
         week = assert_safe(client.get(url(ready, "week", ready.schedule.sysid), {"start": ready.monday.isoformat()}))
         assert week.count("Dia alterado") == 1
         schedule = assert_safe(client.get(url(ready, "schedule-days", ready.schedule.sysid)))
@@ -152,7 +152,7 @@ def test_a_day_becomes_walk_in_in_two_steps(ready, subtests):
     with subtests.test("the shortcut fills the form, and changes nothing"):
         html = assert_safe(client.get(page(ready, mode="walk_in")))
         assert "Os períodos abaixo já estão como ordem de chegada." in html
-        assert re.search(r'<select name="mode_1".*?<option value="walk_in" selected>', html, re.S)
+        assert re.search(r'name="mode_1" value="walk_in"[^>]*checked', html)
         assert "Trocar para ordem de chegada" not in html and plan(ready) == [(480, 720, "booked", None, False)]
     with subtests.test("the first step lists what moves and changes nothing"):
         response = send(client, ready, **morning)

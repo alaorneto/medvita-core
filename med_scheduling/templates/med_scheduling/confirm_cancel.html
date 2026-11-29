@@ -4,7 +4,7 @@
 <form method="post" class="card max-w-xl">{% csrf_token %}{% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível cancelar") extra_class="mb-4" %}
 <p class="confirmation mb-4">{{ message }}</p>
-{% include "skeleton/web/components/form-fields.html" with form=form %}
+{% include "med_scheduling/_fields.html" with form=form %}
 <div class="form-actions"><button type="submit" class="btn btn-danger">{{ submit_label }}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Voltar sem cancelar" %}</a></div>
 </form>
 {% endblock %}

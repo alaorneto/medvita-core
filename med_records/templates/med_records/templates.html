@@ -8,6 +8,6 @@
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum modelo.") hint=_("Crie um modelo de documento abaixo ou salve as seções de um atendimento em rascunho.") %}{% endfor %}</tbody></table></div>
 <section class="card max-w-3xl" aria-labelledby="new-heading"><h2 id="new-heading">{% translate "Novo modelo de documento" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
-{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar modelo" %}</button></div></form></section>
 {% endblock %}

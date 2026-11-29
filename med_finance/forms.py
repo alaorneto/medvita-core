@@ -32,7 +32,7 @@ class MoneyField(forms.CharField):
 
     def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
         kwargs.setdefault("max_length", 20)
-        kwargs.setdefault("help_text", _("Em reais, com vírgula nos centavos."))
+        kwargs.setdefault("help_text", _("Em reais, como 1.250,00."))
         kwargs.setdefault(
             "widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off", "placeholder": "0,00"})
         )
@@ -55,7 +55,7 @@ class MoneyField(forms.CharField):
         try:
             amount = parse(text, "BRL")
         except ValidationError:
-            raise ValidationError(_("Informe um valor em reais, com vírgula nos centavos, como 1.250,00.")) from None
+            raise ValidationError(_("Informe um valor em reais, como 1.250,00.")) from None
         if amount < 0:
             raise ValidationError(_("O valor não pode ser negativo."))
         if amount < self.min_amount:
@@ -63,6 +63,20 @@ class MoneyField(forms.CharField):
         if amount > self.max_amount:
             raise ValidationError(_("Informe até R$ 1.000.000.000,00."))
         return amount
+
+
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
 
 
 def apply_service_errors(form: forms.Form, error: Any, rows: Any = ()) -> None:
@@ -90,14 +104,10 @@ class SetupForm(forms.Form):
         required=False,
         help_text=_("Em branco, fica Tabela particular."),
     )
-    writer_groups = forms.MultipleChoiceField(
-        label=_("Grupos que recebem no caixa"), required=False, widget=forms.CheckboxSelectMultiple
-    )
-    reader_groups = forms.MultipleChoiceField(
-        label=_("Grupos que só consultam"), required=False, widget=forms.CheckboxSelectMultiple
-    )
+    writer_groups = forms.MultipleChoiceField(label=_("Grupos que recebem no caixa"), required=False, widget=Boxes)
+    reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
     price_manager_groups = forms.MultipleChoiceField(
-        label=_("Grupos que alteram os preços"), required=False, widget=forms.CheckboxSelectMultiple
+        label=_("Grupos que alteram os preços"), required=False, widget=Boxes
     )
 
     def __init__(self, *args, groups=(), **kwargs):
@@ -112,7 +122,13 @@ class OpenSessionForm(forms.Form):
 
 
 class MovementForm(forms.Form):
-    kind = forms.ChoiceField(label=_("Movimento"), choices=CashMovement.Kind.choices)
+    # No option checked: a supply taken for a withdrawal puts the money the wrong way (#161).
+    kind = forms.ChoiceField(
+        label=_("Movimento"),
+        choices=CashMovement.Kind.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha suprimento ou sangria.")},
+    )
     amount = MoneyField(label=_("Valor"), min_amount=1)
     reason = forms.CharField(label=_("Motivo"), max_length=200)
 

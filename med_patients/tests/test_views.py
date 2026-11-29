@@ -126,7 +126,7 @@ def test_reception_flow(ready):
     assert refused.status_code == 400
     html = refused.content.decode()
     assert "Informe a data do óbito." in html and 'href="#id_deceased_on"' in html
-    assert 'med-patients-no-print" open>' in html and '<option value="deceased" selected>' in html
+    assert 'med-patients-no-print" open>' in html and re.search(r'value="deceased"[^>]*checked', html)
     asked = assert_safe(
         client.post(status_url, {"status": "deceased", "deceased_on": "2026-05-01", "revision": revision})
     )

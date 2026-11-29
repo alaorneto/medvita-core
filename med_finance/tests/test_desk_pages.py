@@ -130,8 +130,8 @@ def test_charges_filters_and_a_filter_without_result(ready):
     assert "Nenhuma conta com estes filtros." in nothing and "Limpar" in nothing
     assert overdue.code not in nothing
     assert "Nenhuma conta com estes filtros." not in assert_safe(client.get(url(ready, "charges")))
-    assert client.get(url(ready, "charges") + "?due_from=ontem").status_code == 404
-    assert client.get(url(ready, "charges") + "?status=lost").status_code == 404
+    assert client.get(url(ready, "charges") + "?due_from=ontem").status_code == 400  # told on the filter (#159)
+    assert client.get(url(ready, "charges") + "?status=lost").status_code == 400  # told on the filter (#159)
 
 
 def test_receivables_buckets_link_to_their_charges(ready):

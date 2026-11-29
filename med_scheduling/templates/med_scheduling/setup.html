@@ -2,6 +2,6 @@
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Agenda médica" %}</p><h1>{% translate "Configurar a agenda" %}</h1><p class="page-description">{% translate "Crie o consultório e escolha quem consulta e quem gere a configuração e a lista de espera." %}</p></div></div>
 <form method="post" class="card max-w-3xl">{% csrf_token %}
-{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "configuration" "size-4" %}{% translate "Configurar" %}</button></div></form>
 {% endblock %}

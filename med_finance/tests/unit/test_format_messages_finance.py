@@ -6,7 +6,7 @@ from ...forms import ChargeForm, ChargesFilterForm, MoneyField, PaymentForm, Set
 def test_amounts_show_the_format():
     html = str(PaymentForm()["amount"])
     assert 'placeholder="0,00"' in html
-    assert MoneyField().help_text == "Em reais, com vírgula nos centavos."
+    assert MoneyField().help_text == "Em reais, como 1.250,00."
 
 
 def test_labels_hold_no_instruction():

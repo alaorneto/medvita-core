@@ -24,8 +24,8 @@
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="form" value="change"><input type="hidden" name="revision" value="{{ schedule.revision }}">
 {% include "skeleton/web/components/form-errors.html" %}
 <div data-period-lines data-add-label="{% translate "Adicionar outro período" %}">{% for line in lines %}<fieldset class="day-period mb-4" data-period data-period-line{% if line.empty %} data-empty{% endif %}><legend>{% blocktranslate with number=line.number %}Período {{ number }}{% endblocktranslate %}</legend>
-<div class="period-line">{% include "skeleton/web/components/form-field.html" with field=line.start hide_marks=True %}{% include "skeleton/web/components/form-field.html" with field=line.end hide_marks=True %}</div>
-<div class="form-stack">{% include "skeleton/web/components/form-field.html" with field=line.mode hide_marks=True %}<div data-walk-in-only>{% include "skeleton/web/components/form-field.html" with field=line.capacity %}</div></div>
+<div class="period-line">{% include "med_scheduling/_field.html" with field=line.start hide_marks=True %}{% include "med_scheduling/_field.html" with field=line.end hide_marks=True %}</div>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=line.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=line.capacity %}</div></div>
 {% if line.kinds.field.choices %}{% include "med_scheduling/_boxes.html" with field=line.kinds %}{% endif %}</fieldset>{% endfor %}</div>
 <p class="helptext mb-4">{% translate "Fim às 00:00 vale o fim do dia." %}</p>
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar os períodos do dia" %}</button><a class="btn btn-secondary" href="{% url 'med_scheduling:day' organization_id %}?date={{ day.isoformat }}">{% translate "Voltar" %}</a></div></form></section>

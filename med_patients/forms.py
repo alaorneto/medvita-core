@@ -26,6 +26,20 @@ PHONE_MASK = {**PHONE, "data-mask": "phone", "placeholder": "(00) 00000-0000"}
 DIGITS_HELP = _("Só números; a pontuação entra sozinha.")
 
 
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
 def _not_after_today(form: forms.Form, *names: str) -> None:
     """A date that cannot be in the future: the browser offers nothing after today."""
     from django.utils import timezone
@@ -45,7 +59,7 @@ class PatientForm(forms.Form):
     full_name = forms.CharField(label=_("Nome completo"), max_length=200)
     social_name = forms.CharField(label=_("Nome social"), max_length=200, required=False)
     birth_date = forms.DateField(label=_("Data de nascimento"), required=False, widget=_date_input())
-    sex = forms.ChoiceField(label=_("Sexo"), choices=Patient.Sex.choices, initial=Patient.Sex.UNKNOWN)
+    sex = forms.ChoiceField(label=_("Sexo"), choices=Patient.Sex.choices, initial=Patient.Sex.UNKNOWN, widget=Radios)
     cpf = forms.CharField(label=_("CPF"), max_length=14, required=False, help_text=DIGITS_HELP)
     national_health_card = forms.CharField(
         label=_("Cartão Nacional de Saúde"),
@@ -61,7 +75,7 @@ class PatientForm(forms.Form):
         label=_("E-mail"), required=False, error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")}
     )
     contact_preference = forms.ChoiceField(
-        label=_("Preferência de contato"), choices=Patient.ContactPreference.choices, initial="phone"
+        label=_("Preferência de contato"), choices=Patient.ContactPreference.choices, initial="phone", widget=Radios
     )
     postal_code = forms.CharField(label=_("CEP"), max_length=9, required=False, help_text=DIGITS_HELP)
     street = forms.CharField(label=_("Logradouro"), max_length=120, required=False)
@@ -118,7 +132,7 @@ class PatientForm(forms.Form):
 
 
 class StatusForm(forms.Form):
-    status = forms.ChoiceField(label=_("Situação"), choices=Patient.Status.choices)
+    status = forms.ChoiceField(label=_("Situação"), choices=Patient.Status.choices, widget=Radios)
     deceased_on = forms.DateField(label=_("Data do óbito"), required=False, widget=_date_input())
 
     def __init__(self, *args, **kwargs):
@@ -166,7 +180,13 @@ class CoverageForm(forms.Form):
 
 class ConsentForm(forms.Form):
     purpose = forms.ChoiceField(label=_("Finalidade"))
-    collected_via = forms.ChoiceField(label=_("Forma de coleta"), choices=Consent.CollectedVia.choices)
+    # No option checked: how the consent was collected is a fact to tell, never a default (#161).
+    collected_via = forms.ChoiceField(
+        label=_("Forma de coleta"),
+        choices=Consent.CollectedVia.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha a forma de coleta.")},
+    )
     term_version = forms.CharField(label=_("Versão do termo"), max_length=40, required=False)
     evidence_note = forms.CharField(
         label=_("Observação da coleta"), required=False, widget=forms.Textarea(attrs={"rows": 2})
@@ -209,11 +229,9 @@ class AnonymizeForm(forms.Form):
 class SetupForm(forms.Form):
     name = forms.CharField(label=_("Nome do cadastro"), max_length=120, initial=_("Pacientes da clínica"))
     writer_groups = forms.MultipleChoiceField(
-        label=_("Grupos que cadastram e alteram pacientes"), required=False, widget=forms.CheckboxSelectMultiple
+        label=_("Grupos que cadastram e alteram pacientes"), required=False, widget=Boxes
     )
-    reader_groups = forms.MultipleChoiceField(
-        label=_("Grupos que só consultam"), required=False, widget=forms.CheckboxSelectMultiple
-    )
+    reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
 
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)

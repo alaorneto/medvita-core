@@ -25,18 +25,24 @@ for (const select of document.querySelectorAll("[data-kind-durations]")) {
 
 // Periods: "Vagas" is of a walk-in period, so it folds away (and is not sent) in booked time.
 // A form with several periods marks each one with data-period.
-for (const select of document.querySelectorAll("[data-period-mode]")) {
-  const scope = select.closest("[data-period]") || select.form;
+// The mode is a group of radios (#161): what counts is the one checked.
+for (const control of document.querySelectorAll("[data-period-mode]")) {
+  const scope = control.closest("[data-period]") || control.form;
   const only = scope ? [...scope.querySelectorAll("[data-walk-in-only]")] : [];
   if (!only.length) continue;
+  const mode = () => {
+    if (control.type !== "radio") return control.value;
+    const checked = scope.querySelector(`[data-period-mode][name="${control.name}"]:checked`);
+    return checked ? checked.value : "";
+  };
   const fold = () => {
-    const walkIn = select.value === "walk_in";
+    const walkIn = mode() === "walk_in";
     for (const part of only) {
       part.hidden = !walkIn;
       for (const input of part.querySelectorAll("input")) input.disabled = !walkIn;
     }
   };
-  select.addEventListener("change", fold);
+  control.addEventListener("change", fold);
   fold();
 }
 

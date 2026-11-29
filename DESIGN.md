@@ -405,6 +405,8 @@ Quiet and certain: the colour of a button says what it does, never where it sits
 ### Inputs / Fields
 - **Style:** white fill, 1 px control edge (3.46:1), 8 px corners, 10 × 12 px padding, ink text; 16 px type on phones, 14 px from 640 px. Required fields carry `*`, the others "(opcional)".
 - **Focus:** the border turns Medvita Blue with a 3 px ring of the blue at 22 %.
+- **Choices** (#161): two to five short options are radios, a group named by its legend (`fieldset`, drawn by each app's `_choices.html` until the core's field component does, alaorneto/skeleton#946); a group of checkboxes too (the groups of the settings). A choice that matters opens with no option checked and is refused empty (the direction of a cash movement, the reason of a block, how a consent was collected, the category and severity of an allergy); a sensible one is checked on purpose ("Pedido do paciente" when cancelling, "Normal" priority, "Consulta" for a new encounter).
+- **Format** (#159): the placeholder is an example of the format, never the label (`000.000.000-00`, `(00) 00000-0000`, `0,00`); the help under the field says the rule ("Só números; a pontuação entra sozinha."), and the error says what to fix without repeating what was typed.
 - **Choice of a time** (`slot-option`): a 44 px-tall bordered option; checked, it takes the blue border, the mist fill, blue text at 600, so the choice shows without the radio dot.
 
 ### Navigation

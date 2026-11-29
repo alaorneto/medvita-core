@@ -53,19 +53,38 @@ def apply_service_errors(form: forms.Form, error: Any, aliases: dict[str, str] |
             form.add_error(field, message)
 
 
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it).
+
+    The page draws them as a group with ``med_records/_choices.html`` until the core's field
+    component does (alaorneto/skeleton#946).
+    """
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
+class Boxes(forms.CheckboxSelectMultiple):
+    """Checkboxes whose field has an id to link to: the one of the first box (the error summary uses it, #161)."""
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
 class SetupForm(forms.Form):
+    # No option checked: how the chart is organized is decided once, and on purpose (#161).
     mode = forms.ChoiceField(
         label=_("Organização do prontuário"),
         choices=(
             ("shared", _("Um prontuário da clínica, compartilhado pelos grupos escolhidos")),
             ("per_professional", _("Um prontuário por profissional, que só ele lê")),
         ),
+        widget=Radios,
+        error_messages={"required": _("Escolha como o prontuário é organizado.")},
     )
     name = forms.CharField(label=_("Nome do arquivo (prontuário da clínica)"), max_length=120, required=False)
     member_groups = forms.MultipleChoiceField(
-        label=_("Grupos que leem e escrevem (prontuário da clínica)"),
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
+        label=_("Grupos que leem e escrevem (prontuário da clínica)"), required=False, widget=Boxes
     )
 
     def __init__(self, *args, groups=(), **kwargs):
@@ -75,7 +94,10 @@ class SetupForm(forms.Form):
 
 class NewEncounterForm(forms.Form):
     kind = forms.ChoiceField(
-        label=_("Tipo"), choices=[(code, label) for code, label in Encounter.Kind.choices if code != "addendum"]
+        label=_("Tipo"),
+        choices=[(code, label) for code, label in Encounter.Kind.choices if code != "addendum"],
+        initial=Encounter.Kind.CONSULTATION,
+        widget=Radios,
     )
     template = forms.ChoiceField(label=_("Modelo"), required=False)
 
@@ -265,17 +287,6 @@ class AttachForm(forms.Form):
         widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
         error_messages={"required": _("Escolha um arquivo.")},
     )
-
-
-class Radios(forms.RadioSelect):
-    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it).
-
-    The page draws them as a group with ``med_records/_choices.html`` until the core's field
-    component does (alaorneto/skeleton#946).
-    """
-
-    def id_for_label(self, id_, index=None):
-        return super().id_for_label(id_, "0" if index is None else index)
 
 
 class AllergyForm(PrivateForm):
