@@ -156,11 +156,39 @@ class AddendumForm(PrivateForm):
     text = forms.CharField(label=_("Texto do adendo"), widget=forms.Textarea(attrs={"rows": 4}))
 
 
+class Radios(forms.RadioSelect):
+    """Radios whose field has an id to link to: the one of the first radio (the error summary uses it).
+
+    The page draws them as a group with ``med_records/_choices.html`` until the core's field
+    component does (alaorneto/skeleton#946).
+    """
+
+    def id_for_label(self, id_, index=None):
+        return super().id_for_label(id_, "0" if index is None else index)
+
+
 class AllergyForm(PrivateForm):
+    """Category and severity are chosen, never taken by default: the severity guides a clinical decision (#155)."""
+
     substance = forms.CharField(label=_("Substância"), max_length=200)
-    category = forms.ChoiceField(label=_("Categoria"), choices=Allergy.Category.choices)
+    category = forms.ChoiceField(
+        label=_("Categoria"),
+        choices=Allergy.Category.choices,
+        widget=Radios,
+        error_messages={"required": _("Escolha a categoria.")},
+    )
     reaction = forms.CharField(label=_("Reação"), max_length=300, required=False)
-    severity = forms.ChoiceField(label=_("Gravidade"), choices=Allergy.Severity.choices)
+    severity = forms.ChoiceField(
+        label=_("Gravidade"),
+        choices=[
+            (Allergy.Severity.MILD, Allergy.Severity.MILD.label),
+            (Allergy.Severity.MODERATE, Allergy.Severity.MODERATE.label),
+            (Allergy.Severity.SEVERE, _("Grave: risco à vida")),
+            (Allergy.Severity.UNKNOWN, Allergy.Severity.UNKNOWN.label),
+        ],
+        widget=Radios,
+        error_messages={"required": _("Escolha a gravidade. Se não souber, marque Não informada.")},
+    )
     noted_on = forms.DateField(label=_("Desde"), required=False, widget=_date())
 
 

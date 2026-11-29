@@ -137,7 +137,7 @@ Em `/o/<org>/apps/med_records/` (nomes `med_records:<nome>`); toda leitura e esc
 | `encounter_sign` | Confirmação da assinatura (GET: as seções que serão seladas; POST: assina com a revisão lida). "Revisar e assinar" no editor grava o que foi digitado e leva a ela |
 | `encounter_discard` | Confirmação do descarte do rascunho, a partir da zona de perigo do editor |
 | `addendum` | Cria o rascunho de um adendo |
-| `lists` | Alergias e medicamentos, com inclusão e mudança de situação |
+| `lists` | Alergias e medicamentos, com inclusão e mudança de situação. Na alergia nova, categoria e gravidade são radios num grupo com legenda, sem opção marcada e obrigatórios: quem não sabe a gravidade marca "Não informada", e "Grave" leva o texto "risco à vida" e o destaque de perigo (#155) |
 | `document_edit`, `document`, `document_print`, `document_replace` | Rascunho, leitura, impressão (dados do consultório, código, resumo do selo e o aviso) e substituição do documento |
 | `templates` | Modelos do arquivo e pessoais; novo modelo de documento |
 | `access_log` | Trilha de leitura (dono do arquivo e administrador) |
