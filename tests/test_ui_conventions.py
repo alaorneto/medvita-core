@@ -88,6 +88,11 @@ def tabs_without_app_css(html: str, app: str) -> bool:
     return page and tabs and f"static '{app}/{app}.css'" not in html
 
 
+def browser_validation_off(html: str) -> list[str]:
+    """Forms that turn the browser's validation off: the suite follows the core, which never does (#158)."""
+    return [match.group(0)[:80] for match in FORM.finditer(html) if "novalidate" in match.group("attrs")]
+
+
 def hard_colours(css: str) -> list[str]:
     return HEX.findall(COMMENT.sub("", css))
 
@@ -107,6 +112,7 @@ def test_templates_follow_the_interface_rules(path):
         "ação destrutiva com cor neutra": destructive_in_neutral(html),
         "busca com o termo na URL (use POST)": searches_in_the_address(html),
         "abas sem o CSS da app": tabs_without_app_css(html, relative(path).split("/")[0]),
+        "formulário com novalidate (siga o núcleo)": browser_validation_off(html),
     }
     assert {rule: found for rule, found in problems.items() if found} == {}
 
@@ -138,6 +144,8 @@ def test_each_rule_catches_what_it_is_for():
     assert searches_in_the_address('<form method="get"><input name="q"></form>') != []
     assert searches_in_the_address('<form class="filter-bar"><input name="q" type="search"></form>') != []
     assert searches_in_the_address('<form method="post">{% csrf_token %}<input name="q"></form>') == []
+    assert browser_validation_off('<form method="post" novalidate><input></form>') != []
+    assert browser_validation_off('<form method="post"><input></form>') == []
     assert searches_in_the_address('<form method="get"><select name="status"></select></form>') == []
     assert hard_colours(".x { color: #dc2626; } /* #124 */") == ["#dc2626"]
     assert hard_colours(".x { color: var(--color-fg-danger); } /* issue #124 */") == []

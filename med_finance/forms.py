@@ -62,11 +62,19 @@ class MoneyField(forms.CharField):
         return amount
 
 
-def apply_service_errors(form: forms.Form, error: Any) -> None:
+def apply_service_errors(form: forms.Form, error: Any, rows: Any = ()) -> None:
+    """The errors of the service on the fields; ``items.<n>.<field>`` goes to the field of the n-th row (#158)."""
     for name, messages in error.errors.items():
-        field = name if name in form.fields else None
+        target, field = form, name
+        if name.startswith("items."):
+            _items, index, field = (name.split(".", 2) + ["", ""])[:3]
+            if index.isdigit() and int(index) < len(rows):
+                target = rows[int(index)]
+        field = field if field in target.fields else None
         for message in messages:
-            form.add_error(field, message)
+            if field is None and target is not form:
+                target, field = form, None
+            target.add_error(field, message)
 
 
 class SetupForm(forms.Form):
@@ -194,7 +202,22 @@ class PaymentForm(forms.Form):
 
 
 class ReasonForm(forms.Form):
-    reason = forms.CharField(label=_("Motivo"), max_length=200)
+    """The reason of a confirmation, as long as the service takes for that action (#158)."""
+
+    def __init__(self, *args: Any, limit: int = 200, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["reason"] = forms.CharField(
+            label=_("Motivo"),
+            max_length=limit,
+            error_messages={
+                "required": _("Informe o motivo."),
+                "max_length": _("Use até %(limit)s caracteres.") % {"limit": limit},
+            },
+        )
+
+    def error(self) -> str:
+        """The one message of the refused reason, for the confirmation page."""
+        return " ".join(self.errors.get("reason", ()))
 
 
 class PriceForm(forms.Form):

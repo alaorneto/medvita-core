@@ -147,7 +147,32 @@ class ConsentForm(forms.Form):
 
 
 class TermForm(forms.Form):
-    term = forms.FileField(label=_("Termo digitalizado (PDF, JPEG ou PNG)"))
+    term = forms.FileField(
+        label=_("Termo digitalizado (PDF, JPEG ou PNG)"),
+        widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
+        error_messages={"required": _("Escolha o arquivo do termo.")},
+    )
+
+
+class AnonymizeForm(forms.Form):
+    """The code of the patient typed again: anonymizing cannot be undone."""
+
+    confirm_code = forms.CharField(
+        max_length=20,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
+        error_messages={"required": _("Digite o código do paciente para confirmar a anonimização.")},
+    )
+
+    def __init__(self, *args, code: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.code = code
+        self.fields["confirm_code"].label = _("Digite %(code)s para confirmar") % {"code": code}
+
+    def clean_confirm_code(self) -> str:
+        typed = self.cleaned_data["confirm_code"].strip().upper()
+        if typed != self.code:
+            raise forms.ValidationError(_("O código não confere. Digite %(code)s.") % {"code": self.code})
+        return typed
 
 
 class SetupForm(forms.Form):
@@ -166,9 +191,15 @@ class SetupForm(forms.Form):
         self.fields["reader_groups"].choices = choices
 
 
-def apply_service_errors(form: forms.Form, error) -> None:
+# The keys of the service that name a field of a form by another name (#158).
+SERVICE_KEYS = {"writer_group_ids": "writer_groups", "reader_group_ids": "reader_groups"}
+
+
+def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None = None) -> None:
     """Put the field errors of an InvalidInput on the form (unknown fields go to the top)."""
+    names = {**SERVICE_KEYS, **(aliases or {})}
     for field, texts in error.errors.items():
+        field = names.get(field, field)
         target = field if field in form.fields else None
         for text in texts:
             form.add_error(target, text)
@@ -190,6 +221,20 @@ class ImportMappingForm(forms.Form):
             self.fields[f"column_{index}"] = forms.ChoiceField(
                 label=column, choices=choices, required=False, initial=mapping.get(column, "")
             )
+
+    def clean(self):
+        """What the service refuses, told on the column (#158): a field fed twice, and the full name not fed."""
+        data = super().clean()
+        chosen: dict[str, list[str]] = {}
+        for index in range(len(self.columns)):
+            if data.get(f"column_{index}"):
+                chosen.setdefault(data[f"column_{index}"], []).append(f"column_{index}")
+        for names in chosen.values():
+            for name in names[1:]:
+                self.add_error(name, _("Este campo já recebe outra coluna. Escolha um campo só para cada coluna."))
+        if self.columns and "full_name" not in chosen:
+            self.add_error("column_0", _("Escolha a coluna do nome completo."))
+        return data
 
     def mapping(self):
         return tuple(

@@ -37,10 +37,15 @@ class PrivateForm(forms.Form):
         keep_private(self)
 
 
+# The keys of the service whose field has another name in the forms of the app (#158).
+SERVICE_KEYS = {"member_group_ids": "member_groups"}
+
+
 def apply_service_errors(form: forms.Form, error: Any) -> None:
     """Show an InvalidInput of the service on the form, by field when the form has it."""
     for name, messages in error.errors.items():
         target = name.removeprefix("data.")
+        target = SERVICE_KEYS.get(target, target)
         field = target if target in form.fields else None
         for message in messages:
             form.add_error(field, message)
@@ -153,7 +158,21 @@ def section_data(section_type: Any, cleaned: dict[str, Any]) -> tuple[tuple[str,
 
 
 class AddendumForm(PrivateForm):
-    text = forms.CharField(label=_("Texto do adendo"), widget=forms.Textarea(attrs={"rows": 4}))
+    text = forms.CharField(
+        label=_("Texto do adendo"),
+        widget=forms.Textarea(attrs={"rows": 4}),
+        error_messages={"required": _("Escreva o texto do adendo.")},
+    )
+
+
+class AttachForm(forms.Form):
+    """An exam or an outside document for the chart; its name is never kept (it may carry the patient's)."""
+
+    file = forms.FileField(
+        label=_("Exame ou documento externo (PDF, JPEG, PNG)"),
+        widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
+        error_messages={"required": _("Escolha um arquivo.")},
+    )
 
 
 class Radios(forms.RadioSelect):

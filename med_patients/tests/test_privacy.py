@@ -126,6 +126,8 @@ def test_privacy_page(ready):
     wrong = admin.post(
         reverse("med_patients:anonymize", args=(ready.org_a.pk, patient.sysid)), {"revision": 1, "confirm_code": "P9"}
     )
-    assert wrong.status_code == 302
+    # #158: the page comes back with the error on the code, and nothing is anonymized.
+    assert wrong.status_code == 400
+    assert "O código não confere." in wrong.content.decode() and 'aria-invalid="true"' in wrong.content.decode()
     with ready.as_user(ready.a.admin) as actor:
         assert service().get(actor=actor, patient_id=patient.sysid).anonymized_at is None

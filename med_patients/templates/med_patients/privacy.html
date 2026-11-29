@@ -42,7 +42,7 @@
 <div class="message warning mt-3" role="status" data-anonymization-vetoed>{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0"><p class="font-medium">{% translate "A anonimização não está disponível agora." %}</p><ul class="mt-1">{% for reason in vetoes %}<li>{{ reason }}</li>{% endfor %}</ul><p class="mt-1">{% translate "Enquanto a guarda valer, use a restrição de tratamento acima." %}</p></div></div>
 {% else %}
 <form method="post" action="{% url 'med_patients:anonymize' organization_id patient.sysid %}" class="mt-3 flex flex-col gap-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ patient.revision }}">
-<div class="field"><label for="confirm-code">{% blocktranslate with code=patient.code %}Digite {{ code }} para confirmar{% endblocktranslate %}</label><input id="confirm-code" name="confirm_code" autocomplete="off" maxlength="20"></div>
+{% include "skeleton/web/components/form-errors.html" with form=anonymize_form %}{% include "med_patients/_fields.html" with form=anonymize_form hide_marks=True %}
 <div><button type="submit" class="btn btn-danger">{% med_icon "privacy" "size-4" %}{% translate "Anonimizar" %}</button></div></form>
 {% endif %}</section>
 </div>

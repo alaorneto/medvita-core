@@ -5,10 +5,10 @@
 {% if duplicates %}<section class="card mb-6" aria-labelledby="duplicates-heading"><h2 id="duplicates-heading">{% translate "Possível paciente já cadastrado" %}</h2>
 <p class="helptext">{% translate "Confira se não é a mesma pessoa antes de criar outro cadastro." %}</p>
 <ul class="mt-2">{% for item in duplicates %}<li><a href="{% url 'med_patients:detail' organization_id item.sysid %}">{{ item.display_name }}</a> · <span translate="no">{{ item.code }}</span>{% if item.birth_date %} · {% translate "nascimento" %} {{ item.birth_date|moment:"date" }}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
-<form method="post" class="card max-w-3xl" novalidate>{% csrf_token %}
+<form method="post" class="card max-w-3xl">{% csrf_token %}
   {% if patient %}<input type="hidden" name="revision" value="{{ patient.revision }}">{% else %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% endif %}
   {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
-  {% include "skeleton/web/components/form-errors.html" %}{{ form.non_field_errors }}
+  {% include "skeleton/web/components/form-errors.html" %}
   <p class="helptext mb-4">{% translate "Campos com * são obrigatórios." %}</p>
   {% for legend, fields in form.groups %}<fieldset class="patient-fieldset">
   <legend>{{ legend }}</legend>

@@ -953,10 +953,31 @@ class SetupForm(forms.Form):
         self.fields["manager_groups"].choices = choices
 
 
+# The keys of the service whose field has another name in every form of the app (#158).
+SERVICE_KEYS = {
+    "professional_id": "professional",
+    "room_id": "room",
+    "appointment_type_id": "appointment_type",
+    "duration_minutes": "duration",
+    "ends_at": "end",
+    "starts_at": "start",
+    "start_minute": "start",
+    "end_minute": "end",
+    "windows": "start_1",
+    "writer_group_ids": "writer_groups",
+    "reader_group_ids": "reader_groups",
+    "manager_group_ids": "manager_groups",
+}
+
+
 def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None = None) -> None:
-    """Put the errors of a service on the fields of the form; ``aliases`` names the field of a service key."""
+    """Put the errors of a service on the fields of the form; ``aliases`` names the field of a service key.
+
+    ``SERVICE_KEYS`` hold for every form; a key whose field the form does not have goes to the top.
+    """
+    names = {**SERVICE_KEYS, **(aliases or {})}
     for field, texts in error.errors.items():
-        field = (aliases or {}).get(field, field)
+        field = names.get(field, field)
         target = field if field in form.fields else None
         for text in texts:
             form.add_error(target, text)

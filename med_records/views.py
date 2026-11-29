@@ -290,6 +290,19 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 @tenant_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Prontuário" tab of the patient page: the chart of the chosen archive."""
+    return _patient_section_page(request, organization_id, patient_id)
+
+
+def _patient_section_page(
+    request: HttpRequest,
+    organization_id: UUID,
+    patient_id: UUID,
+    *,
+    archive_id: UUID | None = None,
+    attach_form: Any = None,
+    status: int = 200,
+) -> HttpResponse:
+    """The chart tab; a refused attachment comes back with the error on the file (#158)."""
     from django.urls import NoReverseMatch, reverse
 
     patient = _patient(request, patient_id)
@@ -303,7 +316,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
         except NoReverseMatch:
             continue
         tabs.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == "med_records.chart"})
-    chosen = request.GET.get("archive")
+    chosen = str(archive_id) if archive_id else request.GET.get("archive")
     archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
     charts = {
         chart.archive_id: chart for chart in _service().charts_for_patient(actor=request.user, patient_id=patient_id)
@@ -371,9 +384,10 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
                 kinds=active_document_kinds(request.user),
                 templates=_service().templates(actor=request.user, archive_id=archive.sysid, kind="document"),
             ),
+            attach_form=attach_form or record_forms.AttachForm(auto_id="%s"),
             idempotency_key=uuid.uuid4().hex,
         )
-    return render(request, "med_records/patient_section.html", context)
+    return render(request, "med_records/patient_section.html", context, status=status)
 
 
 @require_POST
@@ -398,21 +412,28 @@ def chart_open(request: HttpRequest, organization_id: UUID, patient_id: UUID) ->
 @require_POST
 @tenant_page()
 def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
-    upload = request.FILES.get("file")
+    form = record_forms.AttachForm(request.POST, request.FILES, auto_id="%s")
     try:
         chart = _service().chart(actor=request.user, chart_id=chart_id)
-        if upload is None:
-            raise InvalidInput({"file": [gettext("Escolha um arquivo.")]})
-        with transaction.atomic():
-            _service().attach_to_chart(
-                actor=request.user, chart_id=chart_id, filename="exame", stream=upload, content_type=upload.content_type
-            )
+        if form.is_valid():
+            upload = form.cleaned_data["file"]
+            with transaction.atomic():
+                _service().attach_to_chart(
+                    actor=request.user,
+                    chart_id=chart_id,
+                    filename="exame",
+                    stream=upload,
+                    content_type=upload.content_type,
+                )
     except (NotFound, Forbidden):
         raise Http404 from None
     except InvalidInput as error:
-        messages.error(request, _errors(error))
-    else:
-        messages.success(request, gettext("Anexo incluído."))
+        record_forms.apply_service_errors(form, error)
+    if form.errors:
+        return _patient_section_page(
+            request, organization_id, chart.patient_id, archive_id=chart.archive_id, attach_form=form, status=400
+        )
+    messages.success(request, gettext("Anexo incluído."))
     response = redirect("med_records:patient_section", organization_id, chart.patient_id)
     response["Location"] += f"?archive={chart.archive_id}"
     return response
@@ -511,17 +532,24 @@ def _encounter_context(
 @never_cache
 @tenant_page()
 def encounter_view(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    return _encounter_page(request, organization_id, encounter_id)
+
+
+def _encounter_page(
+    request: HttpRequest, organization_id: UUID, encounter_id: UUID, addendum_form: Any = None, status: int = 200
+) -> HttpResponse:
+    """The signed encounter; a refused addendum comes back with what was typed (#158)."""
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
     try:
         panels = _service().encounter_panels(actor=request.user, encounter_id=encounter_id)
     except (NotFound, Forbidden):
         raise Http404 from None
     context.update(
-        addendum_form=record_forms.AddendumForm(),
+        addendum_form=addendum_form or record_forms.AddendumForm(),
         idempotency_key=uuid.uuid4().hex,
         panels=_rendered_panels(request, organization_id, panels, encounter_id=context["header"].sysid),
     )
-    return render(request, "med_records/encounter.html", context)
+    return render(request, "med_records/encounter.html", context, status=status)
 
 
 @never_cache
@@ -921,8 +949,7 @@ def encounter_discard(request: HttpRequest, organization_id: UUID, encounter_id:
 def addendum(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     form = record_forms.AddendumForm(request.POST)
     if not form.is_valid():
-        messages.error(request, gettext("Escreva o texto do adendo."))
-        return redirect("med_records:encounter", organization_id, encounter_id)
+        return _encounter_page(request, organization_id, encounter_id, form, status=400)
     try:
         with transaction.atomic():
             info = _service().add_addendum(
@@ -933,35 +960,19 @@ def addendum(request: HttpRequest, organization_id: UUID, encounter_id: UUID) ->
             )
     except (NotFound, Forbidden):
         raise Http404 from None
+    except InvalidInput as error:
+        record_forms.apply_service_errors(form, error)
+        return _encounter_page(request, organization_id, encounter_id, form, status=400)
     except Conflict as error:
-        messages.error(request, conflict_text(error))
-        return redirect("med_records:encounter", organization_id, encounter_id)
+        form.add_error(None, conflict_text(error))
+        return _encounter_page(request, organization_id, encounter_id, form, status=400)
     return redirect("med_records:encounter_edit", organization_id, info.header.sysid)
 
 
 # ------------------------------------------------------------------------------------ clinical lists
 
 
-def _lists_post(request: HttpRequest, chart_id: UUID) -> tuple[bool, Any, Any]:
-    kind = request.POST.get("form", "")
-    allergy_form = medication_form = None
-    if kind == "allergy":
-        allergy_form = record_forms.AllergyForm(request.POST, prefix="allergy")
-        if not allergy_form.is_valid():
-            return False, allergy_form, None
-        _service().add_allergy(
-            actor=request.user, chart_id=chart_id, idempotency_key=_key(request), **allergy_form.cleaned_data
-        )
-    elif kind == "medication":
-        medication_form = record_forms.MedicationForm(request.POST, prefix="medication")
-        if not medication_form.is_valid():
-            return False, None, medication_form
-        _service().add_medication(
-            actor=request.user, chart_id=chart_id, idempotency_key=_key(request), **medication_form.cleaned_data
-        )
-    else:
-        raise Http404
-    return True, None, None
+LIST_ADDERS = {"allergy": "add_allergy", "medication": "add_medication"}
 
 
 @never_cache
@@ -971,24 +982,33 @@ def lists_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> H
         chart = _service().chart(actor=request.user, chart_id=chart_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    allergy_form = record_forms.AllergyForm(prefix="allergy")
-    medication_form = record_forms.MedicationForm(prefix="medication")
+    page_forms = {
+        "allergy": record_forms.AllergyForm(prefix="allergy"),
+        "medication": record_forms.MedicationForm(prefix="medication"),
+    }
     status = 200
     if request.method == "POST":
+        kind = request.POST.get("form", "")
+        if kind not in page_forms:
+            raise Http404
         status = 400
-        try:
-            with transaction.atomic():
-                done, bad_allergy, bad_medication = _lists_post(request, chart_id)
-            if done:
+        # The form posted comes back bound, with the refusal of the form or of the service on it (#158).
+        form = page_forms[kind] = type(page_forms[kind])(request.POST, prefix=kind)
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    getattr(_service(), LIST_ADDERS[kind])(
+                        actor=request.user, chart_id=chart_id, idempotency_key=_key(request), **form.cleaned_data
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
                 return redirect("med_records:lists", organization_id, chart_id)
-            allergy_form = bad_allergy or allergy_form
-            medication_form = bad_medication or medication_form
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            messages.error(request, _errors(error))
-        except Conflict as error:
-            messages.error(request, conflict_text(error))
+    allergy_form, medication_form = page_forms["allergy"], page_forms["medication"]
     allergies = _service().allergies(actor=request.user, chart_id=chart_id)
     return render(
         request,

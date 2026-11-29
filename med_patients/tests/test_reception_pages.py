@@ -227,7 +227,7 @@ def test_a_vetoed_anonymization_shows_the_reason_instead_of_the_form(ready):
         reverse("med_patients:anonymize", args=(ready.org_a.pk, patient.sysid)),
         {"revision": 1, "confirm_code": patient.code},
     )
-    assert forged.status_code == 302
+    assert forged.status_code == 400 and "Prontuário dentro da guarda legal." in forged.content.decode()
     with ready.as_user(ready.a.admin) as actor:
         assert service().get(actor=actor, patient_id=patient.sysid).anonymized_at is None
 

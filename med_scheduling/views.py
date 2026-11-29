@@ -915,7 +915,8 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     status = 200
     zone = ZoneInfo(practice.timezone)
     if data is not None and form.is_valid() and patient is not None:
-        values = form.cleaned_data
+        # A copy: an error added below takes its field out of cleaned_data, and the page still needs the value.
+        values = dict(form.cleaned_data)
         schedule_id, type_id = UUID(values["schedule"]), UUID(values["appointment_type"])
         duration = values["duration"] or suggested
         picked = values["slot"]  # Kept apart: a field that gets an error leaves the cleaned values.
@@ -933,7 +934,11 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 form.add_error("slot", gettext("Escolha um horário, ou um período de ordem de chegada."))
                 status = 400
             elif values["arrived"] and values["day"] != today:
-                form.add_error("arrived", gettext("A chegada só é registrada no dia da consulta."))
+                # On the day: the "arrived" box is drawn only on the day of the appointment (#158).
+                form.add_error(
+                    "day",
+                    gettext("A chegada só é registrada no dia da consulta. Marque para hoje, ou desmarque a chegada."),
+                )
                 status = 400
             else:
                 try:
@@ -2213,8 +2218,7 @@ def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UU
     here = _schedule_tab_url("online", organization_id, schedule_id)
     form = scheduling_forms.OnlineBookingForm(request.POST)
     if not form.is_valid():
-        messages.error(request, " ".join(str(error) for errors in form.errors.values() for error in errors))
-        return redirect(here)
+        return _schedule_page(request, organization_id, schedule_id, "online", online_form=form)
     values = form.cleaned_data
     try:
         with transaction.atomic():
@@ -2229,8 +2233,13 @@ def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UU
     except (NotFound, Forbidden):
         raise Http404 from None
     except InvalidInput as error:
-        messages.error(request, " ".join(text for texts in error.errors.values() for text in texts))
+        scheduling_forms.apply_service_errors(form, error)
+        return _schedule_page(request, organization_id, schedule_id, "online", online_form=form)
     except Conflict as error:
+        if error.code != "stale_revision":
+            form.add_error(None, conflict_text(error))
+            return _schedule_page(request, organization_id, schedule_id, "online", online_form=form)
+        # On purpose: the page reopens with the schedule as it is now.
         messages.error(request, conflict_text(error))
     else:
         messages.success(
@@ -2242,11 +2251,14 @@ def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UU
     return redirect(here)
 
 
-def _schedule_page(request: HttpRequest, organization_id: UUID, schedule_id: UUID, tab: str) -> HttpResponse:
+def _schedule_page(
+    request: HttpRequest, organization_id: UUID, schedule_id: UUID, tab: str, *, online_form: Any = None
+) -> HttpResponse:
     """A sub-tab of the page of a schedule (#138): Grade, Dias e bloqueios, Tipos, Marcação online.
 
     Each sub-tab reads only what it shows. A form posted to any of them is the form of its own
     sub-tab (``FORM_TABS``): with an error the page is that sub-tab, and after saving it goes back there.
+    ``online_form`` is the refused form of the online booking, which ``schedule_online`` handles (#158).
     """
     practice = _practice_or_none(request)
     schedule, rules = _grid_or_404(request, schedule_id)
@@ -2284,8 +2296,8 @@ def _schedule_page(request: HttpRequest, organization_id: UUID, schedule_id: UUI
         "types": types_form_class(initial=types_initial, prefix="types", kinds=kinds),
         "block": scheduling_forms.BlockForm(prefix="block", initial={"day": _block_day(request, today)}),
     }
-    status = 200
-    if request.method == "POST":
+    status = 200 if online_form is None else 400
+    if request.method == "POST" and online_form is None:
         if not schedule.writable:
             raise Http404
         kind = request.POST.get("form", "")
@@ -2388,7 +2400,8 @@ def _schedule_page(request: HttpRequest, organization_id: UUID, schedule_id: UUI
         context.update(taken=taken, every_kind=not configured, types_form=page_forms["types"])
     else:
         context.update(
-            online_form=scheduling_forms.OnlineBookingForm(
+            online_form=online_form
+            or scheduling_forms.OnlineBookingForm(
                 initial={
                     "enabled": schedule.online_booking,
                     "min_notice_hours": schedule.online_min_notice_hours,
