@@ -105,7 +105,7 @@ Do recebimento ao recibo (#132): "Receber e emitir recibo" leva direto à págin
 
 "Receber" pela consulta (`collect`) é um POST com CSRF (#131): um GET responde 405 e não cria conta.
 
-Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e escrita passa pelo `FinanceService`. Valores são digitados em reais com vírgula ("250,00"), convertidos para centavos por `skeleton.common.money.parse` (nunca `float`), e mostrados com o filtro `brl`.
+Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e escrita passa pelo `FinanceService`. Valores são digitados em reais com vírgula ("250,00"), convertidos para centavos por `skeleton.common.money.parse` (nunca `float`), e mostrados com o filtro `brl`. "1.500", "1.500,00", "1500" e "R$ 1.500,00" valem R$ 1.500,00: sem vírgula, pontos que agrupam milhares são milhar, e qualquer outro ponto é a vírgula decimal ("1.50" vale R$ 1,50). Mais de duas casas é recusado com o formato ("como 1.250,00"). Pagamento e suprimento ou sangria recusam zero ("Informe um valor maior que zero."); todo valor vai até R$ 1.000.000.000,00, o teto do serviço. Item, preço e abertura do caixa aceitam zero, como o serviço (#154). Nenhuma mensagem da tela fala em centavos; a do serviço só fala quando a API recebe um valor que não é inteiro.
 
 | Nome | Página |
 |---|---|

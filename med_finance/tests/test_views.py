@@ -100,6 +100,28 @@ def test_desk_flow_through_the_pages(ready):
         ).status_code
         == 302
     )
+    # #154: "1.500" is R$ 1.500,00 (it was R$ 1,50), and zero says what to type.
+    refused = client.post(
+        url(ready, "session_movement", session.sysid),
+        {"kind": "supply", "amount": "0,00", "reason": "Troco", "idempotency_key": "z"},
+    )
+    assert refused.status_code == 400 and "Informe um valor maior que zero." in refused.content.decode()
+    assert "centavos" not in refused.content.decode()
+    supplied = client.post(
+        url(ready, "session_movement", session.sysid),
+        {"kind": "supply", "amount": "1.500", "reason": "Troco", "idempotency_key": "s"},
+    )
+    assert supplied.status_code == 302
+    client.post(
+        url(ready, "session_movement", session.sysid),
+        {"kind": "withdrawal", "amount": "1.500,00", "reason": "Banco", "idempotency_key": "w2"},
+    )
+    with ready.as_user(ready.a.reception) as actor:
+        report = FinanceService().session_report(actor=actor, session_id=session.sysid)
+    assert [(item.kind, item.amount) for item in report.movements][-2:] == [
+        ("supply", 150000),
+        ("withdrawal", 150000),
+    ]
     values = {"counted_amount": "140,00", "note": "", "revision": session.revision}
     # #119: the first POST shows expected, counted and difference; nothing is closed yet.
     asked = assert_safe(client.post(url(ready, "session_close", session.sysid), values))

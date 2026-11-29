@@ -805,8 +805,16 @@ def _name(value: object, field: str = "name") -> str:
 
 
 def _amount(value: object, field: str = "amount", *, positive: bool = False) -> int:
-    if type(value) is not int or value < (1 if positive else 0) or value > MAX_AMOUNT:
-        raise InvalidInput({field: [gettext("Informe um valor inteiro em centavos.")]})
+    # The integer type is the API's business: the pages send what MoneyField cleaned, so the
+    # range messages are written for whoever types reais (#154).
+    if type(value) is not int:
+        raise InvalidInput({field: [gettext("Informe o valor como um número inteiro de centavos.")]})
+    if positive and value < 1:
+        raise InvalidInput({field: [gettext("Informe um valor maior que zero.")]})
+    if value < 0:
+        raise InvalidInput({field: [gettext("O valor não pode ser negativo.")]})
+    if value > MAX_AMOUNT:
+        raise InvalidInput({field: [gettext("Informe até R$ 1.000.000.000,00.")]})
     return value
 
 

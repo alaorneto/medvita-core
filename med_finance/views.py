@@ -207,11 +207,14 @@ def desk_view(
             charges=[{"charge": item, "patient": names.get(item.patient_id)} for item in charges],
             more_charges=bool(page.next_cursor),
             outstanding_query=_charges_query(status=OUTSTANDING, due_to=today),
-            open_form=finance_forms.OpenSessionForm(),
-            movement_form=finance_forms.MovementForm(),
-            close_form=finance_forms.CloseSessionForm(),
             idempotency_key=uuid.uuid4().hex,
-            **(forms or {}),
+            # A refused form comes back bound in ``forms`` and replaces its empty one (#154).
+            **{
+                "open_form": finance_forms.OpenSessionForm(),
+                "movement_form": finance_forms.MovementForm(),
+                "close_form": finance_forms.CloseSessionForm(),
+                **(forms or {}),
+            },
         ),
         status=status,
     )

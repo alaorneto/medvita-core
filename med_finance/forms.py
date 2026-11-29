@@ -6,6 +6,7 @@ Amounts are typed in reais with a comma ("250,00") and converted to centavos wit
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from django import forms
@@ -14,14 +15,27 @@ from django.utils.translation import gettext_lazy as _
 
 from .models import CashMovement, Payment
 
+# The largest amount the service takes (MAX_AMOUNT of the service), in centavos.
+MAX_AMOUNT = 10**11
+# "1.500" or "12.345.678": dots that group thousands, with no comma and no decimals (#154).
+THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+")
+
 
 class MoneyField(forms.CharField):
-    """Reais typed with a comma or a dot, cleaned to integer centavos."""
+    """Reais typed the Brazilian way, cleaned to integer centavos.
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    "1.500", "1.500,00", "1500" and "R$ 1.500,00" are all R$ 1.500,00: without a comma, dots
+    that group thousands are thousands, and any other dot is the decimal point ("1.50" is
+    R$ 1,50). ``min_amount`` and ``max_amount`` (centavos) bound it as the service does, so the
+    page says what to type instead of the service's message.
+    """
+
+    def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
         kwargs.setdefault("max_length", 20)
         kwargs.setdefault("widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}))
         super().__init__(*args, **kwargs)
+        self.min_amount = min_amount
+        self.max_amount = max_amount
 
     def clean(self, value: Any) -> int | None:
         from skeleton.common.money import parse
@@ -33,12 +47,18 @@ class MoneyField(forms.CharField):
         text = str(text).strip().replace("R$", "").replace(" ", "").replace("\u00a0", "")
         if "," in text:
             text = text.replace(".", "").replace(",", ".")
+        elif THOUSANDS.fullmatch(text.lstrip("-")):
+            text = text.replace(".", "")
         try:
             amount = parse(text, "BRL")
         except ValidationError:
-            raise ValidationError(_("Informe um valor em reais, como 250,00.")) from None
+            raise ValidationError(_("Informe um valor em reais, com vírgula nos centavos, como 1.250,00.")) from None
         if amount < 0:
             raise ValidationError(_("O valor não pode ser negativo."))
+        if amount < self.min_amount:
+            raise ValidationError(_("Informe um valor maior que zero."))
+        if amount > self.max_amount:
+            raise ValidationError(_("Informe até R$ 1.000.000.000,00."))
         return amount
 
 
@@ -75,7 +95,7 @@ class OpenSessionForm(forms.Form):
 
 class MovementForm(forms.Form):
     kind = forms.ChoiceField(label=_("Movimento"), choices=CashMovement.Kind.choices)
-    amount = MoneyField(label=_("Valor"))
+    amount = MoneyField(label=_("Valor"), min_amount=1)
     reason = forms.CharField(label=_("Motivo"), max_length=200)
 
 
@@ -149,7 +169,7 @@ class PaymentForm(forms.Form):
         choices=Payment.Method.choices,
         widget=forms.Select(attrs={"data-payment-method": ""}),
     )
-    amount = MoneyField(label=_("Valor"))
+    amount = MoneyField(label=_("Valor"), min_amount=1)
     installments = forms.IntegerField(
         label=_("Parcelas (cartão de crédito)"),
         min_value=1,
