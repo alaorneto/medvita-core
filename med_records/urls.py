@@ -27,6 +27,11 @@ urlpatterns = [
         views.section_remove,
         name="section_remove",
     ),
+    path(
+        "encounters/<uuid:encounter_id>/consumption/<uuid:consumption_id>/remove/",
+        views.consumption_remove,
+        name="consumption_remove",
+    ),
     path("encounters/<uuid:encounter_id>/print/", views.encounter_print, name="encounter_print"),
     path("encounters/<uuid:encounter_id>/addendum/", views.addendum, name="addendum"),
     path("documents/<uuid:document_id>/", views.document_view, name="document"),

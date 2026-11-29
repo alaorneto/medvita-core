@@ -51,6 +51,14 @@ TRANSITION_LABELS = {
     "complete": gettext("Concluir"),
     "mark_no_show": gettext("Marcar falta"),
 }
+# What each transition says when it is done (#160).
+TRANSITION_DONE = {
+    "confirm": gettext("Consulta confirmada."),
+    "check_in": gettext("Chegada registrada."),
+    "start": gettext("Atendimento iniciado."),
+    "complete": gettext("Consulta concluída."),
+    "mark_no_show": gettext("Falta registrada."),
+}
 # The icon of each transition (#144): a suite concept, or a core action icon drawn by name.
 TRANSITION_ICONS = {
     "confirm": ("", "check"),
@@ -1390,7 +1398,7 @@ def appointment_transition(
     except Conflict as error:
         messages.error(request, conflict_text(error))
     else:
-        messages.success(request, gettext("Situação atualizada."))
+        messages.success(request, TRANSITION_DONE[name])
     return _after(request, organization_id, appointment_id)
 
 
@@ -1733,8 +1741,38 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@require_POST
+def _describe_waitlist_cancel(request: HttpRequest, organization_id: UUID, entry_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    entry, cursor = None, None
+    try:
+        while entry is None:
+            page = _service().waitlist(actor=request.user, cursor=cursor, page_size=100)
+            entry = next((item for item in page.items if item.sysid == entry_id), None)
+            cursor = page.next_cursor
+            if not cursor:
+                break
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if entry is None:
+        raise Http404
+    try:
+        patient = PatientService().summary(actor=request.user, patient_id=entry.patient_id)
+    except (NotFound, Forbidden):
+        patient = None
+    return Confirmation(
+        title=gettext("Tirar da lista de espera"),
+        subject=patient.display_name if patient else "",
+        message=gettext("A entrada sai da lista de espera e fica guardada como encerrada. Nenhuma consulta muda."),
+        submit_label=gettext("Tirar da lista de espera"),
+        cancel_url=reverse("med_scheduling:waitlist", args=(organization_id,)),
+        hidden={"revision": entry.revision},
+    )
+
+
 @practice_page
+@confirmation_step(_describe_waitlist_cancel)
+@require_POST
 def waitlist_cancel(request: HttpRequest, organization_id: UUID, entry_id: UUID) -> HttpResponse:
     try:
         with transaction.atomic():
@@ -2657,6 +2695,23 @@ def day_exception_view(request: HttpRequest, organization_id: UUID, schedule_id:
                     DayWindowInput(item.start_minute, item.end_minute, item.mode, item.capacity, item.kinds)
                     for item in form.periods
                 )
+        if action == "clear" and request.POST.get("confirmed") != "1":
+            # What changes, before it changes (#160): the day's own periods go away.
+            return confirmation_page(
+                request,
+                Confirmation(
+                    title=gettext("Voltar à grade semanal"),
+                    eyebrow=schedule.name,
+                    subject=f"{day:%d/%m/%Y}",
+                    message=gettext(
+                        "Os períodos próprios deste dia saem, e o dia volta a seguir a grade semanal. "
+                        "Uma consulta que não couber na grade impede a troca, e a página mostra qual."
+                    ),
+                    submit_label=gettext("Voltar à grade semanal"),
+                    cancel_url=here,
+                    hidden={"form": "clear", "confirmed": "1", "revision": request.POST.get("revision", "")},
+                ),
+            )
         if action == "clear" or windows is not None:
             call: dict[str, Any] = {
                 "actor": request.user,

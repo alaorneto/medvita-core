@@ -694,10 +694,8 @@ def _encounter_action(
         )
         messages.success(request, gettext("Item consumido incluído."))
     elif kind == "consumption_remove":
-        _service().remove_consumption(
-            actor=request.user, encounter_id=encounter_id, consumption_id=_uuid(target), expected_revision=revision
-        )
-        messages.success(request, gettext("Item consumido removido."))
+        # What was typed is saved; the removal asks first, as a section's does (#160).
+        return redirect("med_records:consumption_remove", organization_id, encounter_id, _uuid(target))
     elif kind == "attach":
         upload = request.FILES.get("file")
         if upload is None:
@@ -963,6 +961,50 @@ def section_remove(request: HttpRequest, organization_id: UUID, encounter_id: UU
         confirmation = _describe_section_remove(request, organization_id, encounter_id, section_id)
         return confirmation_page(request, confirmation, error=conflict_text(error), status=409)
     messages.success(request, gettext("Seção removida."))
+    return redirect("med_records:encounter_edit", organization_id, encounter_id)
+
+
+def _describe_consumption_remove(
+    request: HttpRequest, organization_id: UUID, encounter_id: UUID, consumption_id: UUID
+) -> Confirmation:
+    from django.urls import reverse
+
+    context = _encounter_context(request, organization_id, encounter_id)
+    item = next((row for row in context["info"].consumption if row.sysid == consumption_id), None)
+    if item is None or not context["info"].writable:
+        raise Http404
+    return Confirmation(
+        title=gettext("Remover o item consumido"),
+        eyebrow=context["header"].code,
+        subject=item.item_label,
+        message=gettext("O item sai da lista deste atendimento. A app dona do item só é avisada na assinatura."),
+        submit_label=gettext("Remover o item"),
+        cancel_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
+        hidden={"revision": context["header"].revision},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_consumption_remove)
+@require_POST
+def consumption_remove(
+    request: HttpRequest, organization_id: UUID, encounter_id: UUID, consumption_id: UUID
+) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            _service().remove_consumption(
+                actor=request.user,
+                encounter_id=encounter_id,
+                consumption_id=consumption_id,
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        confirmation = _describe_consumption_remove(request, organization_id, encounter_id, consumption_id)
+        return confirmation_page(request, confirmation, error=conflict_text(error), status=409)
+    messages.success(request, gettext("Item consumido removido."))
     return redirect("med_records:encounter_edit", organization_id, encounter_id)
 
 

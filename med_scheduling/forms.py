@@ -183,7 +183,7 @@ class BookForm(forms.Form):
         label=_("Tipo de atendimento"),
         error_messages={"invalid_choice": _("Esta agenda não atende este tipo de atendimento. Escolha outro.")},
     )
-    day = forms.DateField(label=_("Data"), widget=_date())
+    day = forms.DateField(label=_("Dia"), widget=_date())
     # The data-* names are the hooks of the optional script, which does on the page what the
     # "Atualizar horários" button does on the server: an untouched duration follows the kind.
     duration = forms.IntegerField(
@@ -251,7 +251,7 @@ class BookForm(forms.Form):
 class RescheduleForm(forms.Form):
     """The new time of an appointment: a choice of the slot picker of ``day`` (a free time or a walk-in period)."""
 
-    day = forms.DateField(label=_("Data"), widget=_date())
+    day = forms.DateField(label=_("Dia"), widget=_date())
     slot = forms.CharField(label=_("Horário"), required=False, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):

@@ -16,6 +16,6 @@
 <section class="card max-w-3xl" aria-labelledby="grant-heading"><h2 id="grant-heading">{% translate "Registrar consentimento" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Registrar" %}</button></div></form></section>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Registrar consentimento" %}</button></div></form></section>
 {% endif %}
 {% endblock %}

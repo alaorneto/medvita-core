@@ -9,7 +9,7 @@
   <dt>{% translate "Código" %}</dt><dd translate="no">{{ report.patient.code }}</dd>
   <dt>{% translate "Nome completo" %}</dt><dd>{{ report.patient.full_name }}</dd>
   <dt>{% translate "Nome social" %}</dt><dd>{{ report.patient.social_name|default:"—" }}</dd>
-  <dt>{% translate "Nascimento" %}</dt><dd>{{ report.patient.birth_date|moment:"date" }}</dd>
+  <dt>{% translate "Data de nascimento" %}</dt><dd>{{ report.patient.birth_date|moment:"date" }}</dd>
   <dt>{% translate "CPF" %}</dt><dd translate="no">{{ report.patient.cpf|patient_cpf|default:"—" }}</dd>
   <dt>{% translate "Cartão Nacional de Saúde" %}</dt><dd translate="no">{{ report.patient.national_health_card|default:"—" }}</dd>
   <dt>{% translate "Contatos" %}</dt><dd>{{ report.patient|patient_contacts }}</dd>

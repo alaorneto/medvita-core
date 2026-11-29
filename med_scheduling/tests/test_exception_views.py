@@ -137,8 +137,13 @@ def test_the_periods_of_a_day_are_changed_on_its_page(ready, subtests):
         assert response.status_code == 302 and response["Location"] == page(ready)
         assert "A agenda mudou desde que a página abriu" in client.get(page(ready)).content.decode()
         assert len(plan(ready)) == 2
+    with subtests.test("back to the weekly grid asks first, saying what changes (#160)"):
+        asked = send(client, ready, form="clear")
+        html = asked.content.decode()
+        assert asked.status_code == 200 and "Os períodos próprios deste dia saem" in html
+        assert 'name="confirmed" value="1"' in html and len(plan(ready)) == 2
     with subtests.test("back to the weekly grid"):
-        response = send(client, ready, form="clear")
+        response = send(client, ready, form="clear", confirmed="1")
         assert response.status_code == 302 and response["Location"] == day_page
         assert "O dia voltou a seguir a grade semanal." in client.get(day_page).content.decode()
         assert plan(ready) == [(480, 720, "booked", None, False)]
@@ -212,7 +217,7 @@ def test_a_day_becomes_walk_in_in_two_steps(ready, subtests):
         assert response.status_code == 400 and "Consultas que impedem a mudança" in html
         assert html.count("Fica fora dos períodos do dia.") == 3 and 'name="step"' not in html
         assert re.search(r'name="start_1"[^>]*value="14:00"', html), "the periods typed stay on the form"
-        response = send(client, ready, form="clear")
+        response = send(client, ready, form="clear", confirmed="1")
         html = response.content.decode()
         assert response.status_code == 400 and "o período passaria a ter hora marcada" in html
         assert plan(ready) == [(480, 720, "walk_in", 15, True)]
