@@ -25,33 +25,53 @@ def _error(name: str, message: str) -> InvalidInput:
     return InvalidInput({f"data.{name}": [message]})
 
 
+# The messages say what to type and never repeat the value typed, which is health data (#157).
 def _decimal(field: SectionField, value: Any) -> str:
+    message = gettext("Use só números, com vírgula para decimais (ex.: 36,5).")
     if isinstance(value, bool):
-        raise _error(field.name, gettext("Informe um número."))
+        raise _error(field.name, message)
     try:
         number = Decimal(str(value).strip().replace(",", "."))
     except InvalidOperation:
-        raise _error(field.name, gettext("Informe um número.")) from None
+        raise _error(field.name, message) from None
     if not number.is_finite():
-        raise _error(field.name, gettext("Informe um número."))
+        raise _error(field.name, message)
     _range(field, number)
     return format(number.normalize(), "f")
 
 
+def _shown(number: Any) -> str:
+    """A bound of a field as the page writes it: a comma for decimals ("0,3")."""
+    return format(Decimal(str(number)).normalize(), "f").replace(".", ",")
+
+
 def _range(field: SectionField, number: Any) -> None:
-    if (field.min is not None and number < Decimal(str(field.min))) or (
-        field.max is not None and number > Decimal(str(field.max))
-    ):
-        raise _error(field.name, gettext("Valor fora da faixa aceita."))
+    low = field.min is not None and number < Decimal(str(field.min))
+    high = field.max is not None and number > Decimal(str(field.max))
+    if not (low or high):
+        return
+    values = {
+        "min": _shown(field.min) if field.min is not None else "",
+        "max": _shown(field.max) if field.max is not None else "",
+        "unit": f" {field.unit}" if field.unit else "",
+    }
+    if field.min is not None and field.max is not None:
+        text = gettext("Use um valor entre %(min)s e %(max)s%(unit)s.")
+    elif field.min is not None:
+        text = gettext("Use um valor a partir de %(min)s%(unit)s.")
+    else:
+        text = gettext("Use um valor até %(max)s%(unit)s.")
+    raise _error(field.name, text % values)
 
 
 def _integer(field: SectionField, value: Any) -> int:
+    message = gettext("Use só números inteiros.")
     if isinstance(value, bool):
-        raise _error(field.name, gettext("Informe um número inteiro."))
+        raise _error(field.name, message)
     if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,9}", value.strip()):
         value = int(value.strip())
     if type(value) is not int:
-        raise _error(field.name, gettext("Informe um número inteiro."))
+        raise _error(field.name, message)
     _range(field, Decimal(value))
     return value
 
@@ -60,7 +80,7 @@ def _text(field: SectionField, value: Any, limit: int) -> str:
     if not isinstance(value, str):
         raise _error(field.name, gettext("Informe um texto."))
     if len(value) > limit:
-        raise _error(field.name, gettext("Texto longo demais."))
+        raise _error(field.name, gettext("Use até %(limit)s caracteres.") % {"limit": f"{limit:,}".replace(",", ".")})
     return value
 
 
@@ -68,15 +88,22 @@ def _icd10_list(field: SectionField, value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list | tuple) or len(value) > ICD10_LIMIT:
         raise _error(field.name, gettext("Informe até 20 diagnósticos."))
     result = []
-    for item in value:
+    for line, item in enumerate(value, start=1):
         if not isinstance(item, dict) or set(item) - {"code", "description", "primary"}:
             raise _error(field.name, gettext("Cada diagnóstico tem código, descrição e se é o principal."))
         code = str(item.get("code") or "").strip().upper()
         description = str(item.get("description") or "").strip()
         if not ICD10_CODE.fullmatch(code):
-            raise _error(field.name, gettext("Código CID-10 inválido."))
+            raise _error(
+                field.name,
+                gettext(
+                    "Confira o código da linha %(line)s: letra, dois números e, se houver, ponto e detalhe "
+                    "(ex.: J45.0)."
+                )
+                % {"line": line},
+            )
         if len(description) > 300:
-            raise _error(field.name, gettext("Descrição longa demais."))
+            raise _error(field.name, gettext("Use até 300 caracteres na descrição da linha %(line)s.") % {"line": line})
         result.append({"code": code, "description": description, "primary": item.get("primary") is True})
     if sum(1 for item in result if item["primary"]) > 1:
         raise _error(field.name, gettext("Só um diagnóstico pode ser o principal."))
@@ -104,7 +131,7 @@ def _value(field: SectionField, value: Any) -> Any:
         try:
             return date.fromisoformat(str(value)).isoformat()
         except ValueError:
-            raise _error(field.name, gettext("Use uma data válida (AAAA-MM-DD).")) from None
+            raise _error(field.name, gettext("Informe uma data válida.")) from None
     return _icd10_list(field, value)
 
 
@@ -114,6 +141,23 @@ def _empty(value: Any) -> bool:
         or (isinstance(value, str) and not value.strip())
         or (isinstance(value, list | tuple) and not value)
     )
+
+
+def field_errors(section_type: SectionType, data: dict[str, Any]) -> dict[str, str]:
+    """The first mistake of each field typed, every field at once: the editor shows them all on their fields (#157).
+
+    The same rules as ``validate_section``; an empty field is not checked (its form tells a missing value).
+    """
+    errors: dict[str, str] = {}
+    for field in section_type.fields:
+        value = data.get(field.name)
+        if _empty(value):
+            continue
+        try:
+            _value(field, value)
+        except InvalidInput as error:
+            errors[field.name] = next(iter(error.errors.values()))[0]
+    return errors
 
 
 def validate_section(section_type: SectionType, data: Any, text: Any = "") -> tuple[dict[str, Any], str]:
@@ -133,7 +177,7 @@ def validate_section(section_type: SectionType, data: Any, text: Any = "") -> tu
         value = data.get(name)
         if _empty(value):
             if field.required:
-                raise _error(name, gettext("Campo obrigatório."))
+                raise _error(name, gettext("Preencha este campo."))
             continue
         clean[name] = _value(field, value)
     if not isinstance(text, str) or len(text) > FREE_TEXT_LIMIT:
