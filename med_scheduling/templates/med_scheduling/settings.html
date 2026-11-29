@@ -1,5 +1,5 @@
 {% extends "skeleton/web/base.html" %}{% load static i18n skeleton_format med_scheduling_labels %}{% block title %}{% translate "Configuração da agenda" %} · {{ site_name }}{% endblock %}
-{% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}">{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}"><script src="{% static 'med_scheduling/med_scheduling.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Agenda médica" %}</p><h1>{% translate "Configuração" %}</h1><p class="page-description">{% translate "Dados do consultório, profissionais, salas e tipos de atendimento." %}</p></div></div>
 {% include "med_scheduling/_nav.html" %}

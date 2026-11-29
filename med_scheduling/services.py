@@ -46,7 +46,14 @@ def _text(value: object) -> str:
 def _limit(values: dict[str, Any], errors: dict[str, list[str]]) -> None:
     for name, size in LIMITS.items():
         if name in values and isinstance(values[name], str) and len(values[name]) > size:
-            errors[name] = [gettext("Texto longo demais.")]
+            errors[name] = [gettext("Use até %(limit)s caracteres.") % {"limit": size}]
+
+
+def tax_id_message(value: str) -> str:
+    """Why a CPF or CNPJ (its digits) is refused, without repeating it (#159)."""
+    if len(value) not in (11, 14):
+        return gettext("Informe o CPF (11 dígitos) ou o CNPJ (14 dígitos).")
+    return gettext("Os dígitos verificadores não batem. Confira o número.")
 
 
 def clean_practice(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
@@ -56,11 +63,15 @@ def clean_practice(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
         if name == "tax_id":
             clean[name] = validators.digits(raw)
             if not validators.valid_tax_id(clean[name]):
-                errors[name] = [gettext("CPF ou CNPJ inválido.")]
+                errors[name] = [tax_id_message(clean[name])]
+        elif name == "phone":
+            clean[name] = validators.normalize_phone(raw)
+            if not validators.valid_phone(clean[name]):
+                errors[name] = [gettext("Informe DDD e número, com 10 ou 11 dígitos.")]
         elif name == "state":
             clean[name] = _text(raw).upper()
             if not validators.valid_state(clean[name]):
-                errors[name] = [gettext("UF inválida.")]
+                errors[name] = [gettext("Escolha a UF na lista.")]
         elif name == "timezone":
             clean[name] = _text(raw)
             if not validators.valid_timezone(clean[name]):
@@ -84,7 +95,11 @@ def clean_professional(values: dict[str, Any], *, partial: bool) -> dict[str, An
         if name == "tax_id":
             clean[name] = validators.digits(raw)
             if clean[name] and not validators.valid_cpf(clean[name]):
-                errors[name] = [gettext("CPF inválido.")]
+                errors[name] = [
+                    gettext("O CPF tem 11 dígitos.")
+                    if len(clean[name]) != 11
+                    else gettext("Os dígitos verificadores não batem. Confira o número.")
+                ]
         elif name == "council":
             clean[name] = _text(raw) or Professional.Council.CRM
             if clean[name] not in Professional.Council.values:
@@ -92,7 +107,7 @@ def clean_professional(values: dict[str, Any], *, partial: bool) -> dict[str, An
         elif name == "council_state":
             clean[name] = _text(raw).upper()
             if not validators.valid_state(clean[name]):
-                errors[name] = [gettext("UF inválida.")]
+                errors[name] = [gettext("Escolha a UF na lista.")]
         else:
             clean[name] = _text(raw)
     if (not partial or "display_name" in values) and not clean.get("display_name"):

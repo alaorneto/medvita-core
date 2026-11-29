@@ -1,5 +1,5 @@
 {% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% translate "Nova conta" %} · {{ site_name }}{% endblock %}
-{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}"><script src="{% static 'med_finance/med_finance.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{% translate "Nova conta" %}</h1></div></div>
 {% with section="new" %}{% include "med_finance/_nav.html" %}{% endwith %}

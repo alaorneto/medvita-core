@@ -12,7 +12,7 @@
   <dt>{% translate "Documento de identidade" %}</dt><dd translate="no">{{ patient.identity_document|default:"—" }}</dd>
   <dt>{% translate "Nome da mãe" %}</dt><dd>{{ patient.mother_name|default:"—" }}</dd>
   <dt>{% translate "Telefones" %}</dt><dd>{% if patient.phone or patient.phone_secondary %}{% if patient.phone %}<a href="tel:{{ patient.phone }}">{{ patient.phone|patient_phone }}</a>{% endif %}{% if patient.phone and patient.phone_secondary %} · {% endif %}{% if patient.phone_secondary %}<a href="tel:{{ patient.phone_secondary }}">{{ patient.phone_secondary|patient_phone }}</a>{% endif %}{% else %}—{% endif %}</dd>
-  <dt>{% translate "Email" %}</dt><dd>{% if patient.email %}<a href="mailto:{{ patient.email }}">{{ patient.email }}</a>{% else %}—{% endif %}</dd>
+  <dt>{% translate "E-mail" %}</dt><dd>{% if patient.email %}<a href="mailto:{{ patient.email }}">{{ patient.email }}</a>{% else %}—{% endif %}</dd>
   <dt>{% translate "Preferência de contato" %}</dt><dd>{{ patient.contact_preference|patient_label:"contact_preference" }}</dd>
   <dt>{% translate "Endereço" %}</dt><dd>{{ patient|patient_address }}</dd>
   <dt>{% translate "Observações administrativas" %}</dt><dd class="whitespace-pre-line">{{ patient.notes|default:"—" }}</dd>

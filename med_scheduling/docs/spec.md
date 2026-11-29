@@ -21,7 +21,7 @@ O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do
 
 "P" marca os campos em `personal_fields`.
 
-**`Practice`** (contêiner): `name` (obrigatório), `legal_name`, `tax_id` (CPF ou CNPJ válido), `phone`, `email`, `address`, `city`, `state`, `timezone` (nome IANA; padrão `America/Sao_Paulo`), `is_default` (um por organização).
+**`Practice`** (contêiner): `name` (obrigatório), `legal_name`, `tax_id` (CPF ou CNPJ válido; a mensagem diz se faltam dígitos ou se os verificadores não batem, #159), `phone` (DDD e número, 10 ou 11 dígitos, com DDI opcional, #159), `email`, `address`, `city`, `state`, `timezone` (nome IANA; padrão `America/Sao_Paulo`), `is_default` (um por organização).
 
 **`Professional`** (derivada do consultório)
 

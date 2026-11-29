@@ -606,7 +606,13 @@ def _clean_payer(name: object, document: object) -> tuple[str, str]:
         raise InvalidInput({"payer_name": [gettext("Use até 200 caracteres.")]})
     clean = digits(document)
     if not valid_tax_id(clean):
-        raise InvalidInput({"payer_document": [gettext("Informe um CPF ou CNPJ válido.")]})
+        # Without repeating the document typed (#159).
+        message = (
+            gettext("Informe o CPF (11 dígitos) ou o CNPJ (14 dígitos).")
+            if len(clean) not in (11, 14)
+            else gettext("Os dígitos verificadores não batem. Confira o número.")
+        )
+        raise InvalidInput({"payer_document": [message]})
     return name.strip(), clean
 
 

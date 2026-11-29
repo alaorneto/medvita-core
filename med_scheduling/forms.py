@@ -199,6 +199,7 @@ class BookForm(forms.Form):
     notes = forms.CharField(
         label=_("Observação da recepção"),
         required=False,
+        max_length=2000,
         widget=forms.Textarea(attrs={"rows": 2}),
         help_text=_("Fica visível só para quem lê a agenda e nunca sai em notificação."),
     )
@@ -220,6 +221,13 @@ class RescheduleForm(forms.Form):
     day = forms.DateField(label=_("Data"), widget=_date())
     slot = forms.CharField(label=_("Horário"), required=False, widget=forms.HiddenInput)
 
+    def __init__(self, *args, **kwargs):
+        from django.utils import timezone
+
+        super().__init__(*args, **kwargs)
+        # A past day is not offered (the pages run on the practice's clock, #159).
+        self.fields["day"].widget.attrs["min"] = timezone.localdate().isoformat()
+
 
 class CancelForm(forms.Form):
     reason = forms.ChoiceField(label=_("Motivo"), choices=Appointment.CancelReason.choices)
@@ -229,19 +237,40 @@ class CancelForm(forms.Form):
 class PracticeForm(forms.Form):
     name = forms.CharField(label=_("Nome do consultório"), max_length=120)
     legal_name = forms.CharField(label=_("Razão social"), max_length=200, required=False)
-    tax_id = forms.CharField(label=_("CPF ou CNPJ"), max_length=18, required=False)
-    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False)
-    email = forms.EmailField(label=_("Email"), required=False)
+    # The widgets say their type when they are built: a type added later is a second attribute (#159).
+    tax_id = forms.CharField(
+        label=_("CPF ou CNPJ"),
+        max_length=18,
+        required=False,
+        help_text=_("Só números; a pontuação entra sozinha."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "numeric",
+                "spellcheck": "false",
+                "data-mask": "tax-id",
+                "placeholder": "000.000.000-00 ou 00.000.000/0000-00",
+            }
+        ),
+    )
+    phone = forms.CharField(
+        label=_("Telefone"),
+        max_length=20,
+        required=False,
+        help_text=_("Com DDD. Só números; a pontuação entra sozinha."),
+        widget=forms.TextInput(
+            attrs={"type": "tel", "inputmode": "tel", "data-mask": "phone", "placeholder": "(00) 0000-0000"}
+        ),
+    )
+    email = forms.EmailField(
+        label=_("E-mail"),
+        required=False,
+        error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")},
+        widget=forms.EmailInput(attrs={"spellcheck": "false", "placeholder": "contato@exemplo.com.br"}),
+    )
     address = forms.CharField(label=_("Endereço"), max_length=300, required=False)
     city = forms.CharField(label=_("Cidade"), max_length=80, required=False)
     state = state_field(_("UF"))
     timezone = timezone_field()
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["tax_id"].widget.attrs.update({"inputmode": "numeric", "spellcheck": "false"})
-        self.fields["phone"].widget.attrs.update({"type": "tel", "inputmode": "tel"})
-        self.fields["email"].widget.attrs.update({"spellcheck": "false"})
 
 
 class ProfessionalForm(forms.Form):
@@ -274,8 +303,17 @@ class RoomForm(forms.Form):
     kind = forms.ChoiceField(label=_("Tipo"), choices=Room.Kind.choices)
 
 
+CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")
+
+
 class TypeForm(forms.Form):
-    code = forms.SlugField(label=_("Código"), max_length=40)
+    code = forms.SlugField(
+        label=_("Código"),
+        max_length=40,
+        help_text=CODE_HELP,
+        error_messages={"invalid": CODE_HELP},
+        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "retorno-30"}),
+    )
     name = forms.CharField(label=_("Nome"), max_length=120)
     duration_minutes = forms.IntegerField(label=_("Duração (minutos)"), min_value=5, max_value=480, initial=30)
     payment_kind = forms.ChoiceField(

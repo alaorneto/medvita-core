@@ -34,6 +34,7 @@ def test_the_masks_are_only_marks_for_the_optional_script():
         "phone": "phone",
         "phone_secondary": "phone",
         "postal_code": "cep",
+        "national_health_card": "cns",
     }
     # The widths fit the masked text; the server normalizes either way.
     assert form.fields["cpf"].max_length >= len("529.982.247-25")

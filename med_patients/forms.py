@@ -16,11 +16,22 @@ def _date_input() -> forms.DateInput:
 # Personal data never goes to the browser's form history: the reception computer is shared (#120).
 NUMERIC = {"inputmode": "numeric", "autocomplete": "off", "spellcheck": "false"}
 PHONE = {"type": "tel", "inputmode": "tel", "autocomplete": "off"}
-EMAIL = {"autocomplete": "off", "spellcheck": "false"}
+EMAIL = {"autocomplete": "off", "spellcheck": "false", "placeholder": "nome@exemplo.com.br"}
 # The optional masks of med_patients.js (#134): they only format while typing; the server normalizes and validates.
-CPF_MASK = {**NUMERIC, "data-mask": "cpf"}
-CEP_MASK = {**NUMERIC, "data-mask": "cep"}
-PHONE_MASK = {**PHONE, "data-mask": "phone"}
+# The placeholder is an example of the format, never the label (#159).
+CPF_MASK = {**NUMERIC, "data-mask": "cpf", "placeholder": "000.000.000-00"}
+CNS_MASK = {**NUMERIC, "data-mask": "cns", "placeholder": "000 0000 0000 0000"}
+CEP_MASK = {**NUMERIC, "data-mask": "cep", "placeholder": "00000-000"}
+PHONE_MASK = {**PHONE, "data-mask": "phone", "placeholder": "(00) 00000-0000"}
+DIGITS_HELP = _("Só números; a pontuação entra sozinha.")
+
+
+def _not_after_today(form: forms.Form, *names: str) -> None:
+    """A date that cannot be in the future: the browser offers nothing after today."""
+    from django.utils import timezone
+
+    for name in names:
+        form.fields[name].widget.attrs["max"] = timezone.localdate().isoformat()
 
 
 def keep_private(form: forms.Form, **attrs: dict[str, str]) -> None:
@@ -35,17 +46,24 @@ class PatientForm(forms.Form):
     social_name = forms.CharField(label=_("Nome social"), max_length=200, required=False)
     birth_date = forms.DateField(label=_("Data de nascimento"), required=False, widget=_date_input())
     sex = forms.ChoiceField(label=_("Sexo"), choices=Patient.Sex.choices, initial=Patient.Sex.UNKNOWN)
-    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False)
-    national_health_card = forms.CharField(label=_("Cartão Nacional de Saúde"), max_length=18, required=False)
+    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False, help_text=DIGITS_HELP)
+    national_health_card = forms.CharField(
+        label=_("Cartão Nacional de Saúde"),
+        max_length=18,
+        required=False,
+        help_text=_("15 dígitos, no verso do cartão do SUS."),
+    )
     identity_document = forms.CharField(label=_("Documento de identidade"), max_length=30, required=False)
     mother_name = forms.CharField(label=_("Nome da mãe"), max_length=200, required=False)
-    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False)
+    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False, help_text=DIGITS_HELP)
     phone_secondary = forms.CharField(label=_("Outro telefone"), max_length=20, required=False)
-    email = forms.EmailField(label=_("Email"), required=False)
+    email = forms.EmailField(
+        label=_("E-mail"), required=False, error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")}
+    )
     contact_preference = forms.ChoiceField(
         label=_("Preferência de contato"), choices=Patient.ContactPreference.choices, initial="phone"
     )
-    postal_code = forms.CharField(label=_("CEP"), max_length=9, required=False)
+    postal_code = forms.CharField(label=_("CEP"), max_length=9, required=False, help_text=DIGITS_HELP)
     street = forms.CharField(label=_("Logradouro"), max_length=120, required=False)
     number = forms.CharField(label=_("Número"), max_length=20, required=False)
     complement = forms.CharField(label=_("Complemento"), max_length=60, required=False)
@@ -66,12 +84,13 @@ class PatientForm(forms.Form):
         keep_private(
             self,
             cpf=CPF_MASK,
-            national_health_card=NUMERIC,
+            national_health_card=CNS_MASK,
             postal_code=CEP_MASK,
             phone=PHONE_MASK,
             phone_secondary=PHONE_MASK,
             email=EMAIL,
         )
+        _not_after_today(self, "birth_date")
 
     # The fieldsets of the page (#134), in order: every field in exactly one of them.
     GROUPS = (
@@ -102,13 +121,19 @@ class StatusForm(forms.Form):
     status = forms.ChoiceField(label=_("Situação"), choices=Patient.Status.choices)
     deceased_on = forms.DateField(label=_("Data do óbito"), required=False, widget=_date_input())
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _not_after_today(self, "deceased_on")
+
 
 class GuardianForm(forms.Form):
     name = forms.CharField(label=_("Nome"), max_length=200)
     relationship = forms.ChoiceField(label=_("Relação"), choices=PatientGuardian.Relationship.choices)
-    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False)
-    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False)
-    email = forms.EmailField(label=_("Email"), required=False)
+    cpf = forms.CharField(label=_("CPF"), max_length=14, required=False, help_text=DIGITS_HELP)
+    phone = forms.CharField(label=_("Telefone"), max_length=20, required=False, help_text=DIGITS_HELP)
+    email = forms.EmailField(
+        label=_("E-mail"), required=False, error_messages={"invalid": _("Informe um e-mail como nome@exemplo.com.br.")}
+    )
     is_legal_representative = forms.BooleanField(label=_("Representante legal"), required=False)
     is_financial_responsible = forms.BooleanField(label=_("Responsável financeiro"), required=False)
 
@@ -121,7 +146,13 @@ class GuardianForm(forms.Form):
 
 class CoverageForm(forms.Form):
     insurer_name = forms.CharField(label=_("Operadora"), max_length=120)
-    insurer_code = forms.CharField(label=_("Registro ANS"), max_length=6, required=False)
+    # The service keeps the digits: "123.456" is 6 digits, so the typed text may be longer (#159).
+    insurer_code = forms.CharField(
+        label=_("Registro ANS"),
+        max_length=10,
+        required=False,
+        help_text=_("Os 6 dígitos do registro da operadora, na carteirinha."),
+    )
     plan_name = forms.CharField(label=_("Plano"), max_length=120, required=False)
     card_number = forms.CharField(label=_("Número da carteirinha"), max_length=40)
     holder_name = forms.CharField(label=_("Titular"), max_length=200, required=False)
@@ -130,7 +161,7 @@ class CoverageForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        keep_private(self, insurer_code=NUMERIC, card_number={"spellcheck": "false"})
+        keep_private(self, insurer_code={**NUMERIC, "placeholder": "000000"}, card_number={"spellcheck": "false"})
 
 
 class ConsentForm(forms.Form):
@@ -206,7 +237,11 @@ def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None
 
 
 class ImportUploadForm(forms.Form):
-    file = forms.FileField(label=_("Arquivo CSV (UTF-8 ou Windows-1252, separado por vírgula ou ponto e vírgula)"))
+    file = forms.FileField(
+        label=_("Arquivo CSV"),
+        help_text=_("UTF-8 ou Windows-1252, separado por vírgula ou ponto e vírgula. Até 10 MB e 20.000 linhas."),
+        widget=forms.ClearableFileInput(attrs={"accept": ".csv,text/csv"}),
+    )
 
 
 class ImportMappingForm(forms.Form):

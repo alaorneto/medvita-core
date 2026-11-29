@@ -74,3 +74,16 @@ def test_the_error_of_an_item_says_which_item(ready):  # noqa: F811
     assert "Item 2 · Desconto: O desconto passa o valor do item." in html
     assert re.search(r'id="id_item-1-discount_amount_error"', html)
     assert 'value="Curativo"' in html
+
+
+def test_a_wrong_date_in_the_charges_filter_is_told_on_the_filter(ready):  # noqa: F811
+    """#159: never a 404; the period in the wrong order is told too."""
+    client = client_for(ready.a.reception)
+    wrong = client.get(url(ready, "charges"), {"due_from": "2026-13-01"})
+    assert wrong.status_code == 400
+    html = wrong.content.decode()
+    assert "Informe uma data válida." in html and 'href="#due_from"' in html
+    links_lead_somewhere(html)
+    inverted = client.get(url(ready, "charges"), {"due_from": "2026-03-10", "due_to": "2026-03-01"})
+    assert inverted.status_code == 400 and "Vencimento de" in inverted.content.decode()
+    assert client.get(url(ready, "charges"), {"due_from": "2026-03-01"}).status_code == 200

@@ -261,6 +261,7 @@ class AttachForm(forms.Form):
 
     file = forms.FileField(
         label=_("Exame ou documento externo (PDF, JPEG, PNG)"),
+        help_text=_("Até 20 MB."),
         widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
         error_messages={"required": _("Escolha um arquivo.")},
     )
@@ -300,6 +301,12 @@ class AllergyForm(PrivateForm):
         error_messages={"required": _("Escolha a gravidade. Se não souber, marque Não informada.")},
     )
     noted_on = forms.DateField(label=_("Desde"), required=False, widget=_date())
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        from django.utils import timezone
+
+        super().__init__(*args, **kwargs)
+        self.fields["noted_on"].widget.attrs["max"] = timezone.localdate().isoformat()  # Never in the future (#159).
 
 
 class MedicationForm(PrivateForm):

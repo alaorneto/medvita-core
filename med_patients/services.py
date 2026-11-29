@@ -81,7 +81,7 @@ def _date(value: object, field: str, errors: dict[str, list[str]]) -> date | Non
     try:
         return date.fromisoformat(str(value))
     except ValueError:
-        errors[field] = [gettext("Use uma data válida (AAAA-MM-DD).")]
+        errors[field] = [gettext("Informe uma data válida.")]
         return None
 
 
@@ -108,27 +108,27 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, 
         elif name == "cpf":
             value = validators.digits(raw)
             if value and not validators.valid_cpf(value):
-                errors[name] = [gettext("CPF inválido.")]
+                errors[name] = [cpf_message(value)]
             clean[name] = value
         elif name == "national_health_card":
             value = validators.digits(raw)
             if value and not validators.valid_cns(value):
-                errors[name] = [gettext("Cartão Nacional de Saúde inválido.")]
+                errors[name] = [gettext("O CNS tem 15 dígitos e começa com 1, 2, 7, 8 ou 9. Confira o número.")]
             clean[name] = value
         elif name in ("phone", "phone_secondary"):
             value = validators.normalize_phone(raw)
             if not validators.valid_phone(value):
-                errors[name] = [gettext("Telefone inválido: use DDD e número, com DDI opcional.")]
+                errors[name] = [phone_message()]
             clean[name] = value
         elif name == "postal_code":
             value = validators.digits(raw)
             if not validators.valid_postal_code(value):
-                errors[name] = [gettext("CEP inválido: use 8 dígitos.")]
+                errors[name] = [gettext("O CEP tem 8 dígitos.")]
             clean[name] = value
         elif name == "state":
             value = _text(raw).upper()
             if not validators.valid_state(value):
-                errors[name] = [gettext("UF inválida.")]
+                errors[name] = [gettext("Escolha a UF na lista.")]
             clean[name] = value
         elif name == "email":
             value = _text(raw).lower()
@@ -139,7 +139,7 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, 
                 try:
                     validate_email(value)
                 except ValidationError:
-                    errors[name] = [gettext("Email inválido.")]
+                    errors[name] = [email_message()]
             clean[name] = value
         elif name == "sex":
             value = _text(raw) or Patient.Sex.UNKNOWN
@@ -154,7 +154,7 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, 
         else:
             value = _text(raw)
             if len(value) > TEXT_LIMITS.get(name, 200):
-                errors[name] = [gettext("Texto longo demais.")]
+                errors[name] = [limit_message(TEXT_LIMITS.get(name, 200))]
             clean[name] = value
     if not partial or "full_name" in values:
         if not clean.get("full_name"):
@@ -162,6 +162,36 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, 
     if errors:
         raise InvalidInput(errors)
     return clean
+
+
+# Messages that say what to fix and never repeat the value typed: a CPF is personal data (#159).
+def cpf_message(value: str) -> str:
+    """Why a CPF (its digits) is refused: how many digits are missing or left over, or the check digits."""
+    from django.utils.translation import ngettext
+
+    if len(value) < 11:
+        missing = 11 - len(value)
+        return ngettext("O CPF tem 11 dígitos; falta %(n)s.", "O CPF tem 11 dígitos; faltam %(n)s.", missing) % {
+            "n": missing
+        }
+    if len(value) > 11:
+        extra = len(value) - 11
+        return ngettext("O CPF tem 11 dígitos; sobra %(n)s.", "O CPF tem 11 dígitos; sobram %(n)s.", extra) % {
+            "n": extra
+        }
+    return gettext("Os dígitos verificadores não batem. Confira o número.")
+
+
+def limit_message(limit: int) -> str:
+    return gettext("Use até %(limit)s caracteres.") % {"limit": f"{limit:,}".replace(",", ".")}
+
+
+def phone_message() -> str:
+    return gettext("Informe DDD e número, com 10 ou 11 dígitos.")
+
+
+def email_message() -> str:
+    return gettext("Informe um e-mail como nome@exemplo.com.br.")
 
 
 def apply_search_name(patient: Patient) -> None:
@@ -202,9 +232,9 @@ def clean_guardian_values(values: dict[str, Any]) -> dict[str, Any]:
     if clean["relationship"] not in PatientGuardian.Relationship.values:
         errors["relationship"] = [gettext("Escolha uma das opções.")]
     if clean["cpf"] and not validators.valid_cpf(clean["cpf"]):
-        errors["cpf"] = [gettext("CPF inválido.")]
+        errors["cpf"] = [cpf_message(clean["cpf"])]
     if not validators.valid_phone(clean["phone"]):
-        errors["phone"] = [gettext("Telefone inválido: use DDD e número, com DDI opcional.")]
+        errors["phone"] = [phone_message()]
     if clean["email"]:
         from django.core.exceptions import ValidationError
         from django.core.validators import validate_email
@@ -212,9 +242,9 @@ def clean_guardian_values(values: dict[str, Any]) -> dict[str, Any]:
         try:
             validate_email(clean["email"])
         except ValidationError:
-            errors["email"] = [gettext("Email inválido.")]
+            errors["email"] = [email_message()]
     if len(clean["notes"]) > 2000:
-        errors["notes"] = [gettext("Texto longo demais.")]
+        errors["notes"] = [limit_message(2000)]
     if errors:
         raise InvalidInput(errors)
     return clean
@@ -239,8 +269,10 @@ def clean_coverage_values(values: dict[str, Any]) -> dict[str, Any]:
         errors["insurer_code"] = [gettext("O registro ANS tem 6 dígitos.")]
     if not clean["card_number"] or len(clean["card_number"]) > 40:
         errors["card_number"] = [gettext("Informe o número da carteirinha (até 40 caracteres).")]
-    if len(clean["plan_name"]) > 120 or len(clean["holder_name"]) > 200:
-        errors["plan_name" if len(clean["plan_name"]) > 120 else "holder_name"] = [gettext("Texto longo demais.")]
+    if len(clean["plan_name"]) > 120:
+        errors["plan_name"] = [limit_message(120)]
+    if len(clean["holder_name"]) > 200:
+        errors["holder_name"] = [limit_message(200)]
     if errors:
         raise InvalidInput(errors)
     return clean

@@ -32,7 +32,10 @@ class MoneyField(forms.CharField):
 
     def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
         kwargs.setdefault("max_length", 20)
-        kwargs.setdefault("widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}))
+        kwargs.setdefault("help_text", _("Em reais, com vírgula nos centavos."))
+        kwargs.setdefault(
+            "widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off", "placeholder": "0,00"})
+        )
         super().__init__(*args, **kwargs)
         self.min_amount = min_amount
         self.max_amount = max_amount
@@ -78,8 +81,15 @@ def apply_service_errors(form: forms.Form, error: Any, rows: Any = ()) -> None:
 
 
 class SetupForm(forms.Form):
-    desk_name = forms.CharField(label=_("Nome do caixa"), max_length=120, required=False)
-    price_list_name = forms.CharField(label=_("Nome da tabela de preços"), max_length=120, required=False)
+    desk_name = forms.CharField(
+        label=_("Nome do caixa"), max_length=120, required=False, help_text=_("Em branco, fica Caixa da recepção.")
+    )
+    price_list_name = forms.CharField(
+        label=_("Nome da tabela de preços"),
+        max_length=120,
+        required=False,
+        help_text=_("Em branco, fica Tabela particular."),
+    )
     writer_groups = forms.MultipleChoiceField(
         label=_("Grupos que recebem no caixa"), required=False, widget=forms.CheckboxSelectMultiple
     )
@@ -116,16 +126,26 @@ class ChargeForm(forms.Form):
     """Who pays the charge; its lines are ``TableItemForm`` or ``FreeItemForm`` rows (#132)."""
 
     payer_name = forms.CharField(
-        label=_("Pagador (vazio: o paciente)"),
+        label=_("Pagador"),
         max_length=200,
         required=False,
+        help_text=_("Em branco, a conta sai no nome do paciente."),
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
     payer_document = forms.CharField(
         label=_("CPF ou CNPJ do pagador"),
         max_length=18,
         required=False,
-        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off", "spellcheck": "false"}),
+        help_text=_("Só números; a pontuação entra sozinha."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "numeric",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "data-mask": "tax-id",
+                "placeholder": "000.000.000-00 ou 00.000.000/0000-00",
+            }
+        ),
     )
 
 
@@ -179,7 +199,7 @@ class PaymentForm(forms.Form):
     )
     amount = MoneyField(label=_("Valor"), min_amount=1)
     installments = forms.IntegerField(
-        label=_("Parcelas (cartão de crédito)"),
+        label=_("Parcelas"),
         min_value=1,
         max_value=24,
         initial=1,
@@ -188,9 +208,10 @@ class PaymentForm(forms.Form):
         widget=forms.NumberInput(attrs={"data-payment-only": " ".join(INSTALLMENT_METHODS)}),
     )
     authorization_code = forms.CharField(
-        label=_("Código de autorização (cartão)"),
+        label=_("Código de autorização"),
         max_length=40,
         required=False,
+        help_text=_("Só nos cartões: o código do comprovante da maquininha."),
         widget=forms.TextInput(
             attrs={"autocomplete": "off", "spellcheck": "false", "data-payment-only": " ".join(AUTHORIZED_METHODS)}
         ),
@@ -199,6 +220,39 @@ class PaymentForm(forms.Form):
     def clean_installments(self) -> int:
         # Not sent when the script folds the field away: a single installment.
         return self.cleaned_data.get("installments") or 1
+
+
+class ChargesFilterForm(forms.Form):
+    """The filter of the charges list, in the query string: a wrong date is told on its field, never a 404 (#159)."""
+
+    status = forms.ChoiceField(label=_("Situação"), required=False)
+    due_from = forms.DateField(
+        label=_("Vencimento de"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+    due_to = forms.DateField(
+        label=_("Vencimento até"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+
+    def __init__(self, *args: Any, statuses: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["status"].choices = [("", _("Todas")), *statuses]
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        first, last = data.get("due_from"), data.get("due_to")
+        if first and last and first > last:
+            self.add_error("due_to", _("Use uma data igual ou depois de “Vencimento de”."))
+        return data
+
+    def value(self, name: str) -> Any:
+        """The value of a field when it is right; a wrong one does not filter."""
+        return self.cleaned_data.get(name) if name not in self.errors else None
 
 
 class ReasonForm(forms.Form):
@@ -221,6 +275,11 @@ class ReasonForm(forms.Form):
 
 
 class PriceForm(forms.Form):
-    code = forms.CharField(label=_("Código"), max_length=40)
+    code = forms.CharField(
+        label=_("Código"),
+        max_length=40,
+        help_text=_("O código da cobrança, como no tipo de atendimento da agenda."),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "CONS-01"}),
+    )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))

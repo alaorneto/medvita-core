@@ -377,9 +377,14 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     from .models import Charge
 
-    status = request.GET.get("status") or ""
-    due_from = _query_date(request, "due_from")
-    due_to = _query_date(request, "due_to")
+    statuses = ((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices)
+    form = finance_forms.ChargesFilterForm(request.GET or None, statuses=statuses, auto_id="%s")
+    valid = form.is_valid() if form.is_bound else True
+    if not form.is_bound:
+        form.cleaned_data = {}
+    status = form.value("status") or ""
+    due_from = form.value("due_from")
+    due_to = form.value("due_to")
     try:
         page = _service().charges(
             actor=request.user,
@@ -406,11 +411,12 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             status=status,
             due_from=due_from,
             due_to=due_to,
-            filtered=bool(query),
-            status_options=((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices),
+            filtered=bool(query) or not valid,
+            filter_form=form,
             next_url=next_url,
             rows=[{"charge": item, "patient": names.get(item.patient_id)} for item in page.items],
         ),
+        status=200 if valid else 400,
     )
 
 

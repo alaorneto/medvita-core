@@ -9,6 +9,14 @@ const MASKS = {
     if (digits.length > 11) return null;
     return digits.replace(/^(\d{3})(\d)/, "$1.$2").replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3").replace(/\.(\d{3})(\d{1,2})$/, ".$1-$2");
   },
+  // 000 0000 0000 0000 (#159)
+  cns: (digits) => {
+    if (digits.length > 15) return null;
+    return digits
+      .replace(/^(\d{3})(\d)/, "$1 $2")
+      .replace(/^(\d{3}) (\d{4})(\d)/, "$1 $2 $3")
+      .replace(/^(\d{3}) (\d{4}) (\d{4})(\d)/, "$1 $2 $3 $4");
+  },
   // 00000-000
   cep: (digits) => {
     if (digits.length > 8) return null;
