@@ -124,7 +124,7 @@ Local: Windows 11, Python 3.14, virtualenv próprio com o núcleo instalado da t
 - `package extract` de cada um num diretório novo: nenhum `AGENTS.md`, `.gitattributes`, `tests/apps/` nem arquivo da raiz; cada pacote leva só os próprios testes.
 - `package validate` com outra chave no lugar de `katua-tech` → recusado.
 
-**Instalação** (`docs/deployment.md` e `docs/updates.md` do núcleo `v0.8.0`):
+**Instalação** (guias de [deployment](https://github.com/alaorneto/skeleton/blob/v0.8.0/docs/deployment.md) e de [atualização](https://github.com/alaorneto/skeleton/blob/v0.8.0/docs/updates.md) do núcleo `v0.8.0`):
 
 1. Base: `migrate`, `sync_table_catalog` (125 tabelas) e `check_skeleton_schema` (válido) com a role owner; `skeleton-deployment-agent initialize --inventory {"apps":[]} --core-package django-skeleton-0.8.0.skapp` → geração 0, núcleo `installed`.
 2. Web e `serve` no ar; `/health/live/` e `/health/ready/` → 200.
