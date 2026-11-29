@@ -2,15 +2,24 @@
 # A tag e a GitHub Release são criadas pelo workflow "Versão e release" (dev-workflow); este só anexa
 # os pacotes, o índice assinado e a chave pública. A chave privada vem do secret SKAPP_SIGNING_KEY,
 # vive só num arquivo temporário com permissão restrita e é apagada no fim; nunca é impressa.
+#
+# A release é criada com o GITHUB_TOKEN, e um evento criado por ele não dispara outro workflow: por
+# isso este roda quando "Versão e release" termina (workflow_run) e publica a release mais nova que
+# ainda não tem os pacotes (#49). Sem a chave configurada, o disparo automático avisa e não falha; a
+# execução manual (uma tag antiga, ou de novo depois de uma falha) falha. O núcleo instalado é o que a
+# própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época.
 name: Publicação dos pacotes
 
 on:
+  workflow_run:
+    workflows: ["Versão e release"]
+    types: [completed]
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da versão a publicar (por exemplo, v0.1.0)"
+        description: "Tag da versão a publicar (por exemplo, v0.2.0)"
         required: true
 
 permissions:
@@ -22,20 +31,47 @@ env:
 
 jobs:
   publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Tag
         id: tag
-        run: echo "tag=${{ github.event.release.tag_name || inputs.tag }}" >> "${GITHUB_OUTPUT}"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTOMATIC: ${{ github.event_name == 'workflow_run' }}
+          HAS_KEY: ${{ secrets.SKAPP_SIGNING_KEY != '' }}
+          ASKED: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${ASKED}"
+          if [ "${AUTOMATIC}" = "true" ]; then
+            tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+            if [ -z "${tag}" ] || gh release view "${tag}" --json assets --jq '.assets[].name' | grep -q '\.skapp$'; then
+              echo "Nenhuma release nova sem pacotes."; tag=""
+            elif [ "${HAS_KEY}" != "true" ]; then
+              echo "::warning::${tag} não tem pacotes e o secret SKAPP_SIGNING_KEY não está configurado (docs/releasing.md)."; tag=""
+            fi
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+      - if: steps.tag.outputs.tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.tag.outputs.tag }}
           fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - if: steps.tag.outputs.tag != ''
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
-      - run: python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${SKELETON_REF}"
-      - name: Pacotes assinados e índice
+      - if: steps.tag.outputs.tag != ''
+        name: Núcleo fixado pela tag
+        run: |
+          set -euo pipefail
+          ref="$(sed -n 's/^  SKELETON_REF: *//p' .github/workflows/ci.yml | head -1)"
+          echo "Núcleo da tag: ${ref:-${SKELETON_REF}}"
+          python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${ref:-${SKELETON_REF}}"
+      - if: steps.tag.outputs.tag != ''
+        name: Pacotes assinados e índice
         env:
           SKAPP_SIGNING_KEY: ${{ secrets.SKAPP_SIGNING_KEY }}
           SKAPP_PUBLIC_KEY: ${{ vars.SKAPP_PUBLIC_KEY }}
@@ -64,12 +100,14 @@ jobs:
             --expires-at "$(date -u -d '+180 days' +%Y-%m-%dT%H:%M:%SZ)" --generation "$(date -u +%s)" \
             dist/med_*.skapp
           rm -f "${key}"
-      - name: Tema Medvita como zip, para instâncias que preferem enviar o pacote
+      - if: steps.tag.outputs.tag != ''
+        name: Tema Medvita como zip, para instâncias que preferem enviar o pacote
         env:
           DJANGO_SETTINGS_MODULE: skeleton.testing.host.settings
           TAG: ${{ steps.tag.outputs.tag }}
         run: python -m django appearance --skip-checks build-package med_patients/themes/medvita --output "dist/medvita-theme-${TAG#v}.zip"
-      - name: Anexar à release
+      - if: steps.tag.outputs.tag != ''
+        name: Anexar à release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
