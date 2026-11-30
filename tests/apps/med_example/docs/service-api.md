@@ -12,7 +12,7 @@
 
 ### `ExampleService`
 
-`setup`, `notes`, `add_note` e `bill`; as docstrings trazem autorização, erros e efeitos.
+`setup`, `notes`, `read_note`, `add_note` e `bill`; as docstrings trazem autorização, erros e efeitos. `read_note` mostra como um add-on grava a leitura do próprio conteúdo clínico na trilha do prontuário (`RecordsService.record_read`).
 
 ## DTOs
 

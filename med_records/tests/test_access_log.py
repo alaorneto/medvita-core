@@ -3,14 +3,16 @@
 import io
 
 import pytest
+from django.db import DatabaseError, connection, transaction
 from django.test import Client
 
 from applications.med_patients.service_api import PatientService
 from skeleton.service_api import Conflict, Forbidden, NotFound
 from skeleton.service_api.access import AccessService
 
-from ..models import AccessLog
+from ..models import AccessLog, PatientChart
 from ..service_api import RecordsService
+from ..trail import write_access
 from .helpers import new_patient, open_chart, prepare, save, start
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
@@ -55,6 +57,54 @@ def test_reads_are_recorded_once_per_person_and_window(ready, chart):
         row.action = "export"
         with pytest.raises(Exception, match="(?i)cannot be changed|immutable"):
             row.save()
+
+
+def test_record_read_refuses_a_call_from_the_records_app(ready, chart):
+    """``target_app`` is the app of the calling code: this module belongs to the records app (#183)."""
+    with ready.as_user(ready.a.doctor) as doctor:
+        for app, table in (("med_example", "med_example.examplenote"), ("med_records", "med_records.encounter")):
+            with pytest.raises(Forbidden) as error:
+                service().record_read(
+                    actor=doctor, chart_id=chart.sysid, target_app=app, target_table=table, target_id=chart.sysid
+                )
+            assert error.value.code == "foreign_app"
+    with ready.as_user(ready.a.admin):
+        assert not AccessLog.objects.filter(chart_id=chart.sysid).exclude(target_app="").exists()
+
+
+def test_a_trail_line_never_changes_nor_goes_away(ready, chart):
+    """No path changes or removes a line, internal or of another app (#183): model, bulk update, SQL."""
+    via = "slot:med_patients.summary_panels"
+    with ready.as_user(ready.a.doctor) as doctor:
+        write_access(
+            doctor,
+            PatientChart.objects.get(pk=chart.sysid),
+            "read",
+            target_app="med_example",
+            target_table="med_example.examplenote",
+            target_id=chart.sysid,
+            via=via,
+        )
+    with ready.as_user(ready.a.admin):
+        row = AccessLog.objects.get(chart_id=chart.sysid, target_app="med_example")
+        row.via = "slot:med_example.other"
+        with pytest.raises(Exception, match="(?i)cannot be changed|immutable"):
+            row.save()
+        row = AccessLog.objects.get(pk=row.pk)
+        with pytest.raises(Exception, match="(?i)cannot be changed|immutable"):
+            row.delete()
+        with pytest.raises(Exception):  # noqa: B017, PT011 - the core refuses bulk writes with its own error
+            AccessLog.objects.filter(pk=row.pk).update(target_app="med_patients")
+        table = connection.ops.quote_name(AccessLog._meta.db_table)
+        for statement in (
+            f"UPDATE skeleton.{table} SET via = 'x', revision = revision + 1 WHERE sysid = %s",  # noqa: S608
+            f"UPDATE skeleton.{table} SET deleted_at = now(), revision = revision + 1 WHERE sysid = %s",  # noqa: S608
+            f"DELETE FROM skeleton.{table} WHERE sysid = %s",  # noqa: S608
+        ):
+            with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(statement, [row.pk])
+        row = AccessLog.objects.get(pk=row.pk)
+        assert (row.via, row.target_app, row.deleted_at) == (via, "med_example", None)
 
 
 def test_attachments_of_chart_and_encounter(ready, chart):

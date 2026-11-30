@@ -14,6 +14,7 @@ from .models import ExampleBoard, ExampleNote
 
 APP_LABEL = "med_example"
 BOARD_TABLE = "med_example.exampleboard"
+NOTE_TABLE = "med_example.examplenote"
 
 __all__ = ["ExampleService", "NoteInfo"]
 
@@ -97,6 +98,30 @@ class ExampleService(ServiceAPI):
         board = _board(actor)
         rows = ExampleNote.objects.filter(board=board, patient_id=as_uuid(patient_id, field="patient_id"))
         return tuple(note_info(row) for row in rows.order_by("created_at", "sysid"))
+
+    @service_method(read_only=True, since="0.1.0")
+    def read_note(self, *, actor: Any, note_id: UUID, chart_id: UUID, via: str = "") -> NoteInfo:
+        """One note, read as clinical content: the read goes to the trail of the patient's chart (#183).
+
+        Autorização: leitura do quadro; a de ``RecordsService.record_read`` (leitura do prontuário).
+        Erros: NotFound para nota ilegível ou prontuário ilegível; os de ``record_read``.
+        Efeitos: grava a leitura na trilha do prontuário, depois de autorizar a da nota.
+        """
+        from applications.med_records.service_api import RecordsService
+
+        board = _board(actor)
+        row = ExampleNote.objects.filter(board=board, pk=as_uuid(note_id, field="note_id")).first()
+        if row is None:
+            raise NotFound()
+        RecordsService().record_read(
+            actor=actor,
+            chart_id=chart_id,
+            target_app=APP_LABEL,
+            target_table=NOTE_TABLE,
+            target_id=row.pk,
+            via=via,
+        )
+        return note_info(row)
 
     @service_method(read_only=False, since="0.1.0")
     def add_note(self, *, actor: Any, patient_id: UUID, text: str, keep: bool = False) -> NoteInfo:

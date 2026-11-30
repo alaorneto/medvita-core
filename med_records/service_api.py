@@ -6,6 +6,7 @@ methods that say so, and every such read is recorded in the chart's read trail.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -582,12 +583,80 @@ class AccessLogEntry:
     at: datetime
     origin: str = "web"
     client_id: str = ""
+    # The app whose content was read through ``record_read`` (#183), by code and name, and the
+    # label of its table; empty for the reads of this app.
+    target_app: str = ""
+    via: str = ""
+    target_app_name: str = ""
+    target_table_label: str = ""
+
+
+def _external_labels(row: AccessLog) -> tuple[str, str]:
+    """The name of the app and the label of the table of another app's read (codes when gone)."""
+    from django.apps import apps
+
+    if not row.target_app:
+        return "", ""
+    try:
+        app = str(apps.get_app_config(row.target_app).verbose_name)
+    except LookupError:
+        app = row.target_app
+    try:
+        table = str(apps.get_model(row.target_table)._meta.verbose_name)
+    except (LookupError, ValueError):
+        table = row.target_table
+    return app, table
 
 
 def access_log_entry(row: AccessLog) -> AccessLogEntry:
     return AccessLogEntry(
-        row.pk, row.actor_id, row.action, row.target_table, row.target_id, as_utc(row.at), row.origin, row.client_id
+        row.pk,
+        row.actor_id,
+        row.action,
+        row.target_table,
+        row.target_id,
+        as_utc(row.at),
+        row.origin,
+        row.client_id,
+        row.target_app,
+        row.via,
+        *_external_labels(row),
     )
+
+
+# The actions another app records on its own clinical content (#183); ``via`` says where in it the read came from.
+EXTERNAL_READ_ACTIONS = ("read", "print", "export")
+_TABLE_KEY = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+_VIA = re.compile(r"^[a-z][a-z0-9_]*(?:[:.][a-z][a-z0-9_]*)*$")
+
+
+def _external_table(app: str, table_key: object) -> str:
+    """A table of ``app`` with a TableSpec that authorizes its rows; ``InvalidInput`` otherwise."""
+    from django.apps import apps
+
+    from skeleton.access.derivation import is_authorizable
+
+    refused = InvalidInput({"target_table": [gettext("Informe uma tabela registrada da própria app.")]})
+    if not isinstance(table_key, str) or len(table_key) > 60 or not _TABLE_KEY.fullmatch(table_key):
+        raise refused
+    if table_key.split(".", 1)[0] != app:
+        raise refused
+    try:
+        model = apps.get_model(table_key)
+    except LookupError:
+        raise refused from None
+    if model._meta.label_lower != table_key or not is_authorizable(model):
+        raise refused
+    return table_key
+
+
+def _via(value: object) -> str:
+    """An internal place of the calling app (``slot:med_patients.header_highlights``), never free text."""
+    if value == "":
+        return ""
+    if not isinstance(value, str) or len(value) > 80 or not _VIA.fullmatch(value):
+        raise InvalidInput({"via": [gettext("Use um código interno de até 80 caracteres, sem dado pessoal.")]})
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -2301,6 +2370,48 @@ class RecordsService(ServiceAPI):
             raise Forbidden()
         rows = AccessLog.objects.filter(chart=chart).order_by("-at", "-sysid")
         return paginate(rows, convert=access_log_entry, cursor=cursor, page_size=page_size, key=("-at", "-sysid"))
+
+    @service_method(read_only=True, since="0.4.0")
+    def record_read(
+        self,
+        *,
+        actor: Any,
+        chart_id: UUID,
+        target_app: str,
+        target_table: str,
+        target_id: UUID,
+        action: str = "read",
+        via: str = "",
+    ) -> None:
+        """Record in the chart's read trail a read of clinical content of the calling app (#183).
+
+        A app que chama autoriza a própria leitura e chama depois; o método não devolve conteúdo
+        nem lê nada da app chamadora. Como as leituras deste serviço, grava mesmo com a organização
+        só para leitura.
+        Autorização: leitura do arquivo do prontuário; ``target_app`` é a app do código que chama
+        (pela pilha, como os registries), nunca o próprio prontuário, e está ativa na organização.
+        Erros: NotFound para prontuário ilegível; Forbidden("foreign_app") para ``target_app`` que não é a
+        app que chama; Unavailable para ``target_app`` inativa; InvalidInput para ``target_table`` que não é
+        tabela da ``target_app`` com TableSpec, ``action`` fora de ``read``, ``print`` e ``export``,
+        ``target_id`` inválido e ``via`` fora do formato de código interno (até 80 caracteres).
+        Efeitos: grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora);
+        a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só.
+        """
+        from skeleton.service_api.applications import ApplicationService
+
+        from .extension import calling_app
+        from .trail import write_access
+
+        if not isinstance(target_app, str) or target_app == APP_LABEL or target_app != calling_app():
+            raise Forbidden(gettext("Uma app só registra a leitura do próprio conteúdo."), code="foreign_app")
+        ApplicationService().require_enabled(actor=actor, app_id=target_app)
+        table = _external_table(target_app, target_table)
+        if action not in EXTERNAL_READ_ACTIONS:
+            raise InvalidInput({"action": [gettext("Use read, print ou export.")]})
+        target = as_uuid(target_id, field="target_id")
+        place = _via(via)
+        chart = _chart(actor, chart_id)
+        write_access(actor, chart, action, target_app=target_app, target_table=table, target_id=target, via=place)
 
     @service_method(read_only=False, since="0.1.0")
     def attach_to_chart(

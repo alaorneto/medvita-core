@@ -256,6 +256,14 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
 
+#### `record_read(*, actor, chart_id, target_app, target_table, target_id, action='read', via='') -> None`
+
+Record in the chart's read trail a read of clinical content of the calling app (#183).
+
+- **Autorização:** leitura do arquivo do prontuário; ``target_app`` é a app do código que chama (pela pilha, como os registries), nunca o próprio prontuário, e está ativa na organização.
+- **Erros:** NotFound para prontuário ilegível; Forbidden("foreign_app") para ``target_app`` que não é a app que chama; Unavailable para ``target_app`` inativa; InvalidInput para ``target_table`` que não é tabela da ``target_app`` com TableSpec, ``action`` fora de ``read``, ``print`` e ``export``, ``target_id`` inválido e ``via`` fora do formato de código interno (até 80 caracteres).
+- **Efeitos:** grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora); a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só.
+
 #### `remove_consumption(*, actor, encounter_id, consumption_id, expected_revision) -> EncounterInfo`
 
 Remove an item recorded in the actor's draft.
@@ -390,6 +398,10 @@ Recompute the seal of an encounter from the stored content and its sections.
 | `at` | `datetime` |
 | `origin` | `str` |
 | `client_id` | `str` |
+| `target_app` | `str` |
+| `via` | `str` |
+| `target_app_name` | `str` |
+| `target_table_label` | `str` |
 
 ### `AllergyInfo`
 
@@ -753,6 +765,8 @@ Nunca conteúdo clínico, título de documento nem nome do paciente. O `kind` de
 
 `register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` acrescentam um painel à página do atendimento assinado e à do documento emitido ("Assinar com ICP-Brasil"), depois do conteúdo do prontuário; rascunho não tem painel. Com `template`, o painel é renderizado com `panel`, `organization_id`, `encounter_id` (ou `document_id`) e os pares que `context(actor=..., encounter_id=...)` devolver, em texto; com `url_name`, vira um link para a página da app, que recebe `org` e o `sysid`. `visible(...)`, opcional, esconde o painel. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
 
+`record_read(actor=..., chart_id=..., target_app=..., target_table=..., target_id=..., action="read", via="")` (#183) grava na trilha de leitura do prontuário a leitura de conteúdo clínico da própria app (uma avaliação nutricional, um plano alimentar, o que uma contribuição de encaixe mostra), com a mesma origem e a mesma janela de 5 minutos das leituras do prontuário. A app autoriza a própria leitura e chama em seguida; o método autoriza pela leitura do prontuário (`NotFound` para prontuário ilegível, sem gravar), não devolve conteúdo e não lê nada da app. `target_app` é conferida pela pilha de chamadas, como nos registries: uma app não grava em nome de outra nem do prontuário (`Forbidden("foreign_app")`) e precisa estar ativa (`Unavailable`). `target_table` é uma tabela da própria app com `TableSpec` que autoriza as linhas; `action` é `read`, `print` ou `export`; `via` é um código interno curto (`slot:med_patients.header_highlights`), letras minúsculas, `_`, `:` e `.`, sem dado pessoal. Como as leituras deste serviço, grava mesmo com a organização só para leitura. A trilha mostra o nome da app e o rótulo da tabela (o `verbose_name` do modelo).
+
 `encounter_panels` e `document_panels` autorizam pela leitura do arquivo (quem não lê recebe `NotFound`, e a página, 404) e só devolvem painéis de apps ativas na organização; um `visible`, `context` ou template que falha esconde só aquele painel e vai para o log pelo código e pelo tipo do erro.
 
 ## Contribuições a outras apps
@@ -768,3 +782,4 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 |---|---|
 | 0.1.0 | Primeira versão |
 | 0.2.0 | Painéis de outras apps no atendimento assinado e no documento emitido (`register_encounter_panel`, `register_document_panel`, `encounter_panels`, `document_panels`, `PanelInfo`); itens consumidos no atendimento (`register_consumable_provider`, `ConsumableItem`, `consumable_items`, `add_consumption`, `remove_consumption`, `ConsumptionInput`, `ConsumptionInfo`, `ConsumableOption`, `consumption` no fim de `EncounterInfo`, com padrão, e o evento `items_consumed`); entrada e histórico do prontuário (#133): `my_drafts` e `DraftInfo` (os rascunhos do ator), `encounter_history` e `EncounterLine` (tipos de seção e queixa principal de cada atendimento, com a leitura na trilha) |
+| 0.4.0 | Leitura de conteúdo clínico de outra app na trilha do prontuário (#183): `record_read`; `target_app`, `via`, `target_app_name` e `target_table_label` no fim de `AccessLogEntry`, com padrão |

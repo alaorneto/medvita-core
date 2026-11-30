@@ -50,6 +50,29 @@ def _caller_label() -> str | None:
     return None
 
 
+# Frames of the core between a service method of this app and the code that called it.
+_SERVICE_PLUMBING = ("skeleton.service_api", "functools", "contextlib")
+
+
+def calling_app() -> str | None:
+    """The app whose code called a service method of this app (#183), from the call stack.
+
+    Like the registries: the first frame outside this app's plumbing and the core's service API
+    decides, so the answer never comes from an argument. A frame of no app (a script, a test at
+    the root of the repository) gives ``None``.
+    """
+    from django.apps import apps
+
+    frame = sys._getframe(1)
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        if module not in _PLUMBING and not module.startswith(_SERVICE_PLUMBING):
+            config = apps.get_containing_app_config(module)
+            return config.label if config is not None else None
+        frame = frame.f_back
+    return None
+
+
 def _check_code(kind: str, code: object, caller: str | None) -> str:
     if not isinstance(code, str) or not _CODE.fullmatch(code):
         raise ValueError(f"{kind}: code must look like '<app_label>.<name>' (got {code!r}).")
