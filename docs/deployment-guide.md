@@ -5,7 +5,7 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 ## 1. Operador da plataforma
 
 1. Ligue as apps first-party de que a suíte depende: `SKELETON_BUNDLED_APPS=calendar,ledger`.
-2. Instale os quatro pacotes (`med_patients`, `med_scheduling`, `med_records`, `med_finance`), nesta ordem, pelo fluxo de pacotes `.skapp` do núcleo, com a chave pública do publicador `katua-tech` no trust store.
+2. Instale os quatro pacotes (`med_patients`, `med_scheduling`, `med_records`, `med_finance`), nesta ordem, pela fonte GitHub do repositório ([abaixo](#instalar-pela-fonte-github)) ou enviando os `.skapp` da release na aba "Enviar pacote" de `/platform/updates/apps/`. Nos dois casos o agente precisa aprovar o publicador `katua-tech`.
 3. Torne as apps disponíveis para a organização da clínica (calendário, livro contábil e as quatro).
 4. Carregue a tabela CID-10, que o repositório não distribui: baixe a oficial do DATASUS, converta para um CSV `code;description` (uma linha por código, como `J45.0;Asma predominantemente alérgica`) e rode:
 
@@ -16,6 +16,41 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 
 5. Com a cobrança da plataforma ligada, cadastre no catálogo de cobrança os produtos das quatro apps e os planos (seção 4).
 6. Ative a marca Medvita: instalar a suíte não ativa o tema. Em `/platform/appearance/`, na tabela "Temas de apps", pré-visualize o tema "Medvita" (da app Pacientes) e clique em "Ativar". Ele troca as cores nos modos claro e escuro, o logo, o ícone, o nome do produto e o rodapé da instância; a marca própria de cada clínica continua valendo nas telas dela. Pelo console: `python manage.py appearance show` mostra o tema ativo. Uma instância que prefere enviar o pacote encontra o `medvita-theme-<versão>.zip` anexado à release. Desinstalar o `med_patients` tira o tema do catálogo e a instância volta ao tema do núcleo (a prévia de desinstalação avisa).
+
+### Instalar pela fonte GitHub
+
+O agente do núcleo lê o índice assinado (`skeleton-index.json`) da release mais recente do repositório e baixa dele os pacotes. Instalar e atualizar passam a ser escolhas na tela, sem baixar nem enviar arquivo. Os passos abaixo valem para o núcleo `v0.12.0` em containers. Nessa versão, o publicador confiável e o token de repositório privado só entram pelo `agent.json`, editado à mão (passos 1 e 2). O cadastro dos dois pela plataforma, sem arquivo nem reinício, está pedido ao núcleo em alaorneto/skeleton#1042 (publicadores) e alaorneto/skeleton#1043 (token por fonte); quando sair, os passos 1 e 2 viram formulários em `/platform/updates/`. A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
+
+1. **Aprovar o publicador.** Baixe `katua-tech.pub.pem` da release e confira que ele é igual à chave que o publicador divulgou. Com o agente parado, grave a chave e acrescente `katua-tech` em `approved_publishers`, num container avulso do serviço `agent`:
+
+   ```sh
+   docker compose stop agent
+   docker compose run --rm --no-deps -T -v "$PWD/katua-tech.pub.pem:/import/katua-tech.pub.pem:ro" \
+     agent python - <<'PY'
+   import json, os, shutil
+   os.makedirs("/agent/private/publishers", mode=0o700, exist_ok=True)
+   shutil.copyfile("/import/katua-tech.pub.pem", "/agent/private/publishers/katua-tech.pub.pem")
+   path = "/agent/private/agent.json"
+   config = json.load(open(path))
+   config["approved_publishers"]["katua-tech"] = "/agent/private/publishers/katua-tech.pub.pem"
+   with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
+       json.dump(config, file, indent=2)
+   os.replace(path + ".new", path)
+   PY
+   docker compose up -d --force-recreate agent
+   ```
+
+   Num cluster, repita em cada nó. Nunca troque o publicador do núcleo (`skeleton`): ele continua sendo o da fonte oficial.
+2. **Repositório privado** (pule se for público). Crie no GitHub um fine-grained token só com **Contents: Read-only** e só para o repositório das apps. Grave-o em `/agent/private/github-token`, com permissão 0600 e dono igual ao usuário do agente, e acrescente ao `agent.json`, pelo mesmo procedimento do passo 1, `"github": {"token_file": "/agent/private/github-token"}`. Na `v0.12.0`, o agente usa um só token para todas as fontes privadas, e um fine-grained token vale para um único dono de repositório: fontes privadas de donos diferentes só funcionam juntas com o token por fonte (alaorneto/skeleton#1043).
+3. **Cadastrar a fonte.** Em `/platform/updates/`, aba **Fontes**, cadastre o repositório `alaorneto/medvita-core` com o publicador `katua-tech` e o canal `stable`. Marque "privado" se for o caso: a opção só aparece com o token configurado. Clique em **Verificar agora**.
+4. **Instalar.** Em `/platform/updates/apps/`, as quatro apps aparecem como publicadas e ainda não instaladas. Clique em **Preparar instalação** nesta ordem: `med_patients`, `med_scheduling`, `med_records`, `med_finance`. Confira a prévia (publicador `katua-tech`, núcleo compatível, migrations) e confirme cada uma.
+5. **Atualizar.** O agente consulta as fontes a cada 6 horas. Uma versão nova aparece em "Atualizações de aplicativos" e é aplicada pelo mesmo caminho.
+
+Mensagens comuns na aba Fontes:
+- `publisher_not_approved`: falta o passo 1.
+- `github_token_missing`: falta o passo 2.
+- `source_index_missing`: a release mais recente ainda não tem o índice; logo depois de uma publicação, espere o workflow terminar.
+- `catalogue_verification_failed`: o índice venceu; o publicador o renova todo mês ([publicação](releasing.md#o-índice-da-fonte-github)).
 
 ## 2. Administrador da clínica
 

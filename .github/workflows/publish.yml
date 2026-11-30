@@ -1,13 +1,21 @@
 # Publica os quatro pacotes .skapp, assinados pela chave do publicador katua-tech, numa tag de versão.
 # A tag e a GitHub Release são criadas pelo workflow "Versão e release" (dev-workflow); este só anexa
-# os pacotes, o índice assinado e a chave pública. A chave privada vem do secret SKAPP_SIGNING_KEY,
-# vive só num arquivo temporário com permissão restrita e é apagada no fim; nunca é impressa.
+# os pacotes, o tema, o índice assinado e a chave pública. A chave privada vem do secret
+# SKAPP_SIGNING_KEY, vive só num arquivo temporário com permissão restrita e é apagada no fim; nunca é
+# impressa.
 #
 # A release é criada com o GITHUB_TOKEN, e um evento criado por ele não dispara outro workflow: por
 # isso este roda quando "Versão e release" termina (workflow_run) e publica a release mais nova que
 # ainda não tem os pacotes (#49). Sem a chave configurada, o disparo automático avisa e não falha; a
 # execução manual (uma tag antiga, ou de novo depois de uma falha) falha. O núcleo instalado é o que a
 # própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época.
+#
+# Fonte GitHub do núcleo (#171): o agente lê o anexo skeleton-index.json da release mais recente e
+# baixa cada pacote da release que a entrada aponta (artifact "<tag>/<arquivo>"). Por isso o índice é
+# acumulado (--previous, o da release mais recente que já tem um) e vai sempre para a release mais
+# recente. Uma versão publicada não muda: numa tag que já tem pacotes, eles são baixados, validados e
+# indexados, nunca montados de novo. O índice vale 120 dias e é renovado todo mês (schedule, ou a
+# execução manual sem tag), com geração maior e as mesmas entradas.
 name: Publicação dos pacotes
 
 on:
@@ -16,44 +24,64 @@ on:
     types: [completed]
   release:
     types: [published]
+  schedule:
+    - cron: "23 6 1 * *"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag da versão a publicar (por exemplo, v0.2.0)"
-        required: true
+        description: "Tag da versão a publicar (por exemplo, v0.3.0); vazio só renova o índice"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 env:
   SKELETON_REPOSITORY: alaorneto/skeleton
   SKELETON_REF: v0.12.0
+  PUBLISHER: katua-tech
+  INDEX: skeleton-index.json
+  INDEX_DAYS: "120"
 
 jobs:
   publish:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Tag
+      - name: Tag e modo
         id: tag
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          AUTOMATIC: ${{ github.event_name == 'workflow_run' }}
+          EVENT: ${{ github.event_name }}
           HAS_KEY: ${{ secrets.SKAPP_SIGNING_KEY != '' }}
           ASKED: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
+          latest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
           tag="${ASKED}"
-          if [ "${AUTOMATIC}" = "true" ]; then
-            tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          mode="publish"
+          if [ "${EVENT}" = "schedule" ] || { [ "${EVENT}" = "workflow_dispatch" ] && [ -z "${tag}" ]; }; then
+            mode="renew"; tag="${latest}"
+          elif [ "${EVENT}" = "workflow_run" ]; then
+            tag="${latest}"
             if [ -z "${tag}" ] || gh release view "${tag}" --json assets --jq '.assets[].name' | grep -q '\.skapp$'; then
               echo "Nenhuma release nova sem pacotes."; tag=""
-            elif [ "${HAS_KEY}" != "true" ]; then
-              echo "::warning::${tag} não tem pacotes e o secret SKAPP_SIGNING_KEY não está configurado (docs/releasing.md)."; tag=""
+            fi
+          fi
+          if [ -n "${tag}" ] && [ "${HAS_KEY}" != "true" ]; then
+            if [ "${EVENT}" = "workflow_run" ] || [ "${EVENT}" = "schedule" ]; then
+              echo "::warning::O secret SKAPP_SIGNING_KEY não está configurado (docs/releasing.md)."; tag=""
             fi
           fi
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "latest=${latest}" >> "${GITHUB_OUTPUT}"
+          echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
+          echo "Modo ${mode}, tag ${tag:-nenhuma}, release mais recente ${latest:-nenhuma}."
       - if: steps.tag.outputs.tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -71,11 +99,30 @@ jobs:
           echo "Núcleo da tag: ${ref:-${SKELETON_REF}}"
           python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${ref:-${SKELETON_REF}}"
       - if: steps.tag.outputs.tag != ''
+        name: Pacotes já publicados e índice anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p published previous
+          gh release download "${TAG}" --pattern '*.skapp' --pattern 'medvita-theme-*.zip' --dir published 2>/dev/null \
+            || echo "A release ${TAG} ainda não tem pacotes."
+          # O índice que o agente lê é o da release mais recente; o anterior é o mais novo que existe.
+          for release in $(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '.[].tagName'); do
+            if gh release download "${release}" --pattern "${INDEX}" --dir previous 2>/dev/null; then
+              echo "Índice anterior: ${release}."; break
+            fi
+          done
+          ls -l published previous
+      - if: steps.tag.outputs.tag != ''
         name: Pacotes assinados e índice
         env:
           SKAPP_SIGNING_KEY: ${{ secrets.SKAPP_SIGNING_KEY }}
           SKAPP_PUBLIC_KEY: ${{ vars.SKAPP_PUBLIC_KEY }}
           TAG: ${{ steps.tag.outputs.tag }}
+          MODE: ${{ steps.tag.outputs.mode }}
         run: |
           set +x
           set -euo pipefail
@@ -85,30 +132,73 @@ jobs:
           key="$(mktemp)"
           trap 'rm -f "${key}"' EXIT
           printf '%s\n' "${SKAPP_SIGNING_KEY}" > "${key}"
-          mkdir -p dist
+          mkdir -p dist upload
           printf '%s\n' "${SKAPP_PUBLIC_KEY}" > dist/katua-tech.pub.pem
-          printf '{"katua-tech": "katua-tech.pub.pem"}' > dist/trust.json
-          version="${TAG#v}"
-          for package in med_patients med_scheduling med_records med_finance; do
-            python -m skeleton.system.packages build --app-root "${package}" --git-ref "${TAG}" \
-              --output "dist/${package}-${version}.skapp" --private-key "${key}"
-            python tools/check_package.py "dist/${package}-${version}.skapp" "${package}"
-            python -m skeleton.system.packages validate --trust-store dist/trust.json "dist/${package}-${version}.skapp"
-          done
-          python -m skeleton.system.packages index --output dist/index.json --private-key "${key}" \
-            --trust-store dist/trust.json --publisher katua-tech \
-            --expires-at "$(date -u -d '+180 days' +%Y-%m-%dT%H:%M:%SZ)" --generation "$(date -u +%s)" \
-            dist/med_*.skapp
+          printf '{"%s": "katua-tech.pub.pem"}' "${PUBLISHER}" > dist/trust.json
+          previous=()
+          if [ -f "previous/${INDEX}" ]; then
+            previous=(--previous "previous/${INDEX}")
+          elif [ "${MODE}" = "renew" ]; then
+            echo "::notice::Nenhuma release tem ${INDEX}; nada a renovar."; exit 0
+          fi
+          # Uma pré-release (v0.4.0-beta.1) entra no canal dela; a fonte do núcleo lê só "stable" por padrão.
+          channel="stable"
+          case "${TAG}" in *-alpha*) channel="alpha" ;; *-beta*) channel="beta" ;; *-rc*) channel="rc" ;; esac
+          artifacts=()
+          if [ "${MODE}" = "publish" ]; then
+            version="${TAG#v}"
+            for package in med_patients med_scheduling med_records med_finance; do
+              file="${package}-${version}.skapp"
+              if [ -f "published/${file}" ]; then
+                echo "${file}: já publicado, não é montado de novo."
+                cp "published/${file}" "dist/${file}"
+              else
+                python -m skeleton.system.packages build --app-root "${package}" --git-ref "${TAG}" \
+                  --output "dist/${file}" --private-key "${key}"
+                cp "dist/${file}" "upload/${file}"
+              fi
+              python tools/check_package.py "dist/${file}" "${package}"
+              python -m skeleton.system.packages validate --trust-store dist/trust.json "dist/${file}"
+              artifacts+=("dist/${file}")
+            done
+          fi
+          python -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
+            --trust-store dist/trust.json --publisher "${PUBLISHER}" \
+            --expires-at "$(date -u -d "+${INDEX_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)" --generation "$(date -u +%s)" \
+            --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${artifacts[@]}"
           rm -f "${key}"
-      - if: steps.tag.outputs.tag != ''
+          python -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
+          python - "dist/${INDEX}" <<'PY'
+          import json, sys
+          entries = json.load(open(sys.argv[1]))["catalog"]["entries"]
+          for entry in sorted(entries, key=lambda item: (item["component_id"], item["version"])):
+              tag, _, name = entry["artifact"].partition("/")
+              assert tag and name and "/" not in name, f"artifact fora de <tag>/<arquivo>: {entry['artifact']}"
+              print(entry["component_id"], entry["version"], entry["artifact"], entry["digest"])
+          PY
+      - if: steps.tag.outputs.tag != '' && steps.tag.outputs.mode == 'publish'
         name: Tema Medvita como zip, para instâncias que preferem enviar o pacote
         env:
           DJANGO_SETTINGS_MODULE: skeleton.testing.host.settings
           TAG: ${{ steps.tag.outputs.tag }}
-        run: python -m django appearance --skip-checks build-package med_patients/themes/medvita --output "dist/medvita-theme-${TAG#v}.zip"
+        run: |
+          set -euo pipefail
+          theme="medvita-theme-${TAG#v}.zip"
+          if [ -f "published/${theme}" ]; then echo "${theme}: já publicado."; exit 0; fi
+          python -m django appearance --skip-checks build-package med_patients/themes/medvita --output "upload/${theme}"
       - if: steps.tag.outputs.tag != ''
         name: Anexar à release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.tag.outputs.tag }}
-        run: gh release upload "${TAG}" dist/med_*.skapp dist/medvita-theme-*.zip dist/index.json dist/katua-tech.pub.pem --clobber
+          LATEST: ${{ steps.tag.outputs.latest }}
+        run: |
+          set -euo pipefail
+          # Pacotes e tema só quando foram montados agora: um anexo publicado nunca é trocado.
+          shopt -s nullglob
+          new=(upload/*)
+          if [ "${#new[@]}" -gt 0 ]; then gh release upload "${TAG}" "${new[@]}"; fi
+          gh release upload "${TAG}" dist/katua-tech.pub.pem --clobber
+          gh release upload "${LATEST:-${TAG}}" "dist/${INDEX}" --clobber
+          echo "Índice anexado a ${LATEST:-${TAG}}."

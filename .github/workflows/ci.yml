@@ -132,8 +132,25 @@ jobs:
             python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json"               --destination "${RUNNER_TEMP}/extracted/${package}" "${RUNNER_TEMP}/${package}.skapp" > /dev/null
             test -f "${RUNNER_TEMP}/extracted/${package}/manifest.json" || find "${RUNNER_TEMP}/extracted/${package}" -name manifest.json | grep -q .
           done
-          python -m skeleton.system.packages index --output "${RUNNER_TEMP}/index.json"             --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech             --expires-at "$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)" --generation 1             "${RUNNER_TEMP}"/med_*.skapp
-          python -m skeleton.system.packages validate-index --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/index.json"
+          # O índice como a publicação o monta para a fonte GitHub do núcleo (#171): artifact "<tag>/<arquivo>",
+          # depois renovado com --previous e sem pacotes, que mantém as entradas e sobe a geração.
+          expires="$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)"
+          python -m skeleton.system.packages index --output "${RUNNER_TEMP}/first-index.json" \
+            --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
+            --expires-at "${expires}" --generation 1 --channel stable --artifact-base v0.0.0-ci "${RUNNER_TEMP}"/med_*.skapp
+          python -m skeleton.system.packages index --output "${RUNNER_TEMP}/skeleton-index.json" \
+            --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
+            --expires-at "${expires}" --generation 2 --previous "${RUNNER_TEMP}/first-index.json"
+          python -m skeleton.system.packages validate-index --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/skeleton-index.json"
+          python - "${RUNNER_TEMP}/skeleton-index.json" <<'PY'
+          import json, sys
+          entries = json.load(open(sys.argv[1]))["catalog"]["entries"]
+          assert len(entries) == 4, entries
+          for entry in entries:
+              tag, _, name = entry["artifact"].partition("/")
+              assert tag == "v0.0.0-ci" and name.endswith(".skapp") and "/" not in name, entry["artifact"]
+          print("índice acumulado:", sorted(entry["artifact"] for entry in entries))
+          PY
 
   # Agregador exigido pelo ruleset da main: falha se qualquer job acima falhar.
   ci:

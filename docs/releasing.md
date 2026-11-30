@@ -9,6 +9,18 @@ As quatro apps andam num trem de versão: têm sempre a mesma versão, escrita p
 3. O workflow **Publicação dos pacotes** (`.github/workflows/publish.yml`) roda quando **Versão e release** termina com sucesso (`workflow_run`): a release é criada com o `GITHUB_TOKEN`, e um evento dele não dispara outro workflow, então esperar o evento `release` deixava as releases sem pacotes (#49). Ele pega a release final mais nova que ainda não tem `.skapp`, instala o núcleo que a tag fixa no `ci.yml` dela, monta os quatro pacotes da tag, assina com a chave do publicador `katua-tech`, confere cada um (`tools/check_package.py` e `package validate`), monta o índice assinado e anexa pacotes, índice, tema e chave pública à release. Sem a chave configurada, o disparo automático só avisa.
 4. Uma tag que saiu sem pacotes (a `v0.1.0` e a `v0.2.0`, antes da chave) é publicada à mão, depois de configurada a chave: `gh workflow run publish.yml -f tag=v0.2.0`. A execução manual falha sem a chave.
 
+## O índice da fonte GitHub
+
+A instância instala e atualiza as apps pela fonte GitHub do núcleo (aba "Fontes" de `/platform/updates/`; [guia de implantação](deployment-guide.md#instalar-pela-fonte-github)). O agente lê o anexo `skeleton-index.json` da **release mais recente** e baixa cada pacote da release que a entrada aponta. Por isso a publicação (#171):
+
+- grava o índice como `skeleton-index.json`, com o campo `artifact` de cada entrada em `<tag>/<arquivo>` (`--artifact-base`);
+- acumula o índice da release mais recente que já tem um (`--previous`), para o caminho de atualização ver as versões anteriores, e anexa o resultado sempre à release mais recente;
+- põe uma pré-release (`v0.4.0-beta.1`) no canal dela (`alpha`, `beta` ou `rc`); a fonte do núcleo lê só `stable`, salvo se o operador escolher outros canais;
+- não monta de novo um pacote já publicado: numa tag que já tem os `.skapp`, ela os baixa, valida e indexa, e só anexa o que montou agora. Rodar de novo numa tag não muda nenhum pacote;
+- dá ao índice validade de 120 dias e o renova no dia 1 de cada mês (`schedule`), com geração maior e as mesmas entradas. Para renovar à mão: `gh workflow run publish.yml` sem tag. O GitHub desliga o agendamento depois de 60 dias sem atividade no repositório: confira que a renovação continua rodando, porque índice vencido bloqueia a fonte.
+
+As releases `v0.2.0` e `v0.3.0` saíram com um `index.json` no formato antigo, que o agente não lê; ele fica anexado. A `v0.3.0` ganhou o `skeleton-index.json` com `gh workflow run publish.yml -f tag=v0.3.0`.
+
 ## O que o responsável precisa ter feito
 
 - **Release do núcleo.** Os manifestos apontam para o núcleo pela faixa `compatibility.skeleton`, e o CI e a publicação instalam o núcleo da tag de uma release publicada (`SKELETON_REF`, hoje `v0.12.0`). Subir o núcleo segue "Trocar o núcleo" em [desenvolvimento](development.md#ci).
@@ -18,12 +30,13 @@ As quatro apps andam num trem de versão: têm sempre a mesma versão, escrita p
 ## Como conferir
 
 - `gh run list --workflow release.yml --limit 1` e `gh run list --workflow publish.yml --limit 1` terminam com sucesso.
-- A release tem os quatro `.skapp`, o `index.json` e a chave pública.
+- A release tem os quatro `.skapp`, o tema e a chave pública, e a release mais recente tem o `skeleton-index.json`.
+- `python -m skeleton.system.packages validate-index --trust-store trust.json skeleton-index.json` aceita o índice, e cada `artifact` está em `<tag>/<arquivo>`.
 - Numa instalação limpa do núcleo, com a chave pública no trust store, os quatro pacotes passam em `package validate` e são instalados pelo fluxo de atualizações do núcleo.
 
 ## Ensaio
 
-O job `packages` do CI ensaia a publicação a cada PR, com uma chave descartável do próprio job: monta os quatro pacotes da revisão commitada, confere o conteúdo, valida, inspeciona, extrai e monta e valida o índice. Nada é publicado.
+O job `packages` do CI ensaia a publicação a cada PR, com uma chave descartável do próprio job: monta os quatro pacotes da revisão commitada, confere o conteúdo, valida, inspeciona, extrai, monta o índice no formato da fonte GitHub, renova-o com `--previous` e o valida. Nada é publicado.
 
 ## Desfazer
 
