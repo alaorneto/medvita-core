@@ -40,7 +40,7 @@ Mensagens comuns na aba Fontes:
    - **Profissional de saúde** e **Médico**: atendem e escrevem no prontuário dos arquivos que lhes forem concedidos.
    - **Financeiro**: preços, caixa e relatórios.
    - **Administrador da clínica**: consulta os cadastros; administrar continua sendo do papel de administrador da organização.
-2. Na tela de acesso do núcleo (`/o/<org>/access/`), ponha as pessoas nesses grupos. Os grupos dos perfis aparecem como "Oferecido por <app>": o nome, o papel e as permissões deles não se alteram por lá, só as pessoas. Não é preciso criar grupo nenhum à mão.
+2. Na tela de acesso do núcleo (`/o/<org>/access/`), ponha as pessoas nesses grupos. Os grupos dos perfis aparecem como "Oferecido por <app>": o nome, o papel e as permissões deles não se alteram por lá, só as pessoas. Não é preciso criar grupo nenhum à mão. Um add-on ativado soma as tabelas dele a esses grupos e pode trazer grupos próprios, que aparecem do mesmo jeito ([perfis de acesso](extension-points.md#perfis-de-acesso)).
 3. Abra a lista "Configuração da clínica" (em **Configurações → Apps**, `/o/<org>/admin/`, ou direto em `/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos na ordem. Cada página já vem com os grupos dos perfis marcados; confira e envie:
    1. **Pacientes**: o cadastro, escrito pela Recepção, pelo Profissional de saúde e pelo Médico, lido pelo Financeiro e pelo Administrador da clínica.
    2. **Agenda médica**: o consultório, gerido pela Recepção (que também cuida da lista de espera) e lido pelos outros grupos.
@@ -51,7 +51,7 @@ Mensagens comuns na aba Fontes:
 6. Em **Financeiro → Preços** (ou **Configurações → Apps → Tabela de preços**), cadastre os itens com os códigos de cobrança.
 7. Confira, no livro contábil, o plano de contas e as chaves do financeiro (receita de atendimentos, dinheiro, Pix, cartões, banco, aportes e retiradas).
 
-Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** (`/o/<org>/admin/`) traz um cartão por página de configuração, só para quem tem `apps.manage` (o administrador da organização ou o gestor de apps); cada cartão leva à página da app, que confere de novo quem pode abri-la. Desativar uma app tira os cartões dela.
+Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** (`/o/<org>/admin/`) traz um cartão por página de configuração, só para quem tem `apps.manage` (o administrador da organização ou o gestor de apps); cada cartão leva à página da app, que confere de novo quem pode abri-la. Desativar uma app tira os cartões dela, e um add-on ativo acrescenta os seus ([configurações](extension-points.md#configurações)).
 
 | Cartão | App | Página |
 |---|---|---|
@@ -116,4 +116,5 @@ De `0.12.x` o caminho é `0.12.x → 0.13.0 → 0.14.0 → 0.15.0`, um passo por
 - A quebra da `v0.14.0` é da cobrança: os produtos por app e os termos de preço (`limits`, franquias, trial) foram substituídos por pacotes (pacote base e add-ons, [cobrança](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/billing.md)). Antes do passo, deixe no máximo um preço ativo por produto e moeda; depois, ponha as quatro apps num pacote, dê preço a ele e atribua-o às organizações. Um limite de profissionais que vinha do plano passa a vir dos limites da organização (seção 4).
 - A `v0.14.0` também traz o cadastro de publicadores e do token de cada fonte privada pela plataforma: uma instância que aprovou `katua-tech` no `agent.json` pode deixá-lo lá ou retirá-lo do arquivo e cadastrá-lo na aba **Publicadores** (seção 1).
 - Leia as mudanças incompatíveis no [CHANGELOG do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/CHANGELOG.md). Para as apps da suíte não há mudança de dados.
+- As telas da suíte passam a mostrar o que os add-ons contribuem pelos encaixes de interface do núcleo. Um add-on que ainda usa os registries de tela antigos (abas, painéis e ações) continua aparecendo até a 0.5.0 da suíte, que os retira ([registries de tela depreciados](extension-points.md#registries-de-tela-depreciados)): confira com o publicador do add-on a versão que contribui pelos encaixes antes de atualizar para a 0.5.0.
 - Os perfis da suíte (seção 2) chegam às organizações que já usam as apps na reconciliação que roda depois do `migrate` (ou com `python manage.py reconcile_app_profiles`). Os grupos criados antes à mão não são tocados: um deles com o mesmo nome de um perfil (Recepção, Financeiro) faz o grupo do perfil se chamar "Recepção (app)" ou "Financeiro (app)", e o aviso sai no comando. A clínica pode continuar com os grupos que já tem: as concessões existentes continuam valendo, e um grupo de perfil só abre um registro (cadastro, consultório, agenda, arquivo clínico, caixa) depois de receber a concessão nele.

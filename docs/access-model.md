@@ -66,7 +66,7 @@ As apps declaram no manifesto os perfis de acesso da clínica ([perfis de acesso
 | Prontuário | leem e escrevem (prontuário da clínica) | Profissional de saúde, Médico |
 | Financeiro | recebem no caixa / só consultam / alteram os preços | Recepção, Financeiro / nenhum / Financeiro |
 
-Um grupo da organização com o mesmo nome de um perfil (criado à mão antes da 0.15.0 do núcleo) nunca é tomado: o grupo gerido recebe o sufixo " (app)" e o da organização fica como está, com as concessões que já tinha. Um add-on contribui para estes perfis com as tabelas dele, pelo `id` ([pontos de extensão](extension-points.md#6-perfis-de-acesso)).
+Um grupo da organização com o mesmo nome de um perfil (criado à mão antes da 0.15.0 do núcleo) nunca é tomado: o grupo gerido recebe o sufixo " (app)" e o da organização fica como está, com as concessões que já tinha. Um add-on contribui para estes perfis com as tabelas dele, pelo `id` ([pontos de extensão](extension-points.md#perfis-de-acesso)).
 
 ## Exemplo: clínica com recepção, dois médicos e financeiro
 

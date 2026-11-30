@@ -15,7 +15,7 @@ medvita-core/                     <- raiz do repositório git; não é pacote Py
   med_patients/                   <- pacote; o nome do diretório é o package_name
     AGENTS.md  .gitattributes  LICENSE  manifest.json
     apps.py  registration.py  models.py  policies.py  services.py
-    service_api.py  extension.py  forms.py  views.py  urls.py  api_urls.py
+    service_api.py  extension.py  slots.py  forms.py  views.py  urls.py  api_urls.py
     migrations/  templates/med_patients/  static/med_patients/
     themes/medvita/               <- o tema Medvita da instância (pacote de tema do núcleo)
     docs/spec.md  docs/adr.md  docs/service-api.md
@@ -25,7 +25,7 @@ medvita-core/                     <- raiz do repositório git; não é pacote Py
 
 - O `.gitattributes` que vale no empacotamento é o de cada pacote: `package build --app-root <pacote> --git-ref <rev>` exporta só a subárvore, com as regras dela. `AGENTS.md` e o próprio `.gitattributes` ficam fora do pacote.
 - Nenhum arquivo de `config/` nem cópia do núcleo entra no repositório.
-- `extension.py` guarda os registries que a app oferece; `service_api.py` os reexporta, porque é o único módulo que outra app pode importar.
+- `extension.py` guarda os registries de regra que a app oferece; `service_api.py` os reexporta, porque é o único módulo que outra app pode importar. `slots.py` declara os encaixes de interface das telas da app (na agenda, `interface_slots.py`, porque o `slots.py` dela é a conta dos horários livres) e converte os registries de tela depreciados nas contribuições equivalentes ([pontos de extensão](extension-points.md#encaixes-de-interface)).
 - `policies.py` guarda os atalhos de autorização da app, sempre sobre `authorized_queryset` e `require_record_action`.
 - **Tema da instância:** a marca Medvita (neutros em ardósia e estados nos dois modos, IBM Plex Sans em tudo, logo, logo escuro, ícone, nome do produto e rodapé) vive em `med_patients/themes/medvita/`, no formato do pacote de tema do Skeleton, declarada em `runtime.instance_themes` do manifesto do `med_patients`, a app que toda instalação da suíte tem. Ela chega à instância com a app, nunca se ativa sozinha e sai quando a app é desinstalada. Para mudar a marca, edite o diretório e confira com `python -m django appearance check-package med_patients/themes/medvita`; a versão do `theme.json` acompanha a da suíte. Nenhum template do núcleo é sobrescrito: o núcleo serve o tema pelas rotas `/brand/` e a marca da clínica vence por cima. O `README.md` do diretório diz de onde veio cada arquivo.
 
@@ -40,7 +40,7 @@ medvita-core/                     <- raiz do repositório git; não é pacote Py
 
 Comum aos quatro manifestos: `manifest_version: 2`, `kind: "app"`, `publisher: "katua-tech"` (exibido como Katuá Tech), `app_config: "applications.<pacote>.apps.<Classe>Config"`, a mesma `version`, a mesma faixa `compatibility.skeleton`, `lifecycle` com retenção dos dados, manutenção e backup, `runtime.default_enabled: false`, `runtime.documentation_root: "docs"` e `runtime.administration` com a seção "Configuração" e as telas `custom` de organização que levam às páginas de configuração da app (#182; abaixo). As faixas entre as apps da suíte usam a própria versão (`>=0.1.0,<0.2.0` na primeira linha), escritas pela automação.
 
-**Configurações → Apps (#182).** Cada app declara em `runtime.administration.screens` telas `scope: "organization"`, `kind: "custom"` e `organization_admin_only: true`, e o núcleo as mostra como cartões no grupo **Apps** da área de configuração da organização (`/o/<org>/admin/`) enquanto a app está ativa, só para quem tem `apps.manage` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/application-admin-ui-plan.md)): Pacientes, "Configuração da clínica"; Agenda médica, "Consultório"; Prontuário, "Arquivos clínicos"; Financeiro, "Caixa e livro contábil" e "Tabela de preços". O núcleo exige `apps.manage` em toda rota declarada como tela e a dispensa da ativação da app; por isso o `url_name` de cada tela é uma rota de entrada própria (`<app>:screen_<nome>`, em `screens/<nome>/`) que só redireciona para a página que já existe, e a página continua com a autorização e a ativação dela. Declarar a própria página prenderia o consultório e a tabela de preços a quem tem `apps.manage`, e a Recepção e o Financeiro deixariam de usá-las. Conferido por `tests/test_settings_screens.py`.
+**Configurações → Apps (#182).** Cada app declara em `runtime.administration.screens` telas `scope: "organization"`, `kind: "custom"` e `organization_admin_only: true`, e o núcleo as mostra como cartões no grupo **Apps** da área de configuração da organização (`/o/<org>/admin/`) enquanto a app está ativa, só para quem tem `apps.manage` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/application-admin-ui-plan.md); os cartões estão no [guia de implantação](deployment-guide.md#2-administrador-da-clínica), e como um add-on leva os dele, nos [pontos de extensão](extension-points.md#configurações)). O núcleo exige `apps.manage` em toda rota declarada como tela e a dispensa da ativação da app; por isso o `url_name` de cada tela é uma rota de entrada própria (`<app>:screen_<nome>`, em `screens/<nome>/`) que só redireciona para a página que já existe, e a página continua com a autorização e a ativação dela. Declarar a própria página prenderia o consultório e a tabela de preços a quem tem `apps.manage`, e a Recepção e o Financeiro deixariam de usá-las. Conferido por `tests/test_settings_screens.py`.
 
 Ordem de carga em `SKELETON_DEV_APPS` (a de `INSTALLED_APPS`): `med_patients`, `med_scheduling`, `med_records`, `med_finance`. First-party ligadas: `SKELETON_BUNDLED_APPS=calendar,ledger`.
 
@@ -59,7 +59,7 @@ Ordem de carga em `SKELETON_DEV_APPS` (a de `INSTALLED_APPS`): `med_patients`, `
  med_records   med_finance ─┘──► skeleton_ledger
 ```
 
-A seta aponta para a app de que se depende. No sentido da seta, uma app chama o `service_api` da outra. No sentido contrário, a app de baixo publica eventos de domínio e oferece registries; a de cima consome os eventos e se registra no `ready()`.
+A seta aponta para a app de que se depende. No sentido da seta, uma app chama o `service_api` da outra. No sentido contrário, a app de baixo publica eventos de domínio, oferece registries e declara encaixes nas telas; a de cima consome os eventos, se registra e contribui nos encaixes no `ready()`.
 
 **Agendas de atendimento e calendários do núcleo.** Cada agenda (`Schedule`) tem um calendário compartilhado do `skeleton_calendar`, com o mesmo acesso, onde as consultas e os bloqueios aparecem como eventos gerenciados (o tipo e o código, nunca o paciente). As regras de consulta (grade, tipos, hora marcada, ordem de chegada) são da agenda; o calendário é a projeção dela. Os outros calendários do núcleo (o pessoal de cada membro, os compartilhados) guardam eventos comuns e não passam pela agenda médica, que só os lista para quem os lê. O calendário de uma agenda é marcado no núcleo como gerenciado pela agenda médica: o acesso dele só muda pela agenda. Abrir, baixar o `.ics` e assinar um calendário (um link por pessoa e calendário) são páginas do núcleo: a agenda médica não gera link nem guarda token.
 
@@ -69,7 +69,9 @@ A seta aponta para a app de que se depende. No sentido da seta, uma app chama o 
 |---|---|---|
 | API de serviços | da app que depende para a dependência | a agenda lê o paciente com `PatientService().summary(...)` |
 | Eventos de domínio do núcleo | da dependência para quem depende | uma app que depende registra um consumidor de `med_scheduling.appointment_completed` no `ready()`; nenhuma app da suíte consome evento hoje, e o exemplo que roda nos testes é `tests/apps/med_example` |
-| Registries exportados pelo `service_api` | quem depende se registra na dependência | a agenda põe a aba "Consultas" na página do paciente; o financeiro põe a ação "Receber" na consulta |
+| Registries de regra exportados pelo `service_api` | quem depende se registra na dependência | o prontuário e o financeiro registram guardas de retenção e passos da configuração da clínica no `med_patients`; o financeiro registra a origem de conta da consulta |
+| Encaixes de interface do núcleo | qualquer app contribui na tela da dona só pelo nome do encaixe, sem depender dela | a agenda põe a aba "Consultas" na página do paciente; o prontuário e o financeiro põem "Atender" e "Receber" na consulta |
+| Perfis de acesso do núcleo | cada app soma as permissões dos próprios contêineres ao perfil de outra, pelo `id` | a agenda dá o `Schedule` à Recepção, perfil oferecido pelo `med_patients` ([modelo de acesso](access-model.md#perfis-da-suíte)) |
 | FK `PROTECT` por texto | integridade no banco | `Appointment.patient` aponta para `"med_patients.Patient"`; o banco impede excluir paciente com consulta |
 
 Uma FK entre apps nunca é caminho de leitura: o dado da outra app vem do serviço dela, que autoriza.

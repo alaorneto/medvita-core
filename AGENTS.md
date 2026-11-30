@@ -17,7 +17,7 @@ Este arquivo guarda só o que é comum às quatro apps. O que é de uma app est�
 
 - A raiz não é pacote Python. Cada app é um diretório com o nome do pacote e o `manifest.json` na raiz dele: `med_patients`, `med_scheduling`, `med_records`, `med_finance` (árvore e identidades em `docs/architecture.md`).
 - Dependências entre as apps só no sentido `med_patients` ← `med_scheduling` ← `med_records`, e `med_finance` sobre pacientes e agenda. A agenda usa `org.skeleton.calendar` e o financeiro `org.skeleton.ledger`. Toda dependência está declarada em `dependencies` do manifesto.
-- Uma app só importa de outra o `service_api` dela. O sentido contrário ao da dependência é feito por eventos de domínio do núcleo e pelos registries que cada app exporta no `service_api` (`docs/extension-points.md`).
+- Uma app só importa de outra o `service_api` dela. O sentido contrário ao da dependência é feito por eventos de domínio do núcleo, pelos registries que cada app exporta no `service_api` e pelos encaixes de interface que cada app declara nas telas (`docs/extension-points.md`).
 - `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento, que nunca entram num pacote.
 
 ## Regras da suíte
