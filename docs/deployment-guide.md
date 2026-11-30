@@ -35,15 +35,16 @@ Mensagens comuns na aba Fontes:
 
 ## 2. Administrador da clínica
 
-1. Ative as apps na organização (calendário e livro contábil antes das quatro).
-2. Crie os grupos na tela de acesso do núcleo (`/o/<org>/access/`) e ponha as pessoas neles. O núcleo não tem serviço para criar grupos; a suíte espera:
-   - **Recepção**: cadastra pacientes, marca consultas, recebe no caixa.
-   - **Profissionais de saúde**: atendem e escrevem no prontuário.
+1. Ative as apps na organização (calendário e livro contábil antes das quatro). A ativação cria os grupos dos perfis da suíte, já com as permissões de tabela de cada um ([perfis da suíte](access-model.md#perfis-da-suíte)):
+   - **Recepção**: cadastra pacientes, marca consultas, recebe no caixa; nunca lê o prontuário.
+   - **Profissional de saúde** e **Médico**: atendem e escrevem no prontuário dos arquivos que lhes forem concedidos.
    - **Financeiro**: preços, caixa e relatórios.
-3. Abra a lista "Configuração da clínica" (`/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos na ordem:
-   1. **Pacientes**: o cadastro, escrito pela Recepção e pelos Profissionais, lido pelo Financeiro.
-   2. **Agenda médica**: o consultório, lido por todos os grupos e gerido pela Recepção (que também cuida da lista de espera).
-   3. **Prontuário**: um arquivo da clínica para os Profissionais, ou um arquivo por profissional (depois de cadastrar os profissionais vinculados às pessoas).
+   - **Administrador da clínica**: consulta os cadastros; administrar continua sendo do papel de administrador da organização.
+2. Na tela de acesso do núcleo (`/o/<org>/access/`), ponha as pessoas nesses grupos. Os grupos dos perfis aparecem como "Oferecido por <app>": o nome, o papel e as permissões deles não se alteram por lá, só as pessoas. Não é preciso criar grupo nenhum à mão.
+3. Abra a lista "Configuração da clínica" (`/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos na ordem. Cada página já vem com os grupos dos perfis marcados; confira e envie:
+   1. **Pacientes**: o cadastro, escrito pela Recepção, pelo Profissional de saúde e pelo Médico, lido pelo Financeiro e pelo Administrador da clínica.
+   2. **Agenda médica**: o consultório, gerido pela Recepção (que também cuida da lista de espera) e lido pelos outros grupos.
+   3. **Prontuário**: um arquivo da clínica para o Profissional de saúde e o Médico, ou um arquivo por profissional (depois de cadastrar os profissionais vinculados às pessoas). A organização é escolhida de propósito; nunca marque a Recepção nem o Financeiro.
    4. **Financeiro**: o caixa (Recepção e Financeiro recebem) e a tabela de preços (o Financeiro altera); o livro contábil padrão é criado e preparado.
 4. Em **Agenda médica → Configuração**, cadastre os profissionais (vinculados às pessoas, com conselho e número: só eles assinam atendimentos e documentos), as salas e os tipos de atendimento. O código de cobrança de cada tipo é o código do item na tabela de preços.
 5. Em **Agenda médica → Agendas**, crie a agenda de cada profissional e a grade semanal. Na mesma página, cada pessoa assina no celular o calendário das agendas que lê ("Assinar no celular": um link por pessoa e calendário, criado na página do calendário), e "Calendários compartilhados" leva à página em que a clínica cria os calendários comuns (reuniões, férias, plantões).
@@ -55,9 +56,10 @@ Mensagens comuns na aba Fontes:
 | Grupo | Pacientes | Agenda | Prontuário | Financeiro |
 |---|---|---|---|---|
 | Recepção | cadastra e altera | marca, recebe a chegada, gere a lista de espera | nada | abre e fecha o caixa, recebe, emite recibo |
-| Profissionais de saúde | cadastra e altera | vê as agendas em que tem acesso | lê e escreve; assina o que escreve | nada |
+| Profissional de saúde, Médico | cadastra e altera | vê as agendas em que tem acesso | lê e escreve; assina o que escreve | nada |
 | Financeiro | lê | vê a configuração | nada | recebe, altera preços, relatórios |
-| Administrador | tudo, inclusive privacidade | tudo | tudo, inclusive a trilha de leitura | tudo |
+| Administrador da clínica | lê | vê a configuração | nada | nada |
+| Administrador da organização | tudo, inclusive privacidade | tudo | tudo, inclusive a trilha de leitura | tudo |
 
 ## 4. Planos e limites
 
@@ -102,3 +104,4 @@ De `0.12.x` o caminho é `0.12.x → 0.13.0 → 0.14.0 → 0.15.0`, um passo por
 - A quebra da `v0.14.0` é da cobrança: os produtos por app e os termos de preço (`limits`, franquias, trial) foram substituídos por pacotes (pacote base e add-ons, [cobrança](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/billing.md)). Antes do passo, deixe no máximo um preço ativo por produto e moeda; depois, ponha as quatro apps num pacote, dê preço a ele e atribua-o às organizações. Um limite de profissionais que vinha do plano passa a vir dos limites da organização (seção 4).
 - A `v0.14.0` também traz o cadastro de publicadores e do token de cada fonte privada pela plataforma: uma instância que aprovou `katua-tech` no `agent.json` pode deixá-lo lá ou retirá-lo do arquivo e cadastrá-lo na aba **Publicadores** (seção 1).
 - Leia as mudanças incompatíveis no [CHANGELOG do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/CHANGELOG.md). Para as apps da suíte não há mudança de dados.
+- Os perfis da suíte (seção 2) chegam às organizações que já usam as apps na reconciliação que roda depois do `migrate` (ou com `python manage.py reconcile_app_profiles`). Os grupos criados antes à mão não são tocados: um deles com o mesmo nome de um perfil (Recepção, Financeiro) faz o grupo do perfil se chamar "Recepção (app)" ou "Financeiro (app)", e o aviso sai no comando. A clínica pode continuar com os grupos que já tem: as concessões existentes continuam valendo, e um grupo de perfil só abre um registro (cadastro, consultório, agenda, arquivo clínico, caixa) depois de receber a concessão nele.

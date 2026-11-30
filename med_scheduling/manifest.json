@@ -35,6 +35,85 @@
   "publisher": "katua-tech",
   "python_dependencies": [],
   "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_scheduling.practice"
+          },
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_scheduling.schedule"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_scheduling.practice"
+          },
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_scheduling.schedule"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_scheduling.practice"
+          },
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_scheduling.schedule"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.clinic_admin",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_scheduling.practice"
+          }
+        ]
+      },
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_scheduling.practice"
+          }
+        ]
+      }
+    ],
     "administration": {
       "configuration_sections": [],
       "screens": [],

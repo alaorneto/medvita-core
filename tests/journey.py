@@ -3,6 +3,9 @@
 Organization A and B each get: the patient registry, the practice with Dra. Ana (the doctor of the
 clinic fixture) and her schedule (Mondays 08:00–12:00, written by the reception), the shared
 clinical archive (professionals), the cash desk (reception and finance) and the price C1.
+
+``set_up(..., pages=True)`` creates the four containers through the setup page of each app instead,
+submitted as it comes: with the groups of the suite's access profiles checked by default (#181).
 """
 
 from __future__ import annotations
@@ -38,24 +41,38 @@ def monday_at(hour: int, minute: int = 0) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=SP)
 
 
-def set_up(clinic: Any, side: Any) -> Clinic:
+# The setup pages in the order of the clinic setup list, with what the administrator has to choose.
+SETUP_PAGES = (
+    ("med_patients:setup", {}),
+    ("med_scheduling:setup", {}),
+    ("med_records:setup", {"mode": "shared"}),
+    ("med_finance:setup", {}),
+)
+
+
+def confirm_setups(side: Any) -> None:
+    """Submit the setup page of each app with what it comes with; only the chart's organization is chosen."""
+    from django.test import Client
+    from django.urls import reverse
+
+    client = Client()
+    client.force_login(side.admin)
+    for page, chosen in SETUP_PAGES:
+        url = reverse(page, args=(side.pk,))
+        form = client.get(url).context["form"]
+        data = {name: form[name].value() for name in form.fields if form[name].value() not in (None, "")}
+        response = client.post(url, {**data, **chosen})
+        assert response.status_code == 302, (page, response.status_code)
+
+
+def set_up(clinic: Any, side: Any, *, pages: bool = False) -> Clinic:
     groups = side.groups
+    if pages:
+        confirm_setups(side)
+    scheduling = SchedulingService()
     with clinic.as_user(side.admin, side.organization) as admin:
-        PatientService().setup(
-            actor=admin,
-            name="Pacientes",
-            writer_group_ids=(groups["reception"], groups["professionals"]),
-            reader_group_ids=(groups["finance"],),
-            idempotency_key="patients",
-        )
-        scheduling = SchedulingService()
-        scheduling.setup(
-            actor=admin,
-            practice_name="Consultório Central",
-            reader_group_ids=tuple(groups.values()),
-            manager_group_ids=(groups["reception"],),
-            idempotency_key="practice",
-        )
+        if not pages:
+            _set_up_by_services(admin, groups)
         professional = scheduling.register_professional(
             actor=admin,
             display_name="Dra. Ana",
@@ -76,13 +93,6 @@ def set_up(clinic: Any, side: Any) -> Clinic:
             writer_user_ids=(side.doctor.pk,),
             idempotency_key="schedule",
         )
-        RecordsService().setup(actor=admin, member_group_ids=(groups["professionals"],), idempotency_key="records")
-        FinanceService().setup(
-            actor=admin,
-            writer_group_ids=(groups["reception"], groups["finance"]),
-            price_manager_group_ids=(groups["finance"],),
-            idempotency_key="finance",
-        )
     with clinic.as_user(side.reception, side.organization) as actor:
         scheduling.set_availability(
             actor=actor,
@@ -95,6 +105,31 @@ def set_up(clinic: Any, side: Any) -> Clinic:
             actor=actor, code="C1", description="Consulta", amount=25000, idempotency_key="price"
         )
     return Clinic(side, professional, kind, schedule)
+
+
+def _set_up_by_services(admin: Any, groups: dict[str, Any]) -> None:
+    """The four setups called directly, with the groups the tests choose."""
+    PatientService().setup(
+        actor=admin,
+        name="Pacientes",
+        writer_group_ids=(groups["reception"], groups["professionals"]),
+        reader_group_ids=(groups["finance"],),
+        idempotency_key="patients",
+    )
+    SchedulingService().setup(
+        actor=admin,
+        practice_name="Consultório Central",
+        reader_group_ids=tuple(groups.values()),
+        manager_group_ids=(groups["reception"],),
+        idempotency_key="practice",
+    )
+    RecordsService().setup(actor=admin, member_group_ids=(groups["professionals"],), idempotency_key="records")
+    FinanceService().setup(
+        actor=admin,
+        writer_group_ids=(groups["reception"], groups["finance"]),
+        price_manager_group_ids=(groups["finance"],),
+        idempotency_key="finance",
+    )
 
 
 def new_patient(clinic: Any, side: Any, **values: Any) -> Any:

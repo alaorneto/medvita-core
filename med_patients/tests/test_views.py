@@ -207,3 +207,15 @@ def test_import_pages(ready, tmp_path):
         assert_safe(client.get(url(ready, "imports")))
         refused = client.post(url(ready, "imports"), {"file": SimpleUploadedFile("x.csv", b"Nome\n")})
         assert refused.status_code == 400
+
+
+def test_setup_page_checks_the_profile_groups(clinic):
+    groups = clinic.a.groups
+    form = client_for(clinic.a.admin).get(url(clinic, "setup")).context["form"]
+    assert set(form["writer_groups"].value()) == {
+        str(groups[key]) for key in ("reception", "professionals", "physicians")
+    }
+    assert set(form["reader_groups"].value()) == {str(groups[key]) for key in ("finance", "clinic_admins")}
+    # The page only suggests: the administrator still decides, and what was posted comes back as posted.
+    posted = client_for(clinic.a.admin).post(url(clinic, "setup"), {"name": ""}).context["form"]
+    assert posted["writer_groups"].value() == [] and posted["reader_groups"].value() == []

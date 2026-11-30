@@ -35,6 +35,32 @@
   "publisher": "katua-tech",
   "python_dependencies": [],
   "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_records.archive"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_records.archive"
+          }
+        ]
+      }
+    ],
     "administration": {
       "configuration_sections": [],
       "screens": [],

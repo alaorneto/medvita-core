@@ -108,7 +108,7 @@ Mesclar um PR empilhado leva o código só para a branch de base. Para ele chega
 | Fixture (`conftest.py` da raiz) | O que entrega |
 |---|---|
 | `skeleton_db` | O banco isolado da seção acima, com o schema recém-migrado e as asserções na role runtime |
-| `clinic` | As organizações A e B com as quatro apps, `skeleton_calendar` e `skeleton_ledger` abertas e ativas; em cada uma, `admin` (dono), `reception`, `doctor` e `finance`, e os grupos Recepção, Profissionais de saúde e Financeiro (`clinic.a.groups["reception"]` etc.). `clinic.as_user(user, organization)` abre o contexto de requisição do ator. Nenhum contêiner: cada app cria os seus pelo próprio `setup` |
+| `clinic` | As organizações A e B com as quatro apps, `skeleton_calendar` e `skeleton_ledger` abertas e ativas; em cada uma, `admin` (dono), `reception`, `doctor` e `finance`, e os grupos dos perfis da suíte com as pessoas neles: Recepção (`reception`), Profissional de saúde (`professionals`) e Médico (`physicians`) com o `doctor`, Financeiro (`finance`) e Administrador da clínica (`clinic_admins`) com o `admin` (`clinic.a.groups["reception"]` etc.). `clinic.as_user(user, organization)` abre o contexto de requisição do ator. Nenhum contêiner: cada app cria os seus pelo próprio `setup` |
 
 Regras:
 

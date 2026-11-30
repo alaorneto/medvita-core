@@ -14,7 +14,7 @@ Um contêiner (`SecuredRecord` exposto): `Archive`, o arquivo clínico, unidade 
 
 O `setup` (capacidade `access.manage`) tem dois modos:
 
-- `shared`: um arquivo padrão da clínica, privado e do administrador, lido e escrito pelos grupos informados (em geral, Profissionais de saúde).
+- `shared`: um arquivo padrão da clínica, privado e do administrador, lido e escrito pelos grupos informados. A página vem com os grupos dos perfis Profissional de saúde e Médico marcados (#181), nunca com a Recepção nem o Financeiro; a organização do prontuário continua sem opção marcada.
 - `per_professional`: um arquivo pessoal para cada profissional ativo vinculado a uma pessoa, do qual a pessoa é dona; ninguém mais o lê.
 
 Em ambos, o papel `member` recebe leitura e alteração da tabela de arquivos (quem decide são as concessões por registro). `create_archive` cria outros arquivos (uma especialidade, um profissional novo).

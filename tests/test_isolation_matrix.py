@@ -1,4 +1,9 @@
-"""Who reads and writes what across the four apps, organization B seeing nothing of A, apps turned off."""
+"""Who reads and writes what across the four apps, organization B seeing nothing of A, apps turned off.
+
+The people are only in the groups of the suite's access profiles, and the four setups are the pages
+submitted as they come, with those groups checked (#181): the matrix is what a clinic gets by
+following the setup list without choosing groups.
+"""
 
 import pytest
 
@@ -7,8 +12,10 @@ from applications.med_patients.service_api import PatientService
 from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import Conflict, Forbidden, NotFound, Unavailable
+from skeleton.service_api.access import AccessService
 
 from .journey import monday_at, new_patient, set_up
+from .support import PROFILES
 
 
 class Ready:
@@ -24,8 +31,8 @@ class Ready:
 
 @pytest.fixture
 def ready(clinic):
-    a = set_up(clinic, clinic.a)
-    set_up(clinic, clinic.b)
+    a = set_up(clinic, clinic.a, pages=True)
+    set_up(clinic, clinic.b, pages=True)
     patient = new_patient(clinic, clinic.a, full_name="Paciente da Matriz")
     with clinic.as_user(clinic.a.reception) as actor:
         appointment = SchedulingService().book(
@@ -75,6 +82,17 @@ EXPECTED = {
     "finance": {"patient", "charge"},
     "admin": {"patient", "appointment", "queue", "chart", "encounter", "charge"},
 }
+
+
+def test_the_people_are_only_in_the_profile_groups(ready):
+    with ready.as_user(ready.a.admin) as actor:
+        profile_groups = {
+            AccessService().profile_group(actor=actor, profile_id=profile_id).sysid for profile_id in PROFILES.values()
+        }
+    for role in EXPECTED:
+        with ready.as_user(getattr(ready.a, role)) as actor:
+            mine = {group.sysid for group in AccessService().my_groups(actor=actor)}
+        assert mine and mine <= profile_groups, role
 
 
 def test_who_reads_what(ready, subtests):

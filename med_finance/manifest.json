@@ -36,6 +36,82 @@
   "publisher": "katua-tech",
   "python_dependencies": [],
   "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.reception",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_finance.cashdesk"
+          },
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_finance.pricelist"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_finance.pricelist"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_finance.pricelist"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.clinic_admin",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_finance.pricelist"
+          }
+        ]
+      }
+    ],
+    "access_profiles": [
+      {
+        "description": "Recebe no caixa, altera os preços e acompanha os relatórios; nunca lê o prontuário.",
+        "id": "med_finance.finance",
+        "label": "Financeiro",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_finance.cashdesk"
+          },
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_finance.pricelist"
+          }
+        ]
+      }
+    ],
     "administration": {
       "configuration_sections": [],
       "screens": [],

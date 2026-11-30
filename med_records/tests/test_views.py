@@ -250,3 +250,13 @@ def test_clinical_list_endings_and_replacements_ask_first(ready, patient):
     assert doctor.post(remove, {"revision": saved.header.revision}).status_code == 302
     with ready.as_user(ready.a.doctor) as actor:
         assert RecordsService().encounter(actor=actor, encounter_id=draft.header.sysid).sections == ()
+
+
+def test_setup_page_checks_the_profile_groups(clinic):
+    groups = clinic.a.groups
+    form = client_for(clinic.a.admin).get(reverse("med_records:setup", args=(clinic.org_a.pk,))).context["form"]
+    checked = set(form["member_groups"].value())
+    assert checked == {str(groups["professionals"]), str(groups["physicians"])}
+    # The chart is never offered to the reception nor to the finance by default.
+    assert not checked & {str(groups["reception"]), str(groups["finance"]), str(groups["clinic_admins"])}
+    assert form["mode"].value() is None  # How the chart is organized is still chosen on purpose (#161).

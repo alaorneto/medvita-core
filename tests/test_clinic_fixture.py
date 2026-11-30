@@ -15,7 +15,13 @@ def test_clinic_builds_two_isolated_organizations(clinic, subtests):
                 applications = ApplicationService()
                 assert all(applications.is_enabled(actor=actor, app_id=app_id) for app_id in APP_IDS.values())
                 groups = {group.name: group.sysid for group in OrganizationService().groups(actor=actor).items}
-                assert set(groups) == {"Recepção", "Profissionais de saúde", "Financeiro"}
+                assert set(groups) == {
+                    "Recepção",
+                    "Profissional de saúde",
+                    "Médico",
+                    "Financeiro",
+                    "Administrador da clínica",
+                }
                 assert set(groups.values()) == set(side.groups.values())
     with subtests.test("reception of A is not a member of B"):
         with clinic.as_user(clinic.b.admin, clinic.org_b) as actor:

@@ -874,6 +874,25 @@ def patient_timeline(request: HttpRequest, organization_id: UUID, patient_id: UU
     return render(request, "med_patients/timeline.html", context)
 
 
+def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
+    """The groups of the suite's access profiles a setup form comes with, checked (#181).
+
+    The organization keeps one group per profile once the profile's app is active; a profile
+    without its group yet (its app was never active here) checks nothing. A posted form keeps
+    what was posted.
+    """
+    from skeleton.service_api.access import AccessService
+
+    if request.method == "POST":
+        return {}
+    access = AccessService()
+    initial = {}
+    for field, profile_ids in form_class.profile_defaults.items():
+        groups = (access.profile_group(actor=request.user, profile_id=profile_id) for profile_id in profile_ids)
+        initial[field] = [str(group.sysid) for group in groups if group is not None]
+    return initial
+
+
 @tenant_page()
 def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.organizations import OrganizationService
@@ -881,7 +900,9 @@ def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if not _manages_access(request):
         raise Http404
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
-    form = patient_forms.SetupForm(request.POST or None, groups=groups)
+    form = patient_forms.SetupForm(
+        request.POST or None, groups=groups, initial=_profile_initial(request, patient_forms.SetupForm)
+    )
     status = 200
     if request.method == "POST":
         status = 400

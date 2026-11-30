@@ -79,6 +79,10 @@ Lugares que uma app reserva nas próprias telas para outras preencherem ([encaix
 
 Os detalhes (código na página, sufixos `_tab` e `_panel`, ícones) estão em `med_patients/docs/service-api.md`; os do prontuário, em `med_records/docs/service-api.md`; os da agenda e do financeiro, em `med_scheduling/docs/service-api.md` e `med_finance/docs/service-api.md`. `register_patient_section`, `register_summary_panel`, `register_encounter_panel`, `register_document_panel`, `register_appointment_action`, `register_charge_panel` e `register_receipt_panel` continuam funcionando ao lado dos encaixes.
 
+## 6. Perfis de acesso
+
+A suíte oferece os perfis da clínica ([modelo de acesso](access-model.md#perfis-da-suíte)): `med_patients.reception` (Recepção), `med_patients.health_professional` (Profissional de saúde), `med_patients.physician` (Médico), `med_patients.clinic_admin` (Administrador da clínica) e `med_finance.finance` (Financeiro). Uma app que tem contêineres próprios dá permissão de tabela sobre eles a esses perfis em `runtime.access_profile_contributions` do manifesto, pelo `id` ([perfis de acesso no manifesto do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#manifest-ativação-e-superfícies-próprias)), e pode oferecer perfis próprios em `runtime.access_profiles` com o prefixo `<sua_app>.` (um add-on de nutrição, por exemplo, oferece Nutricionista e contribui para Profissional de saúde). A contribuição só dá permissão de tabela, nunca capacidade, só sobre tabelas da própria app, e fica inerte enquanto a app dona do perfil não estiver ativa. Conteúdo clínico nunca vai para Recepção, Financeiro ou Administrador da clínica. No `setup` da app, `AccessService().profile_group(actor=..., profile_id=...)` acha o grupo do perfil para vir marcado; a concessão por registro continua sendo decidida no `setup`.
+
 ## Exemplo: uma app que usa os quatro mecanismos
 
 ```python
@@ -109,5 +113,6 @@ A app de referência executável está em [`tests/apps/med_example/`](../tests/a
 1. Crie a app no repositório dela, com `skeleton_startapp`, e declare em `dependencies` do manifesto as apps da suíte que ela usa, com a faixa da versão corrente.
 2. Importe das apps da suíte só o `service_api` (o check E019 recusa o resto) e do núcleo só as superfícies públicas.
 3. No `ready()`, chame os `register_*` que precisar, com códigos `<sua_app>.<nome>`; contribuições só aparecem com a app ativa na organização.
-4. Consumidores de evento rodam em contexto de sistema e precisam ser idempotentes; não há como numerar nem chamar serviços de ator nesse contexto (alaorneto/skeleton#577).
-5. Teste com a fixture `clinic` e os serviços públicos, como `tests/apps/med_example/tests/test_extension_points.py`.
+4. Dê as permissões de tabela dos seus contêineres aos perfis da suíte por `runtime.access_profile_contributions` (seção 6), em vez de pedir ao administrador que monte papéis à mão.
+5. Consumidores de evento rodam em contexto de sistema e precisam ser idempotentes; não há como numerar nem chamar serviços de ator nesse contexto (alaorneto/skeleton#577).
+6. Teste com a fixture `clinic` e os serviços públicos, como `tests/apps/med_example/tests/test_extension_points.py`.

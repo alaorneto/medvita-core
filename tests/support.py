@@ -32,8 +32,23 @@ APP_IDS = {
 }
 PASSWORD = "clinic-fixture-password"  # noqa: S105 - disposable identity of the test database
 ROLES = ("admin", "reception", "doctor", "finance")
-GROUPS = {"reception": "Recepção", "professionals": "Profissionais de saúde", "finance": "Financeiro"}
-GROUP_MEMBERS = {"reception": ("reception",), "professionals": ("doctor",), "finance": ("finance",)}
+# The groups of the suite's access profiles (#181), by key: the organization gets them when the apps
+# are activated, and the fixture only puts the people in. The doctor is a health professional and a
+# physician; the administrator of the organization is also in the profile of the clinic's administrators.
+PROFILES = {
+    "reception": "med_patients.reception",
+    "professionals": "med_patients.health_professional",
+    "physicians": "med_patients.physician",
+    "finance": "med_finance.finance",
+    "clinic_admins": "med_patients.clinic_admin",
+}
+GROUP_MEMBERS = {
+    "reception": ("reception",),
+    "professionals": ("doctor",),
+    "physicians": ("doctor",),
+    "finance": ("finance",),
+    "clinic_admins": ("admin",),
+}
 NATIVE_CLIENT_ID = "medvita-desktop"
 NATIVE_REDIRECT = "http://127.0.0.1/callback"
 # A loopback redirect may use any port (RFC 8252): the provider matches the registered one without it.
@@ -116,8 +131,9 @@ def _identity(email: str) -> Any:
 
 
 def _side(key: str, slug: str) -> Side:
-    from skeleton.access.models import Role
-    from skeleton.access.services import add_group_member, create_group, provision_membership
+    from skeleton.access.models import AccessGroup, Role
+    from skeleton.access.profiles import reconcile_app_profiles
+    from skeleton.access.services import add_group_member, provision_membership
     from skeleton.tenancy.context import system_context
     from skeleton.tenancy.models import Membership
     from skeleton.tenancy.services import create_organization
@@ -133,10 +149,13 @@ def _side(key: str, slug: str) -> Side:
             provision_membership(organization=organization, user=people[role], role=member)
     for label in APPS:
         activate_app(label, organization.pk)
+    # activate_app writes the installation directly; the reconciliation is what an activation by
+    # the organization's administrator (or the catalog sync after migrate) runs in the same step.
+    reconcile_app_profiles(organization_id=organization.pk)
     groups = {}
     with acting_as(people["admin"], organization, source="fixture:clinic-groups") as admin:
-        for group_key, name in GROUPS.items():
-            group = create_group(user=admin, data={"code": group_key, "name": name})
+        for group_key, profile_id in PROFILES.items():
+            group = AccessGroup.objects.get(profile_id=profile_id)
             for role in GROUP_MEMBERS[group_key]:
                 membership = Membership.objects.get(user=people[role], is_active=True)
                 add_group_member(user=admin, data={"group": group, "membership": membership})

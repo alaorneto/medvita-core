@@ -1073,6 +1073,17 @@ class SetupForm(forms.Form):
         (_("Acesso"), (("reader_groups", 12), ("manager_groups", 12))),
     )
 
+    # The groups of the suite's access profiles each field comes with, checked (#181).
+    profile_defaults = {
+        "reader_groups": (
+            "med_patients.health_professional",
+            "med_patients.physician",
+            "med_finance.finance",
+            "med_patients.clinic_admin",
+        ),
+        "manager_groups": ("med_patients.reception",),
+    }
+
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)
         choices = [(str(group.sysid), group.name) for group in groups]

@@ -15,7 +15,7 @@ Dois contêineres (`SecuredRecord` expostos):
 - `Practice`: o consultório. Profissionais, salas, tipos de atendimento e a lista de espera são derivados dele: ler pede `read` no consultório, alterar pede `update`.
 - `Schedule`: a agenda de um profissional, sala ou equipamento. Grade, bloqueios, tipos atendidos e consultas são derivados dela; os tipos de cada período da grade são derivados do período, a dois saltos da agenda.
 
-O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do administrador, dá ao papel `member` leitura e alteração das tabelas dos contêineres e concede leitura do consultório aos grupos de leitura e leitura e alteração aos de gestão. Pelo gateway genérico do núcleo o consultório só tem os dados do estabelecimento alterados.
+O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do administrador, dá ao papel `member` leitura e alteração das tabelas dos contêineres e concede leitura do consultório aos grupos de leitura e leitura e alteração aos de gestão. A página vem com os grupos dos perfis da suíte marcados (#181): Recepção na gestão; Profissional de saúde, Médico, Financeiro e Administrador da clínica na leitura. Pelo gateway genérico do núcleo o consultório só tem os dados do estabelecimento alterados.
 
 ### Modelo de dados
 
