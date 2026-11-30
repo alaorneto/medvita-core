@@ -33,3 +33,25 @@ def test_atender_and_receber_are_contributions_to_the_slot_with_their_place_of_b
     assert all(item.visible is not None and item.context is None for item in found.values())
     assert all(not item.table_key and not item.capability for item in found.values())
     assert ACTION_ICONS == {"med_records.attend": "encounter", "med_finance.collect": "payment"}
+
+
+def test_a_deprecated_action_becomes_the_equivalent_contribution():
+    """#178: an ``AppointmentAction`` turns into a POST to the slot, its states into ``visible``."""
+    from ...extension import AppointmentAction
+    from ...interface_slots import LegacyStatuses, action_contribution, icon_of, page_code
+
+    action = AppointmentAction("med_example.look", "Ver notas", "med_example:look", statuses=["arrived"], order=90)
+    made = action_contribution(action)
+    assert (made.slot, made.name, made.owner_app, made.label, made.order, made.url_name, made.method) == (
+        APPOINTMENT_ACTIONS,
+        "med_example.look_action",
+        "med_example",
+        "Ver notas",
+        90,
+        "med_example:look",
+        "post",
+    )
+    assert made.visible == LegacyStatuses("med_example.look", ("arrived",))
+    assert (made.context, made.template, made.table_key, made.capability) == (None, "", "", "")
+    assert page_code(made) == "med_example.look" and icon_of(made) == ""
+    assert action_contribution(action) == made  # The same action again: an equal contribution.

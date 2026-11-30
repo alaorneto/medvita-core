@@ -559,7 +559,7 @@ The fields a person fills in to register a patient; ``full_name`` is the only re
 
 ### `PatientSection`
 
-A tab or shortcut on the patient page; ``url_name`` receives ``org`` and ``patient_id``.
+A tab or shortcut on the patient page; ``url_name`` receives ``organization_id`` and ``patient_id``.
 
 | Campo | Tipo |
 |---|---|
@@ -655,7 +655,7 @@ A panel of the "Resumo" tab, the first one of the patient page (#136).
 
 ### `SummaryPanelInfo`
 
-A panel of the "Resumo" tab the actor sees: ``template`` is rendered with what ``summary_panel_context`` returns for it, plus ``panel``, ``organization_id`` and ``patient_id``.
+A panel of the "Resumo" tab the actor sees: ``template`` is rendered with what ``summary_panel_context`` returns for it, plus ``organization_id`` and ``patient_id``.
 
 | Campo | Tipo |
 |---|---|
@@ -698,14 +698,16 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 |---|---|
 | `register_consent_purpose(ConsentPurpose(code, label, description))` | Finalidade de consentimento LGPD |
 | `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve o motivo ou `None` e roda no contexto da organização do chamador. Uma guarda que falha também veta |
-| `register_patient_section(PatientSection(code, label, url_name, order))` | Aba ou atalho na página do paciente (a suíte usa o encaixe `med_patients.tabs`, e uma app nova também deve usá-lo); a rota recebe `org` e `patient_id` e autoriza sozinha. `order` até 49 fica entre Resumo e Cadastro (a suíte usa 20, 30 e 40); acima de 55, depois das abas do cadastro |
-| `register_summary_panel(SummaryPanel(code, label, template, order, visible, context))` | Painel da aba Resumo (a suíte usa o encaixe `med_patients.summary`, e uma app nova também deve usá-lo): `template` é renderizado com `panel`, `organization_id`, `patient_id` e o mapeamento que `context(actor=..., patient_id=...)` devolve, lido pelo serviço da própria app; `visible(actor=..., patient_id=...)` esconde o painel de quem nada leria nele. Um `visible` ou `context` que falha, um `context` que não é mapeamento de nomes (ou usa `panel`, `organization_id`, `patient_id`) e um template que falha escondem só aquele painel. A página lista os painéis por `summary_panels` (autoriza o paciente e aplica `visible`) e lê o de cada um por `summary_panel_context(actor=..., patient_id=..., code=...)`, que devolve `None` para o que falhou |
+| `register_patient_section(PatientSection(code, label, url_name, order, visible, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.tabs`.** Ainda acrescenta a aba, como a contribuição `<code>_tab` ao encaixe (rótulo, rota, `order`, `visible` e ícone do DTO; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. A rota recebe `organization_id` e `patient_id` pelo nome (o check `skeleton.E056` do núcleo confere) |
+| `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.summary`.** Ainda acrescenta o painel à aba Resumo, como a contribuição `<code>_panel` ao encaixe (rótulo, template, `order`, `visible` e ícone do DTO; o `context(actor=..., patient_id=...)` antigo roda sem a requisição, e um painel sem `context` desenha o template sem valores próprios; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. O template recebe o que o encaixe dá (`organization_id`, `patient_id`, `slot`, `contribution` e o mapeamento), não mais `panel` |
 | `register_timeline_provider(code, provider)` | Itens da linha do tempo: `provider(*, actor, patient_id, before, limit)` devolve até `limit` `TimelineEntry` com `at <= before` (ou os mais recentes, com `before=None`), já autorizados; o título nunca leva dado de saúde |
 | `register_patient_data_provider(code, provider)` | Seção do relatório do titular: `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
 | `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo da lista "Configuração da clínica"; `is_done(actor=...)` diz se está concluído |
 | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age. `resolver(*, actor, access_id)` roda no portal do núcleo e devolve os `sysid` que a app ligou àquele acesso, lidos pelo serviço dela (marcado `allow_external`, que fica indisponível com a app desligada). `portal_patients` só consulta os resolvers da app que admitiu a pessoa (`ExternalAccessInfo.app_label`); um que falha não acrescenta ninguém |
 
 Um provedor que levanta exceção não derruba a página: a falha vai para o log só com o código da contribuição e o tipo do erro, e a linha do tempo lista o provedor em `unavailable`.
+
+`summary_panel_context(actor=..., patient_id=..., code=...)` devolve o que o painel `code` da aba Resumo mostra: roda, sem a requisição, o `context` da contribuição a `med_patients.summary` cujo código na página é `code`, e devolve `None` quando o painel não existe, a app dele está desligada ou o `context` é recusado, falha, nada tem a mostrar ou não devolve um mapeamento de nomes (nem usa `panel`, `organization_id`, `patient_id`). A página não o usa: ela roda o encaixe pelo núcleo.
 
 ## Encaixes da página do paciente
 
@@ -715,14 +717,14 @@ A página do paciente declara quatro encaixes do núcleo ([encaixes de interface
 |---|---|---|---|---|
 | `med_patients.header_highlights` | `highlight` | `patient_id` | 6 | No cabeçalho único do paciente, depois da idade e da situação, em todas as abas das quatro apps |
 | `med_patients.notices` | `notice` | `patient_id` | 6 | Logo abaixo do cabeçalho, antes das abas, em todas as abas |
-| `med_patients.summary` | `panel` | `patient_id` | 12 | Aba Resumo, com os painéis de `register_summary_panel`, por `order` |
-| `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas, com as de `register_patient_section`, por `order` (entre Resumo e Cadastro até 49; acima de 55, depois das abas do cadastro) |
+| `med_patients.summary` | `panel` | `patient_id` | 12 | Aba Resumo, por `order` (substitui `register_summary_panel`) |
+| `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas, por `order` (entre Resumo e Cadastro até 49; acima de 55, depois das abas do cadastro; substitui `register_patient_section`) |
 
 - **Sujeito:** só o `sysid` do paciente (`patient_id`, `UUID`). A contribuição autoriza o que mostra pelo serviço da própria app (default deny): um destaque clínico só para quem lê o prontuário, decidido pelo `context` dela. Nenhum dado pessoal ou de saúde vai para URL, título ou log; os links levam a organização e o `sysid`.
 - **Destaques e avisos** saem com os componentes do núcleo (indicadores em `<dl>`, aviso `message`), com o tom em texto para leitores de tela.
 - **Painéis e abas** ficam na moldura da página (título com ícone, `data-panel`): o template do painel recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e `patient_id`; a rota da aba recebe `organization_id` e `patient_id`. Uma aba do encaixe não usa `context` (a faixa das quatro apps é montada por `page_tabs`, sem requisição): use `visible` para escondê-la. `page_tabs`, `patient_sections` e `summary_panels` listam as contribuições dos encaixes com o mesmo filtro do núcleo (apps ativas, porta e `visible`), pelos serviços públicos.
 - **Código na página:** o código de uma aba ou painel de encaixe (`PatientSectionInfo.code`, `SummaryPanelInfo.code`, `data-panel`) é o nome da contribuição; como o núcleo guarda um nome por contribuição, uma app que contribui com aba e painel do mesmo assunto os distingue pelos sufixos `_tab` (em `med_patients.tabs`) e `_panel` (em `med_patients.summary`), que o código omite: a aba `med_scheduling.appointments_tab` é a aba `med_scheduling.appointments`.
-- **Ícone:** a contribuição do núcleo não tem ícone; as da suíte mostram o do conceito delas (#144), e a de outra app mostra só o rótulo.
+- **Ícone:** a contribuição do núcleo não tem ícone; as da suíte mostram o do conceito delas (#144, mapa `slots.CONTRIBUTION_ICONS` pelo código na página), e a de outra app mostra só o rótulo, salvo a que veio com `icon` por um registry depreciado, que entra no mesmo mapa.
 - **Falha:** uma contribuição recusada, que lança ou que devolve fora do tipo some sem derrubar a página.
 
 As contribuições da suíte: painéis Consultas (`med_scheduling.appointments`, 10), Alergias e medicamentos (`med_records.allergies`, 20, só para quem lê um arquivo clínico), Financeiro (`med_finance.balance`, 30, só para quem lê um caixa) e Convênio (`med_patients.coverage`, 40); abas Consultas (`med_scheduling.appointments_tab`, 20), Prontuário (`med_records.chart`, 30, só para quem lê um arquivo clínico) e Financeiro (`med_finance.account`, 40, só para quem lê um caixa).
@@ -748,3 +750,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.2.0 | Ícones das abas e dos painéis (#144): `icon` no fim de `PatientSection`, `PatientSectionInfo`, `SummaryPanel` e `SummaryPanelInfo`, com padrão vazio (o conceito cujo ícone a aba ou o título mostra) |
 | 0.2.0 | Abas do paciente sem esconder nenhuma (#149): `page_tabs` deixa de listar `guardians`, `coverages` e `consents`, que viram subabas de Cadastro nas páginas do próprio cadastro; as rotas continuam as mesmas |
 | 0.4.0 | Encaixes da página do paciente (#175): `med_patients.header_highlights`, `med_patients.notices`, `med_patients.summary` e `med_patients.tabs`; `page_tabs`, `patient_sections` e `summary_panels` listam também as contribuições dos encaixes, com os mesmos códigos de antes para as abas e os painéis da suíte |
+| 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_patient_section` (use `med_patients.tabs`) e `register_summary_panel` (use `med_patients.summary`), que viram envelopes do encaixe com `DeprecationWarning`; `page_tabs`, `patient_sections`, `summary_panels` e `summary_panel_context` passam a ler só os encaixes, e o template de um painel não recebe mais `panel` |

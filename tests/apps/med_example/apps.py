@@ -49,7 +49,8 @@ def _notes_of(*, actor, patient_id, before, limit):
     )
 
 
-def _note_count(*, actor, patient_id):
+def _note_count(*, actor, patient_id, request=None):
+    """Context of the "Resumo" panel: how many notes, read by the app's own service (NotFound hides it)."""
     from .service_api import ExampleService
 
     return {"note_count": len(ExampleService().notes(actor=actor, patient_id=patient_id))}
@@ -106,9 +107,22 @@ def _draft_look(*, request, actor, patient_id, chart_id, encounter_id):
     return None
 
 
-def _fiscal_situation(*, actor, charge_id):
+def _fiscal_situation(*, actor, charge_id, request=None):
     """Context of the charge panel: what the app would read from its own service."""
     return {"situation": "Pendente"}
+
+
+def _nothing(*, actor, request=None, **subject):
+    """Context of a panel whose template draws only the sysid and a link: no values of its own."""
+    return {}
+
+
+def _look_fits(*, actor, appointment_id):
+    """``visible`` of "Ver notas": an appointment that arrived, read by the scheduling service (NotFound hides it)."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    return detail.appointment.status == "arrived"
 
 
 # The portal links of the reference app (tests only): access sysid -> patients the person acts for.
@@ -143,41 +157,25 @@ class MedExampleConfig(AppConfig):
     def ready(self) -> None:
         from pathlib import Path
 
-        from applications.med_finance.service_api import (
-            ChargeOrigin,
-            ChargePanel,
-            ReceiptPanel,
-            register_charge_origin,
-            register_charge_panel,
-            register_receipt_panel,
-        )
+        from applications.med_finance.service_api import ChargeOrigin, register_charge_origin
         from applications.med_patients.service_api import (
             ConsentPurpose,
-            PatientSection,
             SetupStep,
-            SummaryPanel,
             register_consent_purpose,
             register_patient_data_provider,
-            register_patient_section,
             register_portal_patients,
             register_retention_guard,
             register_setup_step,
-            register_summary_panel,
             register_timeline_provider,
         )
         from applications.med_records.service_api import (
             DocumentKind,
-            DocumentPanel,
-            EncounterPanel,
             SectionField,
             SectionType,
             register_consumable_provider,
             register_document_kind,
-            register_document_panel,
-            register_encounter_panel,
             register_section_type,
         )
-        from applications.med_scheduling.service_api import AppointmentAction, register_appointment_action
         from skeleton.events.registry import register_consumer
         from skeleton.system.app_registry import AppManifest, register_app
         from skeleton.system.registry import TableSpec, register
@@ -216,10 +214,27 @@ class MedExampleConfig(AppConfig):
         register_consumer(
             "med_records.encounter_signed", "med_example.note_on_signed", on_encounter_signed, owner_app="med_example"
         )
-        register_patient_section(PatientSection("med_example.notes", "Notas", "med_example:notes", order=90))
-        register_summary_panel(
-            SummaryPanel(
-                "med_example.notes", "Notas de exemplo", "med_example/summary_panel.html", order=90, context=_note_count
+        # The tab and the "Resumo" panel of the patient page (#175, #178): one code on the page, so the
+        # contributions take the suffixes the page leaves out of it.
+        contribute(
+            SlotContribution(
+                slot="med_patients.tabs",
+                name="med_example.notes_tab",
+                owner_app="med_example",
+                label="Notas",
+                order=90,
+                url_name="med_example:notes",
+            )
+        )
+        contribute(
+            SlotContribution(
+                slot="med_patients.summary",
+                name="med_example.notes_panel",
+                owner_app="med_example",
+                label="Notas de exemplo",
+                order=90,
+                context=_note_count,
+                template="med_example/summary_panel.html",
             )
         )
         # A highlight and a notice of the patient page, by the slots' names only (#175).
@@ -271,8 +286,18 @@ class MedExampleConfig(AppConfig):
         register_retention_guard("med_example.keep", _keep)
         register_patient_data_provider("med_example.notes", lambda *, actor, patient_id: (("Notas de exemplo", "—"),))
         register_setup_step(SetupStep("med_example.board", "Exemplo", "med_example:notes_home", lambda **kw: True, 90))
-        register_appointment_action(
-            AppointmentAction("med_example.look", "Ver notas", "med_example:look", statuses=("arrived",), order=90)
+        # An action of the appointment, by POST, when the patient has arrived (#177, #178).
+        contribute(
+            SlotContribution(
+                slot="med_scheduling.appointment_actions",
+                name="med_example.look",
+                owner_app="med_example",
+                label="Ver notas",
+                order=90,
+                visible=_look_fits,
+                url_name="med_example:look",
+                method="post",
+            )
         )
         register_section_type(
             SectionType(
@@ -282,28 +307,50 @@ class MedExampleConfig(AppConfig):
             )
         )
         register_document_kind(DocumentKind("med_example.letter", "Carta de exemplo", "Para {{patient_name}}."))
-        register_encounter_panel(
-            EncounterPanel(
-                "med_example.signature",
-                "Assinatura de exemplo",
-                template="med_example/encounter_panel.html",
+        # Panels of the signed encounter and of the issued document (#176, #178); the document's is a link.
+        contribute(
+            SlotContribution(
+                slot="med_records.encounter_panels",
+                name="med_example.signature",
+                owner_app="med_example",
+                label="Assinatura de exemplo",
                 visible=lambda *, actor, encounter_id: True,
+                context=_nothing,
+                template="med_example/encounter_panel.html",
             )
         )
-        register_document_panel(
-            DocumentPanel("med_example.document", "Documento de exemplo", url_name="med_example:document_look")
+        contribute(
+            SlotContribution(
+                slot="med_records.document_panels",
+                name="med_example.document",
+                owner_app="med_example",
+                label="Documento de exemplo",
+                context=_nothing,
+                template="med_example/document_panel.html",
+            )
         )
         register_consumable_provider("med_example.supplies", _supplies)
         register_charge_origin(ChargeOrigin("med_example", "Exemplo"))
-        register_charge_panel(
-            ChargePanel(
-                "med_example.fiscal",
-                "Nota de exemplo",
-                template="med_example/charge_panel.html",
+        # Panels of the charge and of the receipt (#177, #178); the receipt's is a link.
+        contribute(
+            SlotContribution(
+                slot="med_finance.charge_panels",
+                name="med_example.fiscal",
+                owner_app="med_example",
+                label="Nota de exemplo",
                 order=90,
                 context=_fiscal_situation,
+                template="med_example/charge_panel.html",
             )
         )
-        register_receipt_panel(
-            ReceiptPanel("med_example.receipt", "Recibo de exemplo", url_name="med_example:receipt_look", order=90)
+        contribute(
+            SlotContribution(
+                slot="med_finance.receipt_panels",
+                name="med_example.receipt",
+                owner_app="med_example",
+                label="Recibo de exemplo",
+                order=90,
+                context=_nothing,
+                template="med_example/receipt_panel.html",
+            )
         )

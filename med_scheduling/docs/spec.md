@@ -128,7 +128,7 @@ arrived ──undo_check_in──► scheduled ou confirmed   (a situação de a
 
 A marca de prioridade é dado sensível: sai só em `QueueEntry` (em `queue` e em `day`) e em `AppointmentDetail`, para quem lê a agenda; nunca em `AppointmentInfo`, em evento, na notificação da chegada ou no calendário, e fica `[REDACTED]` na auditoria. Pôr ou tirar a marca não publica evento.
 
-Outras apps põem botões na consulta pelo encaixe `med_scheduling.appointment_actions` (#177: tipo `action`, sujeito `appointment_id`) ou, até a retirada (#178), por `register_appointment_action(AppointmentAction(code, label, url_name, statuses, order))`. "Atender" (prontuário, 10, em "chegou" e "em atendimento") e "Receber" (financeiro, 20, de "chegou" a "realizada") são contribuições ao encaixe: a situação em que a ação cabe é o `visible` da contribuição, que a lê pelo `SchedulingService` (a agenda é dependência das duas apps); a ação aparece para quem lê a consulta, com as duas apps ativas. `appointment_actions` devolve, por `order` e código, as do encaixe que o ator vê (o mesmo filtro do núcleo, sem executar o `context`) e as do registry para a situação atual.
+Outras apps põem botões na consulta pelo encaixe `med_scheduling.appointment_actions` (#177: tipo `action`, sujeito `appointment_id`) (o depreciado `register_appointment_action` contribui nele até a 0.5.0, #178). "Atender" (prontuário, 10, em "chegou" e "em atendimento") e "Receber" (financeiro, 20, de "chegou" a "realizada") são contribuições ao encaixe: a situação em que a ação cabe é o `visible` da contribuição, que a lê pelo `SchedulingService` (a agenda é dependência das duas apps); a ação aparece para quem lê a consulta, com as duas apps ativas. `appointment_actions` devolve, por `order` e código, as do encaixe que o ator vê (o mesmo filtro do núcleo, sem executar o `context`).
 
 ### Lista de espera
 
@@ -232,7 +232,7 @@ Agenda ou consulta que o ator não lê responde 404. Quem lê a agenda e não l�
 
 ### Integração com a página do paciente
 
-No `ready()`: a aba "Consultas" (`register_patient_section`, ordem 20), a linha do tempo ("Consulta agendada", "Consulta por ordem de chegada" enquanto ela não aconteceu, "Consulta realizada", "Falta", "Consulta cancelada", sem observação), o relatório do titular (data, código e situação de cada consulta legível; na ordem de chegada, o período em vez da hora; nunca a prioridade) e o passo "Agenda médica" da lista de configuração. Cada contribuição só mostra consultas de agendas que o ator lê.
+No `ready()`: a aba "Consultas" (encaixe `med_patients.tabs`, ordem 20), a linha do tempo ("Consulta agendada", "Consulta por ordem de chegada" enquanto ela não aconteceu, "Consulta realizada", "Falta", "Consulta cancelada", sem observação), o relatório do titular (data, código e situação de cada consulta legível; na ordem de chegada, o período em vez da hora; nunca a prioridade) e o passo "Agenda médica" da lista de configuração. Cada contribuição só mostra consultas de agendas que o ator lê.
 
 ### API REST
 

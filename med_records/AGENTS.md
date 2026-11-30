@@ -18,7 +18,7 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 
 ## Serviços e pontos de extensão
 
-- Oferece `RecordsService`, os registries `register_section_type` e `register_document_kind` e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento e do documento, #176).
+- Oferece `RecordsService`, os registries `register_section_type` e `register_document_kind` e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento e do documento, #176); `register_encounter_panel` e `register_document_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
 - Publica `encounter_signed` e `document_issued`, com o `seal_digest`.
 - Consome `PatientService`, `SchedulingService` e os serviços de selo, arquivos e eventos do núcleo.
 - Contribui para outras apps em `registration.py` e `integration.py`: guarda de retenção, passo de configuração, ação "Atender" nas consultas, aba "Prontuário" (só para quem lê um arquivo), linha do tempo e relatório do titular.

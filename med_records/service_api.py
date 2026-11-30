@@ -1,12 +1,15 @@
 """Service API of the records app: the only module other apps may import (docs/service-api.md).
 
 The pages and the REST API of this app call it too. Clinical content leaves only through the
-methods that say so, and every such read is recorded in the chart's read trail.
+methods that say so, and every such read is recorded in the chart's read trail. The deprecated
+``register_encounter_panel`` and ``register_document_panel`` contribute to the slots of the signed
+encounter and of the issued document (#178).
 """
 
 from __future__ import annotations
 
 import re
+import warnings
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -30,7 +33,7 @@ from skeleton.service_api import (
 )
 from skeleton.service_api.files import AttachmentInfo
 
-from . import common
+from . import common, slots
 from .extension import (
     ConsumableItem,
     DocumentKind,
@@ -38,10 +41,9 @@ from .extension import (
     EncounterPanel,
     SectionField,
     SectionType,
+    _caller_label,
     register_consumable_provider,
     register_document_kind,
-    register_document_panel,
-    register_encounter_panel,
     register_section_type,
 )
 from .models import (
@@ -664,7 +666,8 @@ class PanelInfo:
     """A panel another app adds to a signed encounter or an issued document, ready to show.
 
     ``template`` is rendered with ``context`` (the pairs the app's ``context`` callable returned, as text);
-    ``url_name`` is a link to a page of the app instead. Only one of them is set.
+    ``url_name`` is a link to a page of the app instead, for a panel of the deprecated registries.
+    Only one of them is set.
     """
 
     code: str
@@ -675,24 +678,65 @@ class PanelInfo:
     context: tuple[tuple[str, str], ...]
 
 
-def _panels(actor: Any, panels: tuple[Any, ...], **target: UUID) -> tuple[PanelInfo, ...]:
-    """The panels the record shows: ``visible`` answered true and ``context`` did not fail."""
-    from .extension import call_safely
-
+def _panels(actor: Any, slot_name: str, **target: UUID) -> tuple[PanelInfo, ...]:
+    """The panels of the slot the record shows: the core's filter and a ``context`` with something to show."""
     result = []
-    for panel in panels:
-        if panel.visible is not None:
-            ok, shown = call_safely(panel.code, panel.visible, actor=actor, **target)
-            if not (ok and shown):
-                continue
-        values: tuple[tuple[str, str], ...] = ()
-        if panel.context is not None:
-            ok, found = call_safely(panel.code, panel.context, actor=actor, **target)
-            if not ok:
-                continue
-            values = tuple(sorted((str(key), str(value)) for key, value in dict(found or {}).items()))
-        result.append(PanelInfo(panel.code, str(panel.label), panel.template, panel.url_name, panel.order, values))
+    for contribution, values in slots.panel_rows(slot_name, actor=actor, **target):
+        legacy = contribution.context
+        url_name = legacy.url_name if isinstance(legacy, slots.LegacyPanel) else ""
+        result.append(
+            PanelInfo(
+                slots.page_code(contribution),
+                str(contribution.label),
+                "" if url_name else contribution.template,
+                url_name,
+                contribution.order,
+                tuple(sorted((str(key), str(value)) for key, value in values.items())),
+            )
+        )
     return tuple(result)
+
+
+# ---------------------------------------------------------- deprecated registries of the pages (#178)
+
+DEPRECATED_SINCE = "0.4.0"
+REMOVED_IN = "0.5.0"
+
+
+def _deprecated(function: str, slot: str) -> None:
+    warnings.warn(
+        f"{function} is deprecated since {DEPRECATED_SINCE} and goes away in {REMOVED_IN}: contribute to the "
+        f"slot {slot} with skeleton.system.slots.contribute(SlotContribution(slot={slot!r}, ...)).",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+def register_encounter_panel(panel: EncounterPanel) -> EncounterPanel:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to ``med_records.encounter_panels`` (#178).
+
+    Still adds the panel to the signed encounter, as the contribution ``<code>_encounter`` with the
+    panel's label, order, ``visible``, ``context`` (run without the request) and template, or a
+    template that draws its link; the page code stays the panel's code. Emits ``DeprecationWarning``.
+    """
+    _deprecated("register_encounter_panel", slots.ENCOUNTER_PANELS)
+    if not isinstance(panel, EncounterPanel):
+        raise TypeError("register_encounter_panel takes an EncounterPanel.")
+    slots.contribute_legacy("register_encounter_panel", slots.ENCOUNTER_PANELS, panel, caller=_caller_label())
+    return panel
+
+
+def register_document_panel(panel: DocumentPanel) -> DocumentPanel:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to ``med_records.document_panels`` (#178).
+
+    As ``register_encounter_panel``, for the issued document: the contribution ``<code>_document``.
+    Emits ``DeprecationWarning``.
+    """
+    _deprecated("register_document_panel", slots.DOCUMENT_PANELS)
+    if not isinstance(panel, DocumentPanel):
+        raise TypeError("register_document_panel takes a DocumentPanel.")
+    slots.contribute_legacy("register_document_panel", slots.DOCUMENT_PANELS, panel, caller=_caller_label())
+    return panel
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -2271,37 +2315,38 @@ class RecordsService(ServiceAPI):
     def encounter_panels(self, *, actor: Any, encounter_id: UUID) -> tuple[PanelInfo, ...]:
         """The panels other apps add to a signed encounter, in order; only active apps.
 
+        The contributions to the slot ``med_records.encounter_panels`` (#176; the deprecated
+        ``register_encounter_panel`` contributes there too, #178), with the core's filter (apps
+        effective, gate, ``visible``) and what ``context`` returns, run without the request.
         A draft has no panel. A panel with ``visible`` shows only when it answers true for the actor
-        and the encounter; one whose ``visible`` or ``context`` fails is left out (logged by code and
-        error type). Nothing of the encounter but its ``sysid`` reaches the panel.
+        and the encounter; one whose ``visible`` or ``context`` fails, or whose ``context`` has
+        nothing to show, is left out (logged by code and error type). Nothing of the encounter but
+        its ``sysid`` reaches the panel.
         Autorização: leitura do arquivo do prontuário; cada painel lê o que mostra pelo serviço da
         app dele.
         Erros: NotFound para atendimento inexistente, de outra organização ou ilegível.
         Efeitos: nenhum (a leitura do atendimento fica na trilha pela página que o abre).
         """
-        from .extension import ENCOUNTER_PANELS, active_panels
-
         encounter = _encounter(actor, encounter_id)
         if encounter.sealed_at is None:
             return ()
-        return _panels(actor, active_panels(actor, ENCOUNTER_PANELS), encounter_id=encounter.pk)
+        return _panels(actor, slots.ENCOUNTER_PANELS, encounter_id=encounter.pk)
 
     @service_method(read_only=True, since="0.2.0")
     def document_panels(self, *, actor: Any, document_id: UUID) -> tuple[PanelInfo, ...]:
         """The panels other apps add to an issued document, in order; only active apps.
 
-        As ``encounter_panels``: a draft has none, and ``visible`` and ``context`` receive ``document_id``.
+        As ``encounter_panels``, for the slot ``med_records.document_panels``: a draft has none, and
+        ``visible`` and ``context`` receive ``document_id``.
         Autorização: leitura do arquivo do prontuário; cada painel lê o que mostra pelo serviço da
         app dele.
         Erros: NotFound para documento inexistente, de outra organização ou ilegível.
         Efeitos: nenhum (a leitura do documento fica na trilha pela página que o abre).
         """
-        from .extension import DOCUMENT_PANELS, active_panels
-
         document = _document(actor, document_id)
         if document.sealed_at is None:
             return ()
-        return _panels(actor, active_panels(actor, DOCUMENT_PANELS), document_id=document.pk)
+        return _panels(actor, slots.DOCUMENT_PANELS, document_id=document.pk)
 
     @service_method(read_only=True, since="0.1.0")
     def documents(self, *, actor: Any, chart_id: UUID) -> tuple[DocumentHeader, ...]:

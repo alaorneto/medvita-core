@@ -516,7 +516,7 @@ Waiting patients that fit a free time of a schedule: type, schedule, period and 
 
 ### `AppointmentAction`
 
-A button on an appointment; ``url_name`` receives ``org`` and ``appointment_id``.
+A button on an appointment; ``url_name`` receives ``organization_id`` and ``appointment_id``.
 
 | Campo | Tipo |
 |---|---|
@@ -932,7 +932,7 @@ Payload: `code`, `schedule`, `patient` (o `sysid`, em texto), `appointment_type`
 
 ## Pontos de extensão
 
-`register_appointment_action(AppointmentAction(code, label, url_name, statuses, order))`, reexportada por este módulo e chamada no `ready()` da app que se pluga: um botão nas consultas nas situações `statuses`. O código é `<app_label>.<nome>` da própria app; a rota recebe `org` e `appointment_id` e autoriza sozinha. Uma app nova deve usar o [encaixe](#encaixe-da-consulta) `med_scheduling.appointment_actions`; o registry continua funcionando ao lado dele até a retirada (#178).
+`register_appointment_action(AppointmentAction(code, label, url_name, statuses, order, icon))` está **depreciada desde 0.4.0 e sai na 0.5.0 (#178): use o [encaixe](#encaixe-da-consulta) `med_scheduling.appointment_actions`.** Até lá, ela emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente `<code>_action`: um `POST` com o rótulo, a rota e a `order` do DTO, e as `statuses` como `visible` (a situação da consulta lida pelo `SchedulingService`, como "Atender" e "Receber"); o ícone entra em `ACTION_ICONS` e o código na tela (`AppointmentActionInfo.code`) continua `code`. O código é `<app_label>.<nome>` da própria app (`ValueError` fora disso ou para outro DTO com o mesmo código). A rota passa a ser resolvida como a do núcleo, com `organization_id` e `appointment_id` **pelo nome** (o check `skeleton.E056` confere): uma rota que os recebia com outros nomes precisa ser renomeada.
 
 ## Encaixe da consulta
 
@@ -940,12 +940,12 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
-| `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra de ações da página da consulta (a primeira habilitada é a ação principal) e linha da consulta no quadro da Recepção, quando ela chegou, está em atendimento ou foi realizada |
+| `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra de ações da página da consulta (a primeira habilitada é a ação principal) e linha da consulta no quadro da Recepção, quando ela chegou, está em atendimento ou foi realizada (substitui `register_appointment_action`) |
 
 - **Situação da consulta:** o encaixe não sabe em que situação cada ação cabe. A contribuição diz isso no `visible(*, actor, appointment_id)`, lendo a consulta pelo `SchedulingService` (a agenda precisa estar em `dependencies` da app que contribui): `False`, `NotFound` ou `Forbidden` escondem a ação. É o que fazem "Atender" (`med_records.attend`, 10: chegou e em atendimento) e "Receber" (`med_finance.collect`, 20: chegou, em atendimento e realizada), ambas `POST`, sem porta, para as mesmas pessoas de antes (quem lê a consulta, com as duas apps ativas).
 - **`context`:** opcional, como no núcleo: `None`/`True` habilita e `False` desenha o botão desabilitado; recusado ou com falha, a ação some sem derrubar a tela. A tela só passa o `sysid` e roda o `context` pelo núcleo (`resolve_slot`) apenas quando a contribuição tem um.
-- **Desenho:** as telas desenham as ações na moldura delas, misturadas às de `register_appointment_action` por `order` e depois pelo código: `method="post"` vira formulário com CSRF e `method="get"`, link; o ícone das ações da suíte vem de `ACTION_ICONS` (a contribuição do núcleo não tem ícone). A rota recebe `organization_id` e `appointment_id` e reautoriza.
-- **`appointment_actions`** devolve as contribuições que o ator vê (o mesmo filtro do núcleo: apps ativas, rota, porta e `visible`; sem executar o `context`) junto com as do registry, com `method` no fim de `AppointmentActionInfo`.
+- **Desenho:** as telas desenham as ações na moldura delas, por `order` e depois pelo código: `method="post"` vira formulário com CSRF e `method="get"`, link; o ícone das ações da suíte vem de `ACTION_ICONS`, pelo código na tela (a contribuição do núcleo não tem ícone). A rota recebe `organization_id` e `appointment_id` e reautoriza.
+- **`appointment_actions`** devolve as contribuições que o ator vê (o mesmo filtro do núcleo: apps ativas, rota, porta e `visible`; sem executar o `context`), com `method` no fim de `AppointmentActionInfo`.
 
 ## Notificações
 
@@ -967,3 +967,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.2.0 | Desfazer a chegada registrada por engano (#129): `undo_check_in`, com o prazo `CHECK_IN_UNDO_MINUTES` e o conflito `undo_expired`; o evento `appointment_arrival_undone`; `arrived_at` no fim de `AppointmentInfo`, com padrão (a recepção mostra há quanto tempo o paciente espera) |
 | 0.2.0 | Ícone das ações de outras apps (#144): `icon` no fim de `AppointmentAction` e `AppointmentActionInfo`, com padrão vazio (o conceito cujo ícone o botão mostra) |
 | 0.4.0 | Encaixe da consulta (#177): `med_scheduling.appointment_actions`; `appointment_actions` lista também as contribuições do encaixe; `method` no fim de `AppointmentActionInfo`, com padrão `post` |
+| 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |

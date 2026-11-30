@@ -91,23 +91,27 @@ def test_each_rule_catches_what_it_is_for():
 
 
 def test_icons_held_in_data_name_known_concepts(skeleton_db):
-    """Tabs, panels and appointment buttons carry a concept; the views' own maps too."""
-    from applications.med_patients.extension import PATIENT_SECTIONS, SUMMARY_PANELS
+    """Tabs, panels and appointment buttons carry a concept; the views' own maps too.
+
+    The slot contributions have no icon: the suite gives one by page code (#175, #177), and the
+    deprecated registries add the icon of their DTO to the same maps (#178).
+    """
+    from applications.med_patients.slots import CONTRIBUTION_ICONS, TABS, icon_of
     from applications.med_scheduling import views as scheduling_views
-    from applications.med_scheduling.extension import _actions
+    from applications.med_scheduling.interface_slots import ACTION_ICONS
+    from skeleton.service_api.inspection import app_slots
 
     concepts, actions = known()
-    held = {f"section {code}": item.icon for code, item in PATIENT_SECTIONS.all()}
-    held |= {f"panel {code}": item.icon for code, item in SUMMARY_PANELS.all()}
-    held |= {f"action {code}": item.icon for code, item in _actions.items()}
+    held = {f"tab or panel {code}": icon for code, icon in CONTRIBUTION_ICONS.items()}
+    held |= {f"action {code}": icon for code, icon in ACTION_ICONS.items()}
     held |= {f"schedule tab {code}": icon for code, icon in scheduling_views.SCHEDULE_TAB_ICONS.items()}
     assert {name: icon for name, icon in held.items() if icon and icon not in concepts} == {}
     for name, (concept, action) in scheduling_views.TRANSITION_ICONS.items():
         assert bool(concept) != bool(action), name
         assert concept in concepts or action in actions, name
-    sections = dict(PATIENT_SECTIONS.all())
-    suite_ones = [code for code in sections if not code.startswith("med_example")]
-    assert all(sections[code].icon for code in suite_ones)
+    suite = ("med_patients", "med_scheduling", "med_records", "med_finance")
+    tabs = [item for found in app_slots().values() for item in found.contributions if item.slot == TABS]
+    assert all(icon_of(item) for item in tabs if item.owner_app in suite)
 
 
 def test_one_tag_draws_suite_and_core_icons(skeleton_db):

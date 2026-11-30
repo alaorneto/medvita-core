@@ -1,11 +1,13 @@
 """Service API of the scheduling app: the only module other apps may import (docs/service-api.md).
 
-The pages and the REST API of this app call it too. Besides ``SchedulingService`` it re-exports
-the registry other apps call in ``ready()`` to add actions to an appointment (``extension.py``).
+The pages and the REST API of this app call it too. Besides ``SchedulingService`` it keeps the
+deprecated ``register_appointment_action``, which contributes to the slot of the appointment
+actions (#178).
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -28,7 +30,7 @@ from skeleton.service_api import (
 from skeleton.tenancy.context import current_context
 
 from . import common
-from .extension import AppointmentAction, register_appointment_action
+from .extension import AppointmentAction, _caller_label
 from .models import (
     Appointment,
     AppointmentType,
@@ -630,8 +632,8 @@ class PlanConflict:
 class AppointmentActionInfo:
     """A button of another app on an appointment; ``icon`` is the concept its icon draws (#144).
 
-    ``method`` is how the screen sends it (#177): ``post`` (a form with CSRF, every action of
-    ``register_appointment_action``) or ``get`` (a link), as the slot contribution says.
+    ``method`` is how the screen sends it (#177): ``post`` (a form with CSRF, every action of the
+    deprecated ``register_appointment_action``) or ``get`` (a link), as the slot contribution says.
     """
 
     code: str
@@ -675,6 +677,35 @@ def waitlist_info(row: WaitlistEntry) -> WaitlistInfo:
         as_utc(row.created_at),
         row.revision,
     )
+
+
+# ----------------------------------------------------- deprecated registry of the appointment (#178)
+
+DEPRECATED_SINCE = "0.4.0"
+REMOVED_IN = "0.5.0"
+
+
+def register_appointment_action(action: AppointmentAction) -> AppointmentAction:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to ``med_scheduling.appointment_actions`` (#178).
+
+    Still adds the button, as the contribution ``<code>_action``: a POST with the action's label,
+    route (it receives ``organization_id`` and ``appointment_id``), order and icon, shown in the
+    ``statuses`` of the appointment (its ``visible``); the page code stays the action's code.
+    Emits ``DeprecationWarning``.
+    """
+    from .interface_slots import APPOINTMENT_ACTIONS, contribute_legacy
+
+    warnings.warn(
+        f"register_appointment_action is deprecated since {DEPRECATED_SINCE} and goes away in {REMOVED_IN}: "
+        f"contribute to the slot {APPOINTMENT_ACTIONS} with skeleton.system.slots.contribute("
+        f"SlotContribution(slot={APPOINTMENT_ACTIONS!r}, ...)).",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    if not isinstance(action, AppointmentAction):
+        raise TypeError("register_appointment_action takes an AppointmentAction.")
+    contribute_legacy(action, caller=_caller_label())
+    return action
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -3905,28 +3936,23 @@ class SchedulingService(ServiceAPI):
     def appointment_actions(self, *, actor: Any, appointment_id: UUID) -> tuple[AppointmentActionInfo, ...]:
         """Actions of other apps for the current state of an appointment, by order then code.
 
-        Two sources (#177): the contributions to the slot ``med_scheduling.appointment_actions``
-        that the core shows the actor (apps effective, gate, ``visible``, which says the states the
-        action fits; ``context`` is not run here) and the actions of ``register_appointment_action``
-        listed for the state.
+        The contributions to the slot ``med_scheduling.appointment_actions`` (#177) that the core
+        shows the actor (apps effective, gate, ``visible``, which says the states the action fits;
+        ``context`` is not run here); the deprecated ``register_appointment_action`` contributes
+        there too (#178).
         Autorização: leitura da agenda (cada ação autoriza a própria página).
         Erros: NotFound para consulta ilegível.
         Efeitos: nenhum.
         """
-        from .extension import active_actions
-        from .interface_slots import ACTION_ICONS, visible_actions
+        from .interface_slots import icon_of, page_code, visible_actions
 
         row = _appointment(actor, appointment_id)
         found = [
-            AppointmentActionInfo(action.code, str(action.label), action.url_name, action.order, action.icon)
-            for action in active_actions(actor, row.status)
-        ]
-        found.extend(
             AppointmentActionInfo(
-                item.name, str(item.label), item.url_name, item.order, ACTION_ICONS.get(item.name, ""), item.method
+                page_code(item), str(item.label), item.url_name, item.order, icon_of(item), item.method
             )
             for item in visible_actions(actor=actor, appointment_id=row.sysid)
-        )
+        ]
         return tuple(sorted(found, key=lambda action: (action.order, action.code)))
 
     # ------------------------------------------------------------------ waitlist

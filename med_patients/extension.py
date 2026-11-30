@@ -1,4 +1,4 @@
-"""Registries other apps use to plug into the patients app (docs/extension-points.md of the repository).
+"""Registries of rules other apps use to plug into the patients app (docs/extension-points.md of the repository).
 
 The functions are re-exported by ``service_api``, the only module other apps may import, and are
 called in ``ready()`` of the app that plugs in. Every registry:
@@ -6,6 +6,10 @@ called in ``ready()`` of the app that plugs in. Every registry:
 - accepts only codes ``<app_label>.<name>`` whose app label is the calling app;
 - refuses (``ValueError``) a code registered again with something else;
 - shows a contribution only while its app is active in the current organization.
+
+What other apps put on the patient page goes through the core's slots (``slots.py``, #175). The
+DTOs ``PatientSection`` and ``SummaryPanel`` stay here for the deprecated ``register_patient_section``
+and ``register_summary_panel`` of ``service_api``, which turn them into slot contributions (#178).
 """
 
 from __future__ import annotations
@@ -94,7 +98,10 @@ class ConsentPurpose:
 
 @dataclass(frozen=True)
 class PatientSection:
-    """A tab or shortcut on the patient page; ``url_name`` receives ``org`` and ``patient_id``.
+    """A tab or shortcut on the patient page; ``url_name`` receives ``organization_id`` and ``patient_id``.
+
+    Deprecated since 0.4.0 with ``register_patient_section`` (#178): contribute to the slot
+    ``med_patients.tabs`` instead.
 
     The tabs go by use (#136): Resumo is 0 and the app's own tabs are 50 (Cadastro) to 55
     (Privacidade); an ``order`` below 50 puts the section before Cadastro (the suite uses 20, 30
@@ -119,7 +126,10 @@ class PatientSection:
 class SummaryPanel:
     """A panel of the "Resumo" tab, the first one of the patient page (#136).
 
-    ``template`` is rendered in the page with ``panel``, ``organization_id``, ``patient_id`` and what
+    Deprecated since 0.4.0 with ``register_summary_panel`` (#178): contribute to the slot
+    ``med_patients.summary`` instead.
+
+    ``template`` is rendered in the page with ``organization_id``, ``patient_id`` and what
     ``context(actor=..., patient_id=...)`` returns (a mapping of names to values, read by the
     app's own service with the actor's access). ``visible(actor=..., patient_id=...)``, when given,
     hides the panel from who would read nothing in it (the allergies from the reception, for
@@ -170,21 +180,17 @@ class SetupStep:
 
 CONSENT_PURPOSES = Registry("consent purpose")
 RETENTION_GUARDS = Registry("retention guard")
-PATIENT_SECTIONS = Registry("patient section")
 TIMELINE_PROVIDERS = Registry("timeline provider")
 DATA_PROVIDERS = Registry("patient data provider")
 SETUP_STEPS = Registry("setup step")
 PORTAL_PATIENTS = Registry("portal patients resolver")
-SUMMARY_PANELS = Registry("summary panel")
 REGISTRIES = [
     CONSENT_PURPOSES,
     RETENTION_GUARDS,
-    PATIENT_SECTIONS,
     TIMELINE_PROVIDERS,
     DATA_PROVIDERS,
     SETUP_STEPS,
     PORTAL_PATIENTS,
-    SUMMARY_PANELS,
 ]
 
 
@@ -204,20 +210,6 @@ def register_retention_guard(code: str, guard: Callable[..., str | None]) -> Cal
     if not callable(guard):
         raise TypeError("register_retention_guard takes a callable.")
     return RETENTION_GUARDS.add(code, guard, caller=_caller_label())
-
-
-def register_patient_section(section: PatientSection) -> PatientSection:
-    """Add a tab or shortcut to the patient page."""
-    if not isinstance(section, PatientSection):
-        raise TypeError("register_patient_section takes a PatientSection.")
-    return PATIENT_SECTIONS.add(section.code, section, caller=_caller_label())
-
-
-def register_summary_panel(panel: SummaryPanel) -> SummaryPanel:
-    """Add a panel to the "Resumo" tab of the patient page."""
-    if not isinstance(panel, SummaryPanel):
-        raise TypeError("register_summary_panel takes a SummaryPanel.")
-    return SUMMARY_PANELS.add(panel.code, panel, caller=_caller_label())
 
 
 def register_timeline_provider(code: str, provider: Callable[..., tuple[TimelineEntry, ...]]) -> Callable[..., Any]:
@@ -269,40 +261,6 @@ def call_safely(code: str, function: Callable[..., Any], **arguments: Any) -> tu
     except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the patient page
         logger.warning("med_patients.contribution_failed", extra={"contribution": code, "error": type(exc).__name__})
         return False, None
-
-
-def _app_enabled(actor: Any, code: str) -> bool:
-    from skeleton.service_api.applications import ApplicationService
-
-    return ApplicationService().is_enabled(actor=actor, app_id=code.split(".", 1)[0])
-
-
-# Names the summary page gives every panel template: a panel context never overrides them.
-RESERVED_PANEL_NAMES = frozenset({"panel", "organization_id", "patient_id", "request", "csrf_token"})
-
-
-def summary_panel_context(*, actor: Any, patient_id: Any, code: str) -> dict[str, Any] | None:
-    """What the panel ``code`` of the "Resumo" tab shows for the actor and the patient (#136).
-
-    Call it only for a panel ``PatientService().summary_panels`` returned (it authorized the
-    patient and applied ``visible``). The panel's ``context`` reads with its own app's service and
-    the actor's access. ``None`` when the panel is gone, its app is not active, or its ``context`` fails or is not a
-    mapping of names (logged by code and error type only): the page then leaves the panel out.
-    """
-    panel = dict(SUMMARY_PANELS.all()).get(code)
-    if panel is None or not _app_enabled(actor, code):
-        return None
-    if panel.context is None:
-        return {}
-    ok, values = call_safely(code, panel.context, actor=actor, patient_id=patient_id)
-    if not ok:
-        return None
-    if not isinstance(values, Mapping) or not all(
-        isinstance(name, str) and name.isidentifier() and name not in RESERVED_PANEL_NAMES for name in values
-    ):
-        logger.warning("med_patients.contribution_failed", extra={"contribution": code, "error": "context"})
-        return None
-    return dict(values)
 
 
 def retention_vetoes(*, actor: Any, patient: Any) -> list[str]:

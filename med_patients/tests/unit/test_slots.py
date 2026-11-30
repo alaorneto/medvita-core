@@ -62,3 +62,49 @@ def test_the_page_code_leaves_out_the_kind_suffix_only():
     assert page_code(made(TABS, "med_records.chart")) == "med_records.chart"
     assert page_code(made(HEADER_HIGHLIGHTS, "med_example.weight_tab")) == "med_example.weight_tab"
     assert icon_of(made(TABS, "med_example.other")) == ""
+
+
+def test_the_deprecated_registries_become_the_equivalent_contributions():
+    """#178: a ``PatientSection`` and a ``SummaryPanel`` turn into the contribution to the tabs and the summary."""
+    from ...extension import PatientSection, SummaryPanel
+    from ...slots import LegacyPanelContext, section_contribution, summary_panel_contribution
+
+    def shown(*, actor, patient_id):
+        return True
+
+    def values(*, actor, patient_id):
+        return {"count": patient_id}
+
+    section = PatientSection("med_example.notes", "Notas", "med_example:notes", order=90, visible=shown, icon="x")
+    tab = section_contribution(section)
+    assert (tab.slot, tab.name, tab.owner_app, tab.label, tab.order, tab.visible, tab.url_name) == (
+        TABS,
+        "med_example.notes_tab",
+        "med_example",
+        "Notas",
+        90,
+        shown,
+        "med_example:notes",
+    )
+    assert (tab.context, tab.template, tab.method, tab.table_key, tab.capability) == (None, "", "get", "", "")
+    panel = SummaryPanel("med_example.notes", "Notas de exemplo", "med_example/summary_panel.html", 90, shown, values)
+    made = summary_panel_contribution(panel)
+    assert (made.slot, made.name, made.owner_app, made.label, made.order, made.visible, made.template) == (
+        SUMMARY,
+        "med_example.notes_panel",
+        "med_example",
+        "Notas de exemplo",
+        90,
+        shown,
+        "med_example/summary_panel.html",
+    )
+    # The tab and the panel of one code do not collide, and both keep the code on the page.
+    assert page_code(tab) == page_code(made) == "med_example.notes" and tab.name != made.name
+    # The old context takes no request; a panel without one shows its template with no values.
+    assert made.context == LegacyPanelContext(values) and made.context(request=object(), actor=None, patient_id=7) == {
+        "count": 7
+    }
+    bare = summary_panel_contribution(SummaryPanel("med_example.bare", "Sem dados", "med_example/summary_panel.html"))
+    assert bare.context(request=None, actor=None, patient_id=7) == {} and bare.visible is None
+    # The same DTO makes an equal contribution: registering it again is accepted by the core.
+    assert summary_panel_contribution(panel) == made and section_contribution(section) == tab

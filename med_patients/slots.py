@@ -21,11 +21,18 @@ own frame (the data-panel mark, the icon of the concept), so the page reads them
 optional gate of the contribution, its ``visible``), through public services and without a
 request: the service lists the tabs and panels of the page (``PatientService.page_tabs``,
 ``summary_panels``) for the other apps' tabs and for the tests. It never runs ``context``.
+
+The deprecated ``register_patient_section`` and ``register_summary_panel`` (#178) turn their DTO
+into the equivalent contribution here (``section_contribution``, ``summary_panel_contribution``),
+named with the suffix of the slot so a tab and a panel of the same code do not collide.
 """
 
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -99,6 +106,11 @@ CONTRIBUTION_ICONS = {
     "med_finance.balance": "charge",
     "med_patients.coverage": "coverages",
 }
+
+
+# Names the summary page gives every panel template: a panel's values never override them.
+RESERVED_PANEL_NAMES = frozenset({"panel", "organization_id", "patient_id", "request", "csrf_token"})
+LEGACY_CODE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
 
 def declare_slots() -> None:
@@ -209,3 +221,126 @@ def listed(slot_name: str, *, actor: Any, patient_id: UUID | None) -> tuple[Slot
             continue
         shown.append(contribution)
     return tuple(shown)
+
+
+def panel_values(*, actor: Any, patient_id: UUID, code: str) -> dict[str, Any] | None:
+    """What the panel ``code`` of the "Resumo" tab shows for the actor (``summary_panel_context``).
+
+    The panel's ``context`` runs without a request, in a savepoint, with the actor's access. ``None``
+    when no panel of an active app has that code, when ``context`` is refused, fails, has nothing to
+    show or returns something that is not a mapping of names (logged by name and error type only).
+    """
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    from skeleton.service_api import Forbidden, NotFound, Unavailable
+    from skeleton.service_api.applications import ApplicationService
+
+    contribution = next((item for item in _candidates(SUMMARY) if page_code(item) == code), None)
+    if contribution is None or contribution.context is None:
+        return None
+    if not ApplicationService().is_enabled(actor=actor, app_id=contribution.owner_app):
+        return None
+    try:
+        with transaction.atomic():  # A failed query of the app never breaks the caller's transaction.
+            values = contribution.context(request=None, actor=actor, patient_id=patient_id)
+    except (PermissionDenied, NotFound, Forbidden, Unavailable):
+        return None
+    except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the patient page
+        logger.warning(
+            "med_patients.contribution_failed", extra={"contribution": contribution.name, "error": type(exc).__name__}
+        )
+        return None
+    if values is None:
+        return None
+    if not isinstance(values, Mapping) or not all(
+        isinstance(name, str) and name.isidentifier() and name not in RESERVED_PANEL_NAMES for name in values
+    ):
+        logger.warning(
+            "med_patients.contribution_failed", extra={"contribution": contribution.name, "error": "context"}
+        )
+        return None
+    return dict(values)
+
+
+# ----------------------------------------------------------------- deprecated registries (#178)
+
+
+@dataclass(frozen=True)
+class LegacyPanelContext:
+    """The ``context`` of a panel of the deprecated ``register_summary_panel``.
+
+    The old ``context(actor=..., patient_id=...)`` takes no request; a panel that had none shows its
+    template with no values of its own (``{}``), as before. Two of these are equal when they run the
+    same callable, so registering the same panel again is accepted.
+    """
+
+    function: Callable[..., Any] | None = None
+
+    def __call__(self, *, actor: Any, request: Any = None, **subject: UUID) -> Any:
+        if self.function is None:
+            return {}
+        return self.function(actor=actor, **subject)
+
+
+def _owner(code: str) -> str:
+    return code.split(".", 1)[0]
+
+
+def section_contribution(section: Any) -> SlotContribution:
+    """The contribution to ``med_patients.tabs`` equivalent to a ``PatientSection``: ``<code>_tab``.
+
+    Label, order, ``visible`` and route are the section's; its page code is the section's code.
+    """
+    return SlotContribution(
+        slot=TABS,
+        name=section.code + CODE_SUFFIXES[TABS],
+        owner_app=_owner(section.code),
+        label=section.label,
+        order=section.order,
+        visible=section.visible,
+        url_name=section.url_name,
+    )
+
+
+def summary_panel_contribution(panel: Any) -> SlotContribution:
+    """The contribution to ``med_patients.summary`` equivalent to a ``SummaryPanel``: ``<code>_panel``.
+
+    Label, order, ``visible`` and template are the panel's; its ``context`` runs through
+    ``LegacyPanelContext``; its page code is the panel's code.
+    """
+    return SlotContribution(
+        slot=SUMMARY,
+        name=panel.code + CODE_SUFFIXES[SUMMARY],
+        owner_app=_owner(panel.code),
+        label=panel.label,
+        order=panel.order,
+        visible=panel.visible,
+        context=LegacyPanelContext(panel.context),
+        template=panel.template,
+    )
+
+
+def contribute_legacy(
+    kind: str, code: Any, build: Callable[[], SlotContribution], *, caller: str | None, icon: str
+) -> None:
+    """Register what a deprecated registry received as the equivalent slot contribution.
+
+    The rules of the old registry stay: a code ``<app_label>.<name>`` of the calling app, the same
+    item again accepted, another one under the same code refused (``ValueError``). The item's icon
+    goes to ``CONTRIBUTION_ICONS`` by page code, unless the suite already gives one.
+    """
+    from django.core.exceptions import ImproperlyConfigured
+
+    from skeleton.system.slots import contribute
+
+    if not isinstance(code, str) or not LEGACY_CODE.fullmatch(code):
+        raise ValueError(f"{kind}: code must look like '<app_label>.<name>' (got {code!r}).")
+    if caller is not None and _owner(code) != caller:
+        raise ValueError(f"{kind}: {caller} cannot register {code!r}, which belongs to {_owner(code)}.")
+    try:
+        contribute(build())
+    except ImproperlyConfigured as error:
+        raise ValueError(f"{kind}: {code!r} cannot be registered: {error}") from None
+    if icon:
+        CONTRIBUTION_ICONS.setdefault(code, icon)

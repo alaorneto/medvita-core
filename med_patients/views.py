@@ -44,7 +44,6 @@ from .service_api import (
     PatientInput,
     PatientService,
     PatientSummary,
-    summary_panel_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -332,10 +331,10 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Resumo" tab, where the patient opens (#136): the panels of the active apps the actor sees.
 
-    The panels of the slot ``med_patients.summary`` (#175) run through the core (``resolve_slot``:
-    gate, ``visible`` and ``context`` in the request's context, failures isolated); the ones of
-    ``register_summary_panel`` through ``summary_panel_context``. Both are drawn in this page's
-    frame, in the order ``summary_panels`` gives. Only the patient's ``sysid`` goes to either.
+    The panels of the slot ``med_patients.summary`` (#175; the deprecated ``register_summary_panel``
+    contributes there too, #178) run through the core (``resolve_slot``: gate, ``visible`` and
+    ``context`` in the request's context, failures isolated) and are drawn in this page's frame, in
+    the order ``summary_panels`` gives. Only the patient's ``sysid`` goes to them.
     """
     from skeleton.web.slots import resolve_slot
 
@@ -350,10 +349,9 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
     shown = []
     for panel in panels:
         item = resolved.pop(panel.code, None)
-        if item is not None:
-            html = _slot_panel_html(request, organization_id, summary.sysid, item)
-        else:
-            html = _registered_panel_html(request, organization_id, summary.sysid, panel)
+        if item is None:  # Refused, failed or nothing to show now.
+            continue
+        html = _slot_panel_html(request, organization_id, summary.sysid, item)
         if html is not None:
             shown.append({"code": panel.code, "label": panel.label, "icon": panel.icon, "html": html})
     context = patient_context(request, organization_id, summary, "summary")
@@ -381,21 +379,6 @@ def _slot_panel_html(request: HttpRequest, organization_id: UUID, patient_id: UU
         logger.warning(
             "med_patients.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
         )
-        return None
-
-
-def _registered_panel_html(request: HttpRequest, organization_id: UUID, patient_id: UUID, panel: Any) -> str | None:
-    """A panel of ``register_summary_panel``: ``None`` when it is gone, fails or is not one of them."""
-    from django.template.loader import render_to_string
-
-    found = summary_panel_context(actor=request.user, patient_id=patient_id, code=panel.code)
-    if found is None:
-        return None
-    values = {**found, "panel": panel, "organization_id": organization_id, "patient_id": patient_id}
-    try:
-        return render_to_string(panel.template, values, request=request)
-    except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the patient page
-        logger.warning("med_patients.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
         return None
 
 

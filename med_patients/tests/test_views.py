@@ -7,8 +7,12 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
-from ..extension import PATIENT_SECTIONS, PatientSection, isolated_registries
+from skeleton.system.slots import contribute
+from skeleton.testing.slots import isolated_slots
+
+from ..extension import PatientSection
 from ..service_api import PatientService
+from ..slots import section_contribution
 from .helpers import new_patient, setup_registry
 
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
@@ -162,12 +166,8 @@ def test_without_a_grant_the_patient_is_404_and_the_list_empty(ready):
 def test_section_of_an_app_follows_its_activation(ready):
     patient = new_patient(ready)
     client = client_for(ready.a.reception)
-    with isolated_registries():
-        PATIENT_SECTIONS.add(
-            "med_scheduling.extra",
-            PatientSection("med_scheduling.extra", "Aba Extra", "med_patients:timeline"),
-            caller=None,
-        )
+    with isolated_slots():
+        contribute(section_contribution(PatientSection("med_scheduling.extra", "Aba Extra", "med_patients:timeline")))
         assert "Aba Extra" in client.get(url(ready, "detail", patient.sysid)).content.decode()
         with ready.app_disabled("med_scheduling"):
             assert "Aba Extra" not in client.get(url(ready, "detail", patient.sysid)).content.decode()

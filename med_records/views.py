@@ -120,60 +120,25 @@ def _strip_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...]:
     return tuple(row for row in rows if row.status == "active")
 
 
-def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, **target: UUID) -> list[dict[str, Any]]:
-    """The panels of ``register_encounter_panel``/``register_document_panel``, rendered: a template inline or a link.
+def _panels(request: HttpRequest, organization_id: UUID, slot_name: str, **target: UUID) -> list[dict[str, Any]]:
+    """The panels of a signed encounter or an issued document (#176), in this page's frame, by ``order`` then name.
 
-    A template that fails is left out.
-    """
-    from django.template.loader import render_to_string
-    from django.urls import NoReverseMatch, reverse
-
-    shown = []
-    for panel in panels:
-        if panel.url_name:
-            try:
-                url = reverse(panel.url_name, args=(organization_id, *target.values()))
-            except NoReverseMatch:
-                continue
-            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": "", "order": panel.order})
-            continue
-        values = {**dict(panel.context), "panel": panel, "organization_id": organization_id, **target}
-        try:
-            html = render_to_string(panel.template, values, request=request)
-        except Exception as exc:  # noqa: BLE001 - one app's panel never breaks a clinical page
-            logger.warning("med_records.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
-            continue
-        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html, "order": panel.order})
-    return shown
-
-
-def _panels(
-    request: HttpRequest, organization_id: UUID, slot_name: str, registered: Any, **target: UUID
-) -> list[dict[str, Any]]:
-    """The panels of a signed encounter or an issued document (#176), in this page's frame, by ``order`` then code.
-
-    The contributions to the slot (``med_records.encounter_panels``, ``med_records.document_panels``)
-    run through the core (``resolve_slot``: apps effective, gate, ``visible`` and ``context`` in the
-    request's context, failures isolated); the ones of the legacy registries through the service.
-    Only the ``sysid`` of the record goes to either.
+    The contributions to the slot (``med_records.encounter_panels``, ``med_records.document_panels``; the deprecated
+    registries contribute there too, #178) run through the core (``resolve_slot``: apps effective,
+    gate, ``visible`` and ``context`` in the request's context, failures isolated). Only the
+    ``sysid`` of the record goes to them.
     """
     from skeleton.web.slots import resolve_slot
 
-    shown = _rendered_panels(request, organization_id, registered, **target)
+    from .slots import page_code
+
+    shown = []
     for item in resolve_slot(request, slot_name, **target):
         html = _slot_panel_html(request, organization_id, slot_name, item, target)
         if html is not None:
             contribution = item.contribution
-            shown.append(
-                {
-                    "code": contribution.name,
-                    "label": contribution.label,
-                    "url": "",
-                    "html": html,
-                    "order": contribution.order,
-                }
-            )
-    return sorted(shown, key=lambda panel: (panel["order"], panel["code"]))
+            shown.append({"code": page_code(contribution), "label": contribution.label, "html": html})
+    return shown
 
 
 def _slot_panel_html(
@@ -640,18 +605,12 @@ def _encounter_page(
 ) -> HttpResponse:
     """The signed encounter; a refused addendum comes back with what was typed (#158)."""
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
-    try:
-        panels = _service().encounter_panels(actor=request.user, encounter_id=encounter_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
     header = context["header"]
     context.update(
         addendum_form=addendum_form or record_forms.AddendumForm(),
         idempotency_key=uuid.uuid4().hex,
-        # A draft has no panel (#176): neither the registered ones nor the slot's.
-        panels=_panels(request, organization_id, ENCOUNTER_PANELS, panels, encounter_id=header.sysid)
-        if header.signed
-        else [],
+        # A draft has no panel (#176).
+        panels=_panels(request, organization_id, ENCOUNTER_PANELS, encounter_id=header.sysid) if header.signed else [],
     )
     return render(request, "med_records/encounter.html", context, status=status)
 
@@ -1366,14 +1325,10 @@ def _document_context(
 @tenant_page()
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id)
-    try:
-        panels = _service().document_panels(actor=request.user, document_id=document_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
     header = context["header"]
-    # A draft has no panel (#176): neither the registered ones nor the slot's.
+    # A draft has no panel (#176).
     context["panels"] = (
-        _panels(request, organization_id, DOCUMENT_PANELS, panels, document_id=header.sysid) if header.issued else []
+        _panels(request, organization_id, DOCUMENT_PANELS, document_id=header.sysid) if header.issued else []
     )
     return render(request, "med_records/document.html", context)
 

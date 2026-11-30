@@ -30,27 +30,36 @@ Toda chave de payload é um campo do modelo declarado em `read_fields` e em `pay
 
 `modality` é `in_person` (presencial) ou `telehealth` (teleconsulta): a consulta copia a do tipo na marcação e a troca até o início, com o evento `appointment_modality_changed`. Uma app de telemedicina abre a sala pelos eventos de uma consulta `telehealth` e a fecha quando a consulta é cancelada ou volta a ser presencial.
 
-## 3. Registries de interface e de regra
+## 3. Registries de regra
 
-Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` da app que se pluga. Todas recusam (`ValueError`) código duplicado ou fora do formato `<app_label>.<nome>`, e só mostram a contribuição de uma app ativa na organização.
+Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` da app que se pluga. Todas recusam (`ValueError`) código duplicado ou fora do formato `<app_label>.<nome>`, e só mostram a contribuição de uma app ativa na organização. O que aparece nas telas (abas, painéis, ações, destaques, avisos) vai pelos encaixes de interface (seção 5); os registries de tela antigos estão depreciados (no fim desta seção).
 
 | App dona | Função | Para quê |
 |---|---|---|
-| `med_patients` | `register_patient_section(PatientSection(code, label, url_name, order, visible, icon))` | Aba ou atalho na página do paciente; `visible(actor=..., patient_id=...)`, opcional, esconde a aba de quem só veria uma página vazia. As abas vão por uso: Resumo (0), as seções por `order` (Consultas 20, Prontuário 30, Financeiro 40), depois as próprias do cadastro (Cadastro 50, Linha do tempo 54, Privacidade 55; Responsáveis, Convênios e Consentimentos são subabas de Cadastro, #149); uma seção acima de 55 vem depois delas. A faixa quebra linha no desktop, então uma aba a mais não esconde as outras |
-| `med_patients` | `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | Painel da aba Resumo, a primeira da página do paciente: o template é renderizado com `panel`, `organization_id`, `patient_id` e o que `context(actor=..., patient_id=...)` devolve (um mapeamento de nomes, lido pelo serviço da própria app com o acesso do ator); `visible(actor=..., patient_id=...)`, opcional, esconde o painel de quem nada leria nele. Um `visible`, `context` ou template que falha esconde só aquele painel. Os da suíte: próxima e última consulta com "Marcar consulta" (agenda, 10), alergias e medicamentos em uso só para quem lê um arquivo clínico (prontuário, 20), saldo em aberto com "Nova conta" (financeiro, 30) e o convênio principal com a validade (pacientes, 40) |
 | `med_patients` | `register_timeline_provider(code, provider)` | Itens na linha do tempo do paciente: `provider(*, actor, patient_id, before, limit)` autoriza e devolve até `limit` `TimelineEntry` com `at <= before` |
 | `med_patients` | `register_consent_purpose(ConsentPurpose(code, label, description))` | Finalidade de consentimento LGPD |
 | `med_patients` | `register_retention_guard(code, guard)` | Veto à anonimização ou exclusão de paciente; `guard(patient_id=...)` devolve o motivo ou `None` |
 | `med_patients` | `register_patient_data_provider(code, provider)` | Seção do relatório "dados do titular" |
 | `med_patients` | `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo da lista "Configuração da clínica" |
 | `med_patients` | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age: `resolver(*, actor, access_id)` roda no portal e devolve os `sysid` que a app ligou àquele acesso; só os resolvers da app que admitiu a pessoa são consultados. A agenda marca pelo portal só para esses pacientes (`SchedulingService.book_external`) |
-| `med_scheduling` | `register_appointment_action(AppointmentAction(code, label, url_name, statuses, order, icon))` | Botão numa consulta nas situações `statuses`; `icon`, opcional, é o conceito cujo ícone o botão mostra. "Atender" e "Receber" usam o encaixe `med_scheduling.appointment_actions` (#177), e uma app nova também deve usá-lo |
 | `med_records` | `register_section_type(SectionType(code, label, fields, version, has_text))` | Tipo de seção estruturada do atendimento; `fields` são `SectionField(name, label, kind, required, unit, min, max, choices)` com `kind` em `text`, `long_text`, `integer`, `decimal`, `boolean`, `choice`, `date`, `icd10_list`. Uma `version` nova convive com as antigas: o formulário usa a maior, a seção gravada guarda a dela |
 | `med_records` | `register_document_kind(DocumentKind(code, label, default_body, notice))` | Tipo de documento clínico; o texto padrão aceita só os marcadores `{{patient_name}}`, `{{date}}` e `{{professional_name}}`, trocados literalmente. O código registrado é o `kind` que `document_issued` publica |
-| `med_records` | `register_encounter_panel(EncounterPanel(code, label, template, url_name, order, visible, context))`, `register_document_panel(DocumentPanel(...))` | Painel na página do atendimento assinado e na do documento emitido (assinatura ICP-Brasil, prescrição): um template renderizado com o `sysid` e os pares em texto que `context(actor=..., encounter_id=...)` devolve, ou um link; só para quem lê o arquivo, nunca com conteúdo clínico |
 | `med_records` | `register_consumable_provider(code, provider)` | Itens que o atendimento registra como consumidos (estoque, vacinas): `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher; o atendimento guarda a fotografia, a assinatura sela e publica `items_consumed` com a referência, sem a descrição nem o paciente |
 | `med_finance` | `register_charge_origin(ChargeOrigin(app_label, label))` | App que cria contas por `FinanceService.create_charge(origin_app=..., origin_key=...)`; a mesma origem devolve a mesma conta |
-| `med_finance` | `register_charge_panel(ChargePanel(code, label, template, url_name, order, visible, context))`, `register_receipt_panel(ReceiptPanel(...))` | Painel na página da conta e na do recibo, depois do conteúdo do financeiro: um template renderizado com o `sysid` e os pares em texto que `context(actor=..., charge_id=...)` devolve, ou um link (`url_name` recebe `org` e o `sysid`); só para quem lê o caixa. Uma app nova deve usar os encaixes `med_finance.charge_panels` e `med_finance.receipt_panels` (#177) |
+
+### Registries de tela depreciados (#178)
+
+Desde a 0.4.0, cada registry de tela é um envelope do encaixe que o substitui e sai na 0.5.0: converte o DTO antigo na `SlotContribution` equivalente, chama `contribute` e emite `DeprecationWarning` com o nome do encaixe. O código na página continua o do DTO; o nome da contribuição leva um sufixo por encaixe, para que um código use mais de um lugar sem colidir (os nomes de contribuição são únicos no núcleo). Uma app que ainda os chama continua aparecendo; uma app nova contribui direto no encaixe.
+
+| Função depreciada | Encaixe que a substitui | Contribuição gerada |
+|---|---|---|
+| `register_patient_section(PatientSection(code, label, url_name, order, visible, icon))` | `med_patients.tabs` | `<code>_tab`, com a rota, o `visible` e o ícone do DTO |
+| `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | `med_patients.summary` | `<code>_panel`; o `context(actor=..., patient_id=...)` antigo roda sem a requisição |
+| `register_appointment_action(AppointmentAction(code, label, url_name, statuses, order, icon))` | `med_scheduling.appointment_actions` | `<code>_action`, `POST`, com as `statuses` como `visible` (lidas pelo `SchedulingService`) |
+| `register_encounter_panel(EncounterPanel(...))`, `register_document_panel(DocumentPanel(...))` | `med_records.encounter_panels`, `med_records.document_panels` | `<code>_encounter`, `<code>_document`; um painel de link vira um painel com "Abrir" para a rota (`med_records/templates/med_records/_panel_link.html`) |
+| `register_charge_panel(ChargePanel(...))`, `register_receipt_panel(ReceiptPanel(...))` | `med_finance.charge_panels`, `med_finance.receipt_panels` | `<code>_charge`, `<code>_receipt`; um painel de link vira um painel com "Abrir" para a rota (`med_finance/templates/med_finance/_panel_link.html`) |
+
+O ícone de uma aba, painel ou ação de registry depreciado entra no mapa da suíte (`CONTRIBUTION_ICONS` da página do paciente, `ACTION_ICONS` da agenda), porque a contribuição do núcleo não tem ícone. O template de um painel passa a receber o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`), não mais `panel`; a rota de uma aba ou ação recebe `organization_id` e o `sysid` pelo nome, como o núcleo resolve (o check `skeleton.E056` confere). Os detalhes estão no `docs/service-api.md` de cada app.
 
 Um pacote de especialidade registra os próprios tipos de seção (por exemplo, `<app>.ophthalmic_exam` com acuidade visual e pressão intraocular) e de documento; o prontuário os valida e mostra como os básicos, sem mudar nada em `med_records`.
 
@@ -71,13 +80,13 @@ Lugares que uma app reserva nas próprias telas para outras preencherem ([encaix
 | `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | Faixa clínica, depois das alergias: editor e página do atendimento, editor do documento, alergias e medicamentos (nunca na impressão) |
 | `med_records.chart_overview` | `panel` | `patient_id`, `chart_id` | Aba Prontuário, acima da lista de atendimentos |
 | `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | Barra do editor do atendimento em rascunho, só para o autor |
-| `med_records.encounter_panels` | `panel` | `encounter_id` | Atendimento assinado, com os painéis de `register_encounter_panel` |
-| `med_records.document_panels` | `panel` | `document_id` | Documento emitido, com os painéis de `register_document_panel` |
-| `med_scheduling.appointment_actions` | `action` | `appointment_id` | Barra da página da consulta (a primeira é a ação principal) e linha da consulta no quadro da Recepção, da chegada em diante: Atender (10, chegou e em atendimento), Receber (20, da chegada até realizada), com as de `register_appointment_action`. A situação em que a ação cabe é o `visible` dela, lida pelo serviço da agenda |
-| `med_finance.charge_panels` | `panel` | `charge_id` | Fim da página da conta, com os painéis de `register_charge_panel`; só para quem lê o caixa |
-| `med_finance.receipt_panels` | `panel` | `receipt_id` | Fim da página do recibo, com os painéis de `register_receipt_panel` (nunca na impressão); só para quem lê o caixa |
+| `med_records.encounter_panels` | `panel` | `encounter_id` | Atendimento assinado (assinatura ICP-Brasil, prescrição): só para quem lê o arquivo, nunca com conteúdo clínico |
+| `med_records.document_panels` | `panel` | `document_id` | Documento emitido, como os do atendimento |
+| `med_scheduling.appointment_actions` | `action` | `appointment_id` | Barra da página da consulta (a primeira é a ação principal) e linha da consulta no quadro da Recepção, da chegada em diante: Atender (10, chegou e em atendimento), Receber (20, da chegada até realizada). A situação em que a ação cabe é o `visible` dela, lida pelo serviço da agenda |
+| `med_finance.charge_panels` | `panel` | `charge_id` | Fim da página da conta (a situação de uma nota fiscal, de um repasse); só para quem lê o caixa |
+| `med_finance.receipt_panels` | `panel` | `receipt_id` | Fim da página do recibo (nunca na impressão); só para quem lê o caixa |
 
-Os detalhes (código na página, sufixos `_tab` e `_panel`, ícones) estão em `med_patients/docs/service-api.md`; os do prontuário, em `med_records/docs/service-api.md`; os da agenda e do financeiro, em `med_scheduling/docs/service-api.md` e `med_finance/docs/service-api.md`. `register_patient_section`, `register_summary_panel`, `register_encounter_panel`, `register_document_panel`, `register_appointment_action`, `register_charge_panel` e `register_receipt_panel` continuam funcionando ao lado dos encaixes.
+Os detalhes (código na página, sufixos `_tab` e `_panel`, ícones) estão em `med_patients/docs/service-api.md`; os do prontuário, em `med_records/docs/service-api.md`; os da agenda e do financeiro, em `med_scheduling/docs/service-api.md` e `med_finance/docs/service-api.md`. Os registries de tela antigos são envelopes depreciados destes encaixes até a 0.5.0 (seção 3, #178).
 
 ## 6. Perfis de acesso
 
@@ -93,13 +102,22 @@ class MedExampleConfig(AppConfig):
 
     def ready(self):
         from skeleton.events.registry import register_consumer
+        from skeleton.system.slots import SlotContribution, contribute
 
-        from applications.med_patients.service_api import PatientSection, register_patient_section
         from applications.med_records.service_api import SectionType, SectionField, register_section_type
 
         from .handlers import note_signed_encounter
 
-        register_patient_section(PatientSection("med_example.notes", _("Notas"), "med_example:notes", order=90))
+        contribute(
+            SlotContribution(
+                slot="med_patients.tabs",
+                name="med_example.notes_tab",  # Code "med_example.notes" on the page.
+                owner_app="med_example",
+                label=_("Notas"),
+                order=90,
+                url_name="med_example:notes",
+            )
+        )
         register_section_type(
             SectionType("med_example.scale", _("Escala"), (SectionField("score", _("Pontos"), "integer"),), 1)
         )
@@ -112,7 +130,7 @@ A app de referência executável está em [`tests/apps/med_example/`](../tests/a
 
 1. Crie a app no repositório dela, com `skeleton_startapp`, e declare em `dependencies` do manifesto as apps da suíte que ela usa, com a faixa da versão corrente.
 2. Importe das apps da suíte só o `service_api` (o check E019 recusa o resto) e do núcleo só as superfícies públicas.
-3. No `ready()`, chame os `register_*` que precisar, com códigos `<sua_app>.<nome>`; contribuições só aparecem com a app ativa na organização.
+3. No `ready()`, contribua nos encaixes das telas (`contribute`, seção 5) e chame os registries de regra que precisar (seção 3), com códigos `<sua_app>.<nome>`; contribuições só aparecem com a app ativa na organização. Não use os registries de tela depreciados.
 4. Dê as permissões de tabela dos seus contêineres aos perfis da suíte por `runtime.access_profile_contributions` (seção 6), em vez de pedir ao administrador que monte papéis à mão.
 5. Consumidores de evento rodam em contexto de sistema e precisam ser idempotentes; não há como numerar nem chamar serviços de ator nesse contexto (alaorneto/skeleton#577).
 6. Teste com a fixture `clinic` e os serviços públicos, como `tests/apps/med_example/tests/test_extension_points.py`.

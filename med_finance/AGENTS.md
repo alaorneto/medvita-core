@@ -17,7 +17,7 @@ Frente de caixa do consultório: tabela de preços, caixa com abertura e fechame
 
 ## Serviços e pontos de extensão
 
-- Oferece `FinanceService` e o registry `register_charge_origin`.
+- Oferece `FinanceService`, o registry `register_charge_origin` e os encaixes da conta e do recibo (`slots.py`, #177); `register_charge_panel` e `register_receipt_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
 - Publica `charge_confirmed`, `charge_paid`, `charge_cancelled`, `payment_registered`, `payment_reversed`, `receipt_issued` e `receipt_voided`.
 - Consome `PatientService`, `SchedulingService` e o `LedgerService` do núcleo. Não consome os eventos da agenda: um consumidor roda em contexto de sistema, onde o núcleo não numera nem lê o título (alaorneto/skeleton#577); a conta da consulta nasce por "Receber" (`charge_for_appointment`).
 - `ledger_bridge.py` é o único módulo que chama o livro. O livro autoriza título, baixa e lançamento de regra pelo registro de origem desta app; o caixa guarda as contas do livro de cada forma de pagamento (`payment_accounts`), resolvidas no `setup`.

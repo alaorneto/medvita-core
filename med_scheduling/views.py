@@ -35,7 +35,7 @@ from skeleton.web.views import tenant_page
 
 from . import board
 from . import forms as scheduling_forms
-from .interface_slots import APPOINTMENT_ACTIONS, contribution_of
+from .interface_slots import APPOINTMENT_ACTIONS, contribution_of, page_code
 from .service_api import (
     CHECK_IN_UNDO_MINUTES,
     AvailabilityRuleInput,
@@ -1075,9 +1075,11 @@ def _drawn_actions(
     """The actions of other apps as the screens draw them (#177): link, method, icon and whether enabled.
 
     ``actions`` come from ``SchedulingService.appointment_actions``: the slot's contributions the
-    core shows the actor and the legacy ones. A slot contribution with a ``context`` runs it through
-    the core (``resolve_slot``, once per request): refused or failed, the action is left out;
-    ``False``, it is drawn disabled. A route that does not resolve leaves the action out.
+    core shows the actor (the deprecated ``register_appointment_action`` contributes there too,
+    #178). A contribution with a ``context`` runs it through the core (``resolve_slot``, once per
+    request): refused or failed, the action is left out; ``False``, it is drawn disabled. The route
+    gets ``organization_id`` and ``appointment_id``, as the core gives it; one that does not resolve
+    leaves the action out.
     """
     from skeleton.web.slots import resolve_slot
 
@@ -1085,21 +1087,18 @@ def _drawn_actions(
     drawn = []
     for action in actions:
         contribution = contribution_of(action.code)
-        from_slot = contribution is not None
         enabled = True
         if contribution is not None and contribution.context is not None:
             if resolved is None:
                 found = resolve_slot(request, APPOINTMENT_ACTIONS, appointment_id=appointment_id)
-                resolved = {item.contribution.name: item for item in found}
+                resolved = {page_code(item.contribution): item for item in found}
             item = resolved.get(action.code)
             if item is None:
                 continue
             enabled = item.enabled
         try:
-            url = (
-                reverse(action.url_name, kwargs={"organization_id": organization_id, "appointment_id": appointment_id})
-                if from_slot
-                else reverse(action.url_name, args=(organization_id, appointment_id))
+            url = reverse(
+                action.url_name, kwargs={"organization_id": organization_id, "appointment_id": appointment_id}
             )
         except NoReverseMatch:
             continue

@@ -17,15 +17,19 @@ refuses. ``context``, optional, may still disable an action (``False``), as the 
 
 The actions keep the screens' own frame (the first one is the main action of the appointment page,
 the icon of the concept, a form with CSRF for ``method="post"``), so ``SchedulingService.
-appointment_actions`` lists them, next to the legacy ``register_appointment_action``, with
-``visible_actions``: the same filter the core applies, through public services and without a
-request; it never runs ``context``. The views draw them, running through the core
-(``resolve_slot``) only a contribution that has a ``context``.
+appointment_actions`` lists them with ``visible_actions``: the same filter the core applies, through
+public services and without a request; it never runs ``context``. The views draw them, running
+through the core (``resolve_slot``) only a contribution that has a ``context``.
+
+The deprecated ``register_appointment_action`` (#178) turns an ``AppointmentAction`` into the
+equivalent contribution here (``action_contribution``): ``<code>_action``, a POST, with its states as
+``visible`` (``LegacyStatuses``) and the action's code as the page code.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -54,8 +58,9 @@ SLOTS = (
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
 
-# The concept whose icon (#144) a suite action shows, by contribution name. The core's contribution
-# has no icon: an action of another app shows its label alone.
+# The concept whose icon (#144) a suite action shows, by page code. The core's contribution has no
+# icon: an action of another app shows its label alone, unless it came with one through the
+# deprecated ``register_appointment_action`` (#178).
 ACTION_ICONS = {
     "med_records.attend": "encounter",
     "med_finance.collect": "payment",
@@ -84,9 +89,19 @@ def _declared() -> bool:
     return found is not None and any(slot.name == APPOINTMENT_ACTIONS for slot in found.slots)
 
 
-def contribution_of(name: str) -> SlotContribution | None:
-    """The contribution to the slot named ``name``, or ``None`` (an action of the legacy registry)."""
-    return next((item for item in _candidates() if item.name == name), None)
+def page_code(contribution: SlotContribution) -> str:
+    """The code the screens and ``AppointmentActionInfo`` give an action: its name, or the code of a deprecated one."""
+    visible = contribution.visible
+    return visible.code if isinstance(visible, LegacyStatuses) else contribution.name
+
+
+def icon_of(contribution: SlotContribution) -> str:
+    return ACTION_ICONS.get(page_code(contribution), "")
+
+
+def contribution_of(code: str) -> SlotContribution | None:
+    """The contribution to the slot whose page code is ``code``, or ``None``."""
+    return next((item for item in _candidates() if page_code(item) == code), None)
 
 
 def _passes_gate(contribution: SlotContribution, *, actor: Any, capabilities: list[tuple[str, ...]]) -> bool:
@@ -155,3 +170,63 @@ def visible_actions(*, actor: Any, appointment_id: UUID) -> tuple[SlotContributi
             continue
         shown.append(contribution)
     return tuple(shown)
+
+
+# ----------------------------------------------------------------- deprecated registry (#178)
+
+
+@dataclass(frozen=True)
+class LegacyStatuses:
+    """The ``visible`` of an action of ``register_appointment_action``: the states in which it fits.
+
+    The appointment's state is read through ``SchedulingService`` with the actor's access (NotFound
+    hides the action), as "Atender" and "Receber" do. It carries the action's code, the page code.
+    """
+
+    code: str
+    statuses: tuple[str, ...]
+
+    def __call__(self, *, actor: Any, appointment_id: UUID) -> bool:
+        from .service_api import SchedulingService
+
+        detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+        return detail.appointment.status in self.statuses
+
+
+def action_contribution(action: Any) -> SlotContribution:
+    """The contribution to the slot equivalent to an ``AppointmentAction``: ``<code>_action``, a POST.
+
+    Label, order and route are the action's; its ``statuses`` become ``visible``.
+    """
+    return SlotContribution(
+        slot=APPOINTMENT_ACTIONS,
+        name=action.code + "_action",
+        owner_app=action.code.split(".", 1)[0],
+        label=action.label,
+        order=action.order,
+        visible=LegacyStatuses(action.code, tuple(action.statuses)),
+        url_name=action.url_name,
+        method="post",
+    )
+
+
+def contribute_legacy(action: Any, *, caller: str | None) -> None:
+    """Register a deprecated action as its slot contribution, with the rules of the old registry.
+
+    A code ``<app_label>.<name>`` of the calling app; the same action again accepted, another one
+    under the same code refused (``ValueError``). Its icon goes to ``ACTION_ICONS`` by code, unless
+    the suite already gives one.
+    """
+    from django.core.exceptions import ImproperlyConfigured
+
+    from skeleton.system.slots import contribute
+
+    from .extension import check_code
+
+    check_code(action.code, caller)
+    try:
+        contribute(action_contribution(action))
+    except ImproperlyConfigured as error:
+        raise ValueError(f"appointment action: {action.code!r} cannot be registered: {error}") from None
+    if action.icon:
+        ACTION_ICONS.setdefault(action.code, action.icon)
