@@ -16,7 +16,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -1125,6 +1125,26 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 messages.success(request, gettext("Financeiro configurado."))
                 return redirect("med_finance:desk", organization_id)
     return render(request, "med_finance/setup.html", _context(organization_id, form=form), status=status)
+
+
+@require_GET
+def desks_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The setup of the cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_finance:setup", organization_id)
+
+
+@require_GET
+def prices_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The price list: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_finance:prices", organization_id)
 
 
 # ------------------------------------------------------------------------------------ reports

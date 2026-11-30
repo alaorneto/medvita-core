@@ -104,8 +104,25 @@
     ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "clinic_setup",
+          "kind": "custom",
+          "label": "Configuração da clínica",
+          "order": 10,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_patients:screen_clinic_setup"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_patients.api_urls",
     "configuration_fields": [],

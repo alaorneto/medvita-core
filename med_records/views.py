@@ -19,7 +19,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -371,6 +371,16 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 messages.success(request, gettext("Prontuário configurado."))
                 return redirect("med_records:home", organization_id)
     return render(request, "med_records/setup.html", _context(organization_id, form=form), status=status)
+
+
+@require_GET
+def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The setup of the clinical archives: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_records:setup", organization_id)
 
 
 # ------------------------------------------------------------------------------------ patient tab

@@ -116,8 +116,25 @@
     ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "practice",
+          "kind": "custom",
+          "label": "Consultório",
+          "order": 10,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_scheduling:screen_practice"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_scheduling.api_urls",
     "configuration_fields": [],

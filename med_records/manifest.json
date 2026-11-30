@@ -63,8 +63,25 @@
     ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "archives",
+          "kind": "custom",
+          "label": "Arquivos clínicos",
+          "order": 10,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_records:screen_archives"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_records.api_urls",
     "configuration_fields": [],

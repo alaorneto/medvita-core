@@ -41,15 +41,27 @@ Mensagens comuns na aba Fontes:
    - **Financeiro**: preços, caixa e relatórios.
    - **Administrador da clínica**: consulta os cadastros; administrar continua sendo do papel de administrador da organização.
 2. Na tela de acesso do núcleo (`/o/<org>/access/`), ponha as pessoas nesses grupos. Os grupos dos perfis aparecem como "Oferecido por <app>": o nome, o papel e as permissões deles não se alteram por lá, só as pessoas. Não é preciso criar grupo nenhum à mão.
-3. Abra a lista "Configuração da clínica" (`/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos na ordem. Cada página já vem com os grupos dos perfis marcados; confira e envie:
+3. Abra a lista "Configuração da clínica" (em **Configurações → Apps**, `/o/<org>/admin/`, ou direto em `/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos na ordem. Cada página já vem com os grupos dos perfis marcados; confira e envie:
    1. **Pacientes**: o cadastro, escrito pela Recepção, pelo Profissional de saúde e pelo Médico, lido pelo Financeiro e pelo Administrador da clínica.
    2. **Agenda médica**: o consultório, gerido pela Recepção (que também cuida da lista de espera) e lido pelos outros grupos.
    3. **Prontuário**: um arquivo da clínica para o Profissional de saúde e o Médico, ou um arquivo por profissional (depois de cadastrar os profissionais vinculados às pessoas). A organização é escolhida de propósito; nunca marque a Recepção nem o Financeiro.
    4. **Financeiro**: o caixa (Recepção e Financeiro recebem) e a tabela de preços (o Financeiro altera); o livro contábil padrão é criado e preparado.
-4. Em **Agenda médica → Configuração**, cadastre os profissionais (vinculados às pessoas, com conselho e número: só eles assinam atendimentos e documentos), as salas e os tipos de atendimento. O código de cobrança de cada tipo é o código do item na tabela de preços.
+4. Em **Agenda médica → Configuração** (ou **Configurações → Apps → Consultório**), cadastre os profissionais (vinculados às pessoas, com conselho e número: só eles assinam atendimentos e documentos), as salas e os tipos de atendimento. O código de cobrança de cada tipo é o código do item na tabela de preços.
 5. Em **Agenda médica → Agendas**, crie a agenda de cada profissional e a grade semanal. Na mesma página, cada pessoa assina no celular o calendário das agendas que lê ("Assinar no celular": um link por pessoa e calendário, criado na página do calendário), e "Calendários compartilhados" leva à página em que a clínica cria os calendários comuns (reuniões, férias, plantões).
-6. Em **Financeiro → Preços**, cadastre os itens com os códigos de cobrança.
+6. Em **Financeiro → Preços** (ou **Configurações → Apps → Tabela de preços**), cadastre os itens com os códigos de cobrança.
 7. Confira, no livro contábil, o plano de contas e as chaves do financeiro (receita de atendimentos, dinheiro, Pix, cartões, banco, aportes e retiradas).
+
+Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** (`/o/<org>/admin/`) traz um cartão por página de configuração, só para quem tem `apps.manage` (o administrador da organização ou o gestor de apps); cada cartão leva à página da app, que confere de novo quem pode abri-la. Desativar uma app tira os cartões dela.
+
+| Cartão | App | Página |
+|---|---|---|
+| Configuração da clínica | Pacientes | a lista dos passos da configuração inicial (`/o/<org>/apps/med_patients/setup/clinic/`) |
+| Consultório | Agenda médica | dados do consultório, profissionais, salas e tipos de atendimento (`/o/<org>/apps/med_scheduling/settings/`) |
+| Arquivos clínicos | Prontuário | a configuração inicial do prontuário (`/o/<org>/apps/med_records/setup/`) |
+| Caixa e livro contábil | Financeiro | a configuração inicial do caixa, da tabela de preços e do livro (`/o/<org>/apps/med_finance/setup/`) |
+| Tabela de preços | Financeiro | os itens e os códigos de cobrança (`/o/<org>/apps/med_finance/prices/`) |
+
+O consultório e a tabela de preços continuam também no menu das próprias apps, para os grupos que já trabalham nelas (a Recepção gere o consultório; o Financeiro altera os preços) sem `apps.manage`. As páginas de configuração inicial abrem só para o administrador da organização, como antes.
 
 ## 3. O que cada grupo consegue fazer
 

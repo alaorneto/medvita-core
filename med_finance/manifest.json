@@ -114,8 +114,35 @@
     ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "desks",
+          "kind": "custom",
+          "label": "Caixa e livro contábil",
+          "order": 10,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_finance:screen_desks"
+        },
+        {
+          "id": "prices",
+          "kind": "custom",
+          "label": "Tabela de preços",
+          "order": 20,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_finance:screen_prices"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_finance.api_urls",
     "configuration_fields": [],

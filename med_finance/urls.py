@@ -7,6 +7,10 @@ urlpatterns = [
     path("", views.desk_view, name="desk"),
     path("", views.desk_view, name="home"),
     path("setup/", views.setup_view, name="setup"),
+    # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
+    # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
+    path("screens/desks/", views.desks_screen, name="screen_desks"),
+    path("screens/prices/", views.prices_screen, name="screen_prices"),
     path("sessions/open/", views.session_open, name="session_open"),
     path("sessions/<uuid:session_id>/", views.session_view, name="session"),
     path("sessions/<uuid:session_id>/movement/", views.session_movement, name="session_movement"),

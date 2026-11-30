@@ -2975,6 +2975,16 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
+@require_GET
+def practice_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The practice configuration: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_scheduling:settings", organization_id)
+
+
 # ------------------------------------------------------------------------------- patient page
 
 

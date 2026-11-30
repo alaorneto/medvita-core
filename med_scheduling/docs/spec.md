@@ -187,6 +187,7 @@ Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura
 | `period-edit`, `period-remove` | Alterar um período da grade semanal; tirá-lo da grade (só `POST`) |
 | `day-exception` | Alterar um dia de uma agenda (`schedules/<id>/day/?date=<AAAA-MM-DD>`): os períodos daquele dia, a conferência das consultas que mudam e a volta à grade semanal |
 | `setup` | Configuração inicial (administradores) |
+| `screen_practice` | Entrada do cartão "Consultório" em Configurações → Apps (#182): o núcleo exige `apps.manage` e a rota só redireciona para `settings`, que continua aberta a quem lê o consultório (só `GET`) |
 | `patient_section` | Aba "Consultas" da página do paciente |
 
 Agenda ou consulta que o ator não lê responde 404. Quem lê a agenda e não lê o paciente vê "Paciente não disponível". A cor do tipo é uma classe do CSS da app, nunca `style=`.

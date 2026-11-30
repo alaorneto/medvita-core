@@ -6,6 +6,9 @@ app_name = "med_records"
 urlpatterns = [
     path("", views.home, name="home"),
     path("setup/", views.setup_view, name="setup"),
+    # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
+    # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
+    path("screens/archives/", views.archives_screen, name="screen_archives"),
     path("templates/", views.templates_view, name="templates"),
     path("templates/<uuid:template_id>/deactivate/", views.template_deactivate, name="template_deactivate"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),

@@ -13,6 +13,9 @@ urlpatterns = [
     path("settings/", views.settings_view, name="settings"),
     path("settings/types/<uuid:type_id>/", views.type_edit_view, name="type-edit"),
     path("setup/", views.setup_view, name="setup"),
+    # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
+    # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
+    path("screens/practice/", views.practice_screen, name="screen_practice"),
     path("schedules/", views.schedules_view, name="schedules"),
     path("calendars/<uuid:calendar_id>/subscribe/", views.calendar_subscribe, name="calendar-subscribe"),
     # The page of a schedule in sub-tabs (#138): the grid at the schedule's own address, then each other tab.

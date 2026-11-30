@@ -23,7 +23,7 @@ from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, linebreaks
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.utils.translation import gettext, gettext_noop
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from rest_framework.response import Response
 
 from skeleton.api.openapi import Operation, results
@@ -1311,3 +1311,13 @@ def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_patients/clinic_setup.html",
         {"organization_id": organization_id, "rows": rows, "done": all(row["step"].done for row in rows)},
     )
+
+
+@require_GET
+def clinic_setup_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinic setup list: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_patients:clinic_setup", organization_id)

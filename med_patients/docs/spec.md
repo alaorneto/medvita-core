@@ -136,6 +136,7 @@ Todas em `/o/<org>/apps/med_patients/`, pelo `PatientService`; paciente inexiste
 | `med_patients:privacy` | Relatório do titular, restrição de tratamento e anonimização (quem gere o acesso do cadastro) |
 | `med_patients:setup` | Configuração inicial (administradores) |
 | `med_patients:clinic_setup` | "Configuração da clínica": os passos numerados das apps ativas, cada um com feito ou pendente (só quem tem `access.manage`; os outros recebem 404) |
+| `med_patients:screen_clinic_setup` | Entrada do cartão "Configuração da clínica" em Configurações → Apps (#182): o núcleo exige `apps.manage` e a rota só redireciona para `clinic_setup` (só `GET`) |
 
 O formulário do paciente vem em quatro grupos (`fieldset` com `legend`): Identificação, Contato, Endereço e Observações; os nomes dos campos não mudam. CPF, telefones e CEP levam `data-mask`, que o `static/med_patients/med_patients.js` opcional usa só para formatar enquanto se digita; sem JS o formulário funciona igual e o servidor normaliza e valida (o erro cita o campo, nunca o valor).
 
