@@ -27,7 +27,7 @@ permissions:
 
 env:
   SKELETON_REPOSITORY: alaorneto/skeleton
-  SKELETON_REF: v0.11.1
+  SKELETON_REF: v0.12.0
 
 jobs:
   publish:
