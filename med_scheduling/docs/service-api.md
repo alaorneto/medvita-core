@@ -939,7 +939,7 @@ Payload: `code`, `schedule`, `patient` (o `sysid`, em texto), `appointment_type`
 
 ## Contribuições à página do paciente
 
-Registradas no `ready()` pelos pontos de extensão de `med_patients`: aba `med_scheduling.appointments`, provider de linha do tempo e de relatório do titular com o mesmo código, e o passo de configuração `med_scheduling.practice`.
+Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) e o painel `med_scheduling.appointments` nos encaixes `med_patients.tabs` e `med_patients.summary`; pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, e o passo de configuração `med_scheduling.practice`.
 
 ## API REST
 

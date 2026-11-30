@@ -61,6 +61,33 @@ def _now():
     return timezone.now()
 
 
+def _note_highlight(*, request, actor, patient_id):
+    """Highlight of the patient header (#175): how many notes, read by the app's own service (NotFound hides it)."""
+    from skeleton.system.slots import Highlight
+
+    from .service_api import ExampleService
+
+    notes = ExampleService().notes(actor=actor, patient_id=patient_id)
+    return Highlight(
+        label="Notas de exemplo",
+        value=len(notes),
+        tone="info",
+        href_name="med_example:notes",
+        href_args=("patient_id",),
+    )
+
+
+def _keep_notice(*, request, actor, patient_id):
+    """Notice below the patient header (#175): a note marked to keep; nothing otherwise."""
+    from skeleton.system.slots import Notice
+
+    from .service_api import ExampleService
+
+    if not any(note.keep for note in ExampleService().notes(actor=actor, patient_id=patient_id)):
+        return None
+    return Notice(tone="warning", title="Nota de exemplo marcada para guardar")
+
+
 def _fiscal_situation(*, actor, charge_id):
     """Context of the charge panel: what the app would read from its own service."""
     return {"situation": "Pendente"}
@@ -136,6 +163,7 @@ class MedExampleConfig(AppConfig):
         from skeleton.events.registry import register_consumer
         from skeleton.system.app_registry import AppManifest, register_app
         from skeleton.system.registry import TableSpec, register
+        from skeleton.system.slots import SlotContribution, contribute
 
         from .models import ExampleBoard, ExampleNote
 
@@ -174,6 +202,27 @@ class MedExampleConfig(AppConfig):
         register_summary_panel(
             SummaryPanel(
                 "med_example.notes", "Notas de exemplo", "med_example/summary_panel.html", order=90, context=_note_count
+            )
+        )
+        # A highlight and a notice of the patient page, by the slots' names only (#175).
+        contribute(
+            SlotContribution(
+                slot="med_patients.header_highlights",
+                name="med_example.note_count",
+                owner_app="med_example",
+                label="Notas de exemplo",
+                order=90,
+                context=_note_highlight,
+            )
+        )
+        contribute(
+            SlotContribution(
+                slot="med_patients.notices",
+                name="med_example.keep_notice",
+                owner_app="med_example",
+                label="Nota para guardar",
+                order=90,
+                context=_keep_notice,
             )
         )
         register_timeline_provider("med_example.notes", _notes_of)

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from skeleton.service_api import Conflict, Forbidden
+from skeleton.testing.slots import isolated_slots
 
 from ..extension import (
     PATIENT_SECTIONS,
@@ -28,7 +29,8 @@ BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 @pytest.fixture
 def ready(clinic):
     setup_registry(clinic)
-    with isolated_registries(empty=True):
+    # Without the contributions the installed apps registered, in the registries and in the slots (#175).
+    with isolated_registries(empty=True), isolated_slots(keep_existing=False):
         yield clinic
 
 

@@ -33,3 +33,9 @@
 .choice-group > legend { margin-bottom: 0.375rem; padding: 0; }
 .choice-list { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
 .choice-list .form-field-check { min-height: 2.75rem; align-items: center; }
+
+/* #175: the highlights other apps put in the patient header (the core's indicators), compact; on a phone they wrap under the name. */
+.patient-highlights { margin-top: 0.75rem; }
+.patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.patient-highlights .stat { padding: 0.5rem 0.75rem; }
+.patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }

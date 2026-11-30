@@ -1,6 +1,6 @@
 # Pontos de extensão
 
-Uma app futura (laudos, lembretes, portal, um pacote de especialidade) se pluga sem alterar as quatro apps, por quatro mecanismos. Ela declara as apps de que depende em `dependencies` do manifesto e importa só o `service_api` delas.
+Uma app futura (laudos, lembretes, portal, um pacote de especialidade) se pluga sem alterar as quatro apps, por quatro mecanismos, mais os encaixes de interface do núcleo (seção 5). Ela declara as apps de que depende em `dependencies` do manifesto e importa só o `service_api` delas.
 
 ## 1. API de serviços
 
@@ -58,6 +58,19 @@ Um pacote de especialidade registra os próprios tipos de seção (por exemplo, 
 
 `Encounter`, `ClinicalDocument` e `Receipt` são selados pelo núcleo; o `seal_digest` sai nos eventos. Uma app de assinatura digital assina esse resumo e o confere com `RecordSealService().verify(...)`, sem tocar nas tabelas das quatro apps.
 
+## 5. Encaixes de interface
+
+Lugares que uma app reserva nas próprias telas para outras preencherem ([encaixes do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), desde a 0.15.0). A app que contribui registra `contribute(SlotContribution(slot="<encaixe>", name="<sua_app>.<nome>", ...))` no `ready()`, só pelo nome do encaixe: não importa a app dona nem a declara em `dependencies`, e a contribuição fica inerte enquanto a dona não estiver instalada e ativa. O sujeito é só o `sysid`; o `context` autoriza pelo serviço da própria app e roda isolado (uma falha esconde a contribuição, nunca derruba a página). A tabela fica completa no fim do epic #173.
+
+| Encaixe | Tipo | Sujeito | Onde |
+|---|---|---|---|
+| `med_patients.header_highlights` | `highlight` | `patient_id` | Cabeçalho único do paciente, depois da idade e da situação, em todas as abas (até 6 contribuições) |
+| `med_patients.notices` | `notice` | `patient_id` | Logo abaixo do cabeçalho do paciente, em todas as abas |
+| `med_patients.summary` | `panel` | `patient_id` | Aba Resumo: Consultas (10), Alergias e medicamentos (20), Financeiro (30), Convênio (40) |
+| `med_patients.tabs` | `tab` | `patient_id` | Faixa de abas: Consultas (20), Prontuário (30), Financeiro (40); as do cadastro ficam em 50 a 55 |
+
+Os detalhes (código na página, sufixos `_tab` e `_panel`, ícones) estão em `med_patients/docs/service-api.md`. `register_patient_section` e `register_summary_panel` continuam funcionando ao lado dos encaixes.
+
 ## Exemplo: uma app que usa os quatro mecanismos
 
 ```python
@@ -81,7 +94,7 @@ class MedExampleConfig(AppConfig):
         register_consumer("med_records.encounter_signed", "med_example.note_signed", note_signed_encounter)
 ```
 
-A app de referência executável está em [`tests/apps/med_example/`](../tests/apps/med_example/): ela usa **todos** os pontos de extensão (aba com `visible` opcional, painel do resumo, linha do tempo, finalidade de consentimento, guarda de retenção, relatório do titular, passo de configuração, ação de consulta, tipo de seção, tipo de documento, painéis do atendimento e do documento, provedor de itens consumidos, origem de conta, painéis da conta e do recibo, consumidores de `appointment_completed` e `encounter_signed`, verificação do selo) sem alterar nenhuma das quatro apps, e os testes dela (`tests/apps/med_example/tests/`) provam cada um com a app ativa e desativada. Ela entra em `SKELETON_DEV_APPS` nos testes e nunca é empacotada.
+A app de referência executável está em [`tests/apps/med_example/`](../tests/apps/med_example/): ela usa **todos** os pontos de extensão (aba com `visible` opcional, painel do resumo, destaque e aviso da página do paciente pelos encaixes, linha do tempo, finalidade de consentimento, guarda de retenção, relatório do titular, passo de configuração, ação de consulta, tipo de seção, tipo de documento, painéis do atendimento e do documento, provedor de itens consumidos, origem de conta, painéis da conta e do recibo, consumidores de `appointment_completed` e `encounter_signed`, verificação do selo) sem alterar nenhuma das quatro apps, e os testes dela (`tests/apps/med_example/tests/`) provam cada um com a app ativa e desativada. Ela entra em `SKELETON_DEV_APPS` nos testes e nunca é empacotada.
 
 ### Como criar um add-on
 

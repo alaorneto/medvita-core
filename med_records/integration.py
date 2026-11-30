@@ -21,7 +21,7 @@ def reads_an_archive(*, actor: Any, patient_id: UUID) -> bool:
     return bool(RecordsService().archives(actor=actor))
 
 
-def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
+def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
     """Active allergies (severe first) and medications in use, in the charts of the archives the actor reads (#136).
 
     Clinical content: the panel shows only to who reads a clinical archive (``reads_an_archive``),
@@ -39,6 +39,7 @@ def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
         medications += summary.medications
     allergies.sort(key=lambda row: (row.severity != "severe", row.substance.casefold()))
     return {
+        "patient_id": patient_id,
         "has_chart": bool(charts),
         "chart_id": charts[0].sysid if charts else None,
         "allergies": tuple(allergies),
@@ -115,34 +116,32 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
 
 
 def register() -> None:
-    from applications.med_patients.service_api import (
-        PatientSection,
-        SummaryPanel,
-        register_patient_data_provider,
-        register_patient_section,
-        register_summary_panel,
-        register_timeline_provider,
-    )
+    from applications.med_patients.service_api import register_patient_data_provider, register_timeline_provider
+    from skeleton.system.slots import SlotContribution, contribute
 
-    register_patient_section(
-        PatientSection(
-            "med_records.chart",
-            gettext_lazy("Prontuário"),
-            "med_records:patient_section",
+    # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175), both only for
+    # who reads a clinical archive: the reception sees neither.
+    contribute(
+        SlotContribution(
+            slot="med_patients.tabs",
+            name="med_records.chart",
+            owner_app="med_records",
+            label=gettext_lazy("Prontuário"),
             order=30,
             visible=reads_an_archive,
-            icon="chart",
+            url_name="med_records:patient_section",
         )
     )
-    register_summary_panel(
-        SummaryPanel(
-            "med_records.allergies",
-            gettext_lazy("Alergias e medicamentos"),
-            "med_records/_summary_panel.html",
+    contribute(
+        SlotContribution(
+            slot="med_patients.summary",
+            name="med_records.allergies",
+            owner_app="med_records",
+            label=gettext_lazy("Alergias e medicamentos"),
             order=20,
             visible=reads_an_archive,
             context=summary_context,
-            icon="allergy",
+            template="med_records/_summary_panel.html",
         )
     )
     register_timeline_provider("med_records.records", timeline_provider)

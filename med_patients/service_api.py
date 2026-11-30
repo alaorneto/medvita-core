@@ -27,6 +27,7 @@ from skeleton.service_api import (
 )
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 
+from . import slots
 from .extension import (
     ConsentPurpose,
     PatientSection,
@@ -1380,17 +1381,13 @@ class PatientService(ServiceAPI):
     def patient_sections(self, *, actor: Any) -> tuple[PatientSectionInfo, ...]:
         """Tabs and shortcuts other apps add to the patient page, in order; only active apps.
 
+        The tabs contributed to the slot ``med_patients.tabs`` (#175) come with the ones of
+        ``register_patient_section``; without a patient, no ``visible`` is asked.
         Autorização: vínculo ativo do ator; cada aba autoriza a própria página.
         Erros: nenhum além do contrato.
         Efeitos: nenhum.
         """
-        from .extension import PATIENT_SECTIONS
-
-        rows = [section for _code, section in PATIENT_SECTIONS.active(actor)]
-        return tuple(
-            PatientSectionInfo(row.code, str(row.label), row.url_name, row.order, row.icon)
-            for row in sorted(rows, key=lambda row: (row.order, row.code))
-        )
+        return tuple(_sections(actor, None))
 
     @service_method(read_only=True, since="0.1.0")
     def page_tabs(self, *, actor: Any, patient_id: UUID) -> tuple[PatientSectionInfo, ...]:
@@ -1420,15 +1417,7 @@ class PatientService(ServiceAPI):
             actor=actor, action="manage_access", table_key=REGISTRY_TABLE, record_id=patient.registry_id
         ):
             own.append(PatientSectionInfo("privacy", gettext("Privacidade"), "med_patients:privacy", 55, "privacy"))
-        from .extension import PATIENT_SECTIONS, call_safely
-
-        hidden = set()
-        for code, section in PATIENT_SECTIONS.active(actor):
-            if section.visible is not None:
-                ok, shown = call_safely(code, section.visible, actor=actor, patient_id=patient.pk)
-                if not (ok and shown):
-                    hidden.add(code)
-        sections = [row for row in self.patient_sections(actor=actor) if row.code not in hidden]
+        sections = _sections(actor, patient.pk)
         # Own tabs win a tie: a section of order 50 comes after Cadastro.
         rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
         rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
@@ -1439,9 +1428,11 @@ class PatientService(ServiceAPI):
         """The panels of the "Resumo" tab the actor sees, in order; only active apps.
 
         A panel with ``visible`` shows only when it answers ``True`` for the actor and the patient;
-        one whose ``visible`` fails is left out (logged by code and error type). What each panel
-        shows comes from ``summary_panel_context``, read by the service of the panel's app with the
-        actor's access: this method passes only the ``sysid``.
+        one whose ``visible`` fails is left out (logged by code and error type). The panels
+        contributed to the slot ``med_patients.summary`` (#175) come with the ones of
+        ``register_summary_panel``, by the same ``order``. What each panel shows comes from its
+        ``context`` (the page runs it through the core) or from ``summary_panel_context``, read by
+        the service of the panel's app with the actor's access: this method passes only the ``sysid``.
         Autorização: leitura do cadastro do paciente; cada painel autoriza o que mostra.
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
@@ -1456,6 +1447,16 @@ class PatientService(ServiceAPI):
                 if not (ok and visible):
                     continue
             shown.append(SummaryPanelInfo(code, str(panel.label), panel.template, panel.order, panel.icon))
+        for contribution in slots.listed(slots.SUMMARY, actor=actor, patient_id=patient.pk):
+            shown.append(
+                SummaryPanelInfo(
+                    slots.page_code(contribution),
+                    str(contribution.label),
+                    contribution.template,
+                    contribution.order,
+                    slots.icon_of(contribution),
+                )
+            )
         return tuple(sorted(shown, key=lambda row: (row.order, row.code)))
 
     @service_method(read_only=True, since="0.1.0")
@@ -1805,3 +1806,30 @@ class PatientService(ServiceAPI):
             update_fields=cleared | {"full_name", "search_name", "status", "processing_restricted", "anonymized_at"}
         )
         return patient_info(patient, writable=False)
+
+
+def _sections(actor: Any, patient_id: UUID | None) -> list[PatientSectionInfo]:
+    """The tabs other apps add, by ``order`` then code: ``register_patient_section`` and the slot ``med_patients.tabs``.
+
+    With a patient, a tab whose ``visible`` is false or fails is left out (logged by code and error type).
+    """
+    from .extension import PATIENT_SECTIONS, call_safely
+
+    rows = []
+    for code, section in PATIENT_SECTIONS.active(actor):
+        if patient_id is not None and section.visible is not None:
+            ok, shown = call_safely(code, section.visible, actor=actor, patient_id=patient_id)
+            if not (ok and shown):
+                continue
+        rows.append(PatientSectionInfo(section.code, str(section.label), section.url_name, section.order, section.icon))
+    for contribution in slots.listed(slots.TABS, actor=actor, patient_id=patient_id):
+        rows.append(
+            PatientSectionInfo(
+                slots.page_code(contribution),
+                str(contribution.label),
+                contribution.url_name,
+                contribution.order,
+                slots.icon_of(contribution),
+            )
+        )
+    return sorted(rows, key=lambda row: (row.order, row.code))

@@ -24,12 +24,13 @@ def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
     return bool(FinanceService().desks(actor=actor))
 
 
-def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
+def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
     """What the patient still owes on the desks the actor reads, and whether the actor opens a charge (#136)."""
     from .service_api import FinanceService
 
     service = FinanceService()
     return {
+        "patient_id": patient_id,
         "balance": service.patient_balance(actor=actor, patient_id=patient_id),
         "can_charge": any(desk.writable for desk in service.desks(actor=actor)),
     }
@@ -115,15 +116,12 @@ def retention_guard(*, patient_id: UUID) -> str | None:
 
 def register() -> None:
     from applications.med_patients.service_api import (
-        PatientSection,
-        SummaryPanel,
         register_patient_data_provider,
-        register_patient_section,
         register_retention_guard,
-        register_summary_panel,
         register_timeline_provider,
     )
     from applications.med_scheduling.service_api import AppointmentAction, register_appointment_action
+    from skeleton.system.slots import SlotContribution, contribute
 
     from .extension import ChargeOrigin, register_charge_origin
 
@@ -138,25 +136,28 @@ def register() -> None:
             icon="payment",
         )
     )
-    register_patient_section(
-        PatientSection(
-            "med_finance.account",
-            gettext_lazy("Financeiro"),
-            "med_finance:patient_section",
+    # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175), only for who reads a desk.
+    contribute(
+        SlotContribution(
+            slot="med_patients.tabs",
+            name="med_finance.account",
+            owner_app="med_finance",
+            label=gettext_lazy("Financeiro"),
             order=40,
             visible=reads_a_desk,
-            icon="charge",
+            url_name="med_finance:patient_section",
         )
     )
-    register_summary_panel(
-        SummaryPanel(
-            "med_finance.balance",
-            gettext_lazy("Financeiro"),
-            "med_finance/_summary_panel.html",
+    contribute(
+        SlotContribution(
+            slot="med_patients.summary",
+            name="med_finance.balance",
+            owner_app="med_finance",
+            label=gettext_lazy("Financeiro"),
             order=30,
             visible=reads_a_desk,
             context=summary_context,
-            icon="charge",
+            template="med_finance/_summary_panel.html",
         )
     )
     register_timeline_provider("med_finance.finance", timeline_provider)

@@ -65,3 +65,9 @@
 .choice-list { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
 .choice-list .form-field-check { min-height: 2.75rem; align-items: center; }
 .choice-group[data-group="severity"] input[value="severe"] + label { font-weight: 600; color: var(--color-fg-danger-strong); }
+
+/* #175: the highlights other apps put in the patient header (the core's indicators), compact; on a phone they wrap under the name. */
+.patient-highlights { margin-top: 0.75rem; }
+.patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.patient-highlights .stat { padding: 0.5rem 0.75rem; }
+.patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }

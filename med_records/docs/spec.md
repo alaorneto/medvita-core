@@ -95,8 +95,8 @@ O repositório não distribui a tabela CID-10. O operador baixa a oficial (DATAS
 
 ### Página do paciente
 
-- Aba "Prontuário" (`med_records.chart`, ordem 30), visível só para quem lê algum arquivo clínico (`PatientSection.visible`): a recepção não a vê. A aba usa o cabeçalho do paciente do `med_patients` (`PatientService().header` e `med_patients/templates/med_patients/_patient_header.html`, #136), com o nome do arquivo e as ações "Retomar rascunho" e "Alergias e medicamentos".
-- Painel "Alergias e medicamentos" da aba Resumo (`med_records.allergies`, ordem 20, #136): as alergias ativas (graves primeiro, escritas "Alergia grave") e os medicamentos em uso dos prontuários que o ator lê, por `chart_summary` (a leitura vai para a trilha); visível só para quem lê algum arquivo clínico, então a recepção não vê alergias. Sem prontuário, o painel diz que ainda não há e leva à aba.
+- Aba "Prontuário" (`med_records.chart`, ordem 30), visível só para quem lê algum arquivo clínico (`visible` da contribuição ao encaixe `med_patients.tabs`, #175): a recepção não a vê. A aba usa o cabeçalho do paciente do `med_patients` (`PatientService().header` e `med_patients/templates/med_patients/_patient_header.html`, #136), com o nome do arquivo e as ações "Retomar rascunho" e "Alergias e medicamentos".
+- Painel "Alergias e medicamentos" da aba Resumo (`med_records.allergies`, ordem 20, #136, no encaixe `med_patients.summary`, #175): as alergias ativas (graves primeiro, escritas "Alergia grave") e os medicamentos em uso dos prontuários que o ator lê, por `chart_summary` (a leitura vai para a trilha); visível só para quem lê algum arquivo clínico, então a recepção não vê alergias. Sem prontuário, o painel diz que ainda não há e leva à aba.
 - Linha do tempo: "Atendimento registrado" e "Documento emitido", sem tipo de documento nem conteúdo, só do que o ator lê.
 - Relatório do titular: data, código e profissional de cada atendimento assinado e documento emitido legível. O conteúdo clínico integral não entra no relatório automático: a cópia do prontuário é entregue pelo profissional, pela impressão dos registros.
 

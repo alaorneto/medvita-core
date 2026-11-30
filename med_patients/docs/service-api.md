@@ -6,7 +6,7 @@ Referência de `PatientService` (`applications.med_patients.service_api`). O con
 
 `PatientService` dá às outras apps e às superfícies desta app o cadastro de pacientes da organização atual, com a autorização do ator do contexto. Todos os métodos exigem a app ativa (`Unavailable`), contexto de organização aberto pelo chamador e `actor` igual ao ator do contexto (`Forbidden`, código `actor_mismatch`). Comandos rodam num savepoint da transação do chamador: um erro não deixa nada gravado. Paciente inexistente, de outra organização ou ilegível respondem o mesmo `NotFound`.
 
-Para listar pacientes de outra app, use `PatientSummary` (`summary`, `summaries`, `search`): ele não traz contato, documento nem endereço. Para o cabeçalho de uma página do paciente, use `PatientHeader` (`header`) com o template `med_patients/templates/med_patients/_patient_header.html`. `PatientInfo` (`get`) é para a tela do cadastro.
+Para listar pacientes de outra app, use `PatientSummary` (`summary`, `summaries`, `search`): ele não traz contato, documento nem endereço. Para o cabeçalho de uma página do paciente, use `PatientHeader` (`header`) com o template `med_patients/templates/med_patients/_patient_header.html`, que já desenha os destaques e os avisos dos encaixes. `PatientInfo` (`get`) é para a tela do cadastro. Para pôr algo na página do paciente, contribua nos [encaixes](#encaixes-da-página-do-paciente).
 
 ## Dependência
 
@@ -698,14 +698,34 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 |---|---|
 | `register_consent_purpose(ConsentPurpose(code, label, description))` | Finalidade de consentimento LGPD |
 | `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve o motivo ou `None` e roda no contexto da organização do chamador. Uma guarda que falha também veta |
-| `register_patient_section(PatientSection(code, label, url_name, order))` | Aba ou atalho na página do paciente; a rota recebe `org` e `patient_id` e autoriza sozinha. `order` até 49 fica entre Resumo e Cadastro (a suíte usa 20, 30 e 40); acima de 55, depois das abas do cadastro |
-| `register_summary_panel(SummaryPanel(code, label, template, order, visible, context))` | Painel da aba Resumo: `template` é renderizado com `panel`, `organization_id`, `patient_id` e o mapeamento que `context(actor=..., patient_id=...)` devolve, lido pelo serviço da própria app; `visible(actor=..., patient_id=...)` esconde o painel de quem nada leria nele. Um `visible` ou `context` que falha, um `context` que não é mapeamento de nomes (ou usa `panel`, `organization_id`, `patient_id`) e um template que falha escondem só aquele painel. A página lista os painéis por `summary_panels` (autoriza o paciente e aplica `visible`) e lê o de cada um por `summary_panel_context(actor=..., patient_id=..., code=...)`, que devolve `None` para o que falhou |
+| `register_patient_section(PatientSection(code, label, url_name, order))` | Aba ou atalho na página do paciente (a suíte usa o encaixe `med_patients.tabs`, e uma app nova também deve usá-lo); a rota recebe `org` e `patient_id` e autoriza sozinha. `order` até 49 fica entre Resumo e Cadastro (a suíte usa 20, 30 e 40); acima de 55, depois das abas do cadastro |
+| `register_summary_panel(SummaryPanel(code, label, template, order, visible, context))` | Painel da aba Resumo (a suíte usa o encaixe `med_patients.summary`, e uma app nova também deve usá-lo): `template` é renderizado com `panel`, `organization_id`, `patient_id` e o mapeamento que `context(actor=..., patient_id=...)` devolve, lido pelo serviço da própria app; `visible(actor=..., patient_id=...)` esconde o painel de quem nada leria nele. Um `visible` ou `context` que falha, um `context` que não é mapeamento de nomes (ou usa `panel`, `organization_id`, `patient_id`) e um template que falha escondem só aquele painel. A página lista os painéis por `summary_panels` (autoriza o paciente e aplica `visible`) e lê o de cada um por `summary_panel_context(actor=..., patient_id=..., code=...)`, que devolve `None` para o que falhou |
 | `register_timeline_provider(code, provider)` | Itens da linha do tempo: `provider(*, actor, patient_id, before, limit)` devolve até `limit` `TimelineEntry` com `at <= before` (ou os mais recentes, com `before=None`), já autorizados; o título nunca leva dado de saúde |
 | `register_patient_data_provider(code, provider)` | Seção do relatório do titular: `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
 | `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo da lista "Configuração da clínica"; `is_done(actor=...)` diz se está concluído |
 | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age. `resolver(*, actor, access_id)` roda no portal do núcleo e devolve os `sysid` que a app ligou àquele acesso, lidos pelo serviço dela (marcado `allow_external`, que fica indisponível com a app desligada). `portal_patients` só consulta os resolvers da app que admitiu a pessoa (`ExternalAccessInfo.app_label`); um que falha não acrescenta ninguém |
 
 Um provedor que levanta exceção não derruba a página: a falha vai para o log só com o código da contribuição e o tipo do erro, e a linha do tempo lista o provedor em `unavailable`.
+
+## Encaixes da página do paciente
+
+A página do paciente declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+
+| Encaixe | Tipo | Sujeito | Limite | Onde aparece |
+|---|---|---|---|---|
+| `med_patients.header_highlights` | `highlight` | `patient_id` | 6 | No cabeçalho único do paciente, depois da idade e da situação, em todas as abas das quatro apps |
+| `med_patients.notices` | `notice` | `patient_id` | 6 | Logo abaixo do cabeçalho, antes das abas, em todas as abas |
+| `med_patients.summary` | `panel` | `patient_id` | 12 | Aba Resumo, com os painéis de `register_summary_panel`, por `order` |
+| `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas, com as de `register_patient_section`, por `order` (entre Resumo e Cadastro até 49; acima de 55, depois das abas do cadastro) |
+
+- **Sujeito:** só o `sysid` do paciente (`patient_id`, `UUID`). A contribuição autoriza o que mostra pelo serviço da própria app (default deny): um destaque clínico só para quem lê o prontuário, decidido pelo `context` dela. Nenhum dado pessoal ou de saúde vai para URL, título ou log; os links levam a organização e o `sysid`.
+- **Destaques e avisos** saem com os componentes do núcleo (indicadores em `<dl>`, aviso `message`), com o tom em texto para leitores de tela.
+- **Painéis e abas** ficam na moldura da página (título com ícone, `data-panel`): o template do painel recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e `patient_id`; a rota da aba recebe `organization_id` e `patient_id`. Uma aba do encaixe não usa `context` (a faixa das quatro apps é montada por `page_tabs`, sem requisição): use `visible` para escondê-la. `page_tabs`, `patient_sections` e `summary_panels` listam as contribuições dos encaixes com o mesmo filtro do núcleo (apps ativas, porta e `visible`), pelos serviços públicos.
+- **Código na página:** o código de uma aba ou painel de encaixe (`PatientSectionInfo.code`, `SummaryPanelInfo.code`, `data-panel`) é o nome da contribuição; como o núcleo guarda um nome por contribuição, uma app que contribui com aba e painel do mesmo assunto os distingue pelos sufixos `_tab` (em `med_patients.tabs`) e `_panel` (em `med_patients.summary`), que o código omite: a aba `med_scheduling.appointments_tab` é a aba `med_scheduling.appointments`.
+- **Ícone:** a contribuição do núcleo não tem ícone; as da suíte mostram o do conceito delas (#144), e a de outra app mostra só o rótulo.
+- **Falha:** uma contribuição recusada, que lança ou que devolve fora do tipo some sem derrubar a página.
+
+As contribuições da suíte: painéis Consultas (`med_scheduling.appointments`, 10), Alergias e medicamentos (`med_records.allergies`, 20, só para quem lê um arquivo clínico), Financeiro (`med_finance.balance`, 30, só para quem lê um caixa) e Convênio (`med_patients.coverage`, 40); abas Consultas (`med_scheduling.appointments_tab`, 20), Prontuário (`med_records.chart`, 30, só para quem lê um arquivo clínico) e Financeiro (`med_finance.account`, 40, só para quem lê um caixa).
 
 ## Eventos publicados
 
@@ -727,3 +747,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.2.0 | Aba Resumo e cabeçalho único (#136): `register_summary_panel`, `summary_panels`, `summary_panel_context`, `header` (`PatientHeader`); `page_tabs` por uso, com `summary` (rota `med_patients:detail`) primeiro e `registration` (Cadastro, rota nova `med_patients:registration`) no lugar de `detail` |
 | 0.2.0 | Ícones das abas e dos painéis (#144): `icon` no fim de `PatientSection`, `PatientSectionInfo`, `SummaryPanel` e `SummaryPanelInfo`, com padrão vazio (o conceito cujo ícone a aba ou o título mostra) |
 | 0.2.0 | Abas do paciente sem esconder nenhuma (#149): `page_tabs` deixa de listar `guardians`, `coverages` e `consents`, que viram subabas de Cadastro nas páginas do próprio cadastro; as rotas continuam as mesmas |
+| 0.4.0 | Encaixes da página do paciente (#175): `med_patients.header_highlights`, `med_patients.notices`, `med_patients.summary` e `med_patients.tabs`; `page_tabs`, `patient_sections` e `summary_panels` listam também as contribuições dos encaixes, com os mesmos códigos de antes para as abas e os painéis da suíte |

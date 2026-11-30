@@ -1,0 +1,64 @@
+"""The four slots of the patient page (#175): their contract, and the suite's own contributions in them (no database)."""
+
+from skeleton.service_api.inspection import app_slots
+from skeleton.system.slots import SlotContribution
+
+from ...slots import CONTRIBUTION_ICONS, HEADER_HIGHLIGHTS, NOTICES, SUMMARY, TABS, icon_of, page_code
+
+
+def test_the_patient_page_declares_its_four_slots():
+    declared = {slot.name: slot for slot in app_slots()["med_patients"].slots}
+    assert {name: (slot.kind, slot.subject, slot.audience, slot.limit) for name, slot in declared.items()} == {
+        HEADER_HIGHLIGHTS: ("highlight", ("patient_id",), "member", 6),
+        NOTICES: ("notice", ("patient_id",), "member", 6),
+        SUMMARY: ("panel", ("patient_id",), "member", 12),
+        TABS: ("tab", ("patient_id",), "member", 12),
+    }
+    assert (HEADER_HIGHLIGHTS, NOTICES, SUMMARY, TABS) == (
+        "med_patients.header_highlights",
+        "med_patients.notices",
+        "med_patients.summary",
+        "med_patients.tabs",
+    )
+    assert all(str(slot.label) and str(slot.description) for slot in declared.values())
+
+
+def test_the_suite_contributes_its_panels_and_tabs_in_the_same_places():
+    every = [item for found in app_slots().values() for item in found.contributions]
+    by_slot = {
+        name: [
+            (page_code(item), item.order, item.owner_app)
+            for item in sorted(every, key=lambda c: (c.order, c.name))
+            if item.slot == name
+        ]
+        for name in (SUMMARY, TABS)
+    }
+    suite = ("med_patients", "med_scheduling", "med_records", "med_finance")
+    assert [row for row in by_slot[SUMMARY] if row[2] in suite] == [
+        ("med_scheduling.appointments", 10, "med_scheduling"),
+        ("med_records.allergies", 20, "med_records"),
+        ("med_finance.balance", 30, "med_finance"),
+        ("med_patients.coverage", 40, "med_patients"),
+    ]
+    assert [row for row in by_slot[TABS] if row[2] in suite] == [
+        ("med_scheduling.appointments", 20, "med_scheduling"),
+        ("med_records.chart", 30, "med_records"),
+        ("med_finance.account", 40, "med_finance"),
+    ]
+    clinical = {item.name: item for item in every if item.owner_app == "med_records" and item.slot in (SUMMARY, TABS)}
+    assert all(item.visible is not None for item in clinical.values())  # The reception sees no clinical tab or panel.
+    assert {icon_of(item) for item in every if item.owner_app in suite and item.slot in (SUMMARY, TABS)} <= set(
+        CONTRIBUTION_ICONS.values()
+    )
+
+
+def test_the_page_code_leaves_out_the_kind_suffix_only():
+    def made(slot, name):
+        return SlotContribution(slot=slot, name=name, owner_app=name.split(".")[0], label="x")
+
+    assert page_code(made(TABS, "med_scheduling.appointments_tab")) == "med_scheduling.appointments"
+    assert page_code(made(SUMMARY, "med_example.notes_panel")) == "med_example.notes"
+    assert page_code(made(SUMMARY, "med_example.notes_tab")) == "med_example.notes_tab"
+    assert page_code(made(TABS, "med_records.chart")) == "med_records.chart"
+    assert page_code(made(HEADER_HIGHLIGHTS, "med_example.weight_tab")) == "med_example.weight_tab"
+    assert icon_of(made(TABS, "med_example.other")) == ""

@@ -630,7 +630,7 @@ Nunca nome nem documento do paciente ou do pagador.
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: o passo de configuração `med_finance.desk`, a aba `med_finance.account` (com `visible`), a linha do tempo e o relatório do titular `med_finance.finance` e a guarda `med_finance.retention` de `med_patients`; a ação `med_finance.collect` das consultas de `med_scheduling`; as chaves de conta `med_finance.*` e as regras `med_finance.cash_supply` e `cash_withdrawal` do livro.
+Registradas no `ready()`: o passo de configuração `med_finance.desk`, a aba `med_finance.account` e o painel `med_finance.balance` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_finance.finance` e a guarda `med_finance.retention` de `med_patients`; a ação `med_finance.collect` das consultas de `med_scheduling`; as chaves de conta `med_finance.*` e as regras `med_finance.cash_supply` e `cash_withdrawal` do livro.
 
 ## API REST
 
