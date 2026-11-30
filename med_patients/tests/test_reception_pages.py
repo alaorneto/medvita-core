@@ -280,14 +280,12 @@ def test_without_a_registry_only_an_administrator_gets_the_way_to_set_it_up(clin
     reception = assert_safe(client_for(clinic.a.reception).get(url(clinic, "list")))
     assert "Peça a um administrador da organização para configurar o cadastro." in reception
     assert setup not in reception
-    # Without a profile group (only the ``member`` role) there is still nothing to read here.
-    from skeleton.access.models import GroupMember
-    from skeleton.access.services import revoke_link
+    # A member in no profile group (only the ``member`` role) still has nothing to read here.
+    from skeleton.testing.people import add_member, make_person
 
-    with clinic.as_user(clinic.a.admin) as admin:
-        for link in GroupMember.objects.filter(membership__user=clinic.a.finance):
-            revoke_link(link, user=admin)
-    assert client_for(clinic.a.finance).get(url(clinic, "list")).status_code == 404
+    newcomer = make_person(email="newcomer-a@clinic.example.test")
+    add_member(organization=clinic.org_a, user=newcomer)
+    assert client_for(newcomer).get(url(clinic, "list")).status_code == 404
 
 
 def test_the_list_keeps_cursor_pagination(ready, monkeypatch):
