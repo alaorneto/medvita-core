@@ -6,7 +6,7 @@
 
 from django import template
 
-from ..models import AccessLog, Allergy, Encounter, EntryTemplate, Medication
+from ..models import AccessLog, Allergy, Encounter, EntryTemplate, LabCategory, LabPregnancy, LabSex, Medication
 
 register = template.Library()
 
@@ -18,6 +18,9 @@ CHOICES = {
     "access_action": AccessLog.Action,
     "template_kind": EntryTemplate.Kind,
     "encounter_kind": Encounter.Kind,
+    "lab_category": LabCategory,
+    "lab_sex": LabSex,
+    "lab_pregnancy": LabPregnancy,
 }
 
 # The core's status_badge and marker read fixed maps (#121): a state or marker of this app is shown with a core code
@@ -44,6 +47,9 @@ TONES = {
     ("medication_status", "active"): "brand",
     ("medication_status", "suspended"): "warning",
     ("medication_status", "ended"): "neutral",
+    # An item of the archive's own lab catalog (#186): active or deactivated.
+    ("lab_item", "True"): "success",
+    ("lab_item", "False"): "neutral",
 }
 
 

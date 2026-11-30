@@ -11,8 +11,8 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 ## Tabelas
 
 - Contêiner `Archive` (arquivo clínico da clínica ou de um profissional).
-- Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `EntryTemplate` (do arquivo).
-- Global, não exposta: `Icd10Code`.
+- Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `EntryTemplate`, `ArchiveLabMarker`, `ArchiveLabRange` e `ArchiveLabPanel` (do arquivo).
+- Globais, não expostas, escritas só por comando: `Icd10Code` (`load_icd10`); `LabMarker`, `LabReferenceRange` e `LabPanel` (`load_lab_catalog`, versões novas nunca alteram as antigas).
 - Seladas: `Encounter` (com `EncounterSection`) e `ClinicalDocument`.
 - Todo conteúdo clínico é `sensitive_fields`.
 

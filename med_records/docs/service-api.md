@@ -144,6 +144,30 @@ Create one more clinical archive, written by the groups and people informed.
 - **Erros:** Forbidden; InvalidInput para nome ou tipo inválidos, dono que não é membro ativo ou listas longas demais.
 - **Efeitos:** cria o arquivo privado (dono ``owner_user_id`` ou o ator) e concede leitura e alteração aos grupos e pessoas. A mesma chave devolve o já criado.
 
+#### `create_lab_marker(*, actor, archive_id, code, name, unit, category='other', decimals=0, loinc='', idempotency_key) -> LabMarkerInfo`
+
+Create a marker of the archive's own catalog (one the reference catalog does not have).
+
+- **Autorização:** alteração no arquivo.
+- **Erros:** NotFound para arquivo ilegível; Forbidden sem alteração; InvalidInput para código, nome, unidade, categoria, casas decimais ou LOINC inválidos, e para código já usado no arquivo ou no catálogo de referência.
+- **Efeitos:** grava o marcador ativo. A mesma chave devolve o já criado.
+
+#### `create_lab_panel(*, actor, archive_id, code, name, marker_refs, personal=False, idempotency_key) -> LabPanelInfo`
+
+Create a panel of the archive's own catalog, shared in the archive or personal, with ordered markers.
+
+- **Autorização:** alteração no arquivo; os marcadores são do catálogo ou do mesmo arquivo.
+- **Erros:** NotFound para arquivo ilegível; Forbidden sem alteração; InvalidInput para código ou nome inválidos, código repetido entre os painéis que o ator vê no arquivo, nenhum ou mais de 60 marcadores, marcador desconhecido, desativado ou repetido.
+- **Efeitos:** grava o painel ativo; pessoal, só o autor o vê e altera. A mesma chave devolve o já criado.
+
+#### `create_lab_range(*, actor, archive_id, marker_ref, lab_name, sex='any', age_min_months=None, age_max_months=None, pregnancy='any', low=None, high=None, label='', idempotency_key) -> LabRangeInfo`
+
+Record a reference range of the clinic's laboratory for a catalog or own marker; active, it wins over the catalog's.
+
+- **Autorização:** alteração no arquivo; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para arquivo ou marcador ilegíveis; Forbidden sem alteração; InvalidInput para laboratório vazio, sexo, gestação, idades, limites ou rótulo inválidos, nenhum limite, limite inferior acima do superior, gestação no sexo masculino e faixa ativa repetida do mesmo laboratório para o mesmo público.
+- **Efeitos:** grava a faixa ativa. A mesma chave devolve a já criada.
+
 #### `create_template(*, actor, name, kind, archive_id=None, specialty='', sections=(), document_kind='', body='', personal=False, idempotency_key) -> TemplateInfo`
 
 Create a template of encounter sections or of a document, shared in the archive or personal.
@@ -231,6 +255,38 @@ Issue the actor's draft document: photograph the author, seal it and publish ``d
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
 - **Efeitos:** grava data de emissão, nome e conselho, sela e publica o evento (sem título nem texto).
+
+#### `lab_markers(*, actor, archive_id, query='', category=None, own_only=False, include_inactive=False) -> tuple[LabMarkerInfo, ...]`
+
+Lab markers usable in the archive: the reference catalog's (current version) and the archive's own.
+
+- **Autorização:** leitura do arquivo.
+- **Erros:** NotFound para arquivo ilegível; InvalidInput para busca acima de 100 caracteres ou categoria desconhecida.
+- **Efeitos:** nenhum.
+
+#### `lab_panels(*, actor, archive_id, own_only=False, include_inactive=False) -> tuple[LabPanelInfo, ...]`
+
+Lab panels usable in the archive: the catalog's (current version), the shared own ones and the actor's personal ones.
+
+- **Autorização:** leitura do arquivo; painéis pessoais de outra pessoa nunca aparecem.
+- **Erros:** NotFound para arquivo ilegível.
+- **Efeitos:** nenhum.
+
+#### `lab_ranges(*, actor, archive_id, marker_ref=None, own_only=False, include_inactive=False) -> tuple[LabRangeInfo, ...]`
+
+Reference ranges of the archive's laboratory first, then the catalog's, of one marker or of all.
+
+- **Autorização:** leitura do arquivo; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para arquivo ou marcador ilegíveis; InvalidInput para referência malformada.
+- **Efeitos:** nenhum.
+
+#### `lab_reference_range(*, actor, archive_id, marker_ref, sex, age_months, pregnancy='none', lab_name='') -> LabRangeInfo | None`
+
+The reference range of the marker for one person: the most specific that applies, or None.
+
+- **Autorização:** leitura do arquivo; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para arquivo ou marcador ilegíveis; InvalidInput para referência malformada, sexo fora de female, male, intersex e unknown, idade fora de 0 a 1800 meses, gestação fora de none, t1, t2 e t3 (ou de um trimestre no sexo masculino) e laboratório acima de 120 caracteres.
+- **Efeitos:** nenhum.
 
 #### `medications(*, actor, chart_id) -> tuple[MedicationInfo, ...]`
 
@@ -351,6 +407,30 @@ Change the title and text of the actor's draft document, with CAS.
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision").
 - **Efeitos:** grava o que mudou.
+
+#### `update_lab_marker(*, actor, marker_id, changes, expected_revision) -> LabMarkerInfo`
+
+Change an own marker (name, unit, category, decimals, LOINC) or deactivate it (``is_active``), with CAS.
+
+- **Autorização:** alteração no arquivo do marcador.
+- **Erros:** NotFound (inclusive marcador do catálogo); Forbidden; InvalidInput para campo desconhecido ou valor inválido; Conflict("stale_revision").
+- **Efeitos:** grava só o que mudou.
+
+#### `update_lab_panel(*, actor, panel_id, changes, expected_revision) -> LabPanelInfo`
+
+Change an own panel (name, ``marker_refs`` in order) or deactivate it (``is_active``), with CAS.
+
+- **Autorização:** alteração no arquivo; painel pessoal, só o autor.
+- **Erros:** NotFound (inclusive painel do catálogo e painel pessoal de outra pessoa); Forbidden; InvalidInput para campo desconhecido ou valor inválido; Conflict("stale_revision").
+- **Efeitos:** grava só o que mudou.
+
+#### `update_lab_range(*, actor, range_id, changes, expected_revision) -> LabRangeInfo`
+
+Change a range of the clinic's laboratory or deactivate it (``is_active``), with CAS.
+
+- **Autorização:** alteração no arquivo da faixa.
+- **Erros:** NotFound (inclusive faixa do catálogo); Forbidden; InvalidInput como em ``create_lab_range`` e para campo desconhecido; Conflict("stale_revision").
+- **Efeitos:** grava só o que mudou.
 
 #### `update_medication(*, actor, medication_id, changes, expected_revision) -> MedicationInfo`
 
@@ -640,6 +720,65 @@ A panel on the page of a signed encounter, after the records app's own content.
 | `description` | `str` |
 | `is_category` | `bool` |
 
+### `LabMarkerInfo`
+
+A lab marker: ``ref`` is ``g:<sysid>`` in the reference catalog, ``a:<sysid>`` in the archive's own.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `code` | `str` |
+| `name` | `str` |
+| `unit` | `str` |
+| `loinc` | `str` |
+| `category` | `str` |
+| `decimals` | `int` |
+| `origin` | `str` |
+| `catalog_version` | `str` |
+| `archive_id` | `UUID | None` |
+| `is_active` | `bool` |
+| `revision` | `int` |
+
+### `LabPanelInfo`
+
+A lab panel and its ordered ``marker_refs``; an own panel with ``personal`` is only its author's.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `code` | `str` |
+| `name` | `str` |
+| `marker_refs` | `tuple[str, ...]` |
+| `origin` | `str` |
+| `catalog_version` | `str` |
+| `archive_id` | `UUID | None` |
+| `personal` | `bool` |
+| `is_active` | `bool` |
+| `revision` | `int` |
+
+### `LabRangeInfo`
+
+A reference range: ``low`` and ``high`` are decimals in canonical text (point), ``""`` when open.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `marker_ref` | `str` |
+| `sex` | `str` |
+| `age_min_months` | `int | None` |
+| `age_max_months` | `int | None` |
+| `pregnancy` | `str` |
+| `low` | `str` |
+| `high` | `str` |
+| `label` | `str` |
+| `source` | `str` |
+| `lab_name` | `str` |
+| `origin` | `str` |
+| `catalog_version` | `str` |
+| `archive_id` | `UUID | None` |
+| `is_active` | `bool` |
+| `revision` | `int` |
+
 ### `MedicationInfo`
 
 | Campo | Tipo |
@@ -767,6 +906,8 @@ Nunca conteúdo clínico, título de documento nem nome do paciente. O `kind` de
 
 `record_read(actor=..., chart_id=..., target_app=..., target_table=..., target_id=..., action="read", via="")` (#183) grava na trilha de leitura do prontuário a leitura de conteúdo clínico da própria app (uma avaliação nutricional, um plano alimentar, o que uma contribuição de encaixe mostra), com a mesma origem e a mesma janela de 5 minutos das leituras do prontuário. A app autoriza a própria leitura e chama em seguida; o método autoriza pela leitura do prontuário (`NotFound` para prontuário ilegível, sem gravar), não devolve conteúdo e não lê nada da app. `target_app` é conferida pela pilha de chamadas, como nos registries: uma app não grava em nome de outra nem do prontuário (`Forbidden("foreign_app")`) e precisa estar ativa (`Unavailable`). `target_table` é uma tabela da própria app com `TableSpec` que autoriza as linhas; `action` é `read`, `print` ou `export`; `via` é um código interno curto (`slot:med_patients.header_highlights`), letras minúsculas, `_`, `:` e `.`, sem dado pessoal. Como as leituras deste serviço, grava mesmo com a organização só para leitura. A trilha mostra o nome da app e o rótulo da tabela (o `verbose_name` do modelo).
 
+**Catálogo de exames (#186).** `lab_markers`, `lab_panels` e `lab_ranges` dão o catálogo de referência (versão corrente) e o do arquivo clínico, autorizados pela leitura do arquivo; `lab_reference_range` escolhe a faixa de uma pessoa (gestação vence idade, que vence sexo; a faixa ativa do laboratório da clínica vence a do catálogo; regra completa em `docs/spec.md`, seção "Catálogo de exames"). O pedido e o resultado de exames (#187, #188) guardam o `marker_ref` e fotografam nome, unidade e faixa; um add-on que pede ou interpreta exames lê o catálogo por esses métodos, nunca pelas tabelas.
+
 `encounter_panels` e `document_panels` autorizam pela leitura do arquivo (quem não lê recebe `NotFound`, e a página, 404) e listam as contribuições aos encaixes `med_records.encounter_panels` e `med_records.document_panels` com o filtro do núcleo (apps ativas na organização, porta e `visible`), cada uma com os pares que o `context` dela devolve, rodado sem a requisição; um `visible` ou `context` que falha, ou um `context` sem nada a mostrar, deixa só aquele painel de fora e vai para o log pelo código e pelo tipo do erro. Um painel de link de `register_document_panel` sai com `url_name` e `template` vazio, como antes. As páginas não usam esses métodos: rodam os encaixes pelo núcleo.
 
 ## Encaixes do prontuário
@@ -803,4 +944,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.2.0 | Painéis de outras apps no atendimento assinado e no documento emitido (`register_encounter_panel`, `register_document_panel`, `encounter_panels`, `document_panels`, `PanelInfo`); itens consumidos no atendimento (`register_consumable_provider`, `ConsumableItem`, `consumable_items`, `add_consumption`, `remove_consumption`, `ConsumptionInput`, `ConsumptionInfo`, `ConsumableOption`, `consumption` no fim de `EncounterInfo`, com padrão, e o evento `items_consumed`); entrada e histórico do prontuário (#133): `my_drafts` e `DraftInfo` (os rascunhos do ator), `encounter_history` e `EncounterLine` (tipos de seção e queixa principal de cada atendimento, com a leitura na trilha) |
 | 0.4.0 | Leitura de conteúdo clínico de outra app na trilha do prontuário (#183): `record_read`; `target_app`, `via`, `target_app_name` e `target_table_label` no fim de `AccessLogEntry`, com padrão |
 | 0.4.0 | Encaixes do prontuário (#176): `med_records.clinical_highlights`, `med_records.chart_overview`, `med_records.encounter_draft_actions`, `med_records.encounter_panels` e `med_records.document_panels`; as páginas do atendimento assinado e do documento emitido desenham os painéis dos encaixes junto com os de `register_encounter_panel` e `register_document_panel` |
+| 0.4.0 | Catálogo de exames (#186): `lab_markers`, `lab_panels`, `lab_ranges`, `lab_reference_range`, `create_lab_marker`, `update_lab_marker`, `create_lab_range`, `update_lab_range`, `create_lab_panel`, `update_lab_panel` e os DTOs `LabMarkerInfo`, `LabRangeInfo` e `LabPanelInfo`; marcadores por `marker_ref` opaco (`g:<sysid>` do catálogo de referência, `a:<sysid>` do arquivo) |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

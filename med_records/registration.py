@@ -233,6 +233,90 @@ def register_icd10() -> None:
     )
 
 
+def register_lab_catalog() -> None:
+    """The reference lab catalog (global, loaded by ``load_lab_catalog``) and the archive's own catalog (#186)."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import ArchiveLabMarker, ArchiveLabPanel, ArchiveLabRange, LabMarker, LabPanel, LabReferenceRange
+
+    range_fields = ("sex", "age_min_months", "age_max_months", "pregnancy", "low", "high", "label")
+    register(
+        TableSpec(
+            model=LabMarker,
+            description=_("Marcadores do catálogo de exames de referência, global, carregado com load_lab_catalog."),
+            label=_("Marcadores de exames (referência)"),
+            scope="global",
+            read_fields=("code", "name", "unit", "loinc", "category", "decimals", "catalog_version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+    register(
+        TableSpec(
+            model=LabReferenceRange,
+            description=_("Faixas de referência do catálogo de exames, por sexo, idade e gestação, com a fonte."),
+            label=_("Faixas de referência (catálogo)"),
+            scope="global",
+            read_fields=("marker", *range_fields, "source", "catalog_version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+    register(
+        TableSpec(
+            model=LabPanel,
+            description=_("Painéis de exames do catálogo de referência, com os marcadores em ordem."),
+            label=_("Painéis de exames (referência)"),
+            scope="global",
+            read_fields=("code", "name", "markers", "catalog_version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+    register(
+        TableSpec(
+            model=ArchiveLabMarker,
+            description=_("Marcadores de exames próprios do arquivo clínico."),
+            label=_("Marcadores de exames próprios"),
+            scope="organization",
+            read_fields=("archive", "code", "name", "unit", "loinc", "category", "decimals", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+    register(
+        TableSpec(
+            model=ArchiveLabRange,
+            description=_("Faixas de referência do laboratório da clínica; vencem as do catálogo."),
+            label=_("Faixas de referência do laboratório"),
+            scope="organization",
+            read_fields=("archive", "marker", "archive_marker", "lab_name", *range_fields, "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+    register(
+        TableSpec(
+            model=ArchiveLabPanel,
+            description=_("Painéis de exames próprios do arquivo clínico; com autor, são pessoais."),
+            label=_("Painéis de exames próprios"),
+            scope="organization",
+            read_fields=("archive", "code", "name", "markers", "author", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+
+
 DOCUMENT_SEQUENCE = "med_records.document"
 
 

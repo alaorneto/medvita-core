@@ -236,6 +236,211 @@ class Icd10Code(SystemRecord):
         ordering = ("code",)
 
 
+class LabCategory(models.TextChoices):
+    """The group a lab marker is listed under (#186)."""
+
+    GLUCOSE = "glucose", gettext_lazy("Glicemia e insulina")
+    LIPIDS = "lipids", gettext_lazy("Lipídios")
+    LIVER = "liver", gettext_lazy("Fígado")
+    KIDNEY = "kidney", gettext_lazy("Rins")
+    BLOOD_COUNT = "blood_count", gettext_lazy("Hemograma")
+    IRON = "iron", gettext_lazy("Ferro")
+    VITAMINS = "vitamins", gettext_lazy("Vitaminas")
+    MINERALS = "minerals", gettext_lazy("Minerais e eletrólitos")
+    THYROID = "thyroid", gettext_lazy("Tireoide")
+    HORMONES = "hormones", gettext_lazy("Hormônios")
+    INFLAMMATION = "inflammation", gettext_lazy("Inflamação")
+    PROTEINS = "proteins", gettext_lazy("Proteínas")
+    OTHER = "other", gettext_lazy("Outros")
+
+
+class LabSex(models.TextChoices):
+    """Who a reference range is for: one sex or anyone."""
+
+    FEMALE = "female", gettext_lazy("Feminino")
+    MALE = "male", gettext_lazy("Masculino")
+    ANY = "any", gettext_lazy("Qualquer")
+
+
+class LabPregnancy(models.TextChoices):
+    """The pregnancy a reference range is for: none, one trimester, or any situation."""
+
+    NONE = "none", gettext_lazy("Fora da gestação")
+    T1 = "t1", gettext_lazy("Gestação, 1º trimestre")
+    T2 = "t2", gettext_lazy("Gestação, 2º trimestre")
+    T3 = "t3", gettext_lazy("Gestação, 3º trimestre")
+    ANY = "any", gettext_lazy("Qualquer situação")
+
+
+def _range_constraints(prefix: str) -> list[models.BaseConstraint]:
+    return [
+        models.CheckConstraint(condition=Q(low__isnull=False) | Q(high__isnull=False), name=f"{prefix}_has_a_limit"),
+        models.CheckConstraint(
+            condition=Q(low__isnull=True) | Q(high__isnull=True) | Q(low__lte=models.F("high")),
+            name=f"{prefix}_low_not_above_high",
+        ),
+        models.CheckConstraint(
+            condition=Q(age_min_months__isnull=True)
+            | Q(age_max_months__isnull=True)
+            | Q(age_min_months__lt=models.F("age_max_months")),
+            name=f"{prefix}_ages",
+        ),
+        models.CheckConstraint(condition=Q(sex__in=LabSex.values), name=f"{prefix}_sex"),
+        models.CheckConstraint(condition=Q(pregnancy__in=LabPregnancy.values), name=f"{prefix}_pregnancy"),
+    ]
+
+
+class LabMarker(SystemRecord):
+    """A marker of the reference lab catalog (#186): global, read only, written only by ``load_lab_catalog``.
+
+    A new catalog version creates new rows and never changes the old ones: results keep pointing
+    at the row they were entered with.
+    """
+
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=120)
+    unit = models.CharField(max_length=20)
+    loinc = models.CharField(max_length=10, blank=True)
+    category = models.CharField(max_length=16, choices=LabCategory.choices, default=LabCategory.OTHER)
+    decimals = models.PositiveSmallIntegerField(default=0)
+    catalog_version = models.CharField(max_length=20)
+    search_text = models.CharField(max_length=320, db_index=True)
+    immutable_fields = ("code", "name", "unit", "loinc", "category", "decimals", "catalog_version", "search_text")
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("catalog_version", "code"), name="med_records_lab_marker_code"),
+            models.CheckConstraint(condition=Q(decimals__lte=4), name="med_records_lab_marker_decimals"),
+        ]
+        ordering = ("catalog_version", "name", "code")
+
+
+class LabReferenceRange(SystemRecord):
+    """A reference range of a catalog marker, by sex, age in months ``[min, max)`` and pregnancy (#186).
+
+    ``low`` or ``high`` may be open (``NULL``); ``source`` says where the values come from.
+    """
+
+    marker = models.ForeignKey(LabMarker, on_delete=models.PROTECT, related_name="+")
+    sex = models.CharField(max_length=8, choices=LabSex.choices, default=LabSex.ANY)
+    age_min_months = models.PositiveIntegerField(null=True, blank=True)
+    age_max_months = models.PositiveIntegerField(null=True, blank=True)
+    pregnancy = models.CharField(max_length=4, choices=LabPregnancy.choices, default=LabPregnancy.ANY)
+    low = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    high = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    label = models.CharField(max_length=120, blank=True)
+    source = models.CharField(max_length=200)
+    catalog_version = models.CharField(max_length=20)
+    immutable_fields = (
+        "marker_id",
+        "sex",
+        "age_min_months",
+        "age_max_months",
+        "pregnancy",
+        "low",
+        "high",
+        "label",
+        "source",
+        "catalog_version",
+    )
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + _range_constraints("med_records_lab_range")
+        ordering = ("catalog_version", "marker_id", "sex", "age_min_months", "pregnancy", "sysid")
+
+
+class LabPanel(SystemRecord):
+    """A panel of the reference lab catalog (#186): ``markers`` are the ordered codes of its version."""
+
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=120)
+    markers = models.JSONField(default=list)
+    catalog_version = models.CharField(max_length=20)
+    immutable_fields = ("code", "name", "markers", "catalog_version")
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("catalog_version", "code"), name="med_records_lab_panel_code"),
+        ]
+        ordering = ("catalog_version", "name", "code")
+
+
+class ArchiveLabMarker(OrganizationRecord):
+    """A marker of the clinic's own catalog, in a clinical archive (#186)."""
+
+    archive = models.ForeignKey(Archive, on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=120)
+    unit = models.CharField(max_length=20)
+    loinc = models.CharField(max_length=10, blank=True)
+    category = models.CharField(max_length=16, choices=LabCategory.choices, default=LabCategory.OTHER)
+    decimals = models.PositiveSmallIntegerField(default=0)
+    search_text = models.CharField(max_length=320)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("archive_id", "code")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("archive", "code"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_records_archive_lab_marker_code",
+                violation_error_code="unique",
+            ),
+            models.CheckConstraint(condition=Q(decimals__lte=4), name="med_records_archive_lab_marker_decimals"),
+        ]
+        ordering = ("name", "code", "sysid")
+
+
+class ArchiveLabRange(OrganizationRecord):
+    """A reference range of the clinic's laboratory (``lab_name``), for a catalog or own marker (#186).
+
+    An active range of the archive wins over the catalog's for the same marker.
+    """
+
+    archive = models.ForeignKey(Archive, on_delete=models.PROTECT, related_name="+")
+    marker = models.ForeignKey(LabMarker, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    archive_marker = models.ForeignKey(
+        ArchiveLabMarker, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    lab_name = models.CharField(max_length=120)
+    sex = models.CharField(max_length=8, choices=LabSex.choices, default=LabSex.ANY)
+    age_min_months = models.PositiveIntegerField(null=True, blank=True)
+    age_max_months = models.PositiveIntegerField(null=True, blank=True)
+    pregnancy = models.CharField(max_length=4, choices=LabPregnancy.choices, default=LabPregnancy.ANY)
+    low = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    high = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    label = models.CharField(max_length=120, blank=True)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("archive_id", "marker_id", "archive_marker_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            *_range_constraints("med_records_archive_lab_range"),
+            models.CheckConstraint(
+                condition=Q(marker__isnull=False, archive_marker__isnull=True)
+                | Q(marker__isnull=True, archive_marker__isnull=False),
+                name="med_records_archive_lab_range_one_marker",
+            ),
+        ]
+        ordering = ("lab_name", "sysid")
+
+
+class ArchiveLabPanel(OrganizationRecord):
+    """A panel of the clinic's own catalog: ``markers`` are ordered marker references; with ``author`` it is personal."""
+
+    archive = models.ForeignKey(Archive, on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=120)
+    markers = models.JSONField(default=list)
+    author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("archive_id", "code", "author_id")
+
+    class Meta(OrganizationRecord.Meta):
+        ordering = ("name", "code", "sysid")
+
+
 class EntryTemplate(OrganizationRecord):
     """A template of encounter sections or of a document; with ``author`` it is personal to that person."""
 

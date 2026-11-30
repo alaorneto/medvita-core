@@ -1,6 +1,6 @@
 # Prontuário
 
-O registro clínico do consultório: arquivos clínicos, o prontuário de cada paciente, atendimentos com seções estruturadas selados na assinatura, adendos, alergias, medicamentos em uso, CID-10, modelos, documentos simples, anexos e a trilha de leitura. A app **não** faz assinatura digital ICP-Brasil, receita de controlados, laudo de exame nem telemedicina.
+O registro clínico do consultório: arquivos clínicos, o prontuário de cada paciente, atendimentos com seções estruturadas selados na assinatura, adendos, alergias, medicamentos em uso, CID-10, catálogo de exames, modelos, documentos simples, anexos e a trilha de leitura. A app **não** faz assinatura digital ICP-Brasil, receita de controlados, laudo de exame nem telemedicina.
 
 ## Contract
 
@@ -36,6 +36,10 @@ Em ambos, o papel `member` recebe leitura e alteração da tabela de arquivos (q
 **`Medication`** (derivada do prontuário): `name`, `dose`, `frequency` e `note` (`sensitive_fields`), `route`, `started_on`, `ended_on` (não antes do início), `status` (em uso, suspenso, encerrado).
 
 **`Icd10Code`** (`SystemRecord` global, não exposta): `code` (único), `description`, `is_category`, `search_text` (normalizado). Sem dado de organização; escrita só pelo comando `load_icd10`.
+
+**`LabMarker`**, **`LabReferenceRange`** e **`LabPanel`** (`SystemRecord` globais, não expostas, #186): o catálogo de exames de referência. `LabMarker`: `code`, `name`, `unit`, `loinc` (vazio quando incerto), `category`, `decimals` (0 a 4), `catalog_version`, `search_text`; um código por versão. `LabReferenceRange`: `marker`, `sex` (`female`, `male`, `any`), `age_min_months` e `age_max_months` (intervalo `[mínimo, máximo)`, vazio é aberto), `pregnancy` (`none`, `t1`, `t2`, `t3`, `any`), `low` e `high` (decimais; ao menos um, `low` não acima de `high`), `label`, `source` (a fonte dos valores), `catalog_version`. `LabPanel`: `code`, `name`, `markers` (códigos da mesma versão, em ordem), `catalog_version`. Sem dado de organização; o guard do banco recusa escrita fora do contexto de sistema sem organização (`writes: "system"`) e toda coluna é imutável: só o comando `load_lab_catalog` grava, e só linhas novas.
+
+**`ArchiveLabMarker`**, **`ArchiveLabRange`** e **`ArchiveLabPanel`** (derivadas do arquivo, #186): o catálogo próprio da clínica. `ArchiveLabMarker`: como o marcador do catálogo, com `is_active`; o código é único no arquivo e não repete um do catálogo de referência. `ArchiveLabRange`: a faixa do laboratório da clínica (`lab_name`), de um marcador do catálogo (`marker`) **ou** próprio (`archive_marker`), com os mesmos seletores e limites e `is_active`. `ArchiveLabPanel`: `code`, `name`, `markers` (referências opacas, em ordem), `author` (preenchido: painel pessoal, só o autor vê e altera) e `is_active`. Nada disso é dado de paciente: nenhuma coluna em `personal_fields` ou `sensitive_fields`.
 
 **`EntryTemplate`** (derivada do arquivo): `name`, `specialty`, `kind` (atendimento ou documento), `sections` (seções validadas pelo tipo), `document_kind` e `body` (para documento), `author` (preenchido: modelo pessoal, só o autor vê e altera), `is_active`.
 
@@ -85,6 +89,19 @@ Anexos (PDF, JPEG, PNG, até 20 MB) ficam no armazenamento privado do núcleo, n
 O repositório não distribui a tabela CID-10. O operador baixa a oficial (DATASUS), converte para um CSV `code;description` e roda `python -m django load_icd10 <arquivo.csv> --confirm` (sem `--confirm`, só valida). O arquivo inteiro é validado antes de gravar (código `^[A-Z][0-9]{2}(\.[0-9])?$`, descrição de 1 a 300 caracteres, sem código repetido), numa transação: uma linha inválida aborta tudo e o erro diz o número da linha. Rodar de novo só atualiza descrições.
 
 `search_icd10` busca por prefixo de código (`J45`) ou pelas palavras da descrição sem acento (`asma`), até 50 resultados, para qualquer ator com a app ativa. Sem catálogo carregado, o formulário de diagnóstico aceita código e descrição digitados (validação só de formato); a seção guarda `code` e `description` como fotografia, nunca uma FK. Limite conhecido: a tabela é global e o núcleo não impede a role runtime de escrevê-la; nenhum serviço, página ou API da app escreve nela, só o comando.
+
+### Catálogo de exames (#186)
+
+Base do pedido e do resultado de exames (#184, decisão no ADR-004). Dois níveis:
+
+- **Catálogo de referência**, global e só leitura, carregado pelo operador com `python -m django load_lab_catalog <arquivo.csv> --version <v> [--confirm]`, como a CID-10: sem `--confirm` só valida; o arquivo inteiro é validado antes de gravar, numa transação, e o erro diz o número da linha (faixa com `low` acima de `high`, marcador, painel ou faixa repetidos, sexo, gestação ou categoria desconhecidos, gestação no sexo masculino, faixa ou painel de marcador fora do arquivo). A mesma versão de novo não muda nada (com outro conteúdo, é recusada); uma versão nova cria linhas novas e nunca altera as antigas. A versão corrente é a carregada por último; os serviços listam só ela. O repositório traz `refdata/lab_catalog_v1.csv`: 42 marcadores mais pedidos, faixas genéricas de adultos com a fonte em cada linha, e os painéis "Hemograma", "Perfil lipídico", "Anemia", "Tireoide", "Rotina de nutrologia" e "Gestante 1º trimestre" (origem, formato e revisão em `refdata/README.md`).
+- **Catálogo próprio**, no arquivo clínico: marcadores que o catálogo não tem, faixas do laboratório que a clínica usa e painéis (compartilhados ou pessoais). Quem lê o arquivo lê o catálogo dele; quem escreve no arquivo cadastra e altera; a recepção não lê nada. Nada é excluído: um item sai de uso com `is_active=False`.
+
+Um marcador é referido por `marker_ref` opaco: `g:<sysid de LabMarker>` ou `a:<sysid de ArchiveLabMarker>`. Uma referência `g:` de uma versão antiga vale como o mesmo código na versão corrente (quando a versão corrente ainda o tem), e as faixas do laboratório de um marcador do catálogo valem para o código em qualquer versão. Valores são decimais em texto canônico com ponto (`"0.51"`, `"150"`), nunca `float`; o serviço aceita vírgula na entrada.
+
+**Escolha da faixa** (`lab_reference_range`, regras puras em `labs.py`): entre as faixas que se aplicam à pessoa (sexo, idade em meses no intervalo `[mínimo, máximo)` e gestação), vence a mais específica, nesta ordem: **gestação** (um trimestre vence `none`, que vence `any`), **idade** (o intervalo mais estreito vence o mais largo; limite vazio é aberto) e **sexo** (um sexo vence `any`); empate vai para o menor rótulo. Uma faixa ativa do laboratório da clínica que se aplica vence a do catálogo; com `lab_name`, só as daquele laboratório concorrem (sem nenhuma, vale o catálogo). `intersex` e `unknown` só recebem faixas de qualquer sexo. Sem faixa aplicável, `None` (o catálogo v1 não tem faixas pediátricas).
+
+Serviços: `lab_markers`, `lab_panels`, `lab_ranges`, `lab_reference_range` (leitura do arquivo) e `create_lab_marker`, `create_lab_range`, `create_lab_panel` (alteração no arquivo, com `idempotency_key`) e `update_lab_marker`, `update_lab_range`, `update_lab_panel` (pares de mudança com CAS; o catálogo de referência responde `NotFound`, porque não muda pelo serviço). Contrato em `docs/service-api.md`.
 
 ### Trilha de leitura e anexos
 
@@ -145,6 +162,8 @@ Em `/o/<org>/apps/med_records/` (nomes `med_records:<nome>`); toda leitura e esc
 | `templates` | Modelos do arquivo e pessoais; novo modelo de documento |
 | `access_log` | Trilha de leitura (dono do arquivo e administrador) |
 | `screen_archives` | Entrada do cartão "Arquivos clínicos" em Configurações → Apps (#182): o núcleo exige `apps.manage` e a rota só redireciona para `setup` (só `GET`) |
+| `lab_catalog` | Catálogo de exames do arquivo clínico (#186, `?archive=<sysid>` escolhe o arquivo; sem ele, o primeiro legível): faixas do laboratório, marcadores e painéis próprios, com situação; quem escreve no arquivo tem os formulários "Nova faixa do laboratório" (idades em anos inteiros, limites com vírgula ou ponto), "Novo marcador" e "Novo painel" (os marcadores na ordem da lista). Quem não lê arquivo nenhum recebe 404; o catálogo de referência não muda pela página |
+| `screen_lab_catalog` | Entrada do cartão "Catálogo de exames" em Configurações → Apps (#186): como `screen_archives`, só redireciona para `lab_catalog` |
 
 **Formulários e leitura (#162).** Alergia e medicamento têm uma seção cada na grade de 12 colunas. Os sinais vitais seguem a grade do editor: pressões e frequências numa linha (3 cada), temperatura, saturação e glicemia na seguinte (4 cada), peso e altura (6 cada), e o IMC calculado embaixo na leitura. A leitura de cada seção do atendimento repete o cartão do editor: todos os campos do tipo, na ordem e na largura da edição, com "—" no campo vazio. A lista de medicamentos mostra a observação.
 
@@ -175,3 +194,6 @@ Com token, só `GET`: `POST`, `PATCH`, `PUT` e `DELETE` são sempre 403 `token_n
 - Pelas páginas, o profissional abre o prontuário, inicia um atendimento, salva seções, assina, vê o selo, escreve um adendo, emite e imprime um atestado.
 - A recepção recebe 404 em todas as páginas clínicas e não vê a aba "Prontuário".
 - Texto com `<script>` digitado numa seção sai escapado na leitura e na impressão.
+- O comando carrega o catálogo de exames v1; recarregar não duplica; um arquivo inválido não grava nada e o erro diz a linha; as tabelas globais recusam escrita por serviço, modelo ou SQL fora do comando.
+- A faixa escolhida é a mais específica (mulher de 30 anos, homem de 70, gestante no 2º trimestre) e não há faixa para uma criança de 60 meses; a faixa ativa do laboratório da clínica vence a do catálogo.
+- Marcador, faixa e painel próprios ficam no arquivo clínico: a recepção e outra organização recebem `NotFound`.

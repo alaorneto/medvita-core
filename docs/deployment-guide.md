@@ -14,8 +14,17 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
    python -m django load_icd10 cid10.csv --confirm  # grava; repetir só atualiza descrições
    ```
 
-5. Em `/platform/packages/`, crie os pacotes que levam as quatro apps (pacote base e, se quiser, add-ons) e, com a cobrança ligada, dê preço a cada um (seção 4).
-6. Ative a marca Medvita: instalar a suíte não ativa o tema. Em `/platform/appearance/`, na tabela "Temas de apps", pré-visualize o tema "Medvita" (da app Pacientes) e clique em "Ativar". Ele troca as cores nos modos claro e escuro, o logo, o ícone, o nome do produto e o rodapé da instância; a marca própria de cada clínica continua valendo nas telas dela. Pelo console: `python manage.py appearance show` mostra o tema ativo. Uma instância que prefere enviar o pacote encontra o `medvita-theme-<versão>.zip` anexado à release. Desinstalar o `med_patients` tira o tema do catálogo e a instância volta ao tema do núcleo (a prévia de desinstalação avisa).
+5. Carregue o catálogo de exames de referência (#186), que vem no pacote do prontuário (`med_records/refdata/lab_catalog_v1.csv`; numa instalação pelo pacote, na pasta `refdata` da app instalada). As faixas são valores de referência genéricos de adultos, cada uma com a fonte; o laboratório da clínica pode sobrepô-las na página "Catálogo de exames" ([origem e formato](../med_records/refdata/README.md)):
+
+   ```bash
+   python -m django load_lab_catalog med_records/refdata/lab_catalog_v1.csv --version v1            # só valida
+   python -m django load_lab_catalog med_records/refdata/lab_catalog_v1.csv --version v1 --confirm  # grava
+   ```
+
+   O arquivo inteiro é validado antes de gravar, numa transação, e um erro diz o número da linha. Rodar de novo a mesma versão não muda nada; uma correção é uma versão nova (`--version v2`), que cria linhas novas sem alterar as da anterior (resultados já lançados continuam apontando para elas).
+
+6. Em `/platform/packages/`, crie os pacotes que levam as quatro apps (pacote base e, se quiser, add-ons) e, com a cobrança ligada, dê preço a cada um (seção 4).
+7. Ative a marca Medvita: instalar a suíte não ativa o tema. Em `/platform/appearance/`, na tabela "Temas de apps", pré-visualize o tema "Medvita" (da app Pacientes) e clique em "Ativar". Ele troca as cores nos modos claro e escuro, o logo, o ícone, o nome do produto e o rodapé da instância; a marca própria de cada clínica continua valendo nas telas dela. Pelo console: `python manage.py appearance show` mostra o tema ativo. Uma instância que prefere enviar o pacote encontra o `medvita-theme-<versão>.zip` anexado à release. Desinstalar o `med_patients` tira o tema do catálogo e a instância volta ao tema do núcleo (a prévia de desinstalação avisa).
 
 ### Instalar pela fonte GitHub
 
@@ -58,6 +67,7 @@ Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** 
 | Configuração da clínica | Pacientes | a lista dos passos da configuração inicial (`/o/<org>/apps/med_patients/setup/clinic/`) |
 | Consultório | Agenda médica | dados do consultório, profissionais, salas e tipos de atendimento (`/o/<org>/apps/med_scheduling/settings/`) |
 | Arquivos clínicos | Prontuário | a configuração inicial do prontuário (`/o/<org>/apps/med_records/setup/`) |
+| Catálogo de exames | Prontuário | faixas do laboratório da clínica, marcadores e painéis próprios de cada arquivo clínico (`/o/<org>/apps/med_records/labs/`); quem escreve no arquivo cadastra |
 | Caixa e livro contábil | Financeiro | a configuração inicial do caixa, da tabela de preços e do livro (`/o/<org>/apps/med_finance/setup/`) |
 | Tabela de preços | Financeiro | os itens e os códigos de cobrança (`/o/<org>/apps/med_finance/prices/`) |
 

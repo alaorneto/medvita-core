@@ -21,6 +21,7 @@ SCREENS = (
     ("med_finance", "prices", "Tabela de preços", "med_finance:prices"),
     ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
     ("med_records", "archives", "Arquivos clínicos", "med_records:setup"),
+    ("med_records", "labs", "Catálogo de exames", "med_records:lab_catalog"),
     ("med_scheduling", "practice", "Consultório", "med_scheduling:settings"),
 )
 
@@ -95,7 +96,7 @@ def test_a_disabled_app_leaves_the_settings_area_and_its_page_stays_closed(clini
     with clinic.app_disabled("med_finance"):
         group = apps_group(hub(clinic.a.admin, clinic.org_a.pk))
         labels = [item["label"] for item in group["items"]]
-        assert labels == ["Configuração da clínica", "Arquivos clínicos", "Consultório"]
+        assert labels == ["Configuração da clínica", "Arquivos clínicos", "Catálogo de exames", "Consultório"]
         # The entry only redirects: the page of a disabled app is still refused by the activation gate.
         response = client_for(clinic.a.admin).get(prices, follow=True)
         assert response.redirect_chain[0][0] == reverse("med_finance:prices", args=(clinic.org_a.pk,))

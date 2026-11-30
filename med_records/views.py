@@ -348,6 +348,174 @@ def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse
     return redirect("med_records:setup", organization_id)
 
 
+@require_GET
+def lab_catalog_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The lab catalog of the archives: the entry of its card in Configurações → Apps (#186), like ``archives_screen``."""
+    return redirect("med_records:lab_catalog", organization_id)
+
+
+# ------------------------------------------------------------------------------------ lab catalog
+
+LAB_FORMS = {
+    "range": record_forms.LabRangeForm,
+    "marker": record_forms.LabMarkerForm,
+    "panel": record_forms.LabPanelForm,
+}
+
+
+def _lab_saved(kind: str) -> str:
+    return {
+        "range": gettext("Faixa do laboratório salva."),
+        "marker": gettext("Marcador salvo."),
+        "panel": gettext("Painel salvo."),
+    }[kind]
+
+
+def _years(value: int | None) -> int | None:
+    return None if value is None else value * 12
+
+
+def _create_lab_item(request: HttpRequest, kind: str, archive_id: UUID, form: Any) -> None:
+    values = form.cleaned_data
+    service, key = _service(), _key(request)
+    if kind == "range":
+        service.create_lab_range(
+            actor=request.user,
+            archive_id=archive_id,
+            marker_ref=values["marker"],
+            lab_name=values["lab_name"],
+            sex=values["sex"],
+            pregnancy=values["pregnancy"],
+            age_min_months=_years(values["age_min_years"]),
+            age_max_months=_years(values["age_max_years"]),
+            low=values["low"],
+            high=values["high"],
+            label=values["label"],
+            idempotency_key=key,
+        )
+    elif kind == "marker":
+        service.create_lab_marker(actor=request.user, archive_id=archive_id, idempotency_key=key, **values)
+    else:
+        chosen = set(values["markers"])
+        # The panel keeps the order of the list on the page, not the order the browser posted.
+        refs = tuple(ref for ref, _label in form.fields["markers"].choices if ref in chosen)
+        service.create_lab_panel(
+            actor=request.user,
+            archive_id=archive_id,
+            code=values["code"],
+            name=values["name"],
+            marker_refs=refs,
+            personal=values["personal"],
+            idempotency_key=key,
+        )
+
+
+def _limits_text(item: Any) -> str:
+    low, high = item.low.replace(".", ","), item.high.replace(".", ",")
+    if low and high:
+        return f"{low} – {high}"
+    return f"≥ {low}" if low else f"≤ {high}"
+
+
+def _age_text(months: int) -> str:
+    if months % 12 == 0:
+        return gettext("%(years)s anos") % {"years": months // 12}
+    return gettext("%(months)s meses") % {"months": months}
+
+
+def _ages_text(item: Any) -> str:
+    low, high = item.age_min_months, item.age_max_months
+    if low is None and high is None:
+        return gettext("Qualquer idade")
+    if high is None:
+        return gettext("A partir de %(age)s") % {"age": _age_text(low)}
+    if low is None:
+        return gettext("Antes de %(age)s") % {"age": _age_text(high)}
+    return gettext("De %(low)s até antes de %(high)s") % {"low": _age_text(low), "high": _age_text(high)}
+
+
+@never_cache
+@tenant_page()
+def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The archive's own lab catalog (#186): the clinic's laboratory ranges, own markers and panels.
+
+    Who reads the archive sees it; who writes it adds items. The reference catalog is loaded by the
+    operator (``load_lab_catalog``) and never changes here. ``?archive=`` picks the archive by sysid.
+    """
+    from django.urls import reverse
+
+    archives = _service().archives(actor=request.user)
+    if not archives:
+        raise Http404
+    chosen = request.POST.get("archive") or request.GET.get("archive") or ""
+    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
+    markers = _service().lab_markers(actor=request.user, archive_id=archive.sysid)
+
+    def build(kind: str, data: Any = None) -> Any:
+        extra = {"markers": markers} if kind in ("range", "panel") else {}
+        return LAB_FORMS[kind](data, prefix=kind, **extra)
+
+    page_forms = {kind: build(kind) for kind in LAB_FORMS}
+    status = 200
+    if request.method == "POST":
+        kind = request.POST.get("form", "")
+        if kind not in LAB_FORMS or not archive.writable:
+            raise Http404
+        status = 400
+        form = page_forms[kind] = build(kind, request.POST)
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    _create_lab_item(request, kind, archive.sysid, form)
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error, record_forms.LAB_ALIASES)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, _lab_saved(kind))
+                url = reverse("med_records:lab_catalog", args=(organization_id,))
+                return redirect(f"{url}?archive={archive.sysid}")
+    names = {
+        item.ref: item
+        for item in _service().lab_markers(actor=request.user, archive_id=archive.sysid, include_inactive=True)
+    }
+    ranges = [
+        {"item": item, "marker": names.get(item.marker_ref), "limits": _limits_text(item), "ages": _ages_text(item)}
+        for item in _service().lab_ranges(
+            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+        )
+    ]
+    panels = [
+        {"item": item, "markers": ", ".join(names[ref].name for ref in item.marker_refs if ref in names)}
+        for item in _service().lab_panels(
+            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+        )
+    ]
+    own_markers = _service().lab_markers(
+        actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+    )
+    return render(
+        request,
+        "med_records/lab_catalog.html",
+        _context(
+            organization_id,
+            archive=archive,
+            archives=archives,
+            ranges=ranges,
+            own_markers=own_markers,
+            panels=panels,
+            catalog_size=sum(1 for item in markers if item.origin == "catalog"),
+            range_form=page_forms["range"],
+            marker_form=page_forms["marker"],
+            panel_form=page_forms["panel"],
+            idempotency_key=uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
 # ------------------------------------------------------------------------------------ patient tab
 
 
