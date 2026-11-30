@@ -147,3 +147,42 @@ Local: Windows 11, Python 3.14, virtualenv com o núcleo instalado da tag `v0.12
 - `tests/test_form_marks.py` falha com a frase "Campos com * são obrigatórios." de volta no `form.html` e com "(opcional)" num grupo obrigatório do `_choices.html` (conferido com a mudança desfeita em seguida).
 - `ruff check .` e `ruff format --check .` → limpos.
 - Não rodou: o smoke no navegador a 1280 px, num cartão estreito e a 375 px.
+
+## Fonte GitHub da v0.3.0 (2026-11-30, #171)
+
+Depois do merge do #172. O código do agente veio do `deployment_agent` da tag `v0.12.0` do núcleo e rodou num venv do WSL Debian 13 com CPython 3.14 e o núcleo da mesma tag, apontado para o repositório real `alaorneto/medvita-core`.
+
+**Publicação.** `gh workflow run publish.yml -f tag=v0.3.0` (run 46445997945) → sucesso.
+- O `skeleton-index.json` foi anexado à v0.3.0 com o publicador `katua-tech`, a geração 1796051091, a validade até 2027-03-30 e as quatro entradas em `v0.3.0/<arquivo>`.
+- Os pacotes não foram montados de novo: digest e data de envio continuam os da publicação original.
+
+| Pacote | SHA-256 |
+|---|---|
+| `med_patients-0.3.0.skapp` | `49b53b6016b86dcb7451ac7e87dd25c09743ad05367061a468cb0286850c18bf` |
+| `med_scheduling-0.3.0.skapp` | `71d46133024a84f853c6f4afefcc02117d9502176d39262ca7a0cf1190451a4e` |
+| `med_records-0.3.0.skapp` | `a2a75e5f433484857c98cec33522abda2bce5b6c76434e709f8e36eb5728eb75` |
+| `med_finance-0.3.0.skapp` | `83a39851b420bbd3eba5a94a67b0b52202ce2708d4e86bd4748e32e3b9b680da` |
+
+- O log da execução não tem nenhuma ocorrência de `PRIVATE KEY`.
+- A publicação automática disparada pelo merge (run 46425935949) respondeu "Nenhuma release nova sem pacotes." e não anexou nada.
+
+**Leitura pela fonte.** Foi a mesma sequência do `refresh_sources` e do `fetch_release` do agente.
+- `GitHub.latest_release` acha a v0.3.0, e `find_asset` com `download_asset` baixa o índice.
+- `validate_catalog` aceita o índice no canal `stable`, com a chave pública anexada à release (`sha256:3faa455e3d554e3d4e60182d2bf82c50d6144a4a5ac6660b27f94f64288c1d99`).
+- Para cada entrada:
+  - `artifact_reference` dá `('v0.3.0', 'med_<app>-0.3.0.skapp')`;
+  - `release_by_tag` com `download_asset` baixa o pacote;
+  - o SHA-256 bate com o índice, o `manifest.sig` com a assinatura da entrada, e o id, a versão e o publicador com o manifesto.
+- `python -m skeleton.system.packages validate` aceita os quatro pacotes baixados.
+- Com `private=True` e um `token_file` 0600, o resultado é o mesmo. Sem o arquivo, o agente recusa com `github_token_missing`. O token foi apagado depois e nunca impresso. O repositório é público, então isso conferiu o envio autenticado, não o acesso a um repositório de fato privado.
+- Negativos:
+  - publicador fora da lista de confiança → "Publisher is not trusted.";
+  - geração mínima acima da publicada → "Release catalog generation rollback.";
+  - canal `beta` → 0 entradas.
+
+**Renovação.** `gh workflow run publish.yml` sem tag (run 46446563226) → modo `renew`, sucesso.
+- A geração passou a 1796051290, e `validate_catalog` aceita com `minimum_generation=1796051091`, como o agente faz com o índice guardado.
+- A validade vai até 2027-03-30, com as mesmas quatro entradas.
+- Os digests dos pacotes não mudaram, e o log não tem nenhuma ocorrência de `PRIVATE KEY`.
+
+Não rodou: a instalação pela aba "Fontes" numa instância em containers. Aprovar `katua-tech` ainda exige editar o `agent.json` até alaorneto/skeleton#1042.
