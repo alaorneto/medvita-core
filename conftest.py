@@ -215,8 +215,10 @@ def skeleton_db(_schema_template: str | None, tmp_path: Path, django_db_blocker:
 def clinic(skeleton_db: None) -> Any:
     """Organizations A and B with the suite apps active and admin, reception, doctor and finance in each.
 
-    Each organization has the groups Recepção (reception), Profissionais de saúde (doctor) and
-    Financeiro (finance). No container exists: each app creates its own through its setup service.
+    Each organization has the groups of the suite's access profiles (#181), with the people in them:
+    Recepção (reception), Profissional de saúde and Médico (doctor), Financeiro (finance) and
+    Administrador da clínica (admin). No container exists: each app creates its own through its
+    setup service.
     """
     from tests.support import build_clinic
 

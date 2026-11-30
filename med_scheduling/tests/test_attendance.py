@@ -7,11 +7,14 @@ from django.utils import timezone
 
 from skeleton.service_api import Conflict
 from skeleton.service_api.notifications import NotificationService
+from skeleton.system.slots import contribute
 from skeleton.testing.events import capture_events
 from skeleton.testing.jobs import run_pending_jobs
+from skeleton.testing.slots import isolated_slots
 
-from ..extension import AppointmentAction, isolated_actions, register_appointment_action
-from ..service_api import SchedulingService
+from ..extension import AppointmentAction
+from ..interface_slots import action_contribution, declare_slots
+from ..service_api import SchedulingService, register_appointment_action
 from .booking import book, prepare
 
 
@@ -95,13 +98,20 @@ def test_arrival_notifies_the_professional_once(ready):
 
 def test_actions_of_active_apps_for_the_state(ready):
     appointment = book(ready, 9)
-    with isolated_actions() as actions:
-        actions.clear()  # Start without the actions the installed apps registered.
+    # Start without the actions the installed apps contributed to the slot (#177); the deprecated
+    # registry contributes there, with the states as ``visible`` (#178).
+    deprecated = pytest.warns(DeprecationWarning, match="med_scheduling.appointment_actions")
+    with isolated_slots(keep_existing=False), deprecated:
+        declare_slots()
         register_appointment_action(
             AppointmentAction("med_scheduling.extra", "Extra", "med_scheduling:home", statuses=("arrived",), order=5)
         )
-        actions["med_patients.peek"] = AppointmentAction(
-            "med_patients.peek", "Espiar", "med_patients:list", statuses=("scheduled", "arrived"), order=1
+        contribute(
+            action_contribution(
+                AppointmentAction(
+                    "med_patients.peek", "Espiar", "med_patients:list", statuses=("scheduled", "arrived"), order=1
+                )
+            )
         )
         with ready.as_user(ready.a.reception) as actor:
             assert [

@@ -49,21 +49,10 @@ def _notes_of(*, actor, patient_id, before, limit):
     )
 
 
-def _note_count(*, actor, patient_id):
-    from .service_api import ExampleService
-
-    return {"note_count": len(ExampleService().notes(actor=actor, patient_id=patient_id))}
-
-
 def _now():
     from django.utils import timezone
 
     return timezone.now()
-
-
-def _fiscal_situation(*, actor, charge_id):
-    """Context of the charge panel: what the app would read from its own service."""
-    return {"situation": "Pendente"}
 
 
 # The portal links of the reference app (tests only): access sysid -> patients the person acts for.
@@ -98,46 +87,31 @@ class MedExampleConfig(AppConfig):
     def ready(self) -> None:
         from pathlib import Path
 
-        from applications.med_finance.service_api import (
-            ChargeOrigin,
-            ChargePanel,
-            ReceiptPanel,
-            register_charge_origin,
-            register_charge_panel,
-            register_receipt_panel,
-        )
+        from applications.med_finance.service_api import ChargeOrigin, register_charge_origin
         from applications.med_patients.service_api import (
             ConsentPurpose,
-            PatientSection,
             SetupStep,
-            SummaryPanel,
             register_consent_purpose,
             register_patient_data_provider,
-            register_patient_section,
             register_portal_patients,
             register_retention_guard,
             register_setup_step,
-            register_summary_panel,
             register_timeline_provider,
         )
         from applications.med_records.service_api import (
             DocumentKind,
-            DocumentPanel,
-            EncounterPanel,
             SectionField,
             SectionType,
             register_consumable_provider,
             register_document_kind,
-            register_document_panel,
-            register_encounter_panel,
             register_section_type,
         )
-        from applications.med_scheduling.service_api import AppointmentAction, register_appointment_action
         from skeleton.events.registry import register_consumer
         from skeleton.system.app_registry import AppManifest, register_app
         from skeleton.system.registry import TableSpec, register
 
         from .models import ExampleBoard, ExampleNote
+        from .slots import contribute_all
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
         register(
@@ -170,21 +144,14 @@ class MedExampleConfig(AppConfig):
         register_consumer(
             "med_records.encounter_signed", "med_example.note_on_signed", on_encounter_signed, owner_app="med_example"
         )
-        register_patient_section(PatientSection("med_example.notes", "Notas", "med_example:notes", order=90))
-        register_summary_panel(
-            SummaryPanel(
-                "med_example.notes", "Notas de exemplo", "med_example/summary_panel.html", order=90, context=_note_count
-            )
-        )
+        # One contribution to each interface slot of the four apps, by the slots' names only (slots.py).
+        contribute_all()
         register_timeline_provider("med_example.notes", _notes_of)
         register_portal_patients("med_example.portal", _portal_patients)
         register_consent_purpose(ConsentPurpose("med_example.reminders", "Lembretes de exemplo"))
         register_retention_guard("med_example.keep", _keep)
         register_patient_data_provider("med_example.notes", lambda *, actor, patient_id: (("Notas de exemplo", "—"),))
         register_setup_step(SetupStep("med_example.board", "Exemplo", "med_example:notes_home", lambda **kw: True, 90))
-        register_appointment_action(
-            AppointmentAction("med_example.look", "Ver notas", "med_example:look", statuses=("arrived",), order=90)
-        )
         register_section_type(
             SectionType(
                 "med_example.eye_exam",
@@ -193,28 +160,5 @@ class MedExampleConfig(AppConfig):
             )
         )
         register_document_kind(DocumentKind("med_example.letter", "Carta de exemplo", "Para {{patient_name}}."))
-        register_encounter_panel(
-            EncounterPanel(
-                "med_example.signature",
-                "Assinatura de exemplo",
-                template="med_example/encounter_panel.html",
-                visible=lambda *, actor, encounter_id: True,
-            )
-        )
-        register_document_panel(
-            DocumentPanel("med_example.document", "Documento de exemplo", url_name="med_example:document_look")
-        )
         register_consumable_provider("med_example.supplies", _supplies)
         register_charge_origin(ChargeOrigin("med_example", "Exemplo"))
-        register_charge_panel(
-            ChargePanel(
-                "med_example.fiscal",
-                "Nota de exemplo",
-                template="med_example/charge_panel.html",
-                order=90,
-                context=_fiscal_situation,
-            )
-        )
-        register_receipt_panel(
-            ReceiptPanel("med_example.receipt", "Recibo de exemplo", url_name="med_example:receipt_look", order=90)
-        )

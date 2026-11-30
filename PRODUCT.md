@@ -10,7 +10,7 @@ web
 
 Primary: the small Brazilian practice (consultório) with one to three health professionals and one person at the front desk who also runs the cash desk. The doctor often does everything alone: books, sees the patient, writes the chart and takes the payment. Screens are designed for this practice first; the larger clinic with a dedicated reception, several rooms and a separate finance team is served by the same screens, not the other way around.
 
-Roles inside a practice, as the suite models them (groups Recepção, Profissionais de saúde, Financeiro, plus the owner/administrator):
+Roles inside a practice, as the suite models them (the access profiles Recepção, Profissional de saúde, Médico, Financeiro and Administrador da clínica, whose groups the organization gets when the apps are activated, plus the owner/administrator):
 
 - **Recepção:** books and reschedules on the phone, registers arrivals, runs the walk-in queue and the waiting list, takes payments and prints receipts. Works with the phone ringing and the patient in front of the desk.
 - **Profissional de saúde:** opens the patient, starts or resumes the encounter between consultations, writes the chart, issues certificates and simple prescriptions, signs.
@@ -39,7 +39,7 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 
 ## Capabilities and Constraints
 
-- Server-rendered Django pages on the Skeleton core v0.12.0; JavaScript optional (every page works without it); no CDN.
+- Server-rendered Django pages on the Skeleton core v0.15.0; JavaScript optional (every page works without it); no CDN.
 - Interface uses only the core's component classes and tokens plus each app's own CSS; an instance theme (the Medvita theme ships with `med_patients`) changes tokens, fonts, logo and CSS over stable component classes, never layout or components.
 - pt-BR interface text (gettext msgids in pt-BR); dates and times in the practice's time zone; money in integer centavos.
 - Personal and health data never in URLs, titles, event payloads, logs or error messages. Nothing is physically deleted.

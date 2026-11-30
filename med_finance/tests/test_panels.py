@@ -1,8 +1,10 @@
-"""Panels other apps add to the charge and the receipt page (registry and service)."""
+"""Panels other apps add to the charge and the receipt page (deprecated registries, #178, and service)."""
 
 import pytest
 
-from ..extension import isolated_panels
+from skeleton.service_api.inspection import app_slots
+from skeleton.testing.slots import isolated_slots
+
 from ..service_api import (
     ChargeItemInput,
     ChargePanel,
@@ -11,6 +13,7 @@ from ..service_api import (
     register_charge_panel,
     register_receipt_panel,
 )
+from ..slots import CHARGE_PANELS, RECEIPT_PANELS, panel_contribution
 from .helpers import add_price, new_patient, prepare
 
 
@@ -18,19 +21,34 @@ def _never(**_target):
     raise RuntimeError("boom")
 
 
+def contributed(name):
+    return next((item for found in app_slots().values() for item in found.contributions if item.name == name), None)
+
+
+def deprecated(slot):
+    return pytest.warns(DeprecationWarning, match=rf"0\.4\.0.*0\.5\.0.*{slot}")
+
+
 def test_codes_are_of_the_calling_app_and_unique():
-    with isolated_panels():
-        panel = ChargePanel("med_finance.extra", "Extra", template="med_finance/empty.html")
-        assert register_charge_panel(panel) is panel
-        register_charge_panel(panel)  # The same panel again is accepted.
-        with pytest.raises(ValueError, match="already registered"):
-            register_charge_panel(ChargePanel("med_finance.extra", "Outro", template="med_finance/empty.html"))
-        with pytest.raises(ValueError, match="<app_label>.<name>"):
-            register_charge_panel(ChargePanel("extra", "Extra", template="med_finance/empty.html"))
-        with pytest.raises(ValueError, match="cannot register"):
-            register_receipt_panel(ReceiptPanel("med_records.extra", "Extra", url_name="med_finance:desk"))
-        with pytest.raises(TypeError):
-            register_receipt_panel(panel)
+    panel = ChargePanel("med_finance.extra", "Extra", template="med_finance/empty.html")
+    with isolated_slots():
+        with deprecated(CHARGE_PANELS):
+            assert register_charge_panel(panel) is panel
+            register_charge_panel(panel)  # The same panel again is accepted.
+            assert contributed("med_finance.extra_charge") == panel_contribution(CHARGE_PANELS, panel)
+            with pytest.raises(ValueError, match="already registered"):
+                register_charge_panel(ChargePanel("med_finance.extra", "Outro", template="med_finance/empty.html"))
+            with pytest.raises(ValueError, match="<app_label>.<name>"):
+                register_charge_panel(ChargePanel("extra", "Extra", template="med_finance/empty.html"))
+        with deprecated(RECEIPT_PANELS):
+            with pytest.raises(ValueError, match="cannot register"):
+                register_receipt_panel(ReceiptPanel("med_records.extra", "Extra", url_name="med_finance:desk"))
+            with pytest.raises(TypeError):
+                register_receipt_panel(panel)
+            # The same code on the charge and on the receipt: two contributions, no collision.
+            register_receipt_panel(ReceiptPanel("med_finance.extra", "Extra", url_name="med_finance:desk"))
+        assert contributed("med_finance.extra_receipt") is not None
+    assert contributed("med_finance.extra_charge") is None
 
 
 def test_a_panel_is_a_template_or_a_link():
@@ -60,7 +78,7 @@ def test_visible_and_context_decide_what_shows(clinic):
         seen.append(charge_id)
         return True
 
-    with isolated_panels():
+    with isolated_slots(), deprecated(CHARGE_PANELS):
         register_charge_panel(
             ChargePanel(
                 "med_finance.b_shown",

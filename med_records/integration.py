@@ -1,9 +1,10 @@
-"""Contributions of the records app to the patient page (tab, summary panel, timeline, data report).
+"""Contributions of the records app to the patient page (tab, summary panel, timeline, data report) and "Atender".
 
 The tab and the allergies panel of the "Resumo" tab show only to who reads some clinical archive;
 the timeline says only "Atendimento registrado" and "Documento emitido", never the kind of
 document or any content; the data report lists dates, codes and professionals of the records the
-actor reads.
+actor reads. "Atender" (the slot ``med_scheduling.appointment_actions``, #177) shows on an
+appointment that arrived or is in progress, read through the scheduling service.
 """
 
 from __future__ import annotations
@@ -21,7 +22,19 @@ def reads_an_archive(*, actor: Any, patient_id: UUID) -> bool:
     return bool(RecordsService().archives(actor=actor))
 
 
-def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
+# The states in which "Atender" fits: the patient is here and the care has not ended.
+ATTEND_STATUSES = ("arrived", "in_progress")
+
+
+def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Atender": the appointment's state, read by the scheduling service (NotFound hides it)."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    return detail.appointment.status in ATTEND_STATUSES
+
+
+def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
     """Active allergies (severe first) and medications in use, in the charts of the archives the actor reads (#136).
 
     Clinical content: the panel shows only to who reads a clinical archive (``reads_an_archive``),
@@ -39,6 +52,7 @@ def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
         medications += summary.medications
     allergies.sort(key=lambda row: (row.severity != "severe", row.substance.casefold()))
     return {
+        "patient_id": patient_id,
         "has_chart": bool(charts),
         "chart_id": charts[0].sysid if charts else None,
         "allergies": tuple(allergies),
@@ -115,34 +129,46 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
 
 
 def register() -> None:
-    from applications.med_patients.service_api import (
-        PatientSection,
-        SummaryPanel,
-        register_patient_data_provider,
-        register_patient_section,
-        register_summary_panel,
-        register_timeline_provider,
-    )
+    from applications.med_patients.service_api import register_patient_data_provider, register_timeline_provider
+    from skeleton.system.slots import SlotContribution, contribute
 
-    register_patient_section(
-        PatientSection(
-            "med_records.chart",
-            gettext_lazy("Prontuário"),
-            "med_records:patient_section",
+    # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175), both only for
+    # who reads a clinical archive: the reception sees neither.
+    contribute(
+        SlotContribution(
+            slot="med_patients.tabs",
+            name="med_records.chart",
+            owner_app="med_records",
+            label=gettext_lazy("Prontuário"),
             order=30,
             visible=reads_an_archive,
-            icon="chart",
+            url_name="med_records:patient_section",
         )
     )
-    register_summary_panel(
-        SummaryPanel(
-            "med_records.allergies",
-            gettext_lazy("Alergias e medicamentos"),
-            "med_records/_summary_panel.html",
+    contribute(
+        SlotContribution(
+            slot="med_patients.summary",
+            name="med_records.allergies",
+            owner_app="med_records",
+            label=gettext_lazy("Alergias e medicamentos"),
             order=20,
             visible=reads_an_archive,
             context=summary_context,
-            icon="allergy",
+            template="med_records/_summary_panel.html",
+        )
+    )
+    # "Atender" on the appointment page and the reception board (slot of med_scheduling, #177): a POST
+    # with CSRF to the records app, which reauthorizes; the same order and label as before.
+    contribute(
+        SlotContribution(
+            slot="med_scheduling.appointment_actions",
+            name="med_records.attend",
+            owner_app="med_records",
+            label=gettext_lazy("Atender"),
+            order=10,
+            visible=attend_fits,
+            url_name="med_records:attend",
+            method="post",
         )
     )
     register_timeline_provider("med_records.records", timeline_provider)

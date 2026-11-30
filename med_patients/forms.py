@@ -273,6 +273,12 @@ class SetupForm(forms.Form):
     )
     reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
 
+    # The groups of the suite's access profiles each field comes with, checked (#181).
+    profile_defaults = {
+        "writer_groups": ("med_patients.reception", "med_patients.health_professional", "med_patients.physician"),
+        "reader_groups": ("med_finance.finance", "med_patients.clinic_admin"),
+    }
+
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)
         choices = [(str(group.sysid), group.name) for group in groups]

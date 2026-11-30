@@ -23,7 +23,7 @@ from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, linebreaks
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.utils.translation import gettext, gettext_noop
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from rest_framework.response import Response
 
 from skeleton.api.openapi import Operation, results
@@ -44,7 +44,6 @@ from .service_api import (
     PatientInput,
     PatientService,
     PatientSummary,
-    summary_panel_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -330,34 +329,57 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 @tenant_page()
 def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
-    """The "Resumo" tab, where the patient opens (#136): the panels of the active apps the actor sees."""
-    from django.template.loader import render_to_string
+    """The "Resumo" tab, where the patient opens (#136): the panels of the active apps the actor sees.
+
+    The panels of the slot ``med_patients.summary`` (#175; the deprecated ``register_summary_panel``
+    contributes there too, #178) run through the core (``resolve_slot``: gate, ``visible`` and
+    ``context`` in the request's context, failures isolated) and are drawn in this page's frame, in
+    the order ``summary_panels`` gives. Only the patient's ``sysid`` goes to them.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    from .slots import SUMMARY, page_code
 
     try:
         summary = _service().summary(actor=request.user, patient_id=patient_id)
         panels = _service().summary_panels(actor=request.user, patient_id=patient_id)
     except (NotFound, Forbidden, InvalidInput):
         raise Http404 from None
+    resolved = {page_code(item.contribution): item for item in resolve_slot(request, SUMMARY, patient_id=summary.sysid)}
     shown = []
     for panel in panels:
-        found = summary_panel_context(actor=request.user, patient_id=summary.sysid, code=panel.code)
-        if found is None:
+        item = resolved.pop(panel.code, None)
+        if item is None:  # Refused, failed or nothing to show now.
             continue
-        values = {
-            **found,
-            "panel": panel,
-            "organization_id": organization_id,
-            "patient_id": summary.sysid,
-        }
-        try:
-            html = render_to_string(panel.template, values, request=request)
-        except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the patient page
-            logger.warning("med_patients.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
-            continue
-        shown.append({"code": panel.code, "label": panel.label, "icon": panel.icon, "html": html})
+        html = _slot_panel_html(request, organization_id, summary.sysid, item)
+        if html is not None:
+            shown.append({"code": panel.code, "label": panel.label, "icon": panel.icon, "html": html})
     context = patient_context(request, organization_id, summary, "summary")
     context["panels"] = shown
     return render(request, "med_patients/summary.html", context)
+
+
+def _slot_panel_html(request: HttpRequest, organization_id: UUID, patient_id: UUID, item: Any) -> str | None:
+    """A panel of the slot in this page's frame: its template with the data its ``context`` returned, as the core does."""
+    from django.template.loader import render_to_string
+
+    from .slots import BY_NAME, SUMMARY
+
+    values = {
+        **dict(item.data),
+        "organization_id": organization_id,
+        "slot": BY_NAME[SUMMARY],
+        "contribution": item.contribution,
+        "patient_id": patient_id,
+    }
+    try:
+        with transaction.atomic():  # The template may still run lazy queries of the app.
+            return render_to_string(item.contribution.template, values, request=request)
+    except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the patient page
+        logger.warning(
+            "med_patients.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
+        )
+        return None
 
 
 @tenant_page()
@@ -835,6 +857,25 @@ def patient_timeline(request: HttpRequest, organization_id: UUID, patient_id: UU
     return render(request, "med_patients/timeline.html", context)
 
 
+def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
+    """The groups of the suite's access profiles a setup form comes with, checked (#181).
+
+    The organization keeps one group per profile once the profile's app is active; a profile
+    without its group yet (its app was never active here) checks nothing. A posted form keeps
+    what was posted.
+    """
+    from skeleton.service_api.access import AccessService
+
+    if request.method == "POST":
+        return {}
+    access = AccessService()
+    initial = {}
+    for field, profile_ids in form_class.profile_defaults.items():
+        groups = (access.profile_group(actor=request.user, profile_id=profile_id) for profile_id in profile_ids)
+        initial[field] = [str(group.sysid) for group in groups if group is not None]
+    return initial
+
+
 @tenant_page()
 def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.organizations import OrganizationService
@@ -842,7 +883,9 @@ def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if not _manages_access(request):
         raise Http404
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
-    form = patient_forms.SetupForm(request.POST or None, groups=groups)
+    form = patient_forms.SetupForm(
+        request.POST or None, groups=groups, initial=_profile_initial(request, patient_forms.SetupForm)
+    )
     status = 200
     if request.method == "POST":
         status = 400
@@ -1251,3 +1294,13 @@ def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_patients/clinic_setup.html",
         {"organization_id": organization_id, "rows": rows, "done": all(row["step"].done for row in rows)},
     )
+
+
+@require_GET
+def clinic_setup_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinic setup list: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_patients:clinic_setup", organization_id)

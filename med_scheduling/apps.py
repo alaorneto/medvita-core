@@ -23,6 +23,7 @@ class MedSchedulingConfig(AppConfig):
         registration.register_waitlist()
         registration.register_quota_metrics()
         registration.register_token_scopes()
+        registration.register_slots()
         from . import integration
 
         integration.register()

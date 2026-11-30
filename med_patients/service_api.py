@@ -1,11 +1,14 @@
 """Service API of the patients app: the only module other apps may import (docs/service-api.md).
 
 The pages and the REST API of this app call it too. Besides ``PatientService`` it re-exports the
-registries other apps call in ``ready()`` to plug into the patient page (``extension.py``).
+registries other apps call in ``ready()`` to plug into the patient (``extension.py``) and keeps the
+deprecated ``register_patient_section`` and ``register_summary_panel``, which contribute to the
+slots of the patient page (#178).
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from typing import Any, BinaryIO
@@ -27,21 +30,20 @@ from skeleton.service_api import (
 )
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 
+from . import slots
 from .extension import (
     ConsentPurpose,
     PatientSection,
     SetupStep,
     SummaryPanel,
     TimelineEntry,
+    _caller_label,
     register_consent_purpose,
     register_patient_data_provider,
-    register_patient_section,
     register_portal_patients,
     register_retention_guard,
     register_setup_step,
-    register_summary_panel,
     register_timeline_provider,
-    summary_panel_context,
 )
 from .models import Consent, ImportBatch, Patient, PatientCoverage, PatientGuardian, PatientRegistry
 from .policies import (
@@ -403,7 +405,7 @@ class PatientSectionInfo:
 @dataclass(frozen=True, slots=True)
 class SummaryPanelInfo:
     """A panel of the "Resumo" tab the actor sees: ``template`` is rendered with what
-    ``summary_panel_context`` returns for it, plus ``panel``, ``organization_id`` and ``patient_id``."""
+    ``summary_panel_context`` returns for it, plus ``organization_id`` and ``patient_id``."""
 
     code: str
     label: str
@@ -493,6 +495,72 @@ class PatientDataReport:
     consents: tuple[ConsentInfo, ...]
     sections: tuple[ReportSection, ...]
     generated_at: datetime
+
+
+# ---------------------------------------------------------- deprecated registries of the page (#178)
+
+DEPRECATED_SINCE = "0.4.0"
+REMOVED_IN = "0.5.0"
+
+
+def _deprecated(function: str, slot: str) -> None:
+    warnings.warn(
+        f"{function} is deprecated since {DEPRECATED_SINCE} and goes away in {REMOVED_IN}: contribute to the "
+        f"slot {slot} with skeleton.system.slots.contribute(SlotContribution(slot={slot!r}, ...)).",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+def register_patient_section(section: PatientSection) -> PatientSection:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to the slot ``med_patients.tabs`` (#178).
+
+    Still adds the tab, as the contribution ``<code>_tab`` with the section's label, route, order,
+    ``visible`` and icon; the page code stays the section's code. Emits ``DeprecationWarning``.
+    """
+    _deprecated("register_patient_section", slots.TABS)
+    if not isinstance(section, PatientSection):
+        raise TypeError("register_patient_section takes a PatientSection.")
+    slots.contribute_legacy(
+        "patient section",
+        section.code,
+        lambda: slots.section_contribution(section),
+        caller=_caller_label(),
+        icon=section.icon,
+    )
+    return section
+
+
+def register_summary_panel(panel: SummaryPanel) -> SummaryPanel:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to the slot ``med_patients.summary`` (#178).
+
+    Still adds the panel to the "Resumo" tab, as the contribution ``<code>_panel`` with the panel's
+    label, template, order, ``visible``, ``context`` (run without the request) and icon; the page
+    code stays the panel's code. Emits ``DeprecationWarning``.
+    """
+    _deprecated("register_summary_panel", slots.SUMMARY)
+    if not isinstance(panel, SummaryPanel):
+        raise TypeError("register_summary_panel takes a SummaryPanel.")
+    slots.contribute_legacy(
+        "summary panel",
+        panel.code,
+        lambda: slots.summary_panel_contribution(panel),
+        caller=_caller_label(),
+        icon=panel.icon,
+    )
+    return panel
+
+
+def summary_panel_context(*, actor: Any, patient_id: Any, code: str) -> dict[str, Any] | None:
+    """What the panel ``code`` of the "Resumo" tab shows for the actor and the patient (#136).
+
+    Call it only for a panel ``PatientService().summary_panels`` returned (it authorized the
+    patient and applied ``visible``). The contribution's ``context`` to ``med_patients.summary``
+    runs without a request, with the actor's access. ``None`` when the panel is gone, its app is
+    not active, or its ``context`` is refused, fails, has nothing to show or is not a mapping of
+    names (logged by name and error type only): the page then leaves the panel out.
+    """
+    return slots.panel_values(actor=actor, patient_id=patient_id, code=code)
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -1380,17 +1448,13 @@ class PatientService(ServiceAPI):
     def patient_sections(self, *, actor: Any) -> tuple[PatientSectionInfo, ...]:
         """Tabs and shortcuts other apps add to the patient page, in order; only active apps.
 
+        The tabs contributed to the slot ``med_patients.tabs`` (#175; the deprecated
+        ``register_patient_section`` contributes there too, #178); without a patient, no ``visible`` is asked.
         Autorização: vínculo ativo do ator; cada aba autoriza a própria página.
         Erros: nenhum além do contrato.
         Efeitos: nenhum.
         """
-        from .extension import PATIENT_SECTIONS
-
-        rows = [section for _code, section in PATIENT_SECTIONS.active(actor)]
-        return tuple(
-            PatientSectionInfo(row.code, str(row.label), row.url_name, row.order, row.icon)
-            for row in sorted(rows, key=lambda row: (row.order, row.code))
-        )
+        return tuple(_sections(actor, None))
 
     @service_method(read_only=True, since="0.1.0")
     def page_tabs(self, *, actor: Any, patient_id: UUID) -> tuple[PatientSectionInfo, ...]:
@@ -1420,15 +1484,7 @@ class PatientService(ServiceAPI):
             actor=actor, action="manage_access", table_key=REGISTRY_TABLE, record_id=patient.registry_id
         ):
             own.append(PatientSectionInfo("privacy", gettext("Privacidade"), "med_patients:privacy", 55, "privacy"))
-        from .extension import PATIENT_SECTIONS, call_safely
-
-        hidden = set()
-        for code, section in PATIENT_SECTIONS.active(actor):
-            if section.visible is not None:
-                ok, shown = call_safely(code, section.visible, actor=actor, patient_id=patient.pk)
-                if not (ok and shown):
-                    hidden.add(code)
-        sections = [row for row in self.patient_sections(actor=actor) if row.code not in hidden]
+        sections = _sections(actor, patient.pk)
         # Own tabs win a tie: a section of order 50 comes after Cadastro.
         rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
         rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
@@ -1439,23 +1495,27 @@ class PatientService(ServiceAPI):
         """The panels of the "Resumo" tab the actor sees, in order; only active apps.
 
         A panel with ``visible`` shows only when it answers ``True`` for the actor and the patient;
-        one whose ``visible`` fails is left out (logged by code and error type). What each panel
-        shows comes from ``summary_panel_context``, read by the service of the panel's app with the
-        actor's access: this method passes only the ``sysid``.
+        one whose ``visible`` fails is left out (logged by code and error type). The panels are the
+        contributions to the slot ``med_patients.summary`` (#175; the deprecated
+        ``register_summary_panel`` contributes there too, #178). What each panel shows comes from its
+        ``context`` (the page runs it through the core; ``summary_panel_context`` without a request),
+        read by the service of the panel's app with the actor's access: this method passes only the ``sysid``.
         Autorização: leitura do cadastro do paciente; cada painel autoriza o que mostra.
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        from .extension import SUMMARY_PANELS, call_safely
-
         patient = _readable(actor, patient_id)
         shown = []
-        for code, panel in SUMMARY_PANELS.active(actor):
-            if panel.visible is not None:
-                ok, visible = call_safely(code, panel.visible, actor=actor, patient_id=patient.pk)
-                if not (ok and visible):
-                    continue
-            shown.append(SummaryPanelInfo(code, str(panel.label), panel.template, panel.order, panel.icon))
+        for contribution in slots.listed(slots.SUMMARY, actor=actor, patient_id=patient.pk):
+            shown.append(
+                SummaryPanelInfo(
+                    slots.page_code(contribution),
+                    str(contribution.label),
+                    contribution.template,
+                    contribution.order,
+                    slots.icon_of(contribution),
+                )
+            )
         return tuple(sorted(shown, key=lambda row: (row.order, row.code)))
 
     @service_method(read_only=True, since="0.1.0")
@@ -1805,3 +1865,22 @@ class PatientService(ServiceAPI):
             update_fields=cleared | {"full_name", "search_name", "status", "processing_restricted", "anonymized_at"}
         )
         return patient_info(patient, writable=False)
+
+
+def _sections(actor: Any, patient_id: UUID | None) -> list[PatientSectionInfo]:
+    """The tabs other apps add to the slot ``med_patients.tabs``, by ``order`` then code.
+
+    With a patient, a tab whose ``visible`` is false or fails is left out (logged by code and error type).
+    """
+    rows = []
+    for contribution in slots.listed(slots.TABS, actor=actor, patient_id=patient_id):
+        rows.append(
+            PatientSectionInfo(
+                slots.page_code(contribution),
+                str(contribution.label),
+                contribution.url_name,
+                contribution.order,
+                slots.icon_of(contribution),
+            )
+        )
+    return sorted(rows, key=lambda row: (row.order, row.code))

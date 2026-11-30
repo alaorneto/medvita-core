@@ -15,7 +15,7 @@ Dois contêineres (`SecuredRecord` expostos):
 - `PriceList`: uma tabela de preços; os itens derivam dela.
 - `CashDesk`: um caixa, ligado a um livro contábil; sessões, movimentos, contas, pagamentos e recibos derivam dele.
 
-O `setup` (capacidade `access.manage` e gestão do livro padrão) prepara o livro (cria o padrão se faltar, aplica o plano de serviços, cria as contas de Pix, cartões e aportes, vincula as chaves `med_finance.*`), cria a tabela de preços e o caixa padrão, privados e do administrador, dá ao papel `member` leitura e alteração das duas tabelas e concede: leitura do caixa e da tabela aos grupos de leitura, leitura e alteração do caixa aos de escrita, alteração da tabela de preços aos gestores de preço.
+O `setup` (capacidade `access.manage` e gestão do livro padrão) prepara o livro (cria o padrão se faltar, aplica o plano de serviços, cria as contas de Pix, cartões e aportes, vincula as chaves `med_finance.*`), cria a tabela de preços e o caixa padrão, privados e do administrador, dá ao papel `member` leitura e alteração das duas tabelas e concede: leitura do caixa e da tabela aos grupos de leitura, leitura e alteração do caixa aos de escrita, alteração da tabela de preços aos gestores de preço. A página vem com os grupos dos perfis da suíte marcados (#181): Recepção e Financeiro recebem no caixa, o Financeiro altera os preços e nenhum grupo vem só consultando (quem só consulta lê também o caixa).
 
 O livro autoriza títulos, baixas e lançamentos de regra pelo registro de origem (a conta, o movimento): quem trabalha no caixa não precisa de acesso ao livro. O caixa guarda as contas do livro de cada forma de pagamento (`payment_accounts`), resolvidas no `setup` por quem gere o livro.
 
@@ -86,7 +86,7 @@ O financeiro não emite documento fiscal: as apps de Receita Saúde (Medvita Pro
 
 ### Agenda e página do paciente
 
-- "Receber" (`med_finance.collect`) aparece nas consultas em "chegou", "em atendimento" e "concluída". `charge_for_appointment` cria (ou devolve) a conta da consulta particular com o código de cobrança do tipo de atendimento e o preço da tabela do caixa padrão, origem `med_scheduling`; convênio, cortesia, consulta cancelada ou falta não geram conta. A forma de pagamento da consulta vem do tipo de atendimento (a agenda copia a do tipo na marcação, salvo valor explícito): uma consulta de um tipo de convênio não gera conta mesmo marcada sem dizer a forma de pagamento.
+- "Receber" (`med_finance.collect`, ordem 20) aparece nas consultas em "chegou", "em atendimento" e "concluída", na página da consulta e na linha dela no quadro da Recepção: é uma contribuição ao encaixe `med_scheduling.appointment_actions` (#177), cujo `visible` lê a situação pelo `SchedulingService`. `charge_for_appointment` cria (ou devolve) a conta da consulta particular com o código de cobrança do tipo de atendimento e o preço da tabela do caixa padrão, origem `med_scheduling`; convênio, cortesia, consulta cancelada ou falta não geram conta. A forma de pagamento da consulta vem do tipo de atendimento (a agenda copia a do tipo na marcação, salvo valor explícito): uma consulta de um tipo de convênio não gera conta mesmo marcada sem dizer a forma de pagamento.
 - **Sem conta automática por evento.** A conta não nasce sozinha na chegada ou na conclusão: o consumidor de eventos do núcleo roda em contexto de sistema, sem ator, e nesse contexto não há como numerar a conta (`SequenceService`) nem ler o título do livro. A recepção usa "Receber"; a lacuna está registrada no núcleo.
 - Aba "Financeiro" (`med_finance.account`, ordem 40), visível só para quem lê algum caixa; linha do tempo "Conta emitida" e "Pagamento recebido", sem valores; relatório do titular com contas (código, vencimento, total, situação) e recibos (número, valor).
 - Guarda de retenção `med_finance.retention`: veta excluir ou anonimizar o paciente com conta dos últimos 5 anos (guarda fiscal; confirme o prazo com o contador).
@@ -105,6 +105,8 @@ Do recebimento ao recibo (#132): "Receber e emitir recibo" leva direto à págin
 
 "Receber" pela consulta (`collect`) é um POST com CSRF (#131): um GET responde 405 e não cria conta.
 
+**Encaixes (#177).** A página da conta desenha o encaixe `med_finance.charge_panels` e a do recibo, `med_finance.receipt_panels` (tipo `panel`, sujeito `charge_id` e `receipt_id`), no fim da página, por `order` (os depreciados `register_charge_panel` e `register_receipt_panel` contribuem neles até a 0.5.0, #178); como as páginas exigem a leitura do caixa, o painel só aparece para quem lê o caixa, e uma contribuição que falha some sem derrubar a página. O recibo impresso não leva painel. Nomes, tipos e sujeitos em `docs/service-api.md`.
+
 Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e escrita passa pelo `FinanceService`. Valores são digitados em reais com vírgula ("250,00"), convertidos para centavos por `skeleton.common.money.parse` (nunca `float`), e mostrados com o filtro `brl`. "1.500", "1.500,00", "1500" e "R$ 1.500,00" valem R$ 1.500,00: sem vírgula, pontos que agrupam milhares são milhar, e qualquer outro ponto é a vírgula decimal ("1.50" vale R$ 1,50). Mais de duas casas é recusado com o formato ("como 1.250,00"). Pagamento e suprimento ou sangria recusam zero ("Informe um valor maior que zero."); todo valor vai até R$ 1.000.000.000,00, o teto do serviço. Item, preço e abertura do caixa aceitam zero, como o serviço (#154). Nenhuma mensagem da tela fala em centavos; a do serviço só fala quando a API recebe um valor que não é inteiro.
 
 | Nome | Página |
@@ -118,6 +120,7 @@ Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e esc
 | `daily`, `receivables` | Resumo do dia (dia anterior e seguinte, imprimível) e contas a receber por atraso (cada faixa leva às contas dela) |
 | `patient_section` | Aba "Financeiro" do paciente: contas e saldo |
 | `setup` | Configuração inicial (administradores) |
+| `screen_desks`, `screen_prices` | Entradas dos cartões "Caixa e livro contábil" e "Tabela de preços" em Configurações → Apps (#182): o núcleo exige `apps.manage` e as rotas só redirecionam para `setup` e `prices`, que continuam com a autorização delas (só `GET`) |
 
 **Formulários e leitura (#162).** A configuração e o pagador da conta nova têm seções com título; os formulários de cartão (abrir, movimentar e fechar o caixa, receber, item de preço, linhas da conta) têm um grupo sem título na grade de 12 colunas, porque o cartão já os nomeia. A conta lê o pagador e o CPF ou CNPJ dele na seção Pagador, com "—" no vazio; cada pagamento com cartão mostra o código de autorização. A sessão de caixa lê a abertura e o fechamento nos campos dos formulários e mantém o resumo de valores embaixo.
 

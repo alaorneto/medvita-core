@@ -59,18 +59,6 @@ def register_contributions() -> None:
     from .retention import retention_guard
 
     register_retention_guard("med_records.retention", retention_guard)
-    from applications.med_scheduling.service_api import AppointmentAction, register_appointment_action
-
-    register_appointment_action(
-        AppointmentAction(
-            "med_records.attend",
-            _("Atender"),
-            "med_records:attend",
-            statuses=("arrived", "in_progress"),
-            order=10,
-            icon="encounter",
-        )
-    )
     register_setup_step(SetupStep("med_records.archives", _("Prontuário"), "med_records:setup", _has_archive, order=30))
 
 
@@ -329,7 +317,18 @@ def register_access_log() -> None:
             description=_("Trilha de leitura do prontuário: quem leu conteúdo clínico, o quê, quando e de onde."),
             label=_("Trilha de leitura"),
             scope="organization",
-            read_fields=("chart", "actor", "action", "target_table", "target_id", "at", "origin", "client_id"),
+            read_fields=(
+                "chart",
+                "actor",
+                "action",
+                "target_table",
+                "target_id",
+                "at",
+                "origin",
+                "client_id",
+                "target_app",
+                "via",
+            ),
             write_fields=(),
             sensitive_fields=(),
             expose_api=False,
@@ -345,3 +344,10 @@ def register_token_scopes() -> None:
     from .api_support import SCOPE_READ
 
     register_token_scope(SCOPE_READ, _("Ler prontuários, atendimentos e documentos pela API"))
+
+
+def register_slots() -> None:
+    """The five slots of the records screens (#176): clinical strip, chart overview, draft actions and panels."""
+    from .slots import declare_slots
+
+    declare_slots()

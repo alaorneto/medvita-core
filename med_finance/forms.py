@@ -115,6 +115,13 @@ class SetupForm(forms.Form):
         (_("Acesso"), (("writer_groups", 12), ("reader_groups", 12), ("price_manager_groups", 12))),
     )
 
+    # The groups of the suite's access profiles each field comes with, checked (#181). Nobody only
+    # reads by default: a reader group reads the cash desk too, which is for whoever receives.
+    profile_defaults = {
+        "writer_groups": ("med_patients.reception", "med_finance.finance"),
+        "price_manager_groups": ("med_finance.finance",),
+    }
+
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)
         choices = [(str(group.sysid), group.name) for group in groups]

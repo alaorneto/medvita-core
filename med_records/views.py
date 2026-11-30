@@ -19,7 +19,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -30,6 +30,7 @@ from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
 from .sections import body_mass_index
 from .service_api import ConsumptionInput, RecordsService, TemplateSectionInput
+from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
 logger = logging.getLogger(__name__)
 
@@ -119,28 +120,50 @@ def _strip_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...]:
     return tuple(row for row in rows if row.status == "active")
 
 
-def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, **target: UUID) -> list[dict[str, Any]]:
-    """The panels of other apps, rendered: a template inline or a link. A template that fails is left out."""
-    from django.template.loader import render_to_string
-    from django.urls import NoReverseMatch, reverse
+def _panels(request: HttpRequest, organization_id: UUID, slot_name: str, **target: UUID) -> list[dict[str, Any]]:
+    """The panels of a signed encounter or an issued document (#176), in this page's frame, by ``order`` then name.
+
+    The contributions to the slot (``med_records.encounter_panels``, ``med_records.document_panels``; the deprecated
+    registries contribute there too, #178) run through the core (``resolve_slot``: apps effective,
+    gate, ``visible`` and ``context`` in the request's context, failures isolated). Only the
+    ``sysid`` of the record goes to them.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    from .slots import page_code
 
     shown = []
-    for panel in panels:
-        if panel.url_name:
-            try:
-                url = reverse(panel.url_name, args=(organization_id, *target.values()))
-            except NoReverseMatch:
-                continue
-            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": ""})
-            continue
-        values = {**dict(panel.context), "panel": panel, "organization_id": organization_id, **target}
-        try:
-            html = render_to_string(panel.template, values, request=request)
-        except Exception as exc:  # noqa: BLE001 - one app's panel never breaks a clinical page
-            logger.warning("med_records.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
-            continue
-        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html})
+    for item in resolve_slot(request, slot_name, **target):
+        html = _slot_panel_html(request, organization_id, slot_name, item, target)
+        if html is not None:
+            contribution = item.contribution
+            shown.append({"code": page_code(contribution), "label": contribution.label, "html": html})
     return shown
+
+
+def _slot_panel_html(
+    request: HttpRequest, organization_id: UUID, slot_name: str, item: Any, target: dict[str, UUID]
+) -> str | None:
+    """A panel of a slot in this page's frame: its template with what its ``context`` returned and the sysid."""
+    from django.template.loader import render_to_string
+
+    from .slots import BY_NAME
+
+    values = {
+        **dict(item.data),
+        "organization_id": organization_id,
+        "slot": BY_NAME[slot_name],
+        "contribution": item.contribution,
+        **target,
+    }
+    try:
+        with transaction.atomic():  # The template may still run lazy queries of the app.
+            return render_to_string(item.contribution.template, values, request=request)
+    except Exception as exc:  # noqa: BLE001 - one app's panel never breaks a clinical page
+        logger.warning(
+            "med_records.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
+        )
+        return None
 
 
 def _context(organization_id: UUID, **values: Any) -> dict[str, Any]:
@@ -259,6 +282,25 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return render(request, "med_records/home.html", context)
 
 
+def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
+    """The groups of the suite's access profiles a setup form comes with, checked (#181).
+
+    The organization keeps one group per profile once the profile's app is active; a profile
+    without its group yet (its app was never active here) checks nothing. A posted form keeps
+    what was posted.
+    """
+    from skeleton.service_api.access import AccessService
+
+    if request.method == "POST":
+        return {}
+    access = AccessService()
+    initial = {}
+    for field, profile_ids in form_class.profile_defaults.items():
+        groups = (access.profile_group(actor=request.user, profile_id=profile_id) for profile_id in profile_ids)
+        initial[field] = [str(group.sysid) for group in groups if group is not None]
+    return initial
+
+
 @tenant_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.access import AccessService
@@ -267,7 +309,9 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if "access.manage" not in AccessService().capabilities(actor=request.user):
         raise Http404
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
-    form = record_forms.SetupForm(request.POST or None, groups=groups)
+    form = record_forms.SetupForm(
+        request.POST or None, groups=groups, initial=_profile_initial(request, record_forms.SetupForm)
+    )
     status = 200
     if request.method == "POST":
         status = 400
@@ -292,6 +336,16 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 messages.success(request, gettext("Prontuário configurado."))
                 return redirect("med_records:home", organization_id)
     return render(request, "med_records/setup.html", _context(organization_id, form=form), status=status)
+
+
+@require_GET
+def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The setup of the clinical archives: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_records:setup", organization_id)
 
 
 # ------------------------------------------------------------------------------------ patient tab
@@ -551,14 +605,12 @@ def _encounter_page(
 ) -> HttpResponse:
     """The signed encounter; a refused addendum comes back with what was typed (#158)."""
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
-    try:
-        panels = _service().encounter_panels(actor=request.user, encounter_id=encounter_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
+    header = context["header"]
     context.update(
         addendum_form=addendum_form or record_forms.AddendumForm(),
         idempotency_key=uuid.uuid4().hex,
-        panels=_rendered_panels(request, organization_id, panels, encounter_id=context["header"].sysid),
+        # A draft has no panel (#176).
+        panels=_panels(request, organization_id, ENCOUNTER_PANELS, encounter_id=header.sysid) if header.signed else [],
     )
     return render(request, "med_records/encounter.html", context, status=status)
 
@@ -1273,11 +1325,11 @@ def _document_context(
 @tenant_page()
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id)
-    try:
-        panels = _service().document_panels(actor=request.user, document_id=document_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    context["panels"] = _rendered_panels(request, organization_id, panels, document_id=context["header"].sysid)
+    header = context["header"]
+    # A draft has no panel (#176).
+    context["panels"] = (
+        _panels(request, organization_id, DOCUMENT_PANELS, document_id=header.sysid) if header.issued else []
+    )
     return render(request, "med_records/document.html", context)
 
 

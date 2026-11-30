@@ -107,7 +107,7 @@ def reads_a_schedule(*, actor: Any, patient_id: UUID) -> bool:
     return bool(SchedulingService().schedules(actor=actor))
 
 
-def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
+def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
     """The next appointment still to happen and the last one done, on the schedules the actor reads (#136).
 
     Read by ``SchedulingService`` with the actor's access: ``AppointmentInfo`` never carries the
@@ -143,6 +143,7 @@ def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
         return schedule.name if schedule is not None else ""
 
     return {
+        "patient_id": patient_id,
         "next_appointment": following,
         "next_walk_in": following is not None and following.mode == "walk_in",
         "next_schedule": schedule_name(following),
@@ -155,34 +156,35 @@ def summary_context(*, actor: Any, patient_id: UUID) -> dict[str, Any]:
 
 def register() -> None:
     from applications.med_patients.service_api import (
-        PatientSection,
         SetupStep,
-        SummaryPanel,
         register_patient_data_provider,
-        register_patient_section,
         register_setup_step,
-        register_summary_panel,
         register_timeline_provider,
     )
+    from skeleton.system.slots import SlotContribution, contribute
 
-    register_patient_section(
-        PatientSection(
-            "med_scheduling.appointments",
-            gettext_lazy("Consultas"),
-            "med_scheduling:patient_section",
+    # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175). Contribution
+    # names are unique in the core: the tab's "_tab" is left out of its page code.
+    contribute(
+        SlotContribution(
+            slot="med_patients.tabs",
+            name="med_scheduling.appointments_tab",
+            owner_app="med_scheduling",
+            label=gettext_lazy("Consultas"),
             order=20,
-            icon="appointment",
+            url_name="med_scheduling:patient_section",
         )
     )
-    register_summary_panel(
-        SummaryPanel(
-            "med_scheduling.appointments",
-            gettext_lazy("Consultas"),
-            "med_scheduling/_summary_panel.html",
+    contribute(
+        SlotContribution(
+            slot="med_patients.summary",
+            name="med_scheduling.appointments",
+            owner_app="med_scheduling",
+            label=gettext_lazy("Consultas"),
             order=10,
             visible=reads_a_schedule,
             context=summary_context,
-            icon="appointment",
+            template="med_scheduling/_summary_panel.html",
         )
     )
     register_timeline_provider("med_scheduling.appointments", timeline_provider)

@@ -40,11 +40,33 @@ O link de assinatura de um calendário é do núcleo e segue o mesmo acesso: é 
 
 O caixa (`CashDesk`) **não** tem espelho: o livro contábil autoriza títulos, baixas e lançamentos de regra pelo registro de origem do financeiro (a conta, o pagamento, o movimento), e o caixa guarda as contas do livro de cada forma de pagamento, resolvidas no `setup` (ADR-002 do financeiro).
 
-A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolation_matrix.py`: recepção lê paciente, consulta e conta; profissional lê paciente, consulta, prontuário e atendimento; financeiro lê paciente e conta; administrador lê tudo; ninguém da organização B lê nada da A.
+A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolation_matrix.py`, com as pessoas só nos grupos dos perfis e as quatro páginas de `setup` enviadas como vêm: recepção lê paciente, consulta e conta; profissional lê paciente, consulta, prontuário e atendimento; financeiro lê paciente e conta; administrador lê tudo; ninguém da organização B lê nada da A. Os perfis e as permissões deles são conferidos por `tests/test_access_profiles.py`.
 
-## Grupos sugeridos
+## Perfis da suíte
 
-O administrador cria os grupos na tela de acesso da organização (`/o/<org>/access/`); o núcleo não tem serviço para criar grupo por app. Sugestão: **Recepção**, **Profissionais de saúde**, **Financeiro**.
+As apps declaram no manifesto os perfis de acesso da clínica ([perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/access-control.md#perfis-de-acesso-das-apps), #181). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo **geridos** por perfil, com o nome do perfil: o administrador só põe e tira pessoas dos grupos na tela de acesso (`/o/<org>/access/`) e não altera o papel nem as permissões dele. Cada app soma ao perfil as permissões de tabela dos próprios contêineres (`runtime.access_profile_contributions`), e a reconciliação acompanha a ativação: desativar o prontuário retira dos perfis a permissão do `Archive` na mesma transação, e o grupo e as pessoas ficam para a reativação.
+
+| Perfil (`id`) | Grupo | Oferecido por | `PatientRegistry` | `Practice` | `Schedule` | `Archive` | `CashDesk` | `PriceList` |
+|---|---|---|---|---|---|---|---|---|
+| `med_patients.reception` | Recepção | `med_patients` | lê e altera | lê e altera | lê e altera | — | lê e altera | lê |
+| `med_patients.health_professional` | Profissional de saúde | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê |
+| `med_patients.physician` | Médico | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê |
+| `med_finance.finance` | Financeiro | `med_finance` | lê | lê | — | — | lê e altera | lê e altera |
+| `med_patients.clinic_admin` | Administrador da clínica | `med_patients` | lê | lê | — | — | — | lê |
+
+- **Perfil é permissão de tabela, nunca capacidade.** Pôr alguém num grupo de perfil não dá `access.manage` nem nada de administração: administrar continua sendo do papel interno `organization_admin`, inclusive para quem está no grupo Administrador da clínica.
+- **Permissão de tabela não é acesso a registro.** Quem lê um cadastro, uma agenda, um arquivo clínico ou um caixa continua sendo decidido pelas concessões por registro do `setup` de cada app e da criação de cada agenda. O `setup` dá também ao papel `member` a permissão de tabela do contêiner, como antes: os perfis não mudam quem já tinha acesso.
+- **O prontuário nunca vai por perfil para a Recepção, o Financeiro ou o Administrador da clínica.** A separação da recepção continua vindo da ausência de concessão no `Archive`, que o `setup` do prontuário mantém.
+- **Os grupos dos perfis vêm marcados no `setup`.** Cada página de configuração abre com os grupos dos perfis marcados (`AccessService.profile_group`), e o administrador confirma ou muda antes de enviar:
+
+| `setup` | Campo | Grupos marcados |
+|---|---|---|
+| Pacientes | escrita / leitura | Recepção, Profissional de saúde, Médico / Financeiro, Administrador da clínica |
+| Agenda médica | gestão / leitura | Recepção / Profissional de saúde, Médico, Financeiro, Administrador da clínica |
+| Prontuário | leem e escrevem (prontuário da clínica) | Profissional de saúde, Médico |
+| Financeiro | recebem no caixa / só consultam / alteram os preços | Recepção, Financeiro / nenhum / Financeiro |
+
+Um grupo da organização com o mesmo nome de um perfil (criado à mão antes da 0.15.0 do núcleo) nunca é tomado: o grupo gerido recebe o sufixo " (app)" e o da organização fica como está, com as concessões que já tinha. Um add-on contribui para estes perfis com as tabelas dele, pelo `id` ([pontos de extensão](extension-points.md#perfis-de-acesso)).
 
 ## Exemplo: clínica com recepção, dois médicos e financeiro
 
@@ -59,7 +81,7 @@ O administrador cria os grupos na tela de acesso da organização (`/o/<org>/acc
 | Caixa da recepção | lê e altera | — | — | lê e altera |
 | Tabela de preços | lê | lê | lê | lê e altera |
 
-Com um prontuário único, os dois médicos dividem um `Archive` e ganham `update` nele pelo grupo Profissionais de saúde.
+Com um prontuário único, os dois médicos dividem um `Archive` e ganham `update` nele pelo grupo Médico (ou Profissional de saúde), que o `setup` do prontuário já traz marcado.
 
 ## Clientes fora do navegador
 

@@ -298,6 +298,9 @@ class AccessLog(OrganizationRecord):
         PRINT_DOCUMENT = "print_document", gettext_lazy("Impressão de documento")
         DOWNLOAD_ATTACHMENT = "download_attachment", gettext_lazy("Download de anexo")
         EXPORT = "export", gettext_lazy("Exportação")
+        # Reads of another app's clinical content, by ``RecordsService.record_read`` (#183), with ``export``.
+        READ = "read", gettext_lazy("Leitura")
+        PRINT = "print", gettext_lazy("Impressão")
 
     class Origin(models.TextChoices):
         """Where the read came from, by the credential of the request (#61)."""
@@ -317,7 +320,25 @@ class AccessLog(OrganizationRecord):
     origin = models.CharField(max_length=20, choices=Origin.choices, default=Origin.WEB)
     # The OIDC client of a native client read (2 to 64 characters, never a secret); empty otherwise.
     client_id = models.CharField(max_length=64, blank=True)
-    immutable_fields = ("chart_id", "actor_id", "action", "target_table", "target_id", "at", "origin", "client_id")
+    # The app whose clinical content was read (#183): empty for the reads of the records app itself.
+    target_app = models.CharField(max_length=60, blank=True)
+    # The internal place the read came from in that app (``slot:med_patients.header_highlights``), never personal data.
+    via = models.CharField(max_length=80, blank=True)
+    immutable_fields = (
+        "chart_id",
+        "actor_id",
+        "action",
+        "target_table",
+        "target_id",
+        "at",
+        "origin",
+        "client_id",
+        "target_app",
+        "via",
+        # A line of the trail is never deleted either, not even softly (#183): the guard refuses the tombstone.
+        "deleted_at",
+        "deleted_by",
+    )
 
     class Meta(OrganizationRecord.Meta):
         indexes = [models.Index(fields=("chart", "at"), name="med_records_access_chart")]

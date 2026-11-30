@@ -275,9 +275,17 @@ def test_the_clinic_setup_is_linked_for_who_can_open_it(ready):
 def test_without_a_registry_only_an_administrator_gets_the_way_to_set_it_up(clinic):
     setup = reverse("med_patients:clinic_setup", args=(clinic.org_a.pk,))
     assert f'href="{setup}"' in client_for(clinic.a.admin).get(url(clinic, "list")).content.decode()
-    # Before the registry exists the reception has nothing to read here (404), and no way to the setup.
-    reception = client_for(clinic.a.reception).get(url(clinic, "list"))
-    assert reception.status_code == 404 and setup not in reception.content.decode()
+    # Before the registry exists the reception's profile already opens the page (#181): it reads no
+    # patient, is told to ask an administrator and gets no way to the setup.
+    reception = assert_safe(client_for(clinic.a.reception).get(url(clinic, "list")))
+    assert "Peça a um administrador da organização para configurar o cadastro." in reception
+    assert setup not in reception
+    # A member in no profile group (only the ``member`` role) still has nothing to read here.
+    from skeleton.testing.people import add_member, make_person
+
+    newcomer = make_person(email="newcomer-a@clinic.example.test")
+    add_member(organization=clinic.org_a, user=newcomer)
+    assert client_for(newcomer).get(url(clinic, "list")).status_code == 404
 
 
 def test_the_list_keeps_cursor_pagination(ready, monkeypatch):

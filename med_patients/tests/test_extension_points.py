@@ -6,12 +6,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from skeleton.service_api import Conflict, Forbidden
+from skeleton.system.slots import contribute
+from skeleton.testing.slots import isolated_slots
 
 from ..extension import (
-    PATIENT_SECTIONS,
     RETENTION_GUARDS,
     SETUP_STEPS,
-    SUMMARY_PANELS,
     TIMELINE_PROVIDERS,
     PatientSection,
     SetupStep,
@@ -20,6 +20,7 @@ from ..extension import (
     isolated_registries,
 )
 from ..service_api import PatientService
+from ..slots import declare_slots, section_contribution, summary_panel_contribution
 from .helpers import new_patient, setup_registry
 
 BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -28,7 +29,10 @@ BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 @pytest.fixture
 def ready(clinic):
     setup_registry(clinic)
-    with isolated_registries(empty=True):
+    # Without the contributions the installed apps registered, in the registries and in the slots (#175);
+    # the tabs and panels of another app are its slot contributions, as the deprecated registries make them (#178).
+    with isolated_registries(empty=True), isolated_slots(keep_existing=False):
+        declare_slots()
         yield clinic
 
 
@@ -89,8 +93,8 @@ def test_failing_and_disabled_providers(ready, caplog):
 
 
 def test_sections_and_setup_steps_follow_active_apps(ready):
-    PATIENT_SECTIONS.add("med_patients.x", PatientSection("med_patients.x", "Própria", "a:b", order=50), caller=None)
-    PATIENT_SECTIONS.add("med_scheduling.y", PatientSection("med_scheduling.y", "Agenda", "c:d", order=10), caller=None)
+    contribute(section_contribution(PatientSection("med_patients.x", "Própria", "a:b", order=50)))
+    contribute(section_contribution(PatientSection("med_scheduling.y", "Agenda", "c:d", order=10)))
     SETUP_STEPS.add("med_patients.s", SetupStep("med_patients.s", "Passo", "a:b", lambda **kw: True), caller=None)
 
     def explode(**kwargs):
@@ -132,7 +136,7 @@ def test_delete_consults_every_retention_guard(ready):
 
 def test_summary_panels_follow_active_apps_and_hide_what_fails(ready, caplog):
     """#136: in order, only active apps; ``visible`` false hides the panel; a failing or bad ``context`` gives None."""
-    from ..extension import summary_panel_context
+    from ..service_api import summary_panel_context
 
     patient = new_patient(ready, full_name="Nome Que Não Vai Ao Log")
     template = "med_patients/_summary_coverage.html"
@@ -149,7 +153,7 @@ def test_summary_panels_follow_active_apps_and_hide_what_fails(ready, caplog):
         SummaryPanel("med_patients.bad", "Errada", template, order=61, context=lambda **kw: {"panel": "outro"}),
         SummaryPanel("med_patients.notmap", "Lista", template, order=62, context=lambda **kw: [("a", 1)]),
     ):
-        SUMMARY_PANELS.add(panel.code, panel, caller=None)
+        contribute(summary_panel_contribution(panel))
     with caplog.at_level(logging.WARNING), ready.as_user(ready.a.reception) as actor:
         rows = PatientService().summary_panels(actor=actor, patient_id=patient.sysid)
         assert [row.code for row in rows] == [
@@ -184,10 +188,10 @@ def test_the_summary_page_survives_a_panel_whose_template_fails(ready):
     from django.urls import reverse
 
     patient = new_patient(ready)
-    SUMMARY_PANELS.add(
-        "med_patients.missing",
-        SummaryPanel("med_patients.missing", "Sem template", "med_patients/does_not_exist.html"),
-        caller=None,
+    contribute(
+        summary_panel_contribution(
+            SummaryPanel("med_patients.missing", "Sem template", "med_patients/does_not_exist.html")
+        )
     )
     client = Client()
     client.force_login(ready.a.reception)

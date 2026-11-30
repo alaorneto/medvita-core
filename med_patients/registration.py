@@ -305,31 +305,33 @@ def _has_registry(*, actor) -> bool:
     return bool(PatientService().registries(actor=actor))
 
 
-def register_summary_panels() -> None:
-    """The panel of this app on the "Resumo" tab (#136): the primary health plan card and its validity."""
-    from django.utils.translation import gettext_lazy
+def register_slots() -> None:
+    """The four slots of the patient page (#175) and this app's own panel of the "Resumo" tab in one of them."""
+    from skeleton.system.slots import SlotContribution, contribute
 
-    from .extension import SummaryPanel, register_summary_panel
+    from .slots import SUMMARY, declare_slots
 
-    register_summary_panel(
-        SummaryPanel(
-            "med_patients.coverage",
-            gettext_lazy("Convênio"),
-            "med_patients/_summary_coverage.html",
+    declare_slots()
+    contribute(
+        SlotContribution(
+            slot=SUMMARY,
+            name="med_patients.coverage",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Convênio"),
             order=40,
             context=coverage_summary,
-            icon="coverages",
+            template="med_patients/_summary_coverage.html",
         )
     )
 
 
-def coverage_summary(*, actor, patient_id) -> dict:
-    """The primary card (or the first one, when none is primary) and how many the patient has."""
+def coverage_summary(*, actor, patient_id, request=None) -> dict:
+    """The primary card (or the first one, when none is primary) and how many the patient has (#136)."""
     from .service_api import PatientService
 
     rows = PatientService().coverages(actor=actor, patient_id=patient_id)
     primary = next((row for row in rows if row.is_primary), rows[0] if rows else None)
-    return {"coverage": primary, "coverage_count": len(rows)}
+    return {"coverage": primary, "coverage_count": len(rows), "patient_id": patient_id}
 
 
 def register_quota_metrics() -> None:

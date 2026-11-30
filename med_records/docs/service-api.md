@@ -1,6 +1,6 @@
 # API de serviços: Prontuário
 
-Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.12.0/docs/service-api.md).
+Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -256,6 +256,14 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
 
+#### `record_read(*, actor, chart_id, target_app, target_table, target_id, action='read', via='') -> None`
+
+Record in the chart's read trail a read of clinical content of the calling app (#183).
+
+- **Autorização:** leitura do arquivo do prontuário; ``target_app`` é a app do código que chama (pela pilha, como os registries), nunca o próprio prontuário, e está ativa na organização.
+- **Erros:** NotFound para prontuário ilegível; Forbidden("foreign_app") para ``target_app`` que não é a app que chama; Unavailable para ``target_app`` inativa; InvalidInput para ``target_table`` que não é tabela da ``target_app`` com TableSpec, ``action`` fora de ``read``, ``print`` e ``export``, ``target_id`` inválido e ``via`` fora do formato de código interno (até 80 caracteres).
+- **Efeitos:** grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora); a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só.
+
 #### `remove_consumption(*, actor, encounter_id, consumption_id, expected_revision) -> EncounterInfo`
 
 Remove an item recorded in the actor's draft.
@@ -390,6 +398,10 @@ Recompute the seal of an encounter from the stored content and its sections.
 | `at` | `datetime` |
 | `origin` | `str` |
 | `client_id` | `str` |
+| `target_app` | `str` |
+| `via` | `str` |
+| `target_app_name` | `str` |
+| `target_table_label` | `str` |
 
 ### `AllergyInfo`
 
@@ -751,13 +763,34 @@ Nunca conteúdo clínico, título de documento nem nome do paciente. O `kind` de
 
 `register_section_type(SectionType(...))` e `register_document_kind(DocumentKind(...))`, reexportadas por este módulo e chamadas no `ready()` da app que se pluga (código `<app_label>.<nome>` da própria app; uma versão nova de um tipo de seção convive com as antigas).
 
-`register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` acrescentam um painel à página do atendimento assinado e à do documento emitido ("Assinar com ICP-Brasil"), depois do conteúdo do prontuário; rascunho não tem painel. Com `template`, o painel é renderizado com `panel`, `organization_id`, `encounter_id` (ou `document_id`) e os pares que `context(actor=..., encounter_id=...)` devolver, em texto; com `url_name`, vira um link para a página da app, que recebe `org` e o `sysid`. `visible(...)`, opcional, esconde o painel. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
+`register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-do-prontuário) `med_records.encounter_panels` e `med_records.document_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_encounter` ou `<code>_document` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., encounter_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. Um painel de link (`url_name`) vira um painel desenhado por `med_records/templates/med_records/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
 
-`encounter_panels` e `document_panels` autorizam pela leitura do arquivo (quem não lê recebe `NotFound`, e a página, 404) e só devolvem painéis de apps ativas na organização; um `visible`, `context` ou template que falha esconde só aquele painel e vai para o log pelo código e pelo tipo do erro.
+`record_read(actor=..., chart_id=..., target_app=..., target_table=..., target_id=..., action="read", via="")` (#183) grava na trilha de leitura do prontuário a leitura de conteúdo clínico da própria app (uma avaliação nutricional, um plano alimentar, o que uma contribuição de encaixe mostra), com a mesma origem e a mesma janela de 5 minutos das leituras do prontuário. A app autoriza a própria leitura e chama em seguida; o método autoriza pela leitura do prontuário (`NotFound` para prontuário ilegível, sem gravar), não devolve conteúdo e não lê nada da app. `target_app` é conferida pela pilha de chamadas, como nos registries: uma app não grava em nome de outra nem do prontuário (`Forbidden("foreign_app")`) e precisa estar ativa (`Unavailable`). `target_table` é uma tabela da própria app com `TableSpec` que autoriza as linhas; `action` é `read`, `print` ou `export`; `via` é um código interno curto (`slot:med_patients.header_highlights`), letras minúsculas, `_`, `:` e `.`, sem dado pessoal. Como as leituras deste serviço, grava mesmo com a organização só para leitura. A trilha mostra o nome da app e o rótulo da tabela (o `verbose_name` do modelo).
+
+`encounter_panels` e `document_panels` autorizam pela leitura do arquivo (quem não lê recebe `NotFound`, e a página, 404) e listam as contribuições aos encaixes `med_records.encounter_panels` e `med_records.document_panels` com o filtro do núcleo (apps ativas na organização, porta e `visible`), cada uma com os pares que o `context` dela devolve, rodado sem a requisição; um `visible` ou `context` que falha, ou um `context` sem nada a mostrar, deixa só aquele painel de fora e vai para o log pelo código e pelo tipo do erro. Um painel de link de `register_document_panel` sai com `url_name` e `template` vazio, como antes. As páginas não usam esses métodos: rodam os encaixes pelo núcleo.
+
+## Encaixes do prontuário
+
+As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+
+| Encaixe | Tipo | Sujeito | Limite | Onde aparece |
+|---|---|---|---|---|
+| `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | 6 | Na faixa clínica, depois das alergias, na mesma região: editor e página do atendimento, editor do documento, alergias e medicamentos |
+| `med_records.chart_overview` | `panel` | `patient_id`, `chart_id` | 6 | Aba Prontuário, acima da lista de atendimentos (só com prontuário aberto no arquivo escolhido) |
+| `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | 6 | Barra de ações do editor do atendimento em rascunho, só para o autor |
+| `med_records.encounter_panels` | `panel` | `encounter_id` | 12 | Página do atendimento assinado, por `order` (substitui `register_encounter_panel`) |
+| `med_records.document_panels` | `panel` | `document_id` | 12 | Página do documento emitido, por `order` (substitui `register_document_panel`) |
+
+- **Sujeito:** só `sysid` (`UUID`). As telas já exigem a leitura do prontuário (quem não lê recebe 404, a recepção inclusive), mas a contribuição autoriza o que mostra pelo serviço da própria app (default deny) e grava na trilha a leitura de conteúdo clínico dela por `record_read`. Nenhum dado pessoal ou de saúde vai para URL, título ou log; os links levam a organização e o `sysid`.
+- **Destaques** saem com os indicadores do núcleo dentro da faixa clínica ("Paciente e alergias"), depois das alergias, que continuam primeiro e com os tokens de perigo. **Visão do prontuário** e **ações do rascunho** saem com os componentes do núcleo (cartão com o rótulo como título; botão secundário na barra do cabeçalho, link com `method="get"` ou formulário com CSRF com `method="post"`). A rota de uma ação recebe `organization_id`, `patient_id`, `chart_id` e `encounter_id` e reautoriza.
+- **Ações do rascunho:** o editor só desenha o encaixe para o autor do rascunho (`EncounterInfo.writable`); outro leitor do arquivo é levado à página do atendimento, que não tem o encaixe, e o atendimento assinado também não.
+- **Painéis do atendimento e do documento** ficam na moldura da página (`data-panel` com o nome da contribuição, ou o código do DTO de um registry depreciado), por `order` e depois pelo nome; o template recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e o `encounter_id` (ou `document_id`). Rascunho não tem painel.
+- **Impressão:** a impressão do atendimento e do documento não leva a faixa nem nenhum encaixe.
+- **Falha:** uma contribuição recusada, que lança ou que devolve fora do tipo some sem derrubar a tela; o formulário do editor continua funcionando sem JavaScript.
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, a aba `med_records.chart` (com `visible`), a linha do tempo e o relatório do titular `med_records.records` de `med_patients`, e a ação `med_records.attend` das consultas de `med_scheduling`.
+Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, a aba `med_records.chart` e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_records.records` de `med_patients`, e a ação `med_records.attend` ("Atender", 10) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`.
 
 ## API REST
 
@@ -768,3 +801,6 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 |---|---|
 | 0.1.0 | Primeira versão |
 | 0.2.0 | Painéis de outras apps no atendimento assinado e no documento emitido (`register_encounter_panel`, `register_document_panel`, `encounter_panels`, `document_panels`, `PanelInfo`); itens consumidos no atendimento (`register_consumable_provider`, `ConsumableItem`, `consumable_items`, `add_consumption`, `remove_consumption`, `ConsumptionInput`, `ConsumptionInfo`, `ConsumableOption`, `consumption` no fim de `EncounterInfo`, com padrão, e o evento `items_consumed`); entrada e histórico do prontuário (#133): `my_drafts` e `DraftInfo` (os rascunhos do ator), `encounter_history` e `EncounterLine` (tipos de seção e queixa principal de cada atendimento, com a leitura na trilha) |
+| 0.4.0 | Leitura de conteúdo clínico de outra app na trilha do prontuário (#183): `record_read`; `target_app`, `via`, `target_app_name` e `target_table_label` no fim de `AccessLogEntry`, com padrão |
+| 0.4.0 | Encaixes do prontuário (#176): `med_records.clinical_highlights`, `med_records.chart_overview`, `med_records.encounter_draft_actions`, `med_records.encounter_panels` e `med_records.document_panels`; as páginas do atendimento assinado e do documento emitido desenham os painéis dos encaixes junto com os de `register_encounter_panel` e `register_document_panel` |
+| 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

@@ -2,11 +2,14 @@
 
 The pages and the REST API of this app call it too. Money is an integer of the minor unit of the
 currency (centavos), never a float. The ledger (skeleton_ledger) keeps titles, settlements and
-reports; this app is the front desk: prices, charges, payments, cash sessions and receipts.
+reports; this app is the front desk: prices, charges, payments, cash sessions and receipts. The
+deprecated ``register_charge_panel`` and ``register_receipt_panel`` contribute to the slots of the
+charge and of the receipt (#178).
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -28,14 +31,13 @@ from skeleton.service_api import (
     service_method,
 )
 
-from . import common
+from . import common, slots
 from .extension import (
     ChargeOrigin,
     ChargePanel,
     ReceiptPanel,
+    _caller_label,
     register_charge_origin,
-    register_charge_panel,
-    register_receipt_panel,
 )
 from .models import (
     CashDesk,
@@ -736,7 +738,8 @@ class PanelInfo:
     """A panel another app adds to the charge or the receipt page, ready to show.
 
     ``template`` is rendered with ``context`` (the pairs the app's ``context`` callable returned, as text);
-    ``url_name`` is a link to a page of the app instead. Only one of them is set.
+    ``url_name`` is a link to a page of the app instead, for a panel of the deprecated registries.
+    Only one of them is set.
     """
 
     code: str
@@ -747,24 +750,65 @@ class PanelInfo:
     context: tuple[tuple[str, str], ...]
 
 
-def _panels(actor: Any, panels: tuple[Any, ...], **target: UUID) -> tuple[PanelInfo, ...]:
-    """The panels of active apps the record shows: ``visible`` answered true and ``context`` did not fail."""
-    from .extension import call_safely
-
+def _panels(actor: Any, slot_name: str, **target: UUID) -> tuple[PanelInfo, ...]:
+    """The panels of the slot the record shows: the core's filter and a ``context`` with something to show."""
     result = []
-    for panel in panels:
-        if panel.visible is not None:
-            ok, shown = call_safely(panel.code, panel.visible, actor=actor, **target)
-            if not (ok and shown):
-                continue
-        values: tuple[tuple[str, str], ...] = ()
-        if panel.context is not None:
-            ok, found = call_safely(panel.code, panel.context, actor=actor, **target)
-            if not ok:
-                continue
-            values = tuple(sorted((str(key), str(value)) for key, value in dict(found or {}).items()))
-        result.append(PanelInfo(panel.code, str(panel.label), panel.template, panel.url_name, panel.order, values))
+    for contribution, values in slots.panel_rows(slot_name, actor=actor, **target):
+        legacy = contribution.context
+        url_name = legacy.url_name if isinstance(legacy, slots.LegacyPanel) else ""
+        result.append(
+            PanelInfo(
+                slots.page_code(contribution),
+                str(contribution.label),
+                "" if url_name else contribution.template,
+                url_name,
+                contribution.order,
+                tuple(sorted((str(key), str(value)) for key, value in values.items())),
+            )
+        )
     return tuple(result)
+
+
+# ---------------------------------------------------------- deprecated registries of the pages (#178)
+
+DEPRECATED_SINCE = "0.4.0"
+REMOVED_IN = "0.5.0"
+
+
+def _deprecated(function: str, slot: str) -> None:
+    warnings.warn(
+        f"{function} is deprecated since {DEPRECATED_SINCE} and goes away in {REMOVED_IN}: contribute to the "
+        f"slot {slot} with skeleton.system.slots.contribute(SlotContribution(slot={slot!r}, ...)).",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+def register_charge_panel(panel: ChargePanel) -> ChargePanel:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to ``med_finance.charge_panels`` (#178).
+
+    Still adds the panel to the charge page, as the contribution ``<code>_charge`` with the panel's
+    label, order, ``visible``, ``context`` (run without the request) and template, or a template
+    that draws its link; the page code stays the panel's code. Emits ``DeprecationWarning``.
+    """
+    _deprecated("register_charge_panel", slots.CHARGE_PANELS)
+    if not isinstance(panel, ChargePanel):
+        raise TypeError("register_charge_panel takes a ChargePanel.")
+    slots.contribute_legacy("charge panel", slots.CHARGE_PANELS, panel, caller=_caller_label())
+    return panel
+
+
+def register_receipt_panel(panel: ReceiptPanel) -> ReceiptPanel:
+    """Deprecated since 0.4.0, removed in 0.5.0: contribute to ``med_finance.receipt_panels`` (#178).
+
+    As ``register_charge_panel``, for the receipt page: the contribution ``<code>_receipt``.
+    Emits ``DeprecationWarning``.
+    """
+    _deprecated("register_receipt_panel", slots.RECEIPT_PANELS)
+    if not isinstance(panel, ReceiptPanel):
+        raise TypeError("register_receipt_panel takes a ReceiptPanel.")
+    slots.contribute_legacy("receipt panel", slots.RECEIPT_PANELS, panel, caller=_caller_label())
+    return panel
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -1813,30 +1857,31 @@ class FinanceService(ServiceAPI):
     def charge_panels(self, *, actor: Any, charge_id: UUID) -> tuple[PanelInfo, ...]:
         """The panels other apps add to the charge page, in order; only active apps.
 
+        The contributions to the slot ``med_finance.charge_panels`` (#177; the deprecated
+        ``register_charge_panel`` contributes there too, #178), with the core's filter (apps
+        effective, gate, ``visible``) and what ``context`` returns, run without the request.
         A panel with ``visible`` shows only when it answers true for the actor and the charge; a
-        panel whose ``visible`` or ``context`` fails is left out (logged by code and error type).
+        panel whose ``visible`` or ``context`` fails, or whose ``context`` has nothing to show, is
+        left out (logged by code and error type).
         Autorização: leitura do caixa; cada painel lê o que mostra pelo serviço da app dele.
         Erros: NotFound para conta inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        from .extension import CHARGE_PANELS
-
         charge = _charge(actor, charge_id)
-        return _panels(actor, CHARGE_PANELS.active(actor), charge_id=charge.pk)
+        return _panels(actor, slots.CHARGE_PANELS, charge_id=charge.pk)
 
     @service_method(read_only=True, since="0.2.0")
     def receipt_panels(self, *, actor: Any, receipt_id: UUID) -> tuple[PanelInfo, ...]:
         """The panels other apps add to the receipt page, in order; only active apps.
 
-        As ``charge_panels``, with ``receipt_id`` given to ``visible`` and ``context``.
+        As ``charge_panels``, for the slot ``med_finance.receipt_panels``, with ``receipt_id`` given
+        to ``visible`` and ``context``.
         Autorização: leitura do caixa; cada painel lê o que mostra pelo serviço da app dele.
         Erros: NotFound para recibo inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        from .extension import RECEIPT_PANELS
-
         receipt = common.row(actor, Receipt, receipt_id, field="receipt_id", write=False)
-        return _panels(actor, RECEIPT_PANELS.active(actor), receipt_id=receipt.pk)
+        return _panels(actor, slots.RECEIPT_PANELS, receipt_id=receipt.pk)
 
     @service_method(read_only=True, since="0.1.0")
     def receipts(

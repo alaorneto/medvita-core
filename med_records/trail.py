@@ -9,6 +9,10 @@ The origin comes from the credential of the request, which the core names in the
 ``source``: ``http`` for a web session, ``http:oidc:<client_id>`` for a native client and
 ``http:token:<prefix>`` for an API token (#61). Only the client id of a native client is kept: it
 identifies an application registered by the operator, never a person or a secret.
+
+Another app records the reads of its own clinical content through ``RecordsService.record_read``
+(#183), which lands here too: the row names the app (``target_app``), its table and the internal
+place the read came from (``via``), with the same origin and the same five-minute window.
 """
 
 from __future__ import annotations
@@ -38,18 +42,37 @@ def request_origin(source: str) -> tuple[str, str]:
 
 def record_access(actor: Any, chart: Any, action: str, target: Any = None) -> None:
     """Record a read of clinical content of ``chart`` (a PatientChart), after it was authorized."""
+    write_access(
+        actor,
+        chart,
+        action,
+        target_table=target._meta.label_lower if target is not None else "",
+        target_id=target.pk if target is not None else None,
+    )
+
+
+def write_access(
+    actor: Any,
+    chart: Any,
+    action: str,
+    *,
+    target_table: str = "",
+    target_id: Any = None,
+    target_app: str = "",
+    via: str = "",
+) -> None:
+    """Write the row of a read, once per person, action, target and origin within ``DEDUPLICATION``."""
     from skeleton.tenancy.context import current_context
 
     from .models import AccessLog
 
     now = timezone.now()
-    target_table = target._meta.label_lower if target is not None else ""
-    target_id = target.pk if target is not None else None
     origin, client_id = request_origin(current_context().source or "")
     recent = AccessLog.objects.filter(
         chart_id=chart.pk,
         actor_id=actor.pk,
         action=action,
+        target_app=target_app,
         target_table=target_table,
         target_id=target_id,
         origin=origin,
@@ -63,8 +86,10 @@ def record_access(actor: Any, chart: Any, action: str, target: Any = None) -> No
         chart_id=chart.pk,
         actor_id=actor.pk,
         action=action,
+        target_app=target_app,
         target_table=target_table,
         target_id=target_id,
+        via=via,
         origin=origin,
         client_id=client_id,
         at=now,

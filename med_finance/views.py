@@ -16,7 +16,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -25,6 +25,7 @@ from skeleton.web.views import tenant_page
 
 from . import forms as finance_forms
 from .service_api import ChargeItemInput, FinanceService
+from .slots import CHARGE_PANELS, RECEIPT_PANELS
 
 logger = logging.getLogger(__name__)
 
@@ -103,28 +104,50 @@ def _context(organization_id: UUID, **values: Any) -> dict[str, Any]:
     return {"organization_id": organization_id, **values}
 
 
-def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, **target: UUID) -> list[dict[str, Any]]:
-    """The panels of other apps, rendered: a template inline or a link. A template that fails is left out."""
-    from django.template.loader import render_to_string
-    from django.urls import NoReverseMatch, reverse
+def _panels(request: HttpRequest, organization_id: UUID, slot_name: str, **target: UUID) -> list[dict[str, Any]]:
+    """The panels of a charge or a receipt (#177), in this page's frame, by ``order`` then name.
+
+    The contributions to the slot (``med_finance.charge_panels``, ``med_finance.receipt_panels``; the deprecated
+    registries contribute there too, #178) run through the core (``resolve_slot``: apps effective,
+    gate, ``visible`` and ``context`` in the request's context, failures isolated). Only the
+    ``sysid`` of the record goes to them.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    from .slots import page_code
 
     shown = []
-    for panel in panels:
-        if panel.url_name:
-            try:
-                url = reverse(panel.url_name, args=(organization_id, *target.values()))
-            except NoReverseMatch:
-                continue
-            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": ""})
-            continue
-        values = {**dict(panel.context), "panel": panel, "organization_id": organization_id, **target}
-        try:
-            html = render_to_string(panel.template, values, request=request)
-        except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the page
-            logger.warning("med_finance.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
-            continue
-        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html})
+    for item in resolve_slot(request, slot_name, **target):
+        html = _slot_panel_html(request, organization_id, slot_name, item, target)
+        if html is not None:
+            contribution = item.contribution
+            shown.append({"code": page_code(contribution), "label": contribution.label, "html": html})
     return shown
+
+
+def _slot_panel_html(
+    request: HttpRequest, organization_id: UUID, slot_name: str, item: Any, target: dict[str, UUID]
+) -> str | None:
+    """A panel of a slot in this page's frame: its template with what its ``context`` returned and the sysid."""
+    from django.template.loader import render_to_string
+
+    from .slots import BY_NAME
+
+    values = {
+        **dict(item.data),
+        "organization_id": organization_id,
+        "slot": BY_NAME[slot_name],
+        "contribution": item.contribution,
+        **target,
+    }
+    try:
+        with transaction.atomic():  # The template may still run lazy queries of the app.
+            return render_to_string(item.contribution.template, values, request=request)
+    except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the page
+        logger.warning(
+            "med_finance.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
+        )
+        return None
 
 
 def _patients(request: HttpRequest, ids: list[UUID]) -> dict[UUID, Any]:
@@ -594,12 +617,7 @@ def charge_view(
     desk = None
     if receiving and session is None:
         desk = next((item for item in _service().desks(actor=request.user) if item.sysid == charge.desk_id), None)
-    panels = _rendered_panels(
-        request,
-        organization_id,
-        _service().charge_panels(actor=request.user, charge_id=charge.sysid),
-        charge_id=charge.sysid,
-    )
+    panels = _panels(request, organization_id, CHARGE_PANELS, charge_id=charge.sysid)
     return render(
         request,
         "med_finance/charge.html",
@@ -805,12 +823,7 @@ def _receipt(request: HttpRequest, receipt_id: UUID) -> Any:
 @tenant_page()
 def receipt_view(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
     receipt = _receipt(request, receipt_id)
-    panels = _rendered_panels(
-        request,
-        organization_id,
-        _service().receipt_panels(actor=request.user, receipt_id=receipt.sysid),
-        receipt_id=receipt.sysid,
-    )
+    panels = _panels(request, organization_id, RECEIPT_PANELS, receipt_id=receipt.sysid)
     return render(
         request,
         "med_finance/receipt.html",
@@ -1009,6 +1022,25 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
     )
 
 
+def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
+    """The groups of the suite's access profiles a setup form comes with, checked (#181).
+
+    The organization keeps one group per profile once the profile's app is active; a profile
+    without its group yet (its app was never active here) checks nothing. A posted form keeps
+    what was posted.
+    """
+    from skeleton.service_api.access import AccessService
+
+    if request.method == "POST":
+        return {}
+    access = AccessService()
+    initial = {}
+    for field, profile_ids in form_class.profile_defaults.items():
+        groups = (access.profile_group(actor=request.user, profile_id=profile_id) for profile_id in profile_ids)
+        initial[field] = [str(group.sysid) for group in groups if group is not None]
+    return initial
+
+
 @tenant_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.access import AccessService
@@ -1017,7 +1049,9 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if "access.manage" not in AccessService().capabilities(actor=request.user):
         raise Http404
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
-    form = finance_forms.SetupForm(request.POST or None, groups=groups)
+    form = finance_forms.SetupForm(
+        request.POST or None, groups=groups, initial=_profile_initial(request, finance_forms.SetupForm)
+    )
     status = 200
     if request.method == "POST":
         status = 400
@@ -1044,6 +1078,26 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 messages.success(request, gettext("Financeiro configurado."))
                 return redirect("med_finance:desk", organization_id)
     return render(request, "med_finance/setup.html", _context(organization_id, form=form), status=status)
+
+
+@require_GET
+def desks_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The setup of the cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_finance:setup", organization_id)
+
+
+@require_GET
+def prices_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The price list: the entry of the card in Configurações → Apps (#182).
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
+    own authorization and the app's activation, so declaring the screen changes no page.
+    """
+    return redirect("med_finance:prices", organization_id)
 
 
 # ------------------------------------------------------------------------------------ reports

@@ -5,7 +5,7 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.12.0,<0.13.0"
+    "skeleton": ">=0.15.0,<0.16.0"
   },
   "conflicts": {},
   "dependencies": {
@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0018_record_infrastructure"
+      "0020_record_infrastructure"
     ]
   },
   "name": "Prontuário",
@@ -35,10 +35,53 @@
   "publisher": "katua-tech",
   "python_dependencies": [],
   "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_patients.health_professional",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_records.archive"
+          }
+        ]
+      },
+      {
+        "profile": "med_patients.physician",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_records.archive"
+          }
+        ]
+      }
+    ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "archives",
+          "kind": "custom",
+          "label": "Arquivos clínicos",
+          "order": 10,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_records:screen_archives"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_records.api_urls",
     "configuration_fields": [],

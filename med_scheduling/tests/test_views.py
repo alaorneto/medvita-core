@@ -1239,3 +1239,14 @@ def test_the_schedules_page_lists_the_calendars_the_person_reads(ready, subtests
     with subtests.test("organization B sees nothing of A"):
         html = assert_safe(client_for(ready.b.admin).get(url(ready, "schedules", organization=ready.org_b)))
         assert "Agenda da Dra. Ana" not in html and str(ready.schedule.calendar_id) not in html
+
+
+def test_setup_page_checks_the_profile_groups(clinic):
+    groups = clinic.a.groups
+    page = client_for(clinic.a.admin).get(reverse("med_scheduling:setup", args=(clinic.org_a.pk,)))
+    form = page.context["form"]
+    assert form["manager_groups"].value() == [str(groups["reception"])]
+    assert set(form["reader_groups"].value()) == {
+        str(groups[key]) for key in ("professionals", "physicians", "finance", "clinic_admins")
+    }
+    assert form["practice_name"].value() == "Consultório"

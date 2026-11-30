@@ -6,23 +6,21 @@ called in ``ready()`` of the app that plugs in.
 - ``register_charge_origin`` declares an app that creates charges through
   ``FinanceService.create_charge(origin_app=...)``; the label is shown next to the charge. An
   origin registered again with something else is refused (``ValueError``).
-- ``register_charge_panel`` and ``register_receipt_panel`` add a panel to the charge and to the
-  receipt page (the situation of a fiscal document, of a payout). Codes are ``<app_label>.<name>``
-  of the calling app; a code registered again with something else is refused (``ValueError``); a
-  panel shows only while its app is active in the organization, to who reads the cash desk.
+
+The panels of the charge and of the receipt go through the core's slots (``slots.py``, #177). The
+DTOs ``ChargePanel`` and ``ReceiptPanel`` stay here for the deprecated ``register_charge_panel`` and
+``register_receipt_panel`` of ``service_api``, which turn them into slot contributions (#178).
+Their codes are ``<app_label>.<name>`` of the calling app (``check_code``).
 """
 
 from __future__ import annotations
 
-import logging
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 _LABEL = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _CODE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
@@ -77,8 +75,11 @@ class _Panel:
 class ChargePanel(_Panel):
     """A panel on the charge page, after the app's own content.
 
-    ``template`` is rendered in the page with ``panel``, ``organization_id``, ``charge_id`` and what
-    ``context(actor=..., charge_id=...)`` returns (values as text); ``url_name``, instead, is a link to a page of the
+    Deprecated since 0.4.0 with ``register_charge_panel`` (#178): contribute to the slot
+    ``med_finance.charge_panels`` instead.
+
+    ``template`` is rendered in the page with ``organization_id``, ``charge_id`` and what
+    ``context(actor=..., charge_id=...)`` returns; ``url_name``, instead, is a link to a page of the
     app that receives ``org`` and ``charge_id``. ``visible(actor=..., charge_id=...)``, when given,
     hides the panel; a failure of either hides it too. The panel gets the ``sysid`` only: what it
     shows comes from the service of the app that owns it.
@@ -87,50 +88,11 @@ class ChargePanel(_Panel):
 
 @dataclass(frozen=True)
 class ReceiptPanel(_Panel):
-    """A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place of ``charge_id``."""
+    """A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place of ``charge_id``.
 
-
-class _Registry:
-    def __init__(self, kind: str) -> None:
-        self.kind = kind
-        self._items: dict[str, Any] = {}
-
-    def add(self, code: object, value: Any, *, caller: str | None) -> Any:
-        if not isinstance(code, str) or not _CODE.fullmatch(code):
-            raise ValueError(f"{self.kind}: code must look like '<app_label>.<name>' (got {code!r}).")
-        owner = code.split(".", 1)[0]
-        if caller is not None and owner != caller:
-            raise ValueError(f"{self.kind}: {caller} cannot register {code!r}, which belongs to {owner}.")
-        existing = self._items.get(code)
-        if existing is not None and existing != value:
-            raise ValueError(f"{self.kind}: {code!r} is already registered.")
-        self._items[code] = value
-        return value
-
-    def active(self, actor: Any) -> tuple[Any, ...]:
-        """The contributions of apps active in the organization, in order."""
-        from skeleton.service_api.applications import ApplicationService
-
-        service = ApplicationService()
-        enabled: dict[str, bool] = {}
-        result = []
-        for code, value in sorted(self._items.items()):
-            app = code.split(".", 1)[0]
-            if app not in enabled:
-                enabled[app] = service.is_enabled(actor=actor, app_id=app)
-            if enabled[app]:
-                result.append(value)
-        return tuple(sorted(result, key=lambda item: (item.order, item.code)))
-
-    def snapshot(self) -> dict[str, Any]:
-        return dict(self._items)
-
-    def restore(self, items: dict[str, Any]) -> None:
-        self._items = dict(items)
-
-
-CHARGE_PANELS = _Registry("charge panel")
-RECEIPT_PANELS = _Registry("receipt panel")
+    Deprecated since 0.4.0 with ``register_receipt_panel`` (#178): contribute to the slot
+    ``med_finance.receipt_panels`` instead.
+    """
 
 
 def _caller_label() -> str | None:
@@ -146,27 +108,14 @@ def _caller_label() -> str | None:
     return None
 
 
-def register_charge_panel(panel: ChargePanel) -> ChargePanel:
-    """Add a panel to the charge page; call it in ``ready()``."""
-    if not isinstance(panel, ChargePanel):
-        raise TypeError("register_charge_panel takes a ChargePanel.")
-    return CHARGE_PANELS.add(panel.code, panel, caller=_caller_label())
-
-
-def register_receipt_panel(panel: ReceiptPanel) -> ReceiptPanel:
-    """Add a panel to the receipt page; call it in ``ready()``."""
-    if not isinstance(panel, ReceiptPanel):
-        raise TypeError("register_receipt_panel takes a ReceiptPanel.")
-    return RECEIPT_PANELS.add(panel.code, panel, caller=_caller_label())
-
-
-def call_safely(code: str, function: Callable[..., Any], **arguments: Any) -> tuple[bool, Any]:
-    """Run a contribution; a failure is logged (by code and error type only) and reported as ``(False, None)``."""
-    try:
-        return True, function(**arguments)
-    except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the finance page
-        logger.warning("med_finance.contribution_failed", extra={"contribution": code, "error": type(exc).__name__})
-        return False, None
+def check_code(kind: str, code: object, caller: str | None) -> str:
+    """The rules of the old panel registries: ``<app_label>.<name>`` of the calling app (``ValueError`` otherwise)."""
+    if not isinstance(code, str) or not _CODE.fullmatch(code):
+        raise ValueError(f"{kind}: code must look like '<app_label>.<name>' (got {code!r}).")
+    owner = code.split(".", 1)[0]
+    if caller is not None and owner != caller:
+        raise ValueError(f"{kind}: {caller} cannot register {code!r}, which belongs to {owner}.")
+    return code
 
 
 @contextmanager
@@ -178,14 +127,3 @@ def isolated_origins() -> Iterator[dict[str, ChargeOrigin]]:
     finally:
         _origins.clear()
         _origins.update(saved)
-
-
-@contextmanager
-def isolated_panels() -> Iterator[None]:
-    """Tests only: panels registered inside the block are undone afterwards."""
-    saved = [(registry, registry.snapshot()) for registry in (CHARGE_PANELS, RECEIPT_PANELS)]
-    try:
-        yield
-    finally:
-        for registry, items in saved:
-            registry.restore(items)

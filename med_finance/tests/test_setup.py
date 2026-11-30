@@ -93,3 +93,16 @@ def test_prices(ready):
         assert service().price_for(actor=outsider, code="C3") is None
     with ready.as_user(ready.a.doctor) as doctor, pytest.raises(NotFound):
         service().price_items(actor=doctor)
+
+
+def test_setup_page_checks_the_profile_groups(clinic):
+    from django.test import Client
+    from django.urls import reverse
+
+    groups = clinic.a.groups
+    client = Client()
+    client.force_login(clinic.a.admin)
+    form = client.get(reverse("med_finance:setup", args=(clinic.org_a.pk,))).context["form"]
+    assert set(form["writer_groups"].value()) == {str(groups["reception"]), str(groups["finance"])}
+    assert form["price_manager_groups"].value() == [str(groups["finance"])]
+    assert not form["reader_groups"].value()  # A reader group would read the cash desk too.

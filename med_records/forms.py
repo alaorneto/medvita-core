@@ -87,6 +87,10 @@ class SetupForm(forms.Form):
         label=_("Grupos que leem e escrevem (prontuário da clínica)"), required=False, widget=Boxes
     )
 
+    # The groups of the suite's access profiles each field comes with, checked (#181). Never the
+    # reception nor the finance: the chart is only for the health professionals.
+    profile_defaults = {"member_groups": ("med_patients.health_professional", "med_patients.physician")}
+
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["member_groups"].choices = [(str(group.sysid), group.name) for group in groups]

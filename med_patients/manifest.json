@@ -5,7 +5,7 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.12.0,<0.13.0"
+    "skeleton": ">=0.15.0,<0.16.0"
   },
   "conflicts": {},
   "dependencies": {},
@@ -32,10 +32,97 @@
   "publisher": "katua-tech",
   "python_dependencies": [],
   "runtime": {
+    "access_profile_contributions": [
+      {
+        "profile": "med_finance.finance",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_patients.patientregistry"
+          }
+        ]
+      }
+    ],
+    "access_profiles": [
+      {
+        "description": "Cadastra pacientes, marca consultas e recebe no caixa; nunca lê o prontuário.",
+        "id": "med_patients.reception",
+        "label": "Recepção",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_patients.patientregistry"
+          }
+        ]
+      },
+      {
+        "description": "Atende os pacientes e escreve no prontuário dos arquivos que lhe forem concedidos.",
+        "id": "med_patients.health_professional",
+        "label": "Profissional de saúde",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_patients.patientregistry"
+          }
+        ]
+      },
+      {
+        "description": "Profissional de saúde com conselho de medicina: atende e escreve no prontuário dos arquivos que lhe forem concedidos.",
+        "id": "med_patients.physician",
+        "label": "Médico",
+        "table_permissions": [
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_patients.patientregistry"
+          }
+        ]
+      },
+      {
+        "description": "Consulta os cadastros da clínica; administrar continua sendo do papel de administrador da organização.",
+        "id": "med_patients.clinic_admin",
+        "label": "Administrador da clínica",
+        "table_permissions": [
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_patients.patientregistry"
+          }
+        ]
+      }
+    ],
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "clinic_setup",
+          "kind": "custom",
+          "label": "Configuração da clínica",
+          "order": 10,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_patients:screen_clinic_setup"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_patients.api_urls",
     "configuration_fields": [],

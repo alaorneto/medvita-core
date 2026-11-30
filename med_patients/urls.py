@@ -8,6 +8,9 @@ urlpatterns = [
     path("new/", views.patient_create, name="create"),
     path("setup/", views.registry_setup, name="setup"),
     path("setup/clinic/", views.clinic_setup, name="clinic_setup"),
+    # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
+    # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
+    path("screens/clinic-setup/", views.clinic_setup_screen, name="screen_clinic_setup"),
     path("files/<uuid:attachment_id>/", views.attachment_download, name="attachment"),
     path("imports/", views.imports, name="imports"),
     path("imports/<uuid:batch_id>/", views.import_detail, name="import"),

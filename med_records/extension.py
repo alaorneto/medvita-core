@@ -9,10 +9,13 @@ while its app is active in the current organization.
   next to the old ones: forms use the latest, stored sections keep the version they were saved with.
 - ``register_document_kind``: a kind of clinical document with its default text. The code of the
   kind is the ``kind`` that ``med_records.document_issued`` publishes.
-- ``register_encounter_panel`` and ``register_document_panel``: a panel on the page of a signed
-  encounter and of an issued document ("Assinar com ICP-Brasil"), shown to who reads the archive.
 - ``register_consumable_provider``: an app that owns a catalog (stock, vaccines) offers the items
   the author of a draft may record as consumed in the encounter.
+
+The panels of a signed encounter and of an issued document go through the core's slots
+(``slots.py``, #176). The DTOs ``EncounterPanel`` and ``DocumentPanel`` stay here for the deprecated
+``register_encounter_panel`` and ``register_document_panel`` of ``service_api``, which turn them
+into slot contributions (#178).
 """
 
 from __future__ import annotations
@@ -44,6 +47,29 @@ def _caller_label() -> str | None:
     while frame is not None:
         module = frame.f_globals.get("__name__", "")
         if module not in _PLUMBING:
+            config = apps.get_containing_app_config(module)
+            return config.label if config is not None else None
+        frame = frame.f_back
+    return None
+
+
+# Frames of the core between a service method of this app and the code that called it.
+_SERVICE_PLUMBING = ("skeleton.service_api", "functools", "contextlib")
+
+
+def calling_app() -> str | None:
+    """The app whose code called a service method of this app (#183), from the call stack.
+
+    Like the registries: the first frame outside this app's plumbing and the core's service API
+    decides, so the answer never comes from an argument. A frame of no app (a script, a test at
+    the root of the repository) gives ``None``.
+    """
+    from django.apps import apps
+
+    frame = sys._getframe(1)
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        if module not in _PLUMBING and not module.startswith(_SERVICE_PLUMBING):
             config = apps.get_containing_app_config(module)
             return config.label if config is not None else None
         frame = frame.f_back
@@ -136,8 +162,11 @@ class _Panel:
 class EncounterPanel(_Panel):
     """A panel on the page of a signed encounter, after the records app's own content.
 
-    ``template`` is rendered in the page with ``panel``, ``organization_id``, ``encounter_id`` and
-    what ``context(actor=..., encounter_id=...)`` returns; ``url_name``, instead, is a link to a page
+    Deprecated since 0.4.0 with ``register_encounter_panel`` (#178): contribute to the slot
+    ``med_records.encounter_panels`` instead.
+
+    ``template`` is rendered in the page with ``organization_id``, ``encounter_id`` and what
+    ``context(actor=..., encounter_id=...)`` returns; ``url_name``, instead, is a link to a page
     of the app that receives ``org`` and ``encounter_id``. ``visible(actor=..., encounter_id=...)``,
     when given, hides the panel; a failure of either hides it too. The panel gets the ``sysid``
     only: no clinical content passes through it.
@@ -170,7 +199,11 @@ class _Provider:
 
 @dataclass(frozen=True)
 class DocumentPanel(_Panel):
-    """A panel on the page of an issued document, like ``EncounterPanel`` with ``document_id``."""
+    """A panel on the page of an issued document, like ``EncounterPanel`` with ``document_id``.
+
+    Deprecated since 0.4.0 with ``register_document_panel`` (#178): contribute to the slot
+    ``med_records.document_panels`` instead.
+    """
 
 
 class _VersionedRegistry:
@@ -232,10 +265,8 @@ class _Registry:
 
 SECTION_TYPES = _VersionedRegistry()
 DOCUMENT_KINDS = _Registry("register_document_kind")
-ENCOUNTER_PANELS = _Registry("register_encounter_panel")
-DOCUMENT_PANELS = _Registry("register_document_panel")
 CONSUMABLE_PROVIDERS = _Registry("register_consumable_provider")
-REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, ENCOUNTER_PANELS, DOCUMENT_PANELS, CONSUMABLE_PROVIDERS)
+REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS)
 
 
 def register_section_type(section_type: SectionType) -> SectionType:
@@ -250,20 +281,6 @@ def register_document_kind(kind: DocumentKind) -> DocumentKind:
     if not isinstance(kind, DocumentKind):
         raise TypeError("register_document_kind takes a DocumentKind.")
     return DOCUMENT_KINDS.add(kind.code, kind, caller=_caller_label())
-
-
-def register_encounter_panel(panel: EncounterPanel) -> EncounterPanel:
-    """Add a panel to the page of a signed encounter; call it in ``ready()``."""
-    if not isinstance(panel, EncounterPanel):
-        raise TypeError("register_encounter_panel takes an EncounterPanel.")
-    return ENCOUNTER_PANELS.add(panel.code, panel, caller=_caller_label())
-
-
-def register_document_panel(panel: DocumentPanel) -> DocumentPanel:
-    """Add a panel to the page of an issued document; call it in ``ready()``."""
-    if not isinstance(panel, DocumentPanel):
-        raise TypeError("register_document_panel takes a DocumentPanel.")
-    return DOCUMENT_PANELS.add(panel.code, panel, caller=_caller_label())
 
 
 def register_consumable_provider(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
@@ -314,11 +331,6 @@ def active_section_types(actor: Any) -> tuple[SectionType, ...]:
 
 def active_document_kinds(actor: Any) -> tuple[DocumentKind, ...]:
     return _active(actor, DOCUMENT_KINDS.all())
-
-
-def active_panels(actor: Any, registry: _Registry) -> tuple[Any, ...]:
-    """The panels of active apps in a panel registry, in order."""
-    return tuple(sorted(_active(actor, registry.all()), key=lambda panel: (panel.order, panel.code)))
 
 
 @contextmanager

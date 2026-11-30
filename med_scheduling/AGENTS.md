@@ -16,7 +16,7 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 
 ## Serviços e pontos de extensão
 
-- Oferece `SchedulingService` e o registry `register_appointment_action`.
+- Oferece `SchedulingService`, o encaixe `med_scheduling.appointment_actions` (`interface_slots.py`; `slots.py` é a conta dos horários livres) e, depreciado até a 0.5.0, `register_appointment_action`, que contribui nele (#178).
 - Publica `appointment_booked`, `_rescheduled`, `_confirmed`, `_arrived`, `_arrival_undone`, `_started`, `_completed`, `_no_show`, `_cancelled` e `_modality_changed`.
 - Consome `PatientService` e o `CalendarService` do núcleo.
 - Contribui para a página do paciente (aba, linha do tempo, relatório do titular) e para a lista de configuração, em `integration.py`.
