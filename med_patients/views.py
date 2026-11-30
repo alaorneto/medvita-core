@@ -20,6 +20,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, reverse
+from django.utils.html import format_html, linebreaks
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.utils.translation import gettext, gettext_noop
 from django.views.decorators.http import require_POST
@@ -367,12 +368,38 @@ def patient_detail(request: HttpRequest, organization_id: UUID, patient_id: UUID
     return _detail_page(request, organization_id, patient, form)
 
 
+def _link(scheme: str, value: str, text: str) -> Any:
+    return format_html('<a href="{}:{}">{}</a>', scheme, value, text) if value else ""
+
+
+def patient_reading(patient: Any) -> tuple[Any, dict[str, Any]]:
+    """The registration read on the grid it is edited on (#162): the edit form filled with the patient.
+
+    The values the form would show raw come formatted: CPF and CEP with their punctuation, the phones
+    and the e-mail as links, the notes with their line breaks. Empty reads "—" (the core's value grid).
+    """
+    from .templatetags.med_patients_labels import _postal_code, patient_cpf, patient_phone
+
+    fields = patient_forms.PatientForm.base_fields
+    form = patient_forms.PatientForm(initial={name: getattr(patient, name) for name in fields})
+    values = {
+        "cpf": patient_cpf(patient.cpf),
+        "postal_code": _postal_code(patient.postal_code or ""),
+        "phone": _link("tel", patient.phone, patient_phone(patient.phone)),
+        "phone_secondary": _link("tel", patient.phone_secondary, patient_phone(patient.phone_secondary)),
+        "email": _link("mailto", patient.email, patient.email),
+        "notes": linebreaks(patient.notes) if patient.notes else "",
+    }
+    return form, values
+
+
 def _detail_page(
     request: HttpRequest, organization_id: UUID, patient: Any, status_form: Any, status: int = 200
 ) -> HttpResponse:
     """The "Cadastro" tab; a refused status change comes back bound, with the disclosure open (#158)."""
     context = patient_context(request, organization_id, patient, "registration")
     context["status_form"] = status_form
+    context["reading"], context["reading_values"] = patient_reading(patient)
     return render(request, "med_patients/detail.html", context, status=status)
 
 

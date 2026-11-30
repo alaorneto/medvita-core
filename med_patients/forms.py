@@ -106,29 +106,37 @@ class PatientForm(forms.Form):
         )
         _not_after_today(self, "birth_date")
 
-    # The fieldsets of the page (#134), in order: every field in exactly one of them.
-    GROUPS = (
+    # The fieldsets of the page (#134) on the core's 12-column grid (#162): every field in one of them,
+    # each row adding up to 12. The reading of the registration uses the same sections.
+    sections = (
         (
             _("Identificação"),
             (
-                "full_name",
-                "social_name",
-                "birth_date",
-                "sex",
-                "cpf",
-                "national_health_card",
-                "identity_document",
-                "mother_name",
+                ("full_name", 6),
+                ("social_name", 6),
+                ("birth_date", 3),
+                ("sex", 9),
+                ("cpf", 4),
+                ("national_health_card", 4),
+                ("identity_document", 4),
+                ("mother_name", 12),
             ),
         ),
-        (_("Contato"), ("phone", "phone_secondary", "email", "contact_preference")),
-        (_("Endereço"), ("postal_code", "street", "number", "complement", "district", "city", "state")),
-        (_("Observações"), ("notes",)),
+        (_("Contato"), (("phone", 4), ("email", 8), ("phone_secondary", 4), ("contact_preference", 8))),
+        (
+            _("Endereço"),
+            (
+                ("postal_code", 3),
+                ("city", 7),
+                ("state", 2),
+                ("street", 10),
+                ("number", 2),
+                ("complement", 5),
+                ("district", 7),
+            ),
+        ),
+        (_("Observações"), (("notes", 12),)),
     )
-
-    def groups(self) -> list[tuple[str, list[forms.BoundField]]]:
-        """The bound fields of each fieldset, with its legend."""
-        return [(legend, [self[name] for name in names]) for legend, names in self.GROUPS]
 
 
 class StatusForm(forms.Form):
@@ -150,12 +158,22 @@ class GuardianForm(forms.Form):
     )
     is_legal_representative = forms.BooleanField(label=_("Representante legal"), required=False)
     is_financial_responsible = forms.BooleanField(label=_("Responsável financeiro"), required=False)
+    notes = forms.CharField(label=_("Observações"), required=False, widget=forms.Textarea(attrs={"rows": 2}))
+
+    # The roles sit with the relationship, not between the e-mail and the notes (#162).
+    sections = (
+        (_("Identificação"), (("name", 8), ("cpf", 4))),
+        (
+            _("Vínculo"),
+            (("relationship", 4), ("is_legal_representative", 4), ("is_financial_responsible", 4)),
+        ),
+        (_("Contato"), (("phone", 4), ("email", 8))),
+        (_("Observações"), (("notes", 12),)),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         keep_private(self, cpf=CPF_MASK, phone=PHONE_MASK, email=EMAIL)
-
-    notes = forms.CharField(label=_("Observações"), required=False, widget=forms.Textarea(attrs={"rows": 2}))
 
 
 class CoverageForm(forms.Form):
@@ -172,6 +190,21 @@ class CoverageForm(forms.Form):
     holder_name = forms.CharField(label=_("Titular"), max_length=200, required=False)
     valid_until = forms.DateField(label=_("Validade"), required=False, widget=_date_input())
     is_primary = forms.BooleanField(label=_("Convênio principal"), required=False)
+
+    sections = (
+        (
+            _("Convênio"),
+            (
+                ("insurer_name", 9),
+                ("insurer_code", 3),
+                ("plan_name", 9),
+                ("valid_until", 3),
+                ("card_number", 5),
+                ("holder_name", 7),
+                ("is_primary", 12),
+            ),
+        ),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -190,6 +223,13 @@ class ConsentForm(forms.Form):
     term_version = forms.CharField(label=_("Versão do termo"), max_length=40, required=False)
     evidence_note = forms.CharField(
         label=_("Observação da coleta"), required=False, widget=forms.Textarea(attrs={"rows": 2})
+    )
+
+    sections = (
+        (
+            _("Consentimento"),
+            (("purpose", 8), ("term_version", 4), ("collected_via", 12), ("evidence_note", 12)),
+        ),
     )
 
     def __init__(self, *args, purposes=(), **kwargs):

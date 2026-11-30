@@ -36,11 +36,6 @@
   .seal-digest-short { display: none; }
   .seal-digest-full { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
 }
-/* #133: the vital signs are short numbers: a compact grid on wide screens, one per line on a phone. */
-@media (min-width: 40rem) {
-  .section-grid .form-stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem 1rem; }
-  .section-grid .form-stack > .form-field { margin: 0; }
-}
 /* #133: the chief complaint under the type of encounter stays one line in the history. */
 .encounter-reason { overflow-wrap: anywhere; }
 

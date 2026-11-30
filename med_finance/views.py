@@ -336,7 +336,22 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
         report = _service().session_report(actor=request.user, session_id=session_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    return render(request, "med_finance/session.html", _context(organization_id, report=report))
+    from .templatetags.med_finance_format import brl
+
+    session = report.session
+    closing = {"counted_amount": brl(session.counted_amount), "note": session.note}
+    return render(
+        request,
+        "med_finance/session.html",
+        _context(
+            organization_id,
+            report=report,
+            opening_reading=finance_forms.OpenSessionForm(),
+            opening_values={"opening_amount": brl(session.opening_amount)},
+            closing_reading=finance_forms.CloseSessionForm(),
+            closing_values=closing,
+        ),
+    )
 
 
 # ------------------------------------------------------------------------------------ charges
@@ -593,6 +608,9 @@ def charge_view(
             detail=detail,
             charge=charge,
             patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
+            payer_reading=finance_forms.ChargeForm(
+                initial={"payer_name": charge.payer_name, "payer_document": charge.payer_document}
+            ),
             payments=[{"payment": item, "receipt": receipt_of.get(item.sysid)} for item in payments],
             payment_form=payment_form
             or finance_forms.PaymentForm(initial={"amount": f"{charge.balance // 100},{charge.balance % 100:02d}"}),

@@ -3,11 +3,14 @@
 {% block content %}
 <article class="print-page">
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:desk' organization_id %}">{% translate "Caixa" %}</a></p><h1>{% translate "Sessão de caixa" %}</h1><p class="page-description">{% with label=report.session.status|finance_label:"session_status" %}{{ report.session.status|finance_state:"session_status"|status_badge:label }}{% endwith %} · {{ report.session.opened_at|moment }}{% if report.session.closed_at %} – {{ report.session.closed_at|moment }}{% endif %}</p></div></div>
-<dl class="meta-list mb-6"><dt>{% translate "Dinheiro na gaveta" %}</dt><dd class="amount">{{ report.session.opening_amount|brl }}</dd>
+{# The opening and the closing read on the grid of their forms (#162); the report of the session follows. #}
+<section class="form-section"><h2 class="form-section-title">{% translate "Abertura" %}</h2>{% include "skeleton/web/components/value-grid.html" with form=opening_reading values=opening_values %}</section>
+{% if report.session.status == "closed" %}<section class="form-section"><h2 class="form-section-title">{% translate "Fechamento" %}</h2>{% include "skeleton/web/components/value-grid.html" with form=closing_reading values=closing_values %}</section>{% endif %}
+<dl class="meta-list mb-6">
 {% for item in report.by_method %}<dt>{{ item.method|finance_label:"method" }} ({{ item.count }})</dt><dd class="amount">{{ item.amount|brl }}</dd>{% endfor %}
 <dt>{% translate "Suprimentos" %}</dt><dd class="amount">{{ report.supplies|brl }}</dd><dt>{% translate "Sangrias" %}</dt><dd class="amount">{{ report.withdrawals|brl }}</dd>
 <dt>{% translate "Dinheiro esperado" %}</dt><dd class="amount">{{ report.expected_cash|brl }}</dd>
-{% if report.session.status == "closed" %}<dt>{% translate "Contado" %}</dt><dd class="amount">{{ report.session.counted_amount|brl }}</dd><dt>{% translate "Diferença" %}</dt><dd class="amount"><strong>{{ report.session.difference|brl }}</strong></dd>{% if report.session.note %}<dt>{% translate "Observação" %}</dt><dd>{{ report.session.note }}</dd>{% endif %}{% endif %}</dl>
+{% if report.session.status == "closed" %}<dt>{% translate "Diferença" %}</dt><dd class="amount"><strong>{{ report.session.difference|brl }}</strong></dd>{% endif %}</dl>
 <h2 class="section-heading">{% translate "Movimentos" %}</h2>
 {% if report.movements %}<ul>{% for item in report.movements %}<li>{{ item.at|moment }} · {{ item.kind|finance_label:"movement" }} · {{ item.amount|brl }} · {{ item.reason }}</li>{% endfor %}</ul>{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum suprimento ou sangria.") %}{% endif %}
 </article>

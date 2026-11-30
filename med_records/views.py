@@ -148,12 +148,23 @@ def _context(organization_id: UUID, **values: Any) -> dict[str, Any]:
 
 
 def _section_rows(section: Any) -> list[dict[str, Any]]:
-    """Label and value of each structured field of a stored section, by the version it was saved with."""
+    """Label, value and width of each structured field of a stored section, by the version it was saved with.
+
+    The reading repeats the editor (#162): every field of the type, in the width its card gives it
+    (``SECTION_LAYOUTS`` of the section form; a type without one has a field per row), with "—" for
+    a field left empty.
+    """
     kind = SECTION_TYPES.get(section.section_type, section.type_version)
     data = json.loads(section.data_json)
+    layout = list(record_forms.SECTION_LAYOUTS.get(kind.code, ())) if kind else []
+    spans = dict(layout)
+    # In the order of the editor's grid, so each row of the reading is the row of the card.
+    order = {name: index for index, (name, _span) in enumerate(layout)}
     rows = []
-    for field in kind.fields if kind else ():
+    for field in sorted(kind.fields if kind else (), key=lambda item: order.get(item.name, len(order))):
+        span = spans.get(field.name, 12)
         if field.name not in data:
+            rows.append({"label": field.label, "value": "—", "kind": "empty", "span": span})
             continue
         value = data[field.name]
         if field.kind == "icd10_list":
@@ -169,9 +180,9 @@ def _section_rows(section: Any) -> list[dict[str, Any]]:
         elif field.unit:
             value = f"{value} {field.unit}"  # The unit never wraps away from its number.
         # A date stays in ISO: the template shows it with |moment.
-        rows.append({"label": field.label, "value": value, "kind": field.kind})
+        rows.append({"label": field.label, "value": value, "kind": field.kind, "span": span})
     if section.section_type == "med_records.vitals" and body_mass_index(data):
-        rows.append({"label": gettext("IMC (calculado)"), "value": body_mass_index(data)})
+        rows.append({"label": gettext("IMC (calculado)"), "value": body_mass_index(data), "span": 12})
     return rows
 
 

@@ -142,6 +142,8 @@ Em `/o/<org>/apps/med_records/` (nomes `med_records:<nome>`); toda leitura e esc
 | `templates` | Modelos do arquivo e pessoais; novo modelo de documento |
 | `access_log` | Trilha de leitura (dono do arquivo e administrador) |
 
+**Formulários e leitura (#162).** Alergia e medicamento têm uma seção cada na grade de 12 colunas. Os sinais vitais seguem a grade do editor: pressões e frequências numa linha (3 cada), temperatura, saturação e glicemia na seguinte (4 cada), peso e altura (6 cada), e o IMC calculado embaixo na leitura. A leitura de cada seção do atendimento repete o cartão do editor: todos os campos do tipo, na ordem e na largura da edição, com "—" no campo vazio. A lista de medicamentos mostra a observação.
+
 ### API REST
 
 Em `/api/v1/o/<org>/apps/med_records/`, só leitura (a escrita clínica é só pelas páginas), sempre com `Cache-Control: no-store`:

@@ -310,6 +310,13 @@ class PracticeForm(forms.Form):
     state = state_field(_("UF"))
     timezone = timezone_field()
 
+    # The practice in sections on the 12-column grid (#162); who only reads the settings sees the same.
+    sections = (
+        (_("Identificação"), (("name", 6), ("legal_name", 6), ("tax_id", 4), ("timezone", 8))),
+        (_("Contato"), (("phone", 4), ("email", 8))),
+        (_("Endereço"), (("address", 7), ("city", 3), ("state", 2))),
+    )
+
 
 class ProfessionalForm(forms.Form):
     display_name = forms.CharField(label=_("Nome"), max_length=200)
@@ -328,6 +335,12 @@ class ProfessionalForm(forms.Form):
         ),
     )
 
+    sections = (
+        (_("Identificação"), (("display_name", 6), ("specialty", 6))),
+        (_("Conselho"), (("council", 6), ("council_number", 4), ("council_state", 2))),
+        (_("Pessoa e agenda"), (("member", 12), ("create_schedule", 12))),
+    )
+
     def __init__(self, *args, members=(), with_schedule=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["member"].choices = [("", "—"), *((str(item.sysid), item.display_name) for item in members)]
@@ -339,6 +352,8 @@ class ProfessionalForm(forms.Form):
 class RoomForm(forms.Form):
     name = forms.CharField(label=_("Nome"), max_length=80)
     kind = forms.ChoiceField(label=_("Tipo"), choices=Room.Kind.choices, initial=Room.Kind.ROOM, widget=Radios)
+
+    sections = ((_("Sala ou equipamento"), (("name", 12), ("kind", 12))),)
 
 
 CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")
@@ -380,6 +395,22 @@ class TypeForm(forms.Form):
         ),
     )
 
+    sections = (
+        (_("Identificação"), (("code", 4), ("name", 8))),
+        (
+            _("Atendimento"),
+            (
+                ("duration_minutes", 3),
+                ("color", 3),
+                ("billing_code", 6),
+                ("modality", 12),
+                ("payment_kind", 12),
+                ("requires_room", 6),
+                ("online_booking", 6),
+            ),
+        ),
+    )
+
     def clean_modality(self) -> str:
         # Left out (a page or client from before the field): presencial, or what the kind already has.
         return self.cleaned_data.get("modality") or self.initial.get("modality") or Modality.IN_PERSON
@@ -404,6 +435,8 @@ class OnlineBookingForm(forms.Form):
         help_text=_("Até quantos dias à frente; nunca além do horizonte de marcação da agenda."),
     )
 
+    sections = ((_("Agendamento online"), (("enabled", 12), ("min_notice_hours", 6), ("horizon_days", 6))),)
+
 
 class TypeEditForm(TypeForm):
     """A kind of appointment that already exists: everything but the code, which never changes."""
@@ -413,6 +446,12 @@ class TypeEditForm(TypeForm):
         label=_("Ativo"),
         required=False,
         help_text=_("Um tipo inativo deixa de ser oferecido ao marcar. As consultas já marcadas não mudam."),
+    )
+
+    # The code never changes: the edit opens with the name and whether the kind is still offered.
+    sections = (
+        (_("Identificação"), (("name", 8), ("is_active", 4))),
+        TypeForm.sections[1],
     )
 
 
@@ -518,6 +557,12 @@ class ScheduleForm(forms.Form):
     slot_minutes = forms.IntegerField(label=_("Intervalo (minutos)"), min_value=5, max_value=120, initial=30)
     writer_groups = forms.MultipleChoiceField(label=_("Grupos que marcam"), required=False, widget=Boxes)
     reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
+
+    sections = (
+        (_("Agenda"), (("name", 9), ("slot_minutes", 3))),
+        (_("De quem é a agenda"), (("professional", 6), ("room", 6))),
+        (_("Acesso"), (("writer_groups", 12), ("reader_groups", 12))),
+    )
 
     def __init__(self, *args, professionals=(), rooms=(), groups=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -955,6 +1000,8 @@ class BlockForm(forms.Form):
     )
     note = forms.CharField(label=_("Observação"), max_length=200, required=False)
 
+    sections = ((_("Bloqueio"), (("day", 4), ("start", 4), ("end", 4), ("reason", 12), ("note", 12))),)
+
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
         start, end = cleaned.get("start"), cleaned.get("end")
@@ -992,6 +1039,20 @@ class WaitlistForm(forms.Form):
     )
     note = forms.CharField(label=_("Observação"), max_length=200, required=False)
 
+    sections = (
+        (
+            _("Pedido"),
+            (
+                ("appointment_type", 6),
+                ("earliest_date", 3),
+                ("latest_date", 3),
+                ("preferred_period", 12),
+                ("priority", 12),
+                ("note", 12),
+            ),
+        ),
+    )
+
     def __init__(self, *args, types=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["appointment_type"].choices = [("", "—"), *((str(item.sysid), item.name) for item in types)]
@@ -1005,6 +1066,11 @@ class SetupForm(forms.Form):
     )
     manager_groups = forms.MultipleChoiceField(
         label=_("Grupos que gerem a configuração e a lista de espera"), required=False, widget=Boxes
+    )
+
+    sections = (
+        (_("Consultório"), (("practice_name", 6), ("timezone", 6))),
+        (_("Acesso"), (("reader_groups", 12), ("manager_groups", 12))),
     )
 
     def __init__(self, *args, groups=(), **kwargs):

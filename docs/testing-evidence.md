@@ -136,3 +136,14 @@ Local: Windows 11, Python 3.14, virtualenv próprio com o núcleo instalado da t
 8. `check_skeleton_schema` → válido; `check --deploy` → só os avisos W035 (`SKELETON_PUBLIC_URL` vazio) e W049 (prefixo do cache), que são da configuração do ensaio.
 
 Não rodou: a interface no navegador (o perfil de produção exige HTTPS e MFA do administrador) e o backend Compose do agente, que o núcleo diz não ser coberto por um ensaio em diretório.
+
+## Núcleo v0.12.0 e os formulários sobre a grade (2026-11-29, #165)
+
+Local: Windows 11, Python 3.14, virtualenv com o núcleo instalado da tag `v0.12.0`, PostgreSQL descartável do `dev_postgres.py` de um clone do núcleo, asserções na role runtime.
+
+- Só com a subida do núcleo (#169, commit `05fc340`, numa worktree com bancos próprios): `python -m pytest -q -n 8` → 897 passed, 818 subtests passed em 748 s, sem mudança de código das apps.
+- `python -m django check --fail-level WARNING` → sem problemas; `makemigrations --check --dry-run` → nada pendente; `package doctor <pacote> --git-ref HEAD` nos quatro → `ok`.
+- Com as marcas (#163) e a grade e a leitura (#162): `python -m pytest -q -n 8` → 968 passed, 818 subtests passed em 694 s.
+- `tests/test_form_marks.py` falha com a frase "Campos com * são obrigatórios." de volta no `form.html` e com "(opcional)" num grupo obrigatório do `_choices.html` (conferido com a mudança desfeita em seguida).
+- `ruff check .` e `ruff format --check .` → limpos.
+- Não rodou: o smoke no navegador a 1280 px, num cartão estreito e a 375 px.

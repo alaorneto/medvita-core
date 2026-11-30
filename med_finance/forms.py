@@ -110,6 +110,11 @@ class SetupForm(forms.Form):
         label=_("Grupos que alteram os preços"), required=False, widget=Boxes
     )
 
+    sections = (
+        (_("Caixa e tabela"), (("desk_name", 6), ("price_list_name", 6))),
+        (_("Acesso"), (("writer_groups", 12), ("reader_groups", 12), ("price_manager_groups", 12))),
+    )
+
     def __init__(self, *args, groups=(), **kwargs):
         super().__init__(*args, **kwargs)
         choices = [(str(group.sysid), group.name) for group in groups]
@@ -119,6 +124,8 @@ class SetupForm(forms.Form):
 
 class OpenSessionForm(forms.Form):
     opening_amount = MoneyField(label=_("Dinheiro na gaveta"), required=False)
+
+    sections = ((None, (("opening_amount", 12),)),)
 
 
 class MovementForm(forms.Form):
@@ -132,10 +139,14 @@ class MovementForm(forms.Form):
     amount = MoneyField(label=_("Valor"), min_amount=1)
     reason = forms.CharField(label=_("Motivo"), max_length=200)
 
+    sections = ((None, (("kind", 12), ("amount", 3), ("reason", 9))),)
+
 
 class CloseSessionForm(forms.Form):
     counted_amount = MoneyField(label=_("Dinheiro contado"))
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
+
+    sections = ((None, (("counted_amount", 3), ("note", 9))),)
 
 
 class ChargeForm(forms.Form):
@@ -164,6 +175,8 @@ class ChargeForm(forms.Form):
         ),
     )
 
+    sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
+
 
 # The most lines of one charge, as FinanceService.create_charge accepts them.
 MAX_ITEMS = 50
@@ -175,6 +188,8 @@ class TableItemForm(forms.Form):
     code = forms.ChoiceField(label=_("Item da tabela de preços"))
     quantity = forms.IntegerField(label=_("Quantidade"), min_value=1, max_value=1000, initial=1)
     discount_amount = MoneyField(label=_("Desconto"), required=False)
+
+    sections = ((None, (("code", 6), ("quantity", 3), ("discount_amount", 3))),)
 
     def __init__(self, *args: Any, prices: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -191,6 +206,8 @@ class FreeItemForm(forms.Form):
     unit_amount = MoneyField(label=_("Valor"))
     quantity = forms.IntegerField(label=_("Quantidade"), min_value=1, max_value=1000, initial=1)
     discount_amount = MoneyField(label=_("Desconto"), required=False)
+
+    sections = ((None, (("description", 12), ("unit_amount", 4), ("quantity", 4), ("discount_amount", 4))),)
 
     def __init__(self, *args: Any, prices: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -232,6 +249,8 @@ class PaymentForm(forms.Form):
             attrs={"autocomplete": "off", "spellcheck": "false", "data-payment-only": " ".join(AUTHORIZED_METHODS)}
         ),
     )
+
+    sections = ((None, (("method", 6), ("amount", 3), ("installments", 3), ("authorization_code", 12))),)
 
     def clean_installments(self) -> int:
         # Not sent when the script folds the field away: a single installment.
@@ -299,3 +318,5 @@ class PriceForm(forms.Form):
     )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))
+
+    sections = ((None, (("code", 3), ("description", 6), ("amount", 3))),)

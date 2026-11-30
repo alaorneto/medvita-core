@@ -3,6 +3,7 @@
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Agenda médica" %}</p><h1>{% translate "Configuração" %}</h1><p class="page-description">{% translate "Dados do consultório, profissionais, salas e tipos de atendimento." %}</p></div></div>
 {% include "med_scheduling/_nav.html" %}
+{% if not practice.writable %}<section class="card max-w-3xl mb-6" aria-labelledby="practice-heading"><h2 id="practice-heading">{% translate "Dados do consultório" %}</h2>{% include "skeleton/web/components/value-grid.html" with form=practice_reading %}</section>{% endif %}
 <h2 class="section-heading">{% translate "Profissionais" %}</h2>
 {% if professionals %}<ul class="mb-4">{% for item in professionals %}<li>{{ item.display_name }}{% if item.council_label %} · {{ item.council_label }}{% endif %}{% if item.specialty %} · {{ item.specialty }}{% endif %}{% if not item.is_active %} {{ "inactive"|status_badge:_("Inativo") }}{% endif %}</li>{% endfor %}</ul>{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum profissional cadastrado.") action_url=practice.writable|yesno:"#form-professional," action_label=_("Cadastrar profissional") class="mb-4" %}{% endif %}
 <h2 class="section-heading">{% translate "Salas e equipamentos" %}</h2>

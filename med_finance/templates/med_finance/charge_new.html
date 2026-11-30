@@ -15,7 +15,6 @@
 <p class="helptext mb-4">{% if mode == "table" %}{% translate "O valor de cada item vem da tabela de preços. Linhas em branco são ignoradas; para mais linhas, use “Acrescentar item”." %}{% else %}{% translate "Informe a descrição e o valor de cada item. Linhas em branco são ignoradas; para mais linhas, use “Acrescentar item”." %}{% endif %}</p>
 {% for row in rows %}<fieldset class="charge-line"><legend>{% blocktranslate with number=forloop.counter %}Item {{ number }}{% endblocktranslate %}</legend>{% include "med_finance/_fields.html" with form=row hide_marks=True %}</fieldset>
 {% endfor %}
-<h2 class="section-heading">{% translate "Pagador" %}</h2>
 {% include "med_finance/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "charge" "size-4" %}{% translate "Criar e confirmar a conta" %}</button>{% if can_add %}<button type="submit" name="add_row" value="1" class="btn btn-secondary" formnovalidate>{% med_action_icon "plus" "size-4" %}{% translate "Acrescentar item" %}</button>{% endif %}</div></form>
 {% endif %}

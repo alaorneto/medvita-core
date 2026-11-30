@@ -10,7 +10,7 @@ from .test_views import client_for, url
 
 def test_the_registration_shows_the_short_choices_as_named_radios(ready):  # noqa: F811
     html = client_for(ready.a.reception).get(url(ready, "create")).content.decode()
-    assert re.search(r'<fieldset class="form-field choice-group" data-group="sex"[^>]*><legend>Sexo', html)
+    assert re.search(r'<fieldset class="form-field choice-group[^"]*" data-group="sex"[^>]*><legend>Sexo', html)
     assert 'type="radio" name="sex" value="unknown"' in html and 'for=""' not in html
 
 

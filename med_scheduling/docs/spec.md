@@ -227,6 +227,8 @@ Agenda ou consulta que o ator não lê responde 404. Quem lê a agenda e não l�
 
 **Revisão vencida.** Ao salvar um tipo, os tipos de uma agenda, a grade (adicionar, alterar ou remover período) ou os períodos de um dia com a página aberta antes de outra mudança, nada é gravado e a página reabre com o estado atual e a mensagem de conflito.
 
+**Formulários e leitura (#162).** Consultório, profissional, sala, tipo de atendimento, nova agenda, bloqueio, lista de espera, agendamento online e configuração inicial têm seções na grade de 12 colunas. A marcação põe agenda, tipo, dia e duração na grade e, na etapa 2, as seções Encaixe e Detalhes da consulta. A página da consulta lê nas seções Marcação e Detalhes da consulta, com a prioridade nos dois modos. Quem só lê a configuração vê os dados do consultório no layout da edição; a lista de espera mostra o tipo de atendimento pedido.
+
 ### Integração com a página do paciente
 
 No `ready()`: a aba "Consultas" (`register_patient_section`, ordem 20), a linha do tempo ("Consulta agendada", "Consulta por ordem de chegada" enquanto ela não aconteceu, "Consulta realizada", "Falta", "Consulta cancelada", sem observação), o relatório do titular (data, código e situação de cada consulta legível; na ordem de chegada, o período em vez da hora; nunca a prioridade) e o passo "Agenda médica" da lista de configuração. Cada contribuição só mostra consultas de agendas que o ator lê.

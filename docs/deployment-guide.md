@@ -1,6 +1,6 @@
 # Guia de implantação
 
-Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/updates.md)); este guia só cobre o que é próprio da suíte.
+Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.12.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.12.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
 
 ## 1. Operador da plataforma
 
@@ -74,3 +74,7 @@ O agente não pula uma linha minor do núcleo: de `0.6.x` o caminho é `0.6.x �
 De `0.8.x` o caminho é `0.8.x → 0.9.0 → 0.10.0 → 0.11.0 → 0.11.1`, um passo por vez, cada um com as migrations dele ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.11.1/docs/updates.md)); a `0.11.1` corrige a atualização da `0.11.0` em instalações com dados de fluxos, então não pare na `0.11.0`. Instale a suíte compatível com a `v0.11.1` só depois do último passo: ela traz em cada app a migration `*_record_infrastructure` que o núcleo pede desde a `0.11.0` (proteção de `created_at`/`created_by`), aplicada pelo `migrate` da instalação.
 
 A `v0.11.0` endurece a segurança com padrões novos que valem sem mudança do lado da instalação (envelopes de clientes nativos sem assinatura recusados, entre outros): leia as mudanças incompatíveis no [CHANGELOG do núcleo](https://github.com/alaorneto/skeleton/blob/v0.11.1/CHANGELOG.md) antes de atualizar. A suíte não tem cliente nativo nem consumidor de eventos próprio; a app de referência dos testes passou a dizer o dono de cada consumidor (`owner_app`).
+
+## 10. Ao atualizar para o núcleo `v0.12.0`
+
+De `0.11.x` o próximo passo é a `0.12.0` ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.12.0/docs/updates.md)). Instale a suíte compatível com a `v0.12.0` só depois dele. A quebra da `v0.12.0` é só da operação do agente de deployment: ele roda apenas em containers. Uma instalação com systemd, com o backend Compose do host ou com `agent-install` precisa migrar para os containers do núcleo antes do passo. Num cluster, retire também as variáveis `SKELETON_CLUSTER_URL`, `SKELETON_CLUSTER_DIR`, `SKELETON_CLUSTER_BIND` e `SKELETON_CLUSTER_PORT`: o canal 9443 entre agentes deixou de existir, e a coordenação passou para o PostgreSQL. Leia as mudanças incompatíveis no [CHANGELOG do núcleo](https://github.com/alaorneto/skeleton/blob/v0.12.0/CHANGELOG.md). Para as apps da suíte não há mudança de dados nem de configuração.

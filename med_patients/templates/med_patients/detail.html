@@ -2,22 +2,9 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
 {% block content %}
 {% include "med_patients/_patient_header.html" %}
-<dl class="meta-list mb-6">
-  <dt>{% translate "Código" %}</dt><dd translate="no">{{ patient.code }}</dd>
-  <dt>{% translate "Nome completo" %}</dt><dd>{{ patient.full_name }}</dd>
-  <dt>{% translate "Data de nascimento" %}</dt><dd>{{ patient.birth_date|moment:"date" }}</dd>
-  <dt>{% translate "Sexo" %}</dt><dd>{{ patient.sex|patient_label:"sex" }}</dd>
-  <dt>{% translate "CPF" %}</dt><dd translate="no">{{ patient.cpf|patient_cpf|default:"—" }}</dd>
-  <dt>{% translate "Cartão Nacional de Saúde" %}</dt><dd translate="no">{{ patient.national_health_card|default:"—" }}</dd>
-  <dt>{% translate "Documento de identidade" %}</dt><dd translate="no">{{ patient.identity_document|default:"—" }}</dd>
-  <dt>{% translate "Nome da mãe" %}</dt><dd>{{ patient.mother_name|default:"—" }}</dd>
-  <dt>{% translate "Telefones" %}</dt><dd>{% if patient.phone or patient.phone_secondary %}{% if patient.phone %}<a href="tel:{{ patient.phone }}">{{ patient.phone|patient_phone }}</a>{% endif %}{% if patient.phone and patient.phone_secondary %} · {% endif %}{% if patient.phone_secondary %}<a href="tel:{{ patient.phone_secondary }}">{{ patient.phone_secondary|patient_phone }}</a>{% endif %}{% else %}—{% endif %}</dd>
-  <dt>{% translate "E-mail" %}</dt><dd>{% if patient.email %}<a href="mailto:{{ patient.email }}">{{ patient.email }}</a>{% else %}—{% endif %}</dd>
-  <dt>{% translate "Preferência de contato" %}</dt><dd>{{ patient.contact_preference|patient_label:"contact_preference" }}</dd>
-  <dt>{% translate "Endereço" %}</dt><dd>{{ patient|patient_address }}</dd>
-  <dt>{% translate "Observações administrativas" %}</dt><dd class="whitespace-pre-line">{{ patient.notes|default:"—" }}</dd>
-  {% if patient.deceased_on %}<dt>{% translate "Data do óbito" %}</dt><dd>{{ patient.deceased_on|moment:"date" }}</dd>{% endif %}
-</dl>
+{# The registration in the sections, labels and widths of its edit form (#162); "—" when empty. #}
+<div class="card max-w-3xl mb-6">{% include "skeleton/web/components/value-grid.html" with form=reading values=reading_values %}
+{% if patient.deceased_on %}<dl class="meta-list mt-4"><dt>{% translate "Data do óbito" %}</dt><dd>{{ patient.deceased_on|moment:"date" }}</dd></dl>{% endif %}</div>
 {% if patient.writable and not patient.anonymized_at %}
 {# The status change is rare and one choice registers a death: it waits behind a disclosure (#134); the death still asks for confirmation. #}
 <details class="patient-disclosure card max-w-xl med-patients-no-print"{% if status_form.errors %} open{% endif %}><summary>{% translate "Alterar situação" %}</summary>
