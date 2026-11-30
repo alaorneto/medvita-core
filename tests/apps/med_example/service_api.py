@@ -89,14 +89,17 @@ class ExampleService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def notes(self, *, actor: Any, patient_id: UUID) -> tuple[NoteInfo, ...]:
-        """The notes about a patient.
+        """The notes about a patient the actor reads.
 
-        Autorização: leitura do quadro.
-        Erros: NotFound sem quadro legível.
+        Autorização: leitura do quadro e do paciente (``PatientService.summary``), na organização do contexto.
+        Erros: NotFound sem quadro legível, para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
+        from applications.med_patients.service_api import PatientService
+
         board = _board(actor)
-        rows = ExampleNote.objects.filter(board=board, patient_id=as_uuid(patient_id, field="patient_id"))
+        patient = PatientService().summary(actor=actor, patient_id=as_uuid(patient_id, field="patient_id"))
+        rows = ExampleNote.objects.filter(board=board, patient_id=patient.sysid)
         return tuple(note_info(row) for row in rows.order_by("created_at", "sysid"))
 
     @service_method(read_only=True, since="0.1.0")

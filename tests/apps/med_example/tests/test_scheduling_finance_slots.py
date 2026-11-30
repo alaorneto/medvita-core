@@ -2,8 +2,9 @@
 
 "Atender" (records) and "Receber" (finance) are contributions to ``med_scheduling.appointment_actions``
 and show by the state of the appointment, on its page and on the reception board, next to the
-legacy action of the example app. The example app adds, for one test at a time, actions of its own
-and panels of the charge and of the receipt next to its registered ones.
+example app's own action ("Ver notas", ``slots.py``). The example app adds, for one test at a time,
+more actions and more panels of the charge and of the receipt around its own. The core's kit proves
+each of its contributions in ``test_extension_points.py`` (#179).
 """
 
 import re
@@ -121,7 +122,7 @@ def test_atender_and_receber_follow_the_state_of_the_appointment(ready, subtests
         "completed": ["med_finance.collect"],
     }
     for state, codes in expected.items():
-        with subtests.test("the service lists the slot's actions with the legacy one", state=state):
+        with subtests.test("the service lists the slot's actions with the example app's own", state=state):
             with ready.clinic.as_user(ready.clinic.a.reception) as actor:
                 found = SchedulingService().appointment_actions(
                     actor=actor, appointment_id=ready.appointments[state].sysid
@@ -136,7 +137,7 @@ def test_atender_and_receber_follow_the_state_of_the_appointment(ready, subtests
     with subtests.test("scheduled: neither"):
         bar = toolbar(page_of(ready, reception, "scheduled"))
         assert "Atender" not in bar and "Receber" not in bar
-    with subtests.test("arrived: Atender is the main action, then Receber and the legacy action, all by POST"):
+    with subtests.test("arrived: Atender is the main action, then Receber and the example app's action, all by POST"):
         bar = toolbar(page_of(ready, reception, "arrived"))
         assert post_form(route(ready, attend, "arrived"), "Atender", primary=True).search(bar)
         assert post_form(route(ready, collect, "arrived"), "Receber").search(bar)
@@ -337,7 +338,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
     charge_page = reverse("med_finance:charge", args=(ready.org, charge_id))
     receipt_page = reverse("med_finance:receipt", args=(ready.org, receipt.sysid))
     reception = client_for(ready.clinic.a.reception)
-    with subtests.test("without slot contributions: the registered panels as before"):
+    with subtests.test("without added contributions: the example app's own panels"):
         html = html_of(reception.get(charge_page))
         assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.fiscal"]
         assert f"Situação de exemplo: Pendente · {charge_id}" in html
@@ -362,7 +363,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
                     table_key="med_example.exampleboard",
                 )
             )
-        with subtests.test("charge: the slot's panels around the registered one, by order, with the sysid"):
+        with subtests.test("charge: the added panels around the example app's own, by order, with the sysid"):
             html = html_of(reception.get(charge_page))
             assert re.findall(r'data-panel="([a-z_.]+)"', html) == [
                 "med_example.early_charge",
@@ -370,7 +371,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
                 "med_example.late_charge",
             ]
             assert html.count(f"Situação de exemplo: Emitida · {charge_id}") == 2
-        with subtests.test("receipt: the slot's panel before the registered link; the broken one is hidden"):
+        with subtests.test("receipt: the added panel before the example app's link; the broken one is hidden"):
             html = html_of(reception.get(receipt_page))
             assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.early_receipt", "med_example.receipt"]
             assert '<p class="example-panel">Notas: 3</p>' in html and "Painel med_example.broken" not in html

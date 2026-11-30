@@ -1,0 +1,235 @@
+"""The reference contributions of the example app to every interface slot of the four apps (#175-#179).
+
+One contribution per slot the suite declares, by the slot's name only (``contribute``), without
+importing the owner app's screens. Each ``context`` or ``visible`` authorizes through a service API:
+the example app's own (``ExampleService.notes`` reads the board and the patient) or the owner's for
+the subject (the chart, the encounter, the document, the appointment, the charge, the receipt). So a
+person who does not read them, an organization that does not own the subject and a disabled app see
+nothing, and a link carries only the organization and the subject's ``sysid``.
+``tests/test_extension_points.py`` proves each one with the core's kit (``assert_slot_contract``).
+
+| Slot | Contribution | Kind |
+|---|---|---|
+| ``med_patients.tabs`` | ``med_example.notes_tab`` (page code ``med_example.notes``) | tab |
+| ``med_patients.summary`` | ``med_example.notes_panel`` (page code ``med_example.notes``) | panel |
+| ``med_patients.header_highlights`` | ``med_example.note_count`` | highlight |
+| ``med_patients.notices`` | ``med_example.keep_notice`` | notice |
+| ``med_records.clinical_highlights`` | ``med_example.chart_note_count`` | highlight |
+| ``med_records.chart_overview`` | ``med_example.chart_overview`` | panel |
+| ``med_records.encounter_draft_actions`` | ``med_example.draft_look`` | action |
+| ``med_records.encounter_panels`` | ``med_example.signature`` | panel |
+| ``med_records.document_panels`` | ``med_example.document`` | panel |
+| ``med_scheduling.appointment_actions`` | ``med_example.look`` | action (POST) |
+| ``med_finance.charge_panels`` | ``med_example.fiscal`` | panel |
+| ``med_finance.receipt_panels`` | ``med_example.receipt`` | panel |
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+
+def _notes(actor: Any, patient_id: UUID) -> tuple[Any, ...]:
+    from .service_api import ExampleService
+
+    return ExampleService().notes(actor=actor, patient_id=patient_id)
+
+
+# ------------------------------------------------------------------------------ patient page (#175)
+
+
+def _reads_notes(*, actor: Any, patient_id: UUID) -> bool:
+    """``visible`` of the "Notas" tab: who reads the notes about the patient (NotFound hides it)."""
+    _notes(actor, patient_id)
+    return True
+
+
+def _note_count(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Context of the "Resumo" panel: how many notes, read by the app's own service (NotFound hides it)."""
+    return {"note_count": len(_notes(actor, patient_id))}
+
+
+def _note_highlight(*, request: Any, actor: Any, patient_id: UUID) -> Any:
+    """Highlight of the patient header: how many notes, with a link to them (NotFound hides it)."""
+    from skeleton.system.slots import Highlight
+
+    return Highlight(
+        label="Notas de exemplo",
+        value=len(_notes(actor, patient_id)),
+        tone="info",
+        href_name="med_example:notes",
+        href_args=("patient_id",),
+    )
+
+
+def _keep_notice(*, request: Any, actor: Any, patient_id: UUID) -> Any:
+    """Notice below the patient header: a note marked to keep; nothing otherwise."""
+    from skeleton.system.slots import Notice
+
+    if not any(note.keep for note in _notes(actor, patient_id)):
+        return None
+    return Notice(tone="warning", title="Nota de exemplo marcada para guardar")
+
+
+# ----------------------------------------------------------------------------- records screens (#176)
+
+
+def _chart_note_highlight(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID) -> Any:
+    """Highlight of the clinical strip: how many notes about the chart's patient (NotFound hides it)."""
+    from skeleton.system.slots import Highlight
+
+    return Highlight(label="Notas clínicas de exemplo", value=len(_notes(actor, patient_id)), tone="info")
+
+
+def _chart_overview(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID) -> dict[str, Any] | None:
+    """Panel of the chart tab: the chart read by the records service, then the notes about its patient."""
+    from applications.med_records.service_api import RecordsService
+
+    chart = RecordsService().chart(actor=actor, chart_id=chart_id)
+    if chart.patient_id != patient_id:
+        return None
+    return {"note_count": len(_notes(actor, patient_id))}
+
+
+def _draft_look(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID, encounter_id: UUID) -> None:
+    """Action of the draft editor: enabled for who reads the notes; NotFound (no board) hides it."""
+    _notes(actor, patient_id)
+
+
+def _signature(*, actor: Any, encounter_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Panel of the signed encounter: the seal checked by the records service, no clinical content.
+
+    ``verify_encounter`` reads the archive and records nothing in the trail: whoever does not read
+    it, or the encounter of another organization, gets NotFound, which hides the panel.
+    """
+    from applications.med_records.service_api import RecordsService
+
+    RecordsService().verify_encounter(actor=actor, encounter_id=encounter_id)
+    return {"encounter_id": encounter_id}
+
+
+def _document(*, actor: Any, document_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Panel of the issued document: a link to the app's page, after the records service read the archive."""
+    from applications.med_records.service_api import RecordsService
+
+    RecordsService().verify_document(actor=actor, document_id=document_id)
+    return {"document_id": document_id}
+
+
+# --------------------------------------------------------------------------- agenda and finance (#177)
+
+
+def _look_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Ver notas": an appointment that arrived, of a patient whose notes the actor reads."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    if detail.appointment.status != "arrived":
+        return False
+    _notes(actor, detail.appointment.patient_id)
+    return True
+
+
+def _fiscal_situation(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Panel of the charge: what the app would read from its own service, after the cash desk's read."""
+    from applications.med_finance.service_api import FinanceService
+
+    FinanceService().charge(actor=actor, charge_id=charge_id)
+    return {"situation": "Pendente", "charge_id": charge_id}
+
+
+def _receipt(*, actor: Any, receipt_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Panel of the receipt: a link to the app's page, after the cash desk's read."""
+    from applications.med_finance.service_api import FinanceService
+
+    FinanceService().receipt(actor=actor, receipt_id=receipt_id)
+    return {"receipt_id": receipt_id}
+
+
+def contributions() -> tuple[Any, ...]:
+    """The contribution of the example app to each slot of the four apps, in the table's order."""
+    from skeleton.system.slots import SlotContribution
+
+    def made(slot: str, name: str, label: str, order: int = 90, **values: Any) -> SlotContribution:
+        return SlotContribution(slot=slot, name=name, owner_app="med_example", label=label, order=order, **values)
+
+    return (
+        # One code on the patient page: the tab and the panel take the suffixes the page leaves out of it.
+        made("med_patients.tabs", "med_example.notes_tab", "Notas", visible=_reads_notes, url_name="med_example:notes"),
+        made(
+            "med_patients.summary",
+            "med_example.notes_panel",
+            "Notas de exemplo",
+            context=_note_count,
+            template="med_example/summary_panel.html",
+        ),
+        made("med_patients.header_highlights", "med_example.note_count", "Notas de exemplo", context=_note_highlight),
+        made("med_patients.notices", "med_example.keep_notice", "Nota para guardar", context=_keep_notice),
+        made(
+            "med_records.clinical_highlights",
+            "med_example.chart_note_count",
+            "Notas clínicas de exemplo",
+            context=_chart_note_highlight,
+        ),
+        made(
+            "med_records.chart_overview",
+            "med_example.chart_overview",
+            "Visão de exemplo",
+            context=_chart_overview,
+            template="med_example/summary_panel.html",
+        ),
+        made(
+            "med_records.encounter_draft_actions",
+            "med_example.draft_look",
+            "Avaliação de exemplo desta consulta",
+            context=_draft_look,
+            url_name="med_example:draft_look",
+        ),
+        made(
+            "med_records.encounter_panels",
+            "med_example.signature",
+            "Assinatura de exemplo",
+            order=100,
+            context=_signature,
+            template="med_example/encounter_panel.html",
+        ),
+        made(
+            "med_records.document_panels",
+            "med_example.document",
+            "Documento de exemplo",
+            order=100,
+            context=_document,
+            template="med_example/document_panel.html",
+        ),
+        made(
+            "med_scheduling.appointment_actions",
+            "med_example.look",
+            "Ver notas",
+            visible=_look_fits,
+            url_name="med_example:look",
+            method="post",
+        ),
+        made(
+            "med_finance.charge_panels",
+            "med_example.fiscal",
+            "Nota de exemplo",
+            context=_fiscal_situation,
+            template="med_example/charge_panel.html",
+        ),
+        made(
+            "med_finance.receipt_panels",
+            "med_example.receipt",
+            "Recibo de exemplo",
+            context=_receipt,
+            template="med_example/receipt_panel.html",
+        ),
+    )
+
+
+def contribute_all() -> None:
+    """Called in ``ready()``: every contribution of the table, by the slots' names only."""
+    from skeleton.system.slots import contribute
+
+    for contribution in contributions():
+        contribute(contribution)

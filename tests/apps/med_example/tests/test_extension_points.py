@@ -1,15 +1,25 @@
 """Every extension point of the four apps, used by an app that changes none of them."""
 
+import logging
+import re
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
+from django.test import Client
+from django.urls import reverse
 
 from applications.med_finance.service_api import FinanceService
 from applications.med_patients.service_api import PatientService, summary_panel_context
 from applications.med_records.service_api import ConsumptionInput, RecordsService
 from applications.med_scheduling.service_api import SchedulingService
-from skeleton.service_api import Conflict
+from skeleton.service_api import Conflict, NotFound
 from skeleton.service_api.records import RecordSealService
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.jobs import run_pending_jobs
+from skeleton.testing.slots import SLOT_CONTRACT_STEPS, assert_slot_contract, isolated_slots
 from tests.journey import monday_at, new_patient, set_up
 
 from ..service_api import ExampleService
@@ -151,9 +161,6 @@ def _paid_charge(clinic, patient):
 
 
 def test_finance_panels(ready):
-    from django.test import Client
-    from django.urls import reverse
-
     clinic, patient, _appointment = ready
     charge_id, _payment, receipt = _paid_charge(clinic, patient)
     org = clinic.org_a.pk
@@ -178,9 +185,6 @@ def test_finance_panels(ready):
 
 
 def test_records_panels_and_the_kind_of_an_issued_document(ready):
-    from django.test import Client
-    from django.urls import reverse
-
     from skeleton.testing.events import capture_events
 
     clinic, patient, appointment = ready
@@ -239,3 +243,379 @@ def test_records_panels_and_the_kind_of_an_issued_document(ready):
         with clinic.as_user(clinic.a.doctor) as doctor:
             other = records.start_encounter(actor=doctor, chart_id=chart.sysid, idempotency_key="panel-off")
             assert records.consumable_items(actor=doctor, encounter_id=other.header.sysid) == ()
+
+
+# ---------------------------------------------------------------------- the slots, by the core's kit (#179)
+
+SUITE = ("med_patients", "med_scheduling", "med_records", "med_finance")
+
+
+@pytest.fixture
+def both(clinic):
+    """A and B with the four apps, the example board of each shared with the professionals only, and one
+    person of both organizations in the reception and the professionals: the person the kit lets see each
+    contribution."""
+    prepared = {side.pk: set_up(clinic, side) for side in (clinic.a, clinic.b)}
+    open_app("med_example")
+    for side in (clinic.a, clinic.b):
+        activate_app("med_example", side.pk)
+        with clinic.as_user(side.admin, side.organization) as admin:
+            ExampleService().setup(
+                actor=admin,
+                writer_group_ids=(side.groups["professionals"],),
+                idempotency_key="board",
+            )
+    person = clinic.shared_person("example-slots", ("reception", "professionals"))
+    scenario = SimpleNamespace(a=clinic.org_a, b=clinic.org_b, admin_a=clinic.a.admin)
+    return SimpleNamespace(clinic=clinic, prepared=prepared, person=person, scenario=scenario)
+
+
+def _key():
+    return uuid4().hex
+
+
+def _patient(both, organization):
+    """A patient of the organization with a note marked to keep (the notice has something to say)."""
+    side = both.clinic.side(organization)
+    patient = new_patient(both.clinic, side, full_name="Paciente do Contrato")
+    with both.clinic.as_user(side.doctor, organization) as actor:
+        ExampleService().add_note(actor=actor, patient_id=patient.sysid, text="Guardar", keep=True)
+    return patient
+
+
+def patient_subject(both, organization):
+    return {"patient_id": _patient(both, organization).sysid}
+
+
+def chart_subject(both, organization):
+    patient = _patient(both, organization)
+    side = both.clinic.side(organization)
+    with both.clinic.as_user(side.doctor, organization) as doctor:
+        chart = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
+    return {"patient_id": patient.sysid, "chart_id": chart.sysid}
+
+
+def draft_subject(both, organization):
+    subject = chart_subject(both, organization)
+    side = both.clinic.side(organization)
+    with both.clinic.as_user(side.doctor, organization) as doctor:
+        draft = RecordsService().start_encounter(actor=doctor, chart_id=subject["chart_id"], idempotency_key=_key())
+    return {**subject, "encounter_id": draft.header.sysid}
+
+
+def encounter_subject(both, organization):
+    """A signed encounter."""
+    subject = chart_subject(both, organization)
+    side = both.clinic.side(organization)
+    records = RecordsService()
+    with both.clinic.as_user(side.doctor, organization) as doctor:
+        draft = records.start_encounter(actor=doctor, chart_id=subject["chart_id"], idempotency_key=_key())
+        draft = records.save_section(
+            actor=doctor,
+            encounter_id=draft.header.sysid,
+            section_type="med_records.free_text",
+            text="Consulta de rotina.",
+            expected_revision=draft.header.revision,
+        )
+        signed = records.sign_encounter(
+            actor=doctor, encounter_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+    return {"encounter_id": signed.header.sysid}
+
+
+def document_subject(both, organization):
+    """An issued document of the example app's kind."""
+    subject = chart_subject(both, organization)
+    side = both.clinic.side(organization)
+    records = RecordsService()
+    with both.clinic.as_user(side.doctor, organization) as doctor:
+        document = records.draft_document(
+            actor=doctor, chart_id=subject["chart_id"], kind="med_example.letter", idempotency_key=_key()
+        )
+        issued = records.issue_document(
+            actor=doctor, document_id=document.header.sysid, expected_revision=document.header.revision
+        )
+    return {"document_id": issued.header.sysid}
+
+
+def appointment_subject(both, organization):
+    """An appointment that arrived: "Ver notas" fits it."""
+    patient = _patient(both, organization)
+    side = both.clinic.side(organization)
+    prepared = both.prepared[organization.pk]
+    scheduling = SchedulingService()
+    with both.clinic.as_user(side.reception, organization) as actor:
+        booked = scheduling.book(
+            actor=actor,
+            schedule_id=prepared.schedule.sysid,
+            patient_id=patient.sysid,
+            appointment_type_id=prepared.kind.sysid,
+            starts_at=monday_at(9),
+            idempotency_key=_key(),
+        )
+        arrived = scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
+    return {"appointment_id": arrived.sysid}
+
+
+def _charge(both, organization):
+    patient = _patient(both, organization)
+    side = both.clinic.side(organization)
+    with both.clinic.as_user(side.reception, organization) as actor:
+        return ExampleService().bill(
+            actor=actor, patient_id=patient.sysid, amount=8000, key=_key(), idempotency_key=_key()
+        )
+
+
+def charge_subject(both, organization):
+    return {"charge_id": _charge(both, organization)}
+
+
+def receipt_subject(both, organization):
+    """The receipt of a charge of the example app, paid in cash."""
+    charge_id = _charge(both, organization)
+    side = both.clinic.side(organization)
+    finance = FinanceService()
+    with both.clinic.as_user(side.reception, organization) as actor:
+        charge = finance.charge(actor=actor, charge_id=charge_id).charge
+        if charge.status == "draft":
+            charge = finance.confirm_charge(actor=actor, charge_id=charge_id, expected_revision=charge.revision).charge
+        if finance.current_session(actor=actor) is None:
+            finance.open_session(actor=actor, idempotency_key=_key())
+        finance.register_payment(
+            actor=actor,
+            charge_id=charge_id,
+            method="cash",
+            amount=8000,
+            expected_revision=charge.revision,
+            idempotency_key=_key(),
+        )
+        receipt = finance.receipts(actor=actor, charge_id=charge_id).items[0]
+    return {"receipt_id": receipt.sysid}
+
+
+# Each contribution of the example app (``slots.py``): how the kit makes its subject, and who of A must
+# not see it. The reception reads the patients, the agenda and the cash desk, not the board nor the
+# clinical archive; the doctor reads the board and the archive, not the cash desk.
+CONTRACTS = {
+    "med_example.notes_tab": (patient_subject, "reception"),
+    "med_example.notes_panel": (patient_subject, "reception"),
+    "med_example.note_count": (patient_subject, "reception"),
+    "med_example.keep_notice": (patient_subject, "reception"),
+    "med_example.chart_note_count": (chart_subject, "reception"),
+    "med_example.chart_overview": (chart_subject, "reception"),
+    "med_example.draft_look": (draft_subject, "reception"),
+    "med_example.signature": (encounter_subject, "reception"),
+    "med_example.document": (document_subject, "reception"),
+    "med_example.look": (appointment_subject, "reception"),
+    "med_example.fiscal": (charge_subject, "doctor"),
+    "med_example.receipt": (receipt_subject, "doctor"),
+}
+
+
+def test_every_slot_of_the_suite_has_a_reference_contribution_under_contract():
+    """Acceptance: each slot the four apps declare has one contribution of the example app, proved below."""
+    from skeleton.service_api.inspection import app_slots
+
+    from ..slots import contributions
+
+    found = app_slots()
+    declared = {slot.name for label in SUITE for slot in found[label].slots}
+    registered = {(item.slot, item.name) for item in found["med_example"].contributions}
+    ours = {contribution.slot: contribution.name for contribution in contributions()}
+    assert set(ours) == declared
+    assert set(ours.items()) == registered
+    assert set(ours.values()) == set(CONTRACTS)
+
+
+@pytest.mark.parametrize("name", sorted(CONTRACTS))
+def test_each_contribution_passes_the_core_slot_contract(both, name):
+    """Acceptance: default deny, both apps switched off, organization B, a failing context and the links."""
+    factory, denied = CONTRACTS[name]
+    steps = assert_slot_contract(
+        name,
+        scenario=both.scenario,
+        subject_factory=lambda organization: factory(both, organization),
+        allowed_actor=both.person,
+        denied_actor=getattr(both.clinic.a, denied),
+    )
+    assert steps == tuple(SLOT_CONTRACT_STEPS)
+
+
+# The kit draws every slot with the core (``resolve_slot``/``render_slot``). The patient page and the
+# appointment page draw tabs and actions in their own frame, from the suite's own filter
+# (``PatientService.page_tabs`` and ``SchedulingService.appointment_actions``, which run ``visible``
+# but never ``context``); the appointment page then runs through the core only an action that has a
+# ``context``. So the same contract is proved again on those two pages, step by step.
+
+# The suite apps and the example app, each after the apps it depends on.
+CHAIN = ("med_patients", "med_scheduling", "med_records", "med_finance", "med_example")
+
+
+@contextmanager
+def _owner_disabled(clinic, label):
+    """``label`` disabled in A with every app after it in ``CHAIN``; all enabled again after, ``label`` first."""
+    with ExitStack() as stack:
+        for item in reversed(CHAIN[CHAIN.index(label) :]):
+            stack.enter_context(clinic.app_disabled(item))
+        yield
+
+
+FAILING = "med_example.failing"
+FAILING_LABEL = "Encaixe que falha"
+
+
+@contextmanager
+def _failing_twin(name, **values):
+    """A twin of the contribution ``name`` (``FAILING``, labelled ``FAILING_LABEL``) with ``values``, for the block."""
+    from skeleton.system.slots import contribute
+
+    from ..slots import contributions
+
+    original = next(item for item in contributions() if item.name == name)
+    with isolated_slots():
+        contribute(replace(original, name=FAILING, label=FAILING_LABEL, **values))
+        yield
+
+
+@contextmanager
+def _failures(logger_name, event, name):
+    """The records of ``event`` about the contribution ``name`` that ``logger_name`` writes in the block."""
+    found = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            reason = getattr(record, "contribution", "") or getattr(record, "reason_code", "")
+            if event in (record.getMessage(), getattr(record, "event", "")) and reason == name:
+                found.append(record)
+
+    logger = logging.getLogger(logger_name)
+    handler = Keep(logging.WARNING)
+    disabled = logger.disabled
+    logger.addHandler(handler)
+    logger.disabled = False
+    try:
+        yield found
+    finally:
+        logger.removeHandler(handler)
+        logger.disabled = disabled
+
+
+def _explode(**kwargs):
+    raise RuntimeError("Nome Que Não Vai Ao Log")
+
+
+def _get(user, address):
+    client = Client()
+    client.force_login(user)
+    return client.get(address)
+
+
+def _example_links(html, attribute):
+    return [value for value in re.findall(rf'{attribute}="([^"]+)"', html) if "/apps/med_example/" in value]
+
+
+def test_the_tab_keeps_the_slot_contract_on_the_patient_page(both, subtests):
+    clinic, person = both.clinic, both.person
+    org_a, org_b = clinic.org_a.pk, clinic.org_b.pk
+    patient = patient_subject(both, clinic.org_a)["patient_id"]
+    page = reverse("med_patients:detail", args=(org_a, patient))
+    link = reverse("med_example:notes", args=(org_a, patient))
+    nav = re.compile(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', re.S)
+
+    def tabs(user, organization=None):
+        with clinic.as_user(user, organization) as actor:
+            return [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=patient)]
+
+    def shown(user, address=page):
+        response = _get(user, address)
+        assert response.status_code == 200
+        return nav.search(response.content.decode()).group(1)
+
+    with subtests.test("1. the allowed person sees it, on the page and in the service"):
+        assert _example_links(shown(person), "href") == [link] and "med_example.notes" in tabs(person)
+    with subtests.test("2. the reception reads the patient, not the notes"):
+        assert link not in shown(clinic.a.reception) and "med_example.notes" not in tabs(clinic.a.reception)
+    with subtests.test("3. the example app disabled, then enabled again"):
+        with clinic.app_disabled("med_example"):
+            assert link not in shown(person)
+        assert link in shown(person)
+    with subtests.test("4. the patient app disabled: no page, no tab; enabled again"):
+        with _owner_disabled(clinic, "med_patients"):
+            response = _get(person, page)
+            assert response.status_code != 200 and link not in response.content.decode()
+        assert link in shown(person)
+    with subtests.test("5. organization B: its own patient (the control); A's patient is not found"):
+        other = patient_subject(both, clinic.org_b)["patient_id"]
+        found = _example_links(shown(person, reverse("med_patients:detail", args=(org_b, other))), "href")
+        assert found == [reverse("med_example:notes", args=(org_b, other))]
+        assert _get(person, reverse("med_patients:detail", args=(org_b, patient))).status_code == 404
+        with pytest.raises(NotFound), clinic.as_user(person, clinic.org_b) as actor:
+            PatientService().page_tabs(actor=actor, patient_id=patient)
+    with subtests.test("6. a visible that fails: the page stands without that tab, the failure logged"):
+        logger = "applications.med_patients.slots"
+        with (
+            _failing_twin("med_example.notes_tab", visible=_explode),
+            _failures(logger, "med_patients.contribution_failed", FAILING) as failures,
+        ):
+            assert FAILING_LABEL not in shown(person) and link in shown(person)
+        assert failures and all("Nome Que" not in repr(record.__dict__.get("error")) for record in failures)
+    with subtests.test("7. the link carries only the organization and the patient's sysid"):
+        assert _example_links(shown(person), "href") == [link] and "?" not in link
+
+
+def test_the_action_keeps_the_slot_contract_on_the_appointment_page(both, subtests):
+    clinic, person = both.clinic, both.person
+    org_a, org_b = clinic.org_a.pk, clinic.org_b.pk
+    appointment = appointment_subject(both, clinic.org_a)["appointment_id"]
+    page = reverse("med_scheduling:appointment", args=(org_a, appointment))
+    route = reverse("med_example:look", args=(org_a, appointment))
+
+    def actions(user, organization=None):
+        with clinic.as_user(user, organization) as actor:
+            found = SchedulingService().appointment_actions(actor=actor, appointment_id=appointment)
+        return [item.code for item in found]
+
+    def html(user, address=page):
+        response = _get(user, address)
+        assert response.status_code == 200
+        return response.content.decode()
+
+    form = f'<form method="post" action="{route}">'
+    with subtests.test("1. the allowed person sees it, a POST form, and the service lists it"):
+        assert form in html(person) and "med_example.look" in actions(person)
+    with subtests.test("2. the reception reads the agenda, not the notes"):
+        assert route not in html(clinic.a.reception) and "med_example.look" not in actions(clinic.a.reception)
+    with subtests.test("3. the example app disabled, then enabled again"):
+        with clinic.app_disabled("med_example"):
+            assert route not in html(person)
+        assert form in html(person)
+    with subtests.test("4. the agenda disabled: no page, no action; enabled again"):
+        with _owner_disabled(clinic, "med_scheduling"):
+            response = _get(person, page)
+            assert response.status_code != 200 and route not in response.content.decode()
+        assert form in html(person)
+    with subtests.test("5. organization B: its own appointment (the control); A's is not found"):
+        other = appointment_subject(both, clinic.org_b)["appointment_id"]
+        found = _example_links(html(person, reverse("med_scheduling:appointment", args=(org_b, other))), "action")
+        assert found == [reverse("med_example:look", args=(org_b, other))]
+        assert _get(person, reverse("med_scheduling:appointment", args=(org_b, appointment))).status_code == 404
+        with pytest.raises(NotFound):
+            actions(person, clinic.org_b)
+    with subtests.test("6. a visible that fails: the page stands without that action, the failure logged"):
+        logger = "applications.med_scheduling.interface_slots"
+        with (
+            _failing_twin("med_example.look", visible=_explode),
+            _failures(logger, "med_scheduling.contribution_failed", FAILING) as failures,
+        ):
+            assert FAILING_LABEL not in html(person) and form in html(person)
+        assert failures
+    with subtests.test("6. a context that fails: the page runs it through the core and leaves that action out"):
+        with (
+            _failing_twin("med_example.look", context=_explode),
+            _failures("skeleton.security", "slots.contribution_failed", FAILING) as failures,
+        ):
+            assert FAILING_LABEL not in html(person) and form in html(person)
+            assert FAILING in actions(person)  # The service runs no context: the screens leave it out.
+        assert failures
+    with subtests.test("7. the form posts to the route with only the organization and the appointment's sysid"):
+        assert _example_links(html(person), "action") == [route] and "?" not in route

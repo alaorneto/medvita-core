@@ -1,8 +1,9 @@
 """The slots of the records screens (#176), filled by an app that changes none of the four.
 
-The example app puts a highlight in the clinical strip and an action in the draft editor; here it
-also adds, for one test at a time, a panel of the chart tab, panels of the signed encounter and of
-the issued document, and contributions that fail.
+The example app (``slots.py``) puts a highlight in the clinical strip, a panel above the encounters of
+the chart tab, an action in the draft editor and panels of the signed encounter and of the issued
+document; here it also adds, for one test at a time, more panels around its own and contributions
+that fail. The core's kit proves each of its contributions in ``test_extension_points.py`` (#179).
 """
 
 import re
@@ -171,10 +172,6 @@ def test_a_disabled_app_takes_its_contributions_away(ready, subtests):
         assert HIGHLIGHT in html and ACTION in html
 
 
-def _overview(*, request, actor, patient_id, chart_id):
-    return {"note_count": len(ExampleService().notes(actor=actor, patient_id=patient_id))}
-
-
 def _record_panel(*, request, actor, **target):
     """A panel of a signed record: the page hands the record's sysid to the template (the gate is the board's table)."""
     return {}
@@ -184,19 +181,9 @@ def _document_panel(*, request, actor, document_id):
     return {"note_count": 7}
 
 
-def test_the_panels_take_their_place_by_order_with_the_registered_ones(ready, subtests):
+def test_the_panels_take_their_place_by_order_around_the_example_app_s_own(ready, subtests):
     clinic, _patient, _chart, _draft, signed, _issued, urls = ready
     with isolated_slots():
-        contribute(
-            SlotContribution(
-                slot="med_records.chart_overview",
-                name="med_example.chart_overview",
-                owner_app="med_example",
-                label="Visão de exemplo",
-                context=_overview,
-                template="med_example/summary_panel.html",
-            )
-        )
         for slot, name, order, context, template in (
             ("med_records.encounter_panels", "med_example.early_encounter", 10, _record_panel, "encounter_panel"),
             ("med_records.encounter_panels", "med_example.late_encounter", 200, _record_panel, "encounter_panel"),
@@ -215,11 +202,11 @@ def test_the_panels_take_their_place_by_order_with_the_registered_ones(ready, su
                 )
             )
         doctor = client_for(clinic.a.doctor)
-        with subtests.test("chart tab: the overview above the encounters"):
+        with subtests.test("chart tab: the example app's overview above the encounters"):
             html = html_of(doctor.get(urls["chart"]))
             assert "Visão de exemplo" in html and '<p class="example-panel">Notas: 1</p>' in html
             assert html.index("Visão de exemplo") < html.index('id="encounters-heading"')
-        with subtests.test("signed encounter: the slot's panels around the registered one, by order"):
+        with subtests.test("signed encounter: the added panels around the example app's own, by order"):
             html = html_of(doctor.get(urls["encounter"]))
             assert re.findall(r'data-panel="([a-z_.]+)"', html) == [
                 "med_example.early_encounter",
@@ -227,7 +214,7 @@ def test_the_panels_take_their_place_by_order_with_the_registered_ones(ready, su
                 "med_example.late_encounter",
             ]
             assert html.count(f"Assinar o atendimento {signed.header.sysid}") == 3  # The sysid reaches each template.
-        with subtests.test("issued document: the slot's panel before the registered link"):
+        with subtests.test("issued document: the added panel before the example app's link"):
             html = html_of(doctor.get(urls["document"]))
             assert re.findall(r'data-panel="([a-z_.]+)"', html) == [
                 "med_example.early_document",
@@ -291,7 +278,7 @@ def test_a_contribution_that_fails_is_hidden_and_the_editor_stands(ready, subtes
             for text in ("Quebrado", "Ação quebrada"):
                 assert text not in html
             assert "Destaque que funciona" in html and HIGHLIGHT in html and ACTION in html
-        with subtests.test("the signed encounter keeps its registered panel"):
+        with subtests.test("the signed encounter keeps the example app's own panel"):
             html = html_of(doctor.get(urls["encounter"]))
             assert "Painel quebrado" not in html and 'data-panel="med_example.signature"' in html
         with subtests.test("the editor's form still saves without JavaScript, a plain POST"):
