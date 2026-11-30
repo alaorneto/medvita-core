@@ -145,6 +145,8 @@ O formulário do paciente vem em quatro grupos (`fieldset` com `legend`): Identi
 
 As abas vão por uso (`page_tabs`): Resumo, as abas das outras apps (`register_patient_section`, por `order`: Consultas, Prontuário, Financeiro), Cadastro, Linha do tempo e Privacidade. Responsáveis, Convênios e Consentimentos são subabas de Cadastro (#149): a página de cada uma marca a aba Cadastro e mostra a segunda faixa (Dados do paciente, Responsáveis, Convênios, Consentimentos), para que a faixa principal caiba inteira e Privacidade esteja sempre à vista; uma aba de outra app com `order` acima de 55 vem depois delas, e todas somem com a app desativada. O título da aba do navegador leva o código do paciente, nunca o nome. O termo anexado recebe um nome fixo, porque o nome do arquivo enviado pode trazer o nome da pessoa.
 
+**Formulários e leitura (#162).** Paciente, responsável, convênio e consentimento têm seções com título na grade de 12 colunas (`sections` do formulário): paciente em Identificação, Contato, Endereço e Observações; responsável em Identificação, Vínculo (relação e papéis), Contato e Observações. A aba Cadastro lê o paciente com o mesmo formulário (`value-grid.html` do núcleo): mesmas seções, rótulos e larguras, "—" no vazio, telefones e e-mail como link. Responsáveis mostram CPF e observações; convênios, o registro ANS e o titular; consentimentos, a forma de coleta, a versão do termo e a observação.
+
 ### API REST
 
 Em `/api/v1/o/<org>/apps/med_patients/`:

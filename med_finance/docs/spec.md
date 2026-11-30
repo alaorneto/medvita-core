@@ -119,6 +119,8 @@ Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e esc
 | `patient_section` | Aba "Financeiro" do paciente: contas e saldo |
 | `setup` | Configuração inicial (administradores) |
 
+**Formulários e leitura (#162).** A configuração e o pagador da conta nova têm seções com título; os formulários de cartão (abrir, movimentar e fechar o caixa, receber, item de preço, linhas da conta) têm um grupo sem título na grade de 12 colunas, porque o cartão já os nomeia. A conta lê o pagador e o CPF ou CNPJ dele na seção Pagador, com "—" no vazio; cada pagamento com cartão mostra o código de autorização. A sessão de caixa lê a abertura e o fechamento nos campos dos formulários e mantém o resumo de valores embaixo.
+
 ### API REST
 
 Em `/api/v1/o/<org>/apps/med_finance/`, valores em centavos:

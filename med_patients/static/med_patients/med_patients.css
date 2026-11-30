@@ -1,10 +1,5 @@
 /* Patients app: only what the core components do not cover. */
 
-/* The patient form in four groups (#134): a legend in the size of the core's section heading, a hairline between groups. */
-.patient-fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-.patient-fieldset + .patient-fieldset { margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px solid var(--color-default); }
-.patient-fieldset > legend { float: left; width: 100%; margin-bottom: 1rem; padding: 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; color: var(--color-heading); }
-.patient-fieldset > legend + * { clear: both; }
 
 /* "Alterar situação": a disclosure under the patient's data, closed until someone asks for it. */
 .patient-disclosure > summary { cursor: pointer; font-weight: 600; color: var(--color-fg-brand); min-height: 2.75rem; display: flex; align-items: center; }

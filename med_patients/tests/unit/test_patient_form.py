@@ -17,13 +17,39 @@ OTHER_ORG = UUID("00000000-0000-4000-8000-0000000000b2")
 BOOK = f"/o/{ORG}/apps/med_scheduling/book/"
 
 
-def test_the_form_comes_in_four_groups_with_every_field_once():
+def _layout(form):
+    """``[(title, [(name, span), ...]), ...]`` as the core's ``form_layout`` filter gives it to the templates."""
+    from django.template import Context, Template
+
+    text = Template(
+        "{% load skeleton_format %}{% for group in form|form_layout %}|{{ group.title }}"
+        "{% for item in group.fields %};{{ item.bound.name }}:{{ item.span }}{% endfor %}{% endfor %}"
+    ).render(Context({"form": form}))
+    groups = []
+    for chunk in text.split("|")[1:]:
+        title, *items = chunk.split(";")
+        groups.append((title, [(name, int(span)) for name, span in (item.split(":") for item in items)]))
+    return groups
+
+
+def test_the_form_comes_in_four_sections_with_every_field_once():
     form = PatientForm()
-    groups = form.groups()
-    assert [str(legend) for legend, _fields in groups] == ["Identificação", "Contato", "Endereço", "Observações"]
-    names = [field.name for _legend, fields in groups for field in fields]
+    groups = _layout(form)
+    assert [title for title, _fields in groups] == ["Identificação", "Contato", "Endereço", "Observações"]
+    names = [name for _title, fields in groups for name, _span in fields]
     assert sorted(names) == sorted(form.fields) and len(names) == len(set(names))
-    assert [field.name for field in groups[3][1]] == ["notes"]
+    assert [name for name, _span in groups[3][1]] == ["notes"]
+    # The address reads as the issue drew it: CEP, city and state; street and number; complement and district.
+    address = groups[2][1]
+    assert address == [
+        ("postal_code", 3),
+        ("city", 7),
+        ("state", 2),
+        ("street", 10),
+        ("number", 2),
+        ("complement", 5),
+        ("district", 7),
+    ]
 
 
 def test_the_masks_are_only_marks_for_the_optional_script():

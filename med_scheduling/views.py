@@ -1728,7 +1728,15 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             request,
             organization_id,
             "waitlist",
-            entries=[{"entry": entry, "patient": names.get(entry.patient_id)} for entry in page.items],
+            # The kind asked for is shown too (#162): it was collected and never read back.
+            entries=[
+                {
+                    "entry": entry,
+                    "patient": names.get(entry.patient_id),
+                    "kind": {item.sysid: item.name for item in types}.get(entry.appointment_type_id),
+                }
+                for entry in page.items
+            ],
             next_url=next_url,
             form=form,
             practice=practice,
@@ -1876,6 +1884,7 @@ def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             organization_id,
             "settings",
             practice=practice,
+            practice_reading=scheduling_forms.PracticeForm(initial=practice_initial),
             professionals=_service().professionals(actor=request.user, active_only=False),
             rooms=_service().rooms(actor=request.user, active_only=False),
             types=_service().appointment_types(actor=request.user, active_only=False),

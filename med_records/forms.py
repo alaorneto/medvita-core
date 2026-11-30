@@ -151,18 +151,40 @@ class SectionForm(PrivateForm):
         return data
 
 
+# The vital signs on the 12-column grid (#162): the pressure and the rates on one row, then the
+# temperature, saturation and glucose, then weight and height (the BMI is read next to them).
+SECTION_LAYOUTS = {
+    "med_records.vitals": (
+        ("systolic", 3),
+        ("diastolic", 3),
+        ("heart_rate", 3),
+        ("respiratory_rate", 3),
+        ("temperature", 4),
+        ("spo2", 4),
+        ("glucose", 4),
+        ("weight", 6),
+        ("height", 6),
+    ),
+}
+
+
 def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
     """A form with one field per structured field of the section type, plus the free text.
 
     A card nobody typed in is not checked (``empty_permitted``): a new section left blank is not a
     section yet. The browser does not check required fields: every button of the editor saves.
+    The card is the section's group: a known layout puts its fields on the grid, untitled.
     """
     fields: dict[str, Any] = {field.name: _field(field) for field in section_type.fields}
     if section_type.has_text:
         fields["text"] = forms.CharField(
             label=gettext("Texto"), required=False, widget=forms.Textarea(attrs={"rows": 5})
         )
-    form_class = type("SectionForm", (SectionForm,), {**fields, "section_type": section_type})
+    extra: dict[str, Any] = {"section_type": section_type}
+    layout = SECTION_LAYOUTS.get(section_type.code)
+    if layout:
+        extra["sections"] = ((None, layout),)
+    form_class = type("SectionForm", (SectionForm,), {**fields, **extra})
     kwargs.setdefault("empty_permitted", True)
     kwargs.setdefault("use_required_attribute", False)
     return form_class(*args, **kwargs)
@@ -313,6 +335,13 @@ class AllergyForm(PrivateForm):
     )
     noted_on = forms.DateField(label=_("Desde"), required=False, widget=_date())
 
+    sections = (
+        (
+            _("Alergia"),
+            (("substance", 8), ("noted_on", 4), ("category", 12), ("severity", 12), ("reaction", 12)),
+        ),
+    )
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         from django.utils import timezone
 
@@ -327,6 +356,13 @@ class MedicationForm(PrivateForm):
     frequency = forms.CharField(label=_("Posologia"), max_length=120, required=False)
     started_on = forms.DateField(label=_("Início"), required=False, widget=_date())
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
+
+    sections = (
+        (
+            _("Medicamento"),
+            (("name", 6), ("dose", 3), ("route", 3), ("frequency", 8), ("started_on", 4), ("note", 12)),
+        ),
+    )
 
 
 class StatusForm(forms.Form):
