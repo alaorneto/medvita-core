@@ -626,11 +626,25 @@ Nunca nome nem documento do paciente ou do pagador.
 
 `register_charge_origin(ChargeOrigin(app_label, label))`, reexportada por este módulo e chamada no `ready()`: declara uma app que cria contas por `create_charge(origin_app=..., origin_key=...)`; a mesma origem devolve a mesma conta. O financeiro registra a origem `med_scheduling` (a consulta).
 
-`register_charge_panel(ChargePanel(code, label, template | url_name, order, visible, context))` e `register_receipt_panel(ReceiptPanel(...))` acrescentam um painel à página da conta e à do recibo, depois do conteúdo do financeiro (a situação de uma nota fiscal, de um repasse). O código é `<app_label>.<nome>` da app que registra; código repetido com outro painel ou fora do formato é recusado (`ValueError`). Com `template`, o painel é renderizado na página com `panel`, `organization_id`, `charge_id` (ou `receipt_id`) e os pares que `context(actor=..., charge_id=...)` devolver, em texto; com `url_name`, vira um link para a página da app, que recebe `org` e o `sysid`. `visible(actor=..., charge_id=...)`, opcional, esconde o painel. O painel recebe só o `sysid`: o que ele mostra vem do serviço da app dona. `charge_panels` e `receipt_panels` autorizam pela leitura do caixa (quem não lê a conta recebe `NotFound`, e a página, 404) e só devolvem painéis de apps ativas na organização; um `visible`, `context` ou template que falha esconde só aquele painel e é registrado no log pelo código e pelo tipo do erro.
+`register_charge_panel(ChargePanel(code, label, template | url_name, order, visible, context))` e `register_receipt_panel(ReceiptPanel(...))` acrescentam um painel à página da conta e à do recibo, depois do conteúdo do financeiro (a situação de uma nota fiscal, de um repasse). O código é `<app_label>.<nome>` da app que registra; código repetido com outro painel ou fora do formato é recusado (`ValueError`). Com `template`, o painel é renderizado na página com `panel`, `organization_id`, `charge_id` (ou `receipt_id`) e os pares que `context(actor=..., charge_id=...)` devolver, em texto; com `url_name`, vira um link para a página da app, que recebe `org` e o `sysid`. `visible(actor=..., charge_id=...)`, opcional, esconde o painel. O painel recebe só o `sysid`: o que ele mostra vem do serviço da app dona. `charge_panels` e `receipt_panels` autorizam pela leitura do caixa (quem não lê a conta recebe `NotFound`, e a página, 404) e só devolvem painéis de apps ativas na organização; um `visible`, `context` ou template que falha esconde só aquele painel e é registrado no log pelo código e pelo tipo do erro. Uma app nova deve usar os [encaixes](#encaixes-da-conta-e-do-recibo) `med_finance.charge_panels` e `med_finance.receipt_panels`; os registries continuam funcionando ao lado deles até a retirada (#178).
+
+## Encaixes da conta e do recibo
+
+A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+
+| Encaixe | Tipo | Sujeito | Limite | Onde aparece |
+|---|---|---|---|---|
+| `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Fim da página da conta, com os painéis de `register_charge_panel`, por `order` |
+| `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Fim da página do recibo, com os painéis de `register_receipt_panel`, por `order`; nunca na impressão |
+
+- **Quem vê:** as páginas já exigem a leitura do caixa (quem não lê a conta ou o recibo recebe 404), então o painel só aparece para quem lê o caixa; a contribuição ainda autoriza o que mostra pelo serviço da própria app (default deny), com as duas apps ativas na organização.
+- **Moldura:** os painéis dos encaixes ficam na moldura da página (`data-panel` com o nome da contribuição), junto com os dos registries, por `order` e depois pelo código; o template recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e o `charge_id` (ou `receipt_id`). Só o `sysid` chega ao painel.
+- **Falha:** uma contribuição recusada, que lança ou que devolve fora do tipo some sem derrubar a página.
+- `charge_panels` e `receipt_panels` continuam devolvendo só os painéis dos registries.
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: o passo de configuração `med_finance.desk`, a aba `med_finance.account` e o painel `med_finance.balance` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_finance.finance` e a guarda `med_finance.retention` de `med_patients`; a ação `med_finance.collect` das consultas de `med_scheduling`; as chaves de conta `med_finance.*` e as regras `med_finance.cash_supply` e `cash_withdrawal` do livro.
+Registradas no `ready()`: o passo de configuração `med_finance.desk`, a aba `med_finance.account` e o painel `med_finance.balance` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_finance.finance` e a guarda `med_finance.retention` de `med_patients`; a ação `med_finance.collect` ("Receber", 20) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou, em atendimento ou realizada), lida pelo `SchedulingService`; as chaves de conta `med_finance.*` e as regras `med_finance.cash_supply` e `cash_withdrawal` do livro.
 
 ## API REST
 
@@ -641,3 +655,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 |---|---|
 | 0.1.0 | Primeira versão |
 | 0.2.0 | Painéis de outras apps na conta e no recibo (`register_charge_panel`, `register_receipt_panel`, `charge_panels`, `receipt_panels`, `PanelInfo`); dados fiscais do pagamento (`fiscal_data`, `PaymentFiscalData`) e emitente fiscal do caixa (`set_fiscal_issuer`, `fiscal_issuer` no fim de `DeskInfo`, com padrão) |
+| 0.4.0 | Encaixes da conta e do recibo (#177): `med_finance.charge_panels` e `med_finance.receipt_panels`, desenhados junto com os painéis de `register_charge_panel` e `register_receipt_panel`; "Receber" passa a ser a contribuição `med_finance.collect` ao encaixe `med_scheduling.appointment_actions` |

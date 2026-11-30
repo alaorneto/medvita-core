@@ -1,6 +1,7 @@
 """Contributions of the finance app to the agenda and the patient page.
 
-The "Receber" action on an appointment, the "Financeiro" tab and the balance panel of the "Resumo"
+The "Receber" action on an appointment (the slot ``med_scheduling.appointment_actions``, #177, from
+the arrival until the appointment is over), the "Financeiro" tab and the balance panel of the "Resumo"
 tab (only for who reads a cash desk), timeline items without amounts, the data subject report
 lines and the retention guard of the fiscal records (five years).
 """
@@ -16,6 +17,18 @@ from django.utils.translation import gettext, gettext_lazy
 
 # Fiscal records are kept five years (CTN, art. 173); confirm the term with the accountant.
 RETENTION_YEARS = 5
+
+
+# The states in which "Receber" fits: from the arrival on, until the appointment is over.
+COLLECT_STATUSES = ("arrived", "in_progress", "completed")
+
+
+def collect_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Receber": the appointment's state, read by the scheduling service (NotFound hides it)."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    return detail.appointment.status in COLLECT_STATUSES
 
 
 def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
@@ -120,20 +133,23 @@ def register() -> None:
         register_retention_guard,
         register_timeline_provider,
     )
-    from applications.med_scheduling.service_api import AppointmentAction, register_appointment_action
     from skeleton.system.slots import SlotContribution, contribute
 
     from .extension import ChargeOrigin, register_charge_origin
 
     register_charge_origin(ChargeOrigin("med_scheduling", gettext_lazy("Agenda")))
-    register_appointment_action(
-        AppointmentAction(
-            "med_finance.collect",
-            gettext_lazy("Receber"),
-            "med_finance:collect",
-            statuses=("arrived", "in_progress", "completed"),
+    # "Receber" on the appointment page and the reception board (slot of med_scheduling, #177): a POST
+    # with CSRF to the finance app, which reauthorizes; the same order and label as before.
+    contribute(
+        SlotContribution(
+            slot="med_scheduling.appointment_actions",
+            name="med_finance.collect",
+            owner_app="med_finance",
+            label=gettext_lazy("Receber"),
             order=20,
-            icon="payment",
+            visible=collect_fits,
+            url_name="med_finance:collect",
+            method="post",
         )
     )
     # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175), only for who reads a desk.

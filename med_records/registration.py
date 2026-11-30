@@ -59,18 +59,6 @@ def register_contributions() -> None:
     from .retention import retention_guard
 
     register_retention_guard("med_records.retention", retention_guard)
-    from applications.med_scheduling.service_api import AppointmentAction, register_appointment_action
-
-    register_appointment_action(
-        AppointmentAction(
-            "med_records.attend",
-            _("Atender"),
-            "med_records:attend",
-            statuses=("arrived", "in_progress"),
-            order=10,
-            icon="encounter",
-        )
-    )
     register_setup_step(SetupStep("med_records.archives", _("Prontuário"), "med_records:setup", _has_archive, order=30))
 
 

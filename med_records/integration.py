@@ -1,9 +1,10 @@
-"""Contributions of the records app to the patient page (tab, summary panel, timeline, data report).
+"""Contributions of the records app to the patient page (tab, summary panel, timeline, data report) and "Atender".
 
 The tab and the allergies panel of the "Resumo" tab show only to who reads some clinical archive;
 the timeline says only "Atendimento registrado" and "Documento emitido", never the kind of
 document or any content; the data report lists dates, codes and professionals of the records the
-actor reads.
+actor reads. "Atender" (the slot ``med_scheduling.appointment_actions``, #177) shows on an
+appointment that arrived or is in progress, read through the scheduling service.
 """
 
 from __future__ import annotations
@@ -19,6 +20,18 @@ def reads_an_archive(*, actor: Any, patient_id: UUID) -> bool:
     from .service_api import RecordsService
 
     return bool(RecordsService().archives(actor=actor))
+
+
+# The states in which "Atender" fits: the patient is here and the care has not ended.
+ATTEND_STATUSES = ("arrived", "in_progress")
+
+
+def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Atender": the appointment's state, read by the scheduling service (NotFound hides it)."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    return detail.appointment.status in ATTEND_STATUSES
 
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
@@ -142,6 +155,20 @@ def register() -> None:
             visible=reads_an_archive,
             context=summary_context,
             template="med_records/_summary_panel.html",
+        )
+    )
+    # "Atender" on the appointment page and the reception board (slot of med_scheduling, #177): a POST
+    # with CSRF to the records app, which reauthorizes; the same order and label as before.
+    contribute(
+        SlotContribution(
+            slot="med_scheduling.appointment_actions",
+            name="med_records.attend",
+            owner_app="med_records",
+            label=gettext_lazy("Atender"),
+            order=10,
+            visible=attend_fits,
+            url_name="med_records:attend",
+            method="post",
         )
     )
     register_timeline_provider("med_records.records", timeline_provider)

@@ -25,6 +25,7 @@ from skeleton.web.views import tenant_page
 
 from . import forms as finance_forms
 from .service_api import ChargeItemInput, FinanceService
+from .slots import CHARGE_PANELS, RECEIPT_PANELS
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,10 @@ def _context(organization_id: UUID, **values: Any) -> dict[str, Any]:
 
 
 def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, **target: UUID) -> list[dict[str, Any]]:
-    """The panels of other apps, rendered: a template inline or a link. A template that fails is left out."""
+    """The panels of ``register_charge_panel``/``register_receipt_panel``, rendered: a template inline or a link.
+
+    A template that fails is left out.
+    """
     from django.template.loader import render_to_string
     from django.urls import NoReverseMatch, reverse
 
@@ -115,7 +119,7 @@ def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, *
                 url = reverse(panel.url_name, args=(organization_id, *target.values()))
             except NoReverseMatch:
                 continue
-            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": ""})
+            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": "", "order": panel.order})
             continue
         values = {**dict(panel.context), "panel": panel, "organization_id": organization_id, **target}
         try:
@@ -123,8 +127,62 @@ def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, *
         except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the page
             logger.warning("med_finance.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
             continue
-        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html})
+        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html, "order": panel.order})
     return shown
+
+
+def _panels(
+    request: HttpRequest, organization_id: UUID, slot_name: str, registered: Any, **target: UUID
+) -> list[dict[str, Any]]:
+    """The panels of a charge or a receipt (#177), in this page's frame, by ``order`` then code.
+
+    The contributions to the slot (``med_finance.charge_panels``, ``med_finance.receipt_panels``)
+    run through the core (``resolve_slot``: apps effective, gate, ``visible`` and ``context`` in the
+    request's context, failures isolated); the ones of the legacy registries through the service.
+    Only the ``sysid`` of the record goes to either.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    shown = _rendered_panels(request, organization_id, registered, **target)
+    for item in resolve_slot(request, slot_name, **target):
+        html = _slot_panel_html(request, organization_id, slot_name, item, target)
+        if html is not None:
+            contribution = item.contribution
+            shown.append(
+                {
+                    "code": contribution.name,
+                    "label": contribution.label,
+                    "url": "",
+                    "html": html,
+                    "order": contribution.order,
+                }
+            )
+    return sorted(shown, key=lambda panel: (panel["order"], panel["code"]))
+
+
+def _slot_panel_html(
+    request: HttpRequest, organization_id: UUID, slot_name: str, item: Any, target: dict[str, UUID]
+) -> str | None:
+    """A panel of a slot in this page's frame: its template with what its ``context`` returned and the sysid."""
+    from django.template.loader import render_to_string
+
+    from .slots import BY_NAME
+
+    values = {
+        **dict(item.data),
+        "organization_id": organization_id,
+        "slot": BY_NAME[slot_name],
+        "contribution": item.contribution,
+        **target,
+    }
+    try:
+        with transaction.atomic():  # The template may still run lazy queries of the app.
+            return render_to_string(item.contribution.template, values, request=request)
+    except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the page
+        logger.warning(
+            "med_finance.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
+        )
+        return None
 
 
 def _patients(request: HttpRequest, ids: list[UUID]) -> dict[UUID, Any]:
@@ -594,9 +652,10 @@ def charge_view(
     desk = None
     if receiving and session is None:
         desk = next((item for item in _service().desks(actor=request.user) if item.sysid == charge.desk_id), None)
-    panels = _rendered_panels(
+    panels = _panels(
         request,
         organization_id,
+        CHARGE_PANELS,
         _service().charge_panels(actor=request.user, charge_id=charge.sysid),
         charge_id=charge.sysid,
     )
@@ -805,9 +864,10 @@ def _receipt(request: HttpRequest, receipt_id: UUID) -> Any:
 @tenant_page()
 def receipt_view(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
     receipt = _receipt(request, receipt_id)
-    panels = _rendered_panels(
+    panels = _panels(
         request,
         organization_id,
+        RECEIPT_PANELS,
         _service().receipt_panels(actor=request.user, receipt_id=receipt.sysid),
         receipt_id=receipt.sysid,
     )

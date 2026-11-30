@@ -9,6 +9,7 @@ from skeleton.service_api import Conflict
 from skeleton.service_api.notifications import NotificationService
 from skeleton.testing.events import capture_events
 from skeleton.testing.jobs import run_pending_jobs
+from skeleton.testing.slots import isolated_slots
 
 from ..extension import AppointmentAction, isolated_actions, register_appointment_action
 from ..service_api import SchedulingService
@@ -95,8 +96,9 @@ def test_arrival_notifies_the_professional_once(ready):
 
 def test_actions_of_active_apps_for_the_state(ready):
     appointment = book(ready, 9)
-    with isolated_actions() as actions:
-        actions.clear()  # Start without the actions the installed apps registered.
+    # Start without the actions the installed apps registered, in the registry and in the slot (#177).
+    with isolated_actions() as actions, isolated_slots(keep_existing=False):
+        actions.clear()
         register_appointment_action(
             AppointmentAction("med_scheduling.extra", "Extra", "med_scheduling:home", statuses=("arrived",), order=5)
         )

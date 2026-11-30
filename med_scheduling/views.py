@@ -35,6 +35,7 @@ from skeleton.web.views import tenant_page
 
 from . import board
 from . import forms as scheduling_forms
+from .interface_slots import APPOINTMENT_ACTIONS, contribution_of
 from .service_api import (
     CHECK_IN_UNDO_MINUTES,
     AvailabilityRuleInput,
@@ -1068,6 +1069,54 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 ATTEND_ACTION = "med_records.attend"
 
 
+def _drawn_actions(
+    request: HttpRequest, organization_id: UUID, appointment_id: UUID, actions: Any
+) -> list[dict[str, Any]]:
+    """The actions of other apps as the screens draw them (#177): link, method, icon and whether enabled.
+
+    ``actions`` come from ``SchedulingService.appointment_actions``: the slot's contributions the
+    core shows the actor and the legacy ones. A slot contribution with a ``context`` runs it through
+    the core (``resolve_slot``, once per request): refused or failed, the action is left out;
+    ``False``, it is drawn disabled. A route that does not resolve leaves the action out.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    resolved: dict[str, Any] | None = None
+    drawn = []
+    for action in actions:
+        contribution = contribution_of(action.code)
+        from_slot = contribution is not None
+        enabled = True
+        if contribution is not None and contribution.context is not None:
+            if resolved is None:
+                found = resolve_slot(request, APPOINTMENT_ACTIONS, appointment_id=appointment_id)
+                resolved = {item.contribution.name: item for item in found}
+            item = resolved.get(action.code)
+            if item is None:
+                continue
+            enabled = item.enabled
+        try:
+            url = (
+                reverse(action.url_name, kwargs={"organization_id": organization_id, "appointment_id": appointment_id})
+                if from_slot
+                else reverse(action.url_name, args=(organization_id, appointment_id))
+            )
+        except NoReverseMatch:
+            continue
+        drawn.append(
+            {
+                "code": action.code,
+                "label": action.label,
+                "icon": action.icon,
+                "url": url,
+                "method": action.method,
+                "enabled": enabled,
+                "primary": False,
+            }
+        )
+    return drawn
+
+
 def _reschedule_day(request: HttpRequest, row: Any, zone: ZoneInfo) -> date:
     """The day the reschedule picker shows: the one asked for, or the appointment's (never before today)."""
     today = dj_timezone.localdate()
@@ -1132,8 +1181,10 @@ def appointment_view(
 ) -> HttpResponse:
     """One appointment: who, with whom, what and when; one main action; the rest under "Alterar" (#131).
 
-    The actions of other apps ("Atender", "Receber") are forms sent by POST to their pages. The
-    main action (the only ``btn-primary``) is the first of them, or else the next step of the state.
+    The actions of other apps ("Atender", "Receber": the slot ``med_scheduling.appointment_actions``
+    and the legacy registry, #177) are forms sent by POST to their pages, or links when the
+    contribution says ``get``. The main action (the only ``btn-primary``) is the first enabled one of
+    them, or else the next step of the state.
     """
     practice = _practice_or_none(request)
     try:
@@ -1144,20 +1195,8 @@ def appointment_view(
     row = detail.appointment
     patient = _patient_names(request, [row.patient_id]).get(row.patient_id)
     zone = ZoneInfo(practice.timezone if practice else "UTC")
-    registered = []
-    for action in actions:
-        try:
-            registered.append(
-                {
-                    "code": action.code,
-                    "label": action.label,
-                    "icon": action.icon,
-                    "url": reverse(action.url_name, args=(organization_id, row.sysid)),
-                }
-            )
-        except NoReverseMatch:
-            continue
-    attends = any(action["code"] == ATTEND_ACTION for action in registered)
+    registered = _drawn_actions(request, organization_id, row.sysid, actions)
+    attends = any(action["code"] == ATTEND_ACTION and action["enabled"] for action in registered)
     transitions = [
         {
             "name": name,
@@ -1173,8 +1212,9 @@ def appointment_view(
         and not (name == "start" and attends)
     ]
     transitions = transitions if detail.writable else []
-    if registered:
-        registered[0]["primary"] = True
+    first = next((action for action in registered if action["enabled"]), None)
+    if first is not None:
+        first["primary"] = True
     else:
         main = next((item for item in transitions if not item["final"]), None)
         if main is not None:
@@ -1529,6 +1569,22 @@ def desk_state(row: Any, now: datetime, *, writable: bool) -> dict[str, Any]:
     }
 
 
+# The board draws the actions of other apps (#177) only from the arrival on: before it, the row's
+# own steps (confirm, arrival, no-show) are what the desk does, and each action reads the appointment.
+DESK_ACTION_STATUSES = ("arrived", "in_progress", "completed")
+
+
+def _desk_actions(request: HttpRequest, organization_id: UUID, row: Any) -> list[dict[str, Any]]:
+    """The actions of other apps on a board row ("Atender", "Receber"), as on the appointment page."""
+    if row.status not in DESK_ACTION_STATUSES:
+        return []
+    try:
+        actions = _service().appointment_actions(actor=request.user, appointment_id=row.sysid)
+    except (NotFound, Forbidden):
+        return []
+    return _drawn_actions(request, organization_id, row.sysid, actions)
+
+
 def _shown(item: dict[str, Any], show: str) -> bool:
     status = item["row"].status
     if show == "waiting":
@@ -1579,6 +1635,8 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             counts["upcoming"] += row.status in UPCOMING
         counts["late"] += sum(1 for item in items if item["desk"]["late"])
         shown = [item for item in items if _shown(item, show)]
+        for item in shown:
+            item["actions"] = _desk_actions(request, organization_id, item["row"])
         if shown or not show:
             groups.append({"schedule": agenda.schedule, "professional": professional, "items": shown})
     queues = [

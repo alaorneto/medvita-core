@@ -628,13 +628,18 @@ class PlanConflict:
 
 @dataclass(frozen=True, slots=True)
 class AppointmentActionInfo:
-    """A button of another app on an appointment; ``icon`` is the concept its icon draws (#144)."""
+    """A button of another app on an appointment; ``icon`` is the concept its icon draws (#144).
+
+    ``method`` is how the screen sends it (#177): ``post`` (a form with CSRF, every action of
+    ``register_appointment_action``) or ``get`` (a link), as the slot contribution says.
+    """
 
     code: str
     label: str
     url_name: str
     order: int
     icon: str = ""
+    method: str = "post"
 
 
 @dataclass(frozen=True, slots=True)
@@ -3898,19 +3903,31 @@ class SchedulingService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def appointment_actions(self, *, actor: Any, appointment_id: UUID) -> tuple[AppointmentActionInfo, ...]:
-        """Actions other apps registered for the current state of an appointment, in order.
+        """Actions of other apps for the current state of an appointment, by order then code.
 
+        Two sources (#177): the contributions to the slot ``med_scheduling.appointment_actions``
+        that the core shows the actor (apps effective, gate, ``visible``, which says the states the
+        action fits; ``context`` is not run here) and the actions of ``register_appointment_action``
+        listed for the state.
         Autorização: leitura da agenda (cada ação autoriza a própria página).
         Erros: NotFound para consulta ilegível.
         Efeitos: nenhum.
         """
         from .extension import active_actions
+        from .interface_slots import ACTION_ICONS, visible_actions
 
         row = _appointment(actor, appointment_id)
-        return tuple(
+        found = [
             AppointmentActionInfo(action.code, str(action.label), action.url_name, action.order, action.icon)
             for action in active_actions(actor, row.status)
+        ]
+        found.extend(
+            AppointmentActionInfo(
+                item.name, str(item.label), item.url_name, item.order, ACTION_ICONS.get(item.name, ""), item.method
+            )
+            for item in visible_actions(actor=actor, appointment_id=row.sysid)
         )
+        return tuple(sorted(found, key=lambda action: (action.order, action.code)))
 
     # ------------------------------------------------------------------ waitlist
 

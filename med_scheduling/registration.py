@@ -385,3 +385,10 @@ def register_token_scopes() -> None:
 
     register_token_scope(SCOPE_READ, _("Ler agendas, horários livres e consultas pela API"))
     register_token_scope(SCOPE_WRITE, _("Marcar consultas e mudar a situação delas pela API"))
+
+
+def register_slots() -> None:
+    """The slot of the appointment actions (#177): the appointment page and the reception board."""
+    from .interface_slots import declare_slots
+
+    declare_slots()

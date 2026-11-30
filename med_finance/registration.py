@@ -353,3 +353,10 @@ def register_token_scopes() -> None:
 
     register_token_scope(SCOPE_READ, _("Ler preços, contas, pagamentos e recibos pela API"))
     register_token_scope(SCOPE_WRITE, _("Abrir contas e registrar recebimentos pela API"))
+
+
+def register_slots() -> None:
+    """The two slots of the finance screens (#177): the panels of the charge and of the receipt."""
+    from .slots import declare_slots
+
+    declare_slots()
