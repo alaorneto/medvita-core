@@ -2,6 +2,24 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.3.0](https://github.com/alaorneto/medvita-core/compare/v0.2.0...v0.3.0) — 2026-11-30
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** pin the core to the v0.11.1 release (PR [#167](https://github.com/alaorneto/medvita-core/pull/167)) — label `breaking-change`; O piso do núcleo sobe de 0.8 para 0.11.1 nos manifestos e nas faixas do calendar e do ledger; cada app ganha a migration *_record_infrastructure e a app de referência diz o dono de cada consumidor de evento.
+- **ui:** forms on the core's grid, read on the same grid, on core v0.12.0 (PR [#170](https://github.com/alaorneto/medvita-core/pull/170)) — `!` em 05fc340: pin the core to the v0.12.0 release; BREAKING CHANGE em 05fc340: the suite needs core 0.12.0, whose deployment agent runs; label `breaking-change`; O piso do núcleo sobe para 0.12.0, cujo agente de deployment só roda em container; a grade, as seções e a leitura espelhada dos formulários e o teste das marcas não mudam rota, DTO nem serviço.
+
+### Melhorias
+
+- Usar a grade de 12 colunas e seções nos formulários e espelhar a edição na leitura ([#162](https://github.com/alaorneto/medvita-core/issues/162)) — PR [#170](https://github.com/alaorneto/medvita-core/pull/170)
+
+### Manutenção
+
+- Subir o núcleo para a release com a grade, os grupos e as marcas dos formulários ([#164](https://github.com/alaorneto/medvita-core/issues/164)) — PR [#167](https://github.com/alaorneto/medvita-core/pull/167)
+- Empacotar, assinar e publicar a primeira release ([#49](https://github.com/alaorneto/medvita-core/issues/49)) — PR [#168](https://github.com/alaorneto/medvita-core/pull/168)
+- Subir o núcleo para a v0.12.0 ([#169](https://github.com/alaorneto/medvita-core/issues/169)) — PR [#170](https://github.com/alaorneto/medvita-core/pull/170)
+- Adaptar as marcas de obrigatório e opcional ao núcleo depois de alaorneto/skeleton#944 ([#163](https://github.com/alaorneto/medvita-core/issues/163)) — PR [#170](https://github.com/alaorneto/medvita-core/pull/170)
+
 ## [0.2.0](https://github.com/alaorneto/medvita-core/compare/v0.1.0...v0.2.0) — 2026-11-29
 
 ### ⚠ Mudanças incompatíveis
