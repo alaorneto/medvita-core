@@ -88,6 +88,24 @@ def _keep_notice(*, request, actor, patient_id):
     return Notice(tone="warning", title="Nota de exemplo marcada para guardar")
 
 
+def _chart_note_highlight(*, request, actor, patient_id, chart_id):
+    """Highlight of the clinical strip (#176): how many notes, read by the app's own service (NotFound hides it)."""
+    from skeleton.system.slots import Highlight
+
+    from .service_api import ExampleService
+
+    notes = ExampleService().notes(actor=actor, patient_id=patient_id)
+    return Highlight(label="Notas clínicas de exemplo", value=len(notes), tone="info")
+
+
+def _draft_look(*, request, actor, patient_id, chart_id, encounter_id):
+    """Action of the draft editor (#176): enabled for who reads the notes; NotFound (no board) hides it."""
+    from .service_api import ExampleService
+
+    ExampleService().notes(actor=actor, patient_id=patient_id)
+    return None
+
+
 def _fiscal_situation(*, actor, charge_id):
     """Context of the charge panel: what the app would read from its own service."""
     return {"situation": "Pendente"}
@@ -223,6 +241,28 @@ class MedExampleConfig(AppConfig):
                 label="Nota para guardar",
                 order=90,
                 context=_keep_notice,
+            )
+        )
+        # A highlight of the clinical strip and an action of the draft editor, by the slots' names only (#176).
+        contribute(
+            SlotContribution(
+                slot="med_records.clinical_highlights",
+                name="med_example.chart_note_count",
+                owner_app="med_example",
+                label="Notas clínicas de exemplo",
+                order=90,
+                context=_chart_note_highlight,
+            )
+        )
+        contribute(
+            SlotContribution(
+                slot="med_records.encounter_draft_actions",
+                name="med_example.draft_look",
+                owner_app="med_example",
+                label="Avaliação de exemplo desta consulta",
+                order=90,
+                context=_draft_look,
+                url_name="med_example:draft_look",
             )
         )
         register_timeline_provider("med_example.notes", _notes_of)

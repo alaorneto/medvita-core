@@ -30,6 +30,7 @@ from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
 from .sections import body_mass_index
 from .service_api import ConsumptionInput, RecordsService, TemplateSectionInput
+from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,10 @@ def _strip_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...]:
 
 
 def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, **target: UUID) -> list[dict[str, Any]]:
-    """The panels of other apps, rendered: a template inline or a link. A template that fails is left out."""
+    """The panels of ``register_encounter_panel``/``register_document_panel``, rendered: a template inline or a link.
+
+    A template that fails is left out.
+    """
     from django.template.loader import render_to_string
     from django.urls import NoReverseMatch, reverse
 
@@ -131,7 +135,7 @@ def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, *
                 url = reverse(panel.url_name, args=(organization_id, *target.values()))
             except NoReverseMatch:
                 continue
-            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": ""})
+            shown.append({"code": panel.code, "label": panel.label, "url": url, "html": "", "order": panel.order})
             continue
         values = {**dict(panel.context), "panel": panel, "organization_id": organization_id, **target}
         try:
@@ -139,8 +143,62 @@ def _rendered_panels(request: HttpRequest, organization_id: UUID, panels: Any, *
         except Exception as exc:  # noqa: BLE001 - one app's panel never breaks a clinical page
             logger.warning("med_records.panel_failed", extra={"contribution": panel.code, "error": type(exc).__name__})
             continue
-        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html})
+        shown.append({"code": panel.code, "label": panel.label, "url": "", "html": html, "order": panel.order})
     return shown
+
+
+def _panels(
+    request: HttpRequest, organization_id: UUID, slot_name: str, registered: Any, **target: UUID
+) -> list[dict[str, Any]]:
+    """The panels of a signed encounter or an issued document (#176), in this page's frame, by ``order`` then code.
+
+    The contributions to the slot (``med_records.encounter_panels``, ``med_records.document_panels``)
+    run through the core (``resolve_slot``: apps effective, gate, ``visible`` and ``context`` in the
+    request's context, failures isolated); the ones of the legacy registries through the service.
+    Only the ``sysid`` of the record goes to either.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    shown = _rendered_panels(request, organization_id, registered, **target)
+    for item in resolve_slot(request, slot_name, **target):
+        html = _slot_panel_html(request, organization_id, slot_name, item, target)
+        if html is not None:
+            contribution = item.contribution
+            shown.append(
+                {
+                    "code": contribution.name,
+                    "label": contribution.label,
+                    "url": "",
+                    "html": html,
+                    "order": contribution.order,
+                }
+            )
+    return sorted(shown, key=lambda panel: (panel["order"], panel["code"]))
+
+
+def _slot_panel_html(
+    request: HttpRequest, organization_id: UUID, slot_name: str, item: Any, target: dict[str, UUID]
+) -> str | None:
+    """A panel of a slot in this page's frame: its template with what its ``context`` returned and the sysid."""
+    from django.template.loader import render_to_string
+
+    from .slots import BY_NAME
+
+    values = {
+        **dict(item.data),
+        "organization_id": organization_id,
+        "slot": BY_NAME[slot_name],
+        "contribution": item.contribution,
+        **target,
+    }
+    try:
+        with transaction.atomic():  # The template may still run lazy queries of the app.
+            return render_to_string(item.contribution.template, values, request=request)
+    except Exception as exc:  # noqa: BLE001 - one app's panel never breaks a clinical page
+        logger.warning(
+            "med_records.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
+        )
+        return None
 
 
 def _context(organization_id: UUID, **values: Any) -> dict[str, Any]:
@@ -555,10 +613,14 @@ def _encounter_page(
         panels = _service().encounter_panels(actor=request.user, encounter_id=encounter_id)
     except (NotFound, Forbidden):
         raise Http404 from None
+    header = context["header"]
     context.update(
         addendum_form=addendum_form or record_forms.AddendumForm(),
         idempotency_key=uuid.uuid4().hex,
-        panels=_rendered_panels(request, organization_id, panels, encounter_id=context["header"].sysid),
+        # A draft has no panel (#176): neither the registered ones nor the slot's.
+        panels=_panels(request, organization_id, ENCOUNTER_PANELS, panels, encounter_id=header.sysid)
+        if header.signed
+        else [],
     )
     return render(request, "med_records/encounter.html", context, status=status)
 
@@ -1277,7 +1339,11 @@ def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID
         panels = _service().document_panels(actor=request.user, document_id=document_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    context["panels"] = _rendered_panels(request, organization_id, panels, document_id=context["header"].sysid)
+    header = context["header"]
+    # A draft has no panel (#176): neither the registered ones nor the slot's.
+    context["panels"] = (
+        _panels(request, organization_id, DOCUMENT_PANELS, panels, document_id=header.sysid) if header.issued else []
+    )
     return render(request, "med_records/document.html", context)
 
 

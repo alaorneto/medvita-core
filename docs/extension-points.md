@@ -68,8 +68,13 @@ Lugares que uma app reserva nas próprias telas para outras preencherem ([encaix
 | `med_patients.notices` | `notice` | `patient_id` | Logo abaixo do cabeçalho do paciente, em todas as abas |
 | `med_patients.summary` | `panel` | `patient_id` | Aba Resumo: Consultas (10), Alergias e medicamentos (20), Financeiro (30), Convênio (40) |
 | `med_patients.tabs` | `tab` | `patient_id` | Faixa de abas: Consultas (20), Prontuário (30), Financeiro (40); as do cadastro ficam em 50 a 55 |
+| `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | Faixa clínica, depois das alergias: editor e página do atendimento, editor do documento, alergias e medicamentos (nunca na impressão) |
+| `med_records.chart_overview` | `panel` | `patient_id`, `chart_id` | Aba Prontuário, acima da lista de atendimentos |
+| `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | Barra do editor do atendimento em rascunho, só para o autor |
+| `med_records.encounter_panels` | `panel` | `encounter_id` | Atendimento assinado, com os painéis de `register_encounter_panel` |
+| `med_records.document_panels` | `panel` | `document_id` | Documento emitido, com os painéis de `register_document_panel` |
 
-Os detalhes (código na página, sufixos `_tab` e `_panel`, ícones) estão em `med_patients/docs/service-api.md`. `register_patient_section` e `register_summary_panel` continuam funcionando ao lado dos encaixes.
+Os detalhes (código na página, sufixos `_tab` e `_panel`, ícones) estão em `med_patients/docs/service-api.md`; os do prontuário, em `med_records/docs/service-api.md`. `register_patient_section`, `register_summary_panel`, `register_encounter_panel` e `register_document_panel` continuam funcionando ao lado dos encaixes.
 
 ## Exemplo: uma app que usa os quatro mecanismos
 

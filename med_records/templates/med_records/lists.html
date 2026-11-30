@@ -2,7 +2,7 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0">{% if patient %}<p class="page-eyebrow"><a href="{% url 'med_records:patient_section' organization_id chart.patient_id %}" translate="no">{{ patient.code }}</a></p>{% endif %}<h1>{% translate "Alergias e medicamentos" %}</h1></div></div>
-{% include "med_records/_clinical_strip.html" %}
+{% include "med_records/_clinical_strip.html" with strip_patient_id=chart.patient_id strip_chart_id=chart.sysid %}
 <section class="mb-6" aria-labelledby="allergies-heading"><h2 id="allergies-heading" class="section-heading">{% translate "Alergias" %}</h2>
 <div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Alergias" %}</caption>
 <thead><tr><th scope="col">{% translate "Substância" %}</th><th scope="col">{% translate "Reação" %}</th><th scope="col">{% translate "Gravidade" %}</th><th scope="col" class="col-date">{% translate "Desde" %}</th><th scope="col">{% translate "Situação" %}</th>{% if chart.writable %}<th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th>{% endif %}</tr></thead>

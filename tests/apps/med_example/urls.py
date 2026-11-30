@@ -16,4 +16,5 @@ urlpatterns = [
     path("appointments/<uuid:appointment_id>/", notes, name="look"),
     path("receipts/<uuid:receipt_id>/", notes, name="receipt_look"),
     path("documents/<uuid:document_id>/", notes, name="document_look"),
+    path("patients/<uuid:patient_id>/charts/<uuid:chart_id>/encounters/<uuid:encounter_id>/", notes, name="draft_look"),
 ]

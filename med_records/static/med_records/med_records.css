@@ -52,6 +52,11 @@
 .clinical-strip-list li { overflow-wrap: anywhere; }
 .clinical-strip-severe strong { letter-spacing: 0.02em; }
 .clinical-strip-none { margin: 0.375rem 0 0; color: var(--color-body-subtle); }
+/* #176: the highlights of other apps after the allergies (the core's indicators), compact like the patient header's. */
+.clinical-strip-highlights { margin-top: 0.75rem; }
+.clinical-strip-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.clinical-strip-highlights .stat { padding: 0.5rem 0.75rem; }
+.clinical-strip-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
 @media print { .clinical-strip { display: none !important; } }
 
 /* Icons (#144): a tab shows the icon of its concept before the label (buttons already align it). */

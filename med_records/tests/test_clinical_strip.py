@@ -115,3 +115,53 @@ def test_who_does_not_read_the_chart_reaches_none_of_the_screens(ready, chart, s
         with subtests.test(role="doctor of B", page=name):
             foreign = address.replace(str(ready.org_a.pk), str(ready.org_b.pk))
             assert outsider.get(foreign).status_code == 404
+
+
+def _chart_highlight(*, request, actor, patient_id, chart_id):
+    """A highlight that reads the chart through the records service: who does not read it gets NotFound (hidden)."""
+    from skeleton.system.slots import Highlight
+
+    RecordsService().chart(actor=actor, chart_id=chart_id)
+    return Highlight(label="Destaque de teste", value="ok", tone="warning")
+
+
+def test_the_highlights_of_the_slot_come_after_the_allergies_in_the_same_region(ready, chart, subtests):
+    from skeleton.system.slots import SlotContribution, contribute
+    from skeleton.testing.slots import isolated_slots
+
+    with ready.as_user(ready.a.doctor) as actor:
+        RecordsService().add_allergy(
+            actor=actor, chart_id=chart.sysid, substance="Penicilina", severity="severe", idempotency_key="a1"
+        )
+    addresses = pages(ready, chart)
+    encounter = addresses["encounter"].rstrip("/").rsplit("/", 1)[-1]
+    printed = reverse("med_records:encounter_print", args=(ready.org_a.pk, encounter))
+    doctor = client_for(ready.a.doctor)
+    with isolated_slots():
+        contribute(
+            SlotContribution(
+                slot="med_records.clinical_highlights",
+                name="med_records.test_highlight",
+                owner_app="med_records",
+                label="Destaque de teste",
+                context=_chart_highlight,
+            )
+        )
+        for name, address in addresses.items():
+            with subtests.test(name):
+                html, strip = strip_of(doctor.get(address))
+                assert '<dt class="stat-label">Destaque de teste</dt>' in html
+                assert (
+                    html.index("Penicilina")
+                    < html.index("Destaque de teste")
+                    < html.index("</section>", html.index("data-clinical-strip"))
+                )
+                assert '<span class="sr-only">Atenção:</span>' in html
+                assert "aria-live" not in strip and 'role="alert"' not in strip
+        with subtests.test("the printout takes neither the strip nor the highlights"):
+            response = doctor.get(printed)
+            assert response.status_code == 200
+            assert "Destaque de teste" not in response.content.decode()
+    with subtests.test("without contributions the strip is as before"):
+        html, _strip = strip_of(doctor.get(addresses["lists"]))
+        assert "clinical-strip-highlights" not in html

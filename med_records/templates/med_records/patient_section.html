@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Prontuário" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format skeleton_slots med_records_labels med_icons %}{% block title %}{% translate "Prontuário" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 {% include "med_patients/_patient_header.html" with header_description=archive.name %}
@@ -16,6 +16,7 @@
 <form method="post" action="{% url 'med_records:document_new' organization_id chart.sysid %}" class="card">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-d"><h2 class="section-heading">{% translate "Novo documento" %}</h2>{% include "med_records/_fields.html" with form=document_form %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% med_icon "clinical_document" "size-4" %}{% translate "Redigir documento" %}</button></div></form>
 </div>
 {% endif %}
+{# #176: the panels of other apps about this chart, above the encounters, drawn by the core with the sysid only. #}{% render_slot "med_records.chart_overview" patient_id=patient.sysid chart_id=chart.sysid %}
 <h2 class="section-heading" id="encounters-heading">{% translate "Atendimentos" %}</h2>
 {% if paged %}<p class="helptext mb-2"><a href="?archive={{ archive.sysid }}">{% translate "Voltar aos mais recentes" %}</a></p>{% endif %}
 <div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Atendimentos" %}</caption>

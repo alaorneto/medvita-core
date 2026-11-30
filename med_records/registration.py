@@ -356,3 +356,10 @@ def register_token_scopes() -> None:
     from .api_support import SCOPE_READ
 
     register_token_scope(SCOPE_READ, _("Ler prontuários, atendimentos e documentos pela API"))
+
+
+def register_slots() -> None:
+    """The five slots of the records screens (#176): clinical strip, chart overview, draft actions and panels."""
+    from .slots import declare_slots
+
+    declare_slots()
