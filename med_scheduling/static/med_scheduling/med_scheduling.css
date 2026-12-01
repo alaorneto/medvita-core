@@ -97,6 +97,9 @@
 .board-free-link:hover { border-color: var(--color-brand); background: var(--color-brand-softer, var(--color-neutral-secondary-soft)); }
 .board-free-link:focus-visible { outline: 2px solid var(--color-focus, var(--color-brand)); outline-offset: 2px; }
 .board-free-text { border-color: var(--color-default); color: var(--color-body-subtle); }
+/* The times of the grid an appointment covers past its start (#209): taken, not gone; the card reaches to their end. */
+.board-covers { margin: 0.25rem 0 0; padding: 0 0.5rem; font-size: 0.8125rem; line-height: 1.25rem; color: var(--color-body-subtle); }
+.board-taken { font-variant-numeric: tabular-nums; }
 .board-appointment { background: var(--color-neutral-primary); border: 1px solid var(--color-default); border-radius: var(--radius-base, 0.5rem); padding: 0.25rem; }
 .board-appointment .appt { margin: 0; }
 .board-session .session-card { margin: 0; background: var(--color-neutral-primary); }

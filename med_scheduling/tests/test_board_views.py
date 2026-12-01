@@ -176,7 +176,9 @@ def test_a_fit_in_and_a_walk_in_period_show_on_the_board(ready):
     assert 'class="board-axis bs-33"' in html
     board = items(html)
     appointments = [(row, span, rest) for kind, row, span, rest, _markup in board if kind == "appointment"]
-    assert appointments == [(5, 2, ["bl-1"]), (6, 2, ["bl-2"])]
+    # The fit-in (09:15–09:45) covers the time 09:30 too, so its card reaches 10:00 (#209).
+    assert appointments == [(5, 2, ["bl-1"]), (6, 3, ["bl-2"])]
+    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>09:30</time></span>', html)
     assert 'class="board-items lanes-2"' in html and "Encaixe" in html
     (session,) = [(row, span, markup) for kind, row, span, _rest, markup in board if kind == "session"]
     assert session[:2] == (25, 8) and "Ordem de chegada · 14:00–16:00" in session[2] and "0 de 5 vagas" in session[2]
@@ -411,3 +413,86 @@ def test_the_time_zone_and_the_uf_are_chosen_from_the_lists(ready, subtests):
         with ready.as_user(ready.a.reception) as actor:
             practice = SchedulingService().practice(actor=actor)
         assert (practice.timezone, practice.state) == ("America/Recife", "PE")
+
+
+# ---------------------------------------------------------------------- #209 the duration of the times
+
+
+def test_an_appointment_longer_than_the_time_holds_every_time_it_covers(ready):
+    """A 45-minute appointment at 10:00 on a grid of 30 minutes: 10:00 and 10:30 taken, 11:00 free."""
+    appointment = book(ready, 10, duration_minutes=45, key="long")
+    html = day_page(ready)
+    board = items(html)
+    (card,) = [entry for entry in board if entry[0] == "appointment"]
+    # The axis is by 15 minutes from 08:00: the card starts at 10:00 (row 9) and reaches 11:00 (4 rows).
+    assert (card[1], card[2]) == (9, 4) and str(appointment.sysid) in card[4]
+    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>10:30</time></span>', card[4])
+    free = [unescape(markup) for kind, _row, _span, _rest, markup in board if kind == "free"]
+    assert any("11:00" in markup for markup in free)
+    assert not any("10:30" in markup for markup in free)
+
+
+def slot_fields(ready, minutes, revision=None):
+    if revision is None:
+        with ready.as_user(ready.a.reception) as actor:
+            revision = SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).revision
+    return {"form": "slot", "revision": revision, "slot-slot_minutes": minutes}
+
+
+def offered_times(ready):
+    with ready.as_user(ready.a.reception) as actor:
+        slots = SchedulingService().available_slots(
+            actor=actor,
+            schedule_id=ready.schedule.sysid,
+            appointment_type_id=ready.kind.sysid,
+            start_date=ready.monday,
+            end_date=ready.monday,
+            duration_minutes=15,
+        )
+    return [slot.starts_at.astimezone(SP).strftime("%H:%M") for slot in slots]
+
+
+def test_the_duration_of_the_times_changes_on_the_grid_tab(ready, subtests):
+    client = client_for(ready.a.reception)
+    grid = url(ready, "schedule", ready.schedule.sysid)
+    booked = book(ready, 9)
+    with subtests.test("the field, with what it changes"):
+        html = safe(client.get(grid))
+        field = re.search(r'<input[^>]*name="slot-slot_minutes"[^>]*>', html).group(0)
+        assert 'value="30"' in field and 'min="5"' in field and 'max="60"' in field
+        assert "O tipo de atendimento define quanto a consulta ocupa" in html
+    with subtests.test("15 minutes offers times 15 minutes apart"):
+        response = client.post(grid, slot_fields(ready, 15))
+        assert response.status_code == 302 and response["Location"] == grid
+        assert offered_times(ready)[:4] == ["08:00", "08:15", "08:30", "08:45"]
+        assert "Horários de 15 minutos." in safe(client.get(grid))
+    with subtests.test("the appointments booked before keep their time"):
+        with ready.as_user(ready.a.reception) as actor:
+            again = SchedulingService().appointment(actor=actor, appointment_id=booked.sysid).appointment
+        assert (again.starts_at, again.ends_at) == (booked.starts_at, booked.ends_at)
+        assert "09:00" not in offered_times(ready) and "09:15" not in offered_times(ready)
+    for minutes in (4, 61):
+        with subtests.test("out of 5 to 60 is refused on the field", minutes=minutes):
+            response = client.post(grid, slot_fields(ready, minutes))
+            assert response.status_code == 400 and 'href="#id_slot-slot_minutes"' in response.content.decode()
+            with ready.as_user(ready.a.reception) as actor:
+                assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 15
+    with subtests.test("a stale revision is refused and saves nothing"):
+        response = client.post(grid, slot_fields(ready, 20, revision=1), follow=True)
+        assert "A agenda mudou desde que a página abriu" in response.content.decode()
+        with ready.as_user(ready.a.reception) as actor:
+            assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 15
+
+
+def test_who_does_not_manage_the_schedule_neither_sees_nor_changes_the_duration(ready, subtests):
+    grid = url(ready, "schedule", ready.schedule.sysid)
+    reader = let_finance_read(ready)
+    with subtests.test("who only reads"):
+        assert 'name="slot-slot_minutes"' not in safe(reader.get(grid))
+        assert reader.post(grid, slot_fields(ready, 15)).status_code == 404
+    with subtests.test("organization B"):
+        other = client_for(ready.b.admin)
+        address = url(ready, "schedule", ready.schedule.sysid, organization=ready.org_b)
+        assert other.post(address, slot_fields(ready, 15)).status_code == 404
+    with ready.as_user(ready.a.reception) as actor:
+        assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 30

@@ -691,6 +691,7 @@ A schedule on one day; ``sessions`` are its walk-in sessions, whose appointments
 | `appointments` | `tuple[AppointmentInfo, ...]` |
 | `free` | `tuple[Slot, ...]` |
 | `sessions` | `tuple[QueueSession, ...]` |
+| `taken` | `tuple[Slot, ...]` |
 
 ### `DayException`
 

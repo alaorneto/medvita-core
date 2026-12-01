@@ -594,12 +594,17 @@ class PeriodPlan:
 
 @dataclass(frozen=True, slots=True)
 class DayAgenda:
-    """A schedule on one day; ``sessions`` are its walk-in sessions, whose appointments are in ``appointments`` too."""
+    """A schedule on one day; ``sessions`` are its walk-in sessions, whose appointments are in ``appointments`` too.
+
+    ``taken`` are the times of the grid that a live appointment with a time covers without starting
+    on them (#209): the 10:30 of a 45-minute appointment at 10:00 on a grid of 30 minutes.
+    """
 
     schedule: ScheduleInfo
     appointments: tuple[AppointmentInfo, ...]
     free: tuple[Slot, ...]
     sessions: tuple[QueueSession, ...] = ()
+    taken: tuple[Slot, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2653,6 +2658,10 @@ class SchedulingService(ServiceAPI):
     ) -> ScheduleInfo:
         """Rename a schedule, change its slot, booking horizon or activity, with CAS.
 
+        The slot (``slot_minutes``) is the step of the times offered from then on; the booked
+        appointments keep their times and durations, and the times of the new grid they cover show
+        as taken on the day (#209).
+
         Autorização: alteração na agenda.
         Erros: NotFound; Forbidden; InvalidInput; Conflict("stale_revision").
         Efeitos: grava só os campos que mudaram.
@@ -3632,19 +3641,22 @@ class SchedulingService(ServiceAPI):
         """The appointments and free slots of one local day, for every schedule the actor reads.
 
         The free slots are those of every window of booked time of the day, whatever the kinds a
-        window is restricted to; each slot says the kinds of its window. ``sessions`` are the
-        walk-in sessions of the day with their queues. The number of queries does not grow with the
-        number of appointments or of windows.
+        window is restricted to; each slot says the kinds of its window. ``taken`` are the times of
+        the grid a live appointment covers without starting on them. ``sessions`` are the walk-in
+        sessions of the day with their queues. The number of queries does not grow with the number
+        of appointments or of windows.
         Autorização: leitura de cada agenda.
         Erros: InvalidInput para data inválida ou mais de 20 agendas.
         Efeitos: nenhum.
         """
+        from zoneinfo import ZoneInfo
+
         from django.utils import timezone as dj_timezone
 
         from skeleton.access.policies import authorized_queryset
 
         from . import calendar_bridge, plan
-        from .slots import typed_slots, windows_of
+        from .slots import candidate_starts, covered, typed_slots, windows_of
         from .transitions import LIVE
 
         day = date
@@ -3701,6 +3713,20 @@ class SchedulingService(ServiceAPI):
                 horizon_days=schedule.booking_horizon_days,
                 any_type=True,
             )
+            grid = candidate_starts(
+                windows,
+                day,
+                zone=ZoneInfo(schedule.practice.timezone),
+                slot_minutes=schedule.slot_minutes,
+                duration_minutes=schedule.slot_minutes,
+                any_type=True,
+            )
+            timed = [
+                (row.starts_at, row.ends_at)
+                for row in appointments[schedule.pk]
+                if row.status in LIVE and row.mode == BOOKED
+            ]
+            taken = covered(grid, slot_minutes=schedule.slot_minutes, appointments=timed)
             result.append(
                 DayAgenda(
                     schedule_info(schedule, writable=schedule.pk in writable),
@@ -3716,6 +3742,7 @@ class SchedulingService(ServiceAPI):
                         appointments[schedule.pk],
                         blocks[schedule.pk],
                     ),
+                    tuple(Slot(slot_start, slot_end, schedule.pk) for slot_start, slot_end in taken),
                 )
             )
         return tuple(result)

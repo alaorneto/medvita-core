@@ -261,3 +261,32 @@ def test_the_exception_of_a_day_replaces_the_weekly_grid_on_that_day_only(subtes
             on_date=MONDAY,
         )
         assert windows_of([row]) == [own]
+
+
+def test_the_times_an_appointment_covers_past_its_start(subtests):
+    """#209: a 45-minute appointment at 10:00 on a grid of 30 minutes takes 10:30 too; 11:00 stays out."""
+    from ...slots import candidate_starts, covered
+
+    zone = ZoneInfo("America/Sao_Paulo")
+    day = date(2026, 12, 7)  # A Monday.
+    windows = [Window(0, 8 * 60, 12 * 60, date(2026, 1, 1))]
+
+    def at(hour, minute=0):
+        return datetime(2026, 12, 7, hour, minute, tzinfo=zone)
+
+    def grid(step):
+        return candidate_starts(windows, day, zone=zone, slot_minutes=step, duration_minutes=step, any_type=True)
+
+    with subtests.test("45 minutes on a grid of 30"):
+        assert covered(grid(30), slot_minutes=30, appointments=[(at(10), at(10, 45))]) == [(at(10, 30), at(11))]
+    with subtests.test("an appointment of the grid's length covers nothing more"):
+        assert covered(grid(30), slot_minutes=30, appointments=[(at(9), at(9, 30))]) == []
+    with subtests.test("the grid changed to 15 after booking: the old appointment keeps its time"):
+        assert covered(grid(15), slot_minutes=15, appointments=[(at(10), at(10, 30))]) == [(at(10, 15), at(10, 30))]
+    with subtests.test("off the grid: the times it crosses are taken, as the time it starts on is its own"):
+        assert covered(grid(45), slot_minutes=45, appointments=[(at(9), at(9, 45))]) == [
+            (at(8, 45), at(9, 30)),
+            (at(9, 30), at(10, 15)),
+        ]
+    with subtests.test("the grid of 15 offers times 15 minutes apart"):
+        assert [start.time().isoformat("minutes") for start in grid(15)[:3]] == ["08:00", "08:15", "08:30"]

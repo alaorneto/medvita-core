@@ -43,7 +43,7 @@ from .service_api import (
     ScheduleTypeInput,
     SchedulingService,
 )
-from .transitions import actions_from
+from .transitions import LIVE, actions_from
 
 TRANSITION_LABELS = {
     "confirm": gettext("Confirmar"),
@@ -530,8 +530,35 @@ def _day_items(
         )
     for item in _free_items(organization_id, schedule, day, agenda.free, zone):
         items.append({"kind": "free", **bounds(item["starts_at"], item["ends_at"]), "slot": item})
-    for item in _with_patients(request, _timed(agenda.appointments), zone, colors, names, kind_names):
-        items.append({"kind": "appointment", **bounds(item["row"].starts_at, item["row"].ends_at), "item": item})
+    timed = _with_patients(request, _timed(agenda.appointments), zone, colors, names, kind_names)
+    # A time of the grid an appointment covers without starting on it is taken, not gone (#209): the card of the
+    # appointment says it and reaches to its end, so a 45-minute one at 10:00 holds 10:00 and 10:30 on the board.
+    covers: dict[UUID, list[Any]] = {}
+    for slot in agenda.taken:
+        owner = next(
+            (
+                item["row"]
+                for item in timed
+                if item["row"].status in LIVE
+                and item["row"].starts_at < slot.ends_at
+                and slot.starts_at < item["row"].ends_at
+            ),
+            None,
+        )
+        if owner is not None:
+            covers.setdefault(owner.sysid, []).append(slot)
+    for item in timed:
+        row = item["row"]
+        taken = covers.get(row.sysid, [])
+        end = max([row.ends_at, *(slot.ends_at for slot in taken)])
+        items.append(
+            {
+                "kind": "appointment",
+                **bounds(row.starts_at, end),
+                "item": item,
+                "covers": [slot.starts_at.astimezone(zone) for slot in taken],
+            }
+        )
     for block in blocks:
         items.append(
             {
@@ -2281,7 +2308,7 @@ SCHEDULE_TAB_ICONS = {
 # The sub-tabs only who manages access sees (#195).
 MANAGER_TABS = {"access"}
 # The sub-tab of each form of the page: a form is shown, and comes back after saving, on its own.
-FORM_TABS = {"periods": "grid", "block": "days", "types": "types"}
+FORM_TABS = {"periods": "grid", "slot": "grid", "block": "days", "types": "types"}
 
 
 def _schedule_tab_url(tab: str, organization_id: UUID, schedule_id: UUID) -> str:
@@ -2492,6 +2519,7 @@ def _schedule_page(
         ),
         "types": types_form_class(initial=types_initial, prefix="types", kinds=kinds),
         "block": scheduling_forms.BlockForm(prefix="block", initial={"day": _block_day(request, today)}),
+        "slot": scheduling_forms.SlotForm(prefix="slot", initial={"slot_minutes": schedule.slot_minutes}),
     }
     refused = online_form is not None or access_form is not None
     status = 400 if refused else 200
@@ -2523,6 +2551,13 @@ def _schedule_page(
                             rules=(*map(_kept, rules), *map(_typed, target.periods)),
                             expected_revision=_revision(request),
                         )
+                    elif kind == "slot":
+                        _service().update_schedule(
+                            actor=request.user,
+                            schedule_id=schedule_id,
+                            changes=(("slot_minutes", values["slot_minutes"]),),
+                            expected_revision=_revision(request),
+                        )
                     elif kind == "types":
                         _service().set_schedule_types(
                             actor=request.user,
@@ -2546,7 +2581,7 @@ def _schedule_page(
             except InvalidInput as error:
                 scheduling_forms.apply_service_errors(target, error, PERIOD_FIELDS)
             except Conflict as error:
-                if kind in ("types", "periods") and error.code == "stale_revision":
+                if kind in ("types", "periods", "slot") and error.code == "stale_revision":
                     # The page reopens with the schedule as it is now, so nobody saves over what they did not see.
                     messages.error(request, _schedule_changed())
                     return redirect(back)
@@ -2556,6 +2591,7 @@ def _schedule_page(
                     "periods": gettext("Períodos incluídos na grade semanal."),
                     "types": gettext("Tipos de atendimento da agenda salvos."),
                     "block": gettext("Bloqueio incluído."),
+                    "slot": gettext("Duração do horário salva. As consultas já marcadas não mudaram."),
                 }
                 messages.success(request, saved[kind])
                 return redirect(back)
@@ -2570,7 +2606,9 @@ def _schedule_page(
     }
     if tab == "grid":
         context.update(
-            week=_week(rules, every, {kind.sysid for kind in offered}, today), periods_form=page_forms["periods"]
+            week=_week(rules, every, {kind.sysid for kind in offered}, today),
+            periods_form=page_forms["periods"],
+            slot_form=page_forms["slot"],
         )
     elif tab == "days":
         names = {kind.sysid: kind.name for kind in every}

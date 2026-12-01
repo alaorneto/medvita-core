@@ -588,7 +588,13 @@ class ScheduleForm(forms.Form):
     name = forms.CharField(label=_("Nome da agenda"), max_length=120)
     professional = forms.ChoiceField(label=_("Profissional"), required=False)
     room = forms.ChoiceField(label=_("Sala"), required=False)
-    slot_minutes = forms.IntegerField(label=_("Intervalo (minutos)"), min_value=5, max_value=120, initial=30)
+    slot_minutes = forms.IntegerField(
+        label=_("Duração do horário (minutos)"),
+        min_value=5,
+        max_value=60,
+        initial=30,
+        help_text=_("De quanto em quanto tempo a agenda oferece horário. Muda depois, na aba Grade."),
+    )
     writer_groups = forms.MultipleChoiceField(label=_("Grupos que marcam"), required=False, widget=Boxes)
     reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
 
@@ -610,6 +616,23 @@ class ScheduleForm(forms.Form):
         group_choices = [(str(group.sysid), group.name) for group in groups]
         self.fields["writer_groups"].choices = group_choices
         self.fields["reader_groups"].choices = group_choices
+
+
+class SlotForm(forms.Form):
+    """The duration of the times a schedule offers (#209), on its tab Grade."""
+
+    slot_minutes = forms.IntegerField(
+        label=_("Duração do horário (minutos)"),
+        min_value=5,
+        max_value=60,
+        help_text=_(
+            "A duração do horário define os horários oferecidos: com 15 minutos, 08:00, 08:15, 08:30. "
+            "O tipo de atendimento define quanto a consulta ocupa: uma consulta de 45 minutos às 10:00 "
+            "ocupa os horários de 10:00 e 10:30. As consultas já marcadas não mudam."
+        ),
+    )
+
+    sections = ((None, (("slot_minutes", 4),)),)
 
 
 class ScheduleAccessForm(forms.Form):
