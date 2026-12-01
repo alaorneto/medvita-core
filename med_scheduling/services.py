@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from django.utils.translation import gettext
@@ -245,3 +246,8 @@ def clean_type(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
 
 
 __all__ = ["AppointmentType", "Room"]
+
+
+def valid_coverages(coverages: Any, day: date) -> tuple[Any, ...]:
+    """The health plan cards valid on ``day`` (#207): without an end, or ending that day or later."""
+    return tuple(item for item in coverages if item.valid_until is None or item.valid_until >= day)

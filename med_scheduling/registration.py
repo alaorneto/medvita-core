@@ -282,6 +282,7 @@ def register_appointments() -> None:
                 "is_priority",
                 "modality",
                 "booked_online",
+                "coverage_id",
             ),
             write_fields=(),
             # The priority mark lets one infer age, pregnancy or disability: it never leaves in an event.

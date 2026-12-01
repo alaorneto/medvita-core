@@ -112,12 +112,12 @@ Blocks of a schedule that overlap a window.
 - **Erros:** NotFound; InvalidInput para janela sem fuso, invertida ou acima de 400 dias.
 - **Efeitos:** nenhum.
 
-#### `book(*, actor, schedule_id, patient_id, appointment_type_id, starts_at, duration_minutes=None, fit_in=False, notes='', payment_kind=None, room_id=None, idempotency_key, mode='booked', modality=None, acknowledged=None) -> AppointmentInfo`
+#### `book(*, actor, schedule_id, patient_id, appointment_type_id, starts_at, duration_minutes=None, fit_in=False, notes='', payment_kind=None, room_id=None, idempotency_key, mode='booked', modality=None, acknowledged=None, coverage_id=None) -> AppointmentInfo`
 
 Book an appointment; a fit-in skips the grid and the overlap check, never a block.
 
 - **Autorização:** alteração na agenda e leitura do paciente.
-- **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com ``acknowledged``, "past_time" e "fit_in_overlap").
+- **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido, convênio que não é do paciente ou não vale no dia); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com ``acknowledged``, "past_time" e "fit_in_overlap").
 - **Efeitos:** código da sequência sem lacunas, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked`` publicados; a mesma chave devolve a já marcada.
 
 #### `book_external(*, actor, schedule_id, appointment_type_id, patient_id, starts_at, idempotency_key) -> AppointmentInfo`
@@ -128,13 +128,21 @@ Book, from the portal, a free slot of a published kind for a patient the person 
 - **Erros:** Forbidden fora do portal; NotFound para agenda ou tipo não publicado e paciente não ligado; InvalidInput para horário sem fuso ou chave inválida; Conflict("slot_unavailable"), Conflict("rate_limited") acima de 3 marcações do paciente em 24 horas ou de 30 na agenda em uma hora, Conflict("patient_inactive"), Conflict("processing_restricted").
 - **Efeitos:** código da sequência, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked`` com a pessoa externa como ator; a mesma chave devolve a mesma consulta.
 
-#### `book_from_waitlist(*, actor, entry_id, schedule_id, starts_at, expected_revision, idempotency_key, duration_minutes=None, mode='booked', acknowledged=None) -> AppointmentInfo`
+#### `book_from_waitlist(*, actor, entry_id, schedule_id, starts_at, expected_revision, idempotency_key, duration_minutes=None, mode='booked', acknowledged=None, coverage_id=None) -> AppointmentInfo`
 
 Book the appointment of a waiting patient and mark the entry booked, in one transaction.
 
 - **Autorização:** alteração no consultório e na agenda.
 - **Erros:** NotFound; Forbidden; InvalidInput sem tipo de atendimento na entrada ou com duração fora de 5 a 480 minutos; Conflict("stale_revision", "invalid_transition", "type_not_allowed", "slot_unavailable", "mode_mismatch", "session_full"): com o horário ocupado, a sessão lotada ou o tipo não atendido pela agenda, a entrada continua aguardando.
 - **Efeitos:** os de ``book`` e a entrada em "agendado" com a consulta.
+
+#### `booking_coverages(*, actor, patient_id, day) -> tuple[CoverageChoice, ...]`
+
+The health plan cards a booking of the patient on ``day`` may be paid by (#207), the primary first.
+
+- **Autorização:** leitura do cadastro do paciente.
+- **Erros:** NotFound para paciente ilegível; InvalidInput sem data.
+- **Efeitos:** nenhum.
 
 #### `calendar_pages(*, actor, calendar_id) -> CalendarPages`
 
@@ -595,6 +603,7 @@ An appointment as lists show it: never the notes of the reception nor the priori
 | `modality` | `str` |
 | `booked_online` | `bool` |
 | `arrived_at` | `datetime | None` |
+| `coverage_id` | `UUID | None` |
 
 ### `AppointmentTypeInfo`
 
@@ -682,6 +691,18 @@ Where the core shows a calendar: paths relative to the organization.
 |---|---|
 | `calendar_path` | `str` |
 | `subscription_path` | `str` |
+
+### `CoverageChoice`
+
+A health plan card of the patient the booking may be paid by (#207); never the card number.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `insurer_name` | `str` |
+| `plan_name` | `str` |
+| `valid_until` | `date | None` |
+| `is_primary` | `bool` |
 
 ### `DayAgenda`
 
@@ -1007,3 +1028,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |
 | 0.5.0 | Avisos (#205): `acknowledged` em `book`, `book_from_waitlist` e `check_in` (padrão `None`, sem avisos) liga os conflitos `past_time`, `fit_in_overlap` e `arrived_elsewhere` (`WARNINGS`), que passam com o código em `acknowledged`; `check_in` recusa a chegada fora do dia da consulta com `not_today`; `confirm` grava quem confirmou, `confirmed_by_id` no fim de `AppointmentDetail`, com padrão |
 | 0.5.0 | Remarcação com histórico e vaga oferecida (#206): `MoveInfo` e `moves` no fim de `AppointmentDetail`, com padrão vazio (uma linha por remarcação, levada à consulta nova de uma troca de agenda); `appointment_type_id` opcional em `waitlist_candidates`; a página usa `reschedule(schedule_id=...)` e `add_to_waitlist(schedule_id=...)`, que já existiam |
+| 0.5.0 | Convênio na marcação (#207): `booking_coverages` e `CoverageChoice` (os convênios do paciente válidos no dia, lidos de `PatientService.coverages`, sem o número da carteirinha); `coverage_id` em `book` e `book_from_waitlist` (recusado quando não é do paciente ou não vale no dia) e no fim de `AppointmentInfo`, com padrão `None`; a remarcação para outra agenda leva o convênio |

@@ -76,6 +76,7 @@ __all__ = [
     "BlockInfo",
     "CalendarEntry",
     "CalendarPages",
+    "CoverageChoice",
     "DayAgenda",
     "DayException",
     "DayWindowInput",
@@ -460,6 +461,18 @@ class AppointmentInfo:
     modality: str = "in_person"
     booked_online: bool = False
     arrived_at: datetime | None = None
+    coverage_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CoverageChoice:
+    """A health plan card of the patient the booking may be paid by (#207); never the card number."""
+
+    sysid: UUID
+    insurer_name: str
+    plan_name: str
+    valid_until: date | None
+    is_primary: bool
 
 
 def _planned(row: Any) -> int:
@@ -492,6 +505,7 @@ def appointment_info(row: Appointment) -> AppointmentInfo:
         str(row.modality),
         row.booked_online,
         as_utc(row.arrived_at) if row.arrived_at else None,
+        row.coverage_id,
     )
 
 
@@ -1380,6 +1394,15 @@ def _warn_booking(
             )
 
 
+def _coverages_on(actor: Any, patient_id: UUID, day: date) -> tuple[Any, ...]:
+    """The patient's health plan cards valid on ``day``, read by ``PatientService`` (#207)."""
+    from applications.med_patients.service_api import PatientService
+
+    from .services import valid_coverages
+
+    return valid_coverages(PatientService().coverages(actor=actor, patient_id=patient_id), day)
+
+
 def _book(
     actor: Any,
     *,
@@ -1397,6 +1420,8 @@ def _book(
     mode: object = "booked",
     modality: object = None,
     acknowledged: object = None,
+    coverage_id: object = None,
+    coverage_checked: bool = False,
 ) -> Appointment:
     """Book an appointment (the body of ``SchedulingService.book``, shared with a reschedule).
 
@@ -1437,6 +1462,19 @@ def _book(
     if kind.requires_room and room is None:
         raise InvalidInput({"room_id": [gettext("Este tipo de atendimento exige uma sala.")]})
     planned = duration_minutes or own_duration
+    coverage = None
+    if coverage_id is not None:
+        # The card of this patient, valid on the day (#207), read by the patients app; a move keeps its own.
+        coverage = as_uuid(coverage_id, field="coverage_id")
+        if not coverage_checked:
+            from zoneinfo import ZoneInfo
+
+            day = starts_at.astimezone(ZoneInfo(schedule.practice.timezone)).date()
+            if coverage not in {item.sysid for item in _coverages_on(actor, patient.sysid, day)}:
+                raise InvalidInput(
+                    {"coverage_id": [gettext("Escolha um convênio do paciente válido no dia da consulta.")]}
+                )
+        payment_kind = PaymentKind.INSURANCE
     if mode == WALK_IN:
         # No time of its own: the appointment takes the bounds of the walk-in period that holds the instant.
         period = _session_for(actor, schedule, starts_at)
@@ -1467,6 +1505,7 @@ def _book(
         mode=mode,
         duration_minutes=planned,
         modality=str(kind.modality if modality is None else modality),
+        coverage_id=coverage,
     )
     row.save()
     _project(actor, row, schedule)
@@ -3406,6 +3445,7 @@ class SchedulingService(ServiceAPI):
         mode: str = "booked",
         modality: str | None = None,
         acknowledged: tuple[str, ...] | None = None,
+        coverage_id: UUID | None = None,
     ) -> AppointmentInfo:
         """Book an appointment; a fit-in skips the grid and the overlap check, never a block.
 
@@ -3428,10 +3468,15 @@ class SchedulingService(ServiceAPI):
         use: ``Conflict("past_time")`` for a time already past and ``Conflict("fit_in_overlap")``
         for a fit-in over a live appointment with a time of the schedule, each with the hours in the
         message, until its code is in ``acknowledged``. ``None`` (the default) books without them.
+
+        ``coverage_id`` (#207) books it by a health plan card of the patient valid on the day of the
+        appointment (``booking_coverages``): the appointment keeps the card's ``sysid`` and is paid
+        as "insurance". A card of another patient, removed or expired that day is refused.
         Autorização: alteração na agenda e leitura do paciente.
         Erros: NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda;
         InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento,
-        modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido); Conflict("type_not_allowed",
+        modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido, convênio que não é
+        do paciente ou não vale no dia); Conflict("type_not_allowed",
         "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário,
         "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com
         ``acknowledged``, "past_time" e "fit_in_overlap").
@@ -3454,7 +3499,27 @@ class SchedulingService(ServiceAPI):
                 mode=mode,
                 modality=modality,
                 acknowledged=acknowledged,
+                coverage_id=coverage_id,
             )
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def booking_coverages(self, *, actor: Any, patient_id: UUID, day: date) -> tuple[CoverageChoice, ...]:
+        """The health plan cards a booking of the patient on ``day`` may be paid by (#207), the primary first.
+
+        Read from ``PatientService.coverages`` with the actor's access: the ones without an end of
+        validity or valid until ``day`` or later; insurer, plan, validity and whether primary, never
+        the card number.
+        Autorização: leitura do cadastro do paciente.
+        Erros: NotFound para paciente ilegível; InvalidInput sem data.
+        Efeitos: nenhum.
+        """
+        if not isinstance(day, date):
+            raise InvalidInput({"day": [gettext("Informe o dia da consulta.")]})
+        found = _coverages_on(actor, as_uuid(patient_id, field="patient_id"), day)
+        return tuple(
+            CoverageChoice(item.sysid, item.insurer_name, item.plan_name, item.valid_until, item.is_primary)
+            for item in found
         )
 
     # ------------------------------------------------------------------ online booking (portal)
@@ -3697,6 +3762,9 @@ class SchedulingService(ServiceAPI):
                 rescheduled_from=row,
                 mode=target_mode,
                 modality=row.modality,
+                # The card it was booked by goes with it, as the payment does (#207).
+                coverage_id=row.coverage_id,
+                coverage_checked=True,
             )
             if moved.rescheduled_from_id == row.pk and not _moves(moved).exists():
                 # The new appointment keeps the history of the old one, and this move (#206).
@@ -4419,12 +4487,14 @@ class SchedulingService(ServiceAPI):
         duration_minutes: int | None = None,
         mode: str = "booked",
         acknowledged: tuple[str, ...] | None = None,
+        coverage_id: UUID | None = None,
     ) -> AppointmentInfo:
         """Book the appointment of a waiting patient and mark the entry booked, in one transaction.
 
         The kind is the one of the entry; without ``duration_minutes`` the appointment lasts what the
         schedule gives that kind. ``mode`` is the one of ``book``: "walk_in" puts the patient in the
-        session of the walk-in period that holds ``starts_at``. ``acknowledged`` is the one of ``book``.
+        session of the walk-in period that holds ``starts_at``. ``acknowledged`` and ``coverage_id``
+        are the ones of ``book``.
         Autorização: alteração no consultório e na agenda.
         Erros: NotFound; Forbidden; InvalidInput sem tipo de atendimento na entrada ou com duração
         fora de 5 a 480 minutos;
@@ -4453,6 +4523,7 @@ class SchedulingService(ServiceAPI):
             idempotency_key=idempotency_key,
             mode=mode,
             acknowledged=acknowledged,
+            coverage_id=coverage_id,
         )
         common.apply_changes(entry, {"status": WaitlistEntry.Status.BOOKED, "booked_appointment_id": appointment.pk})
         return appointment_info(appointment)

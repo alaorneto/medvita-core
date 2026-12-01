@@ -931,6 +931,28 @@ def _day_links(day: date, today: date, carried: dict[str, Any], open_days: set[d
     return links
 
 
+def _coverage_label(item: Any) -> str:
+    """How a health plan card is offered and shown (#207): insurer and plan, never the card number."""
+    return " · ".join(part for part in (gettext("Convênio"), item.insurer_name, item.plan_name) if part)
+
+
+def _booking_coverages(request: HttpRequest, patient: Any, data: Any, today: date) -> tuple[Any, ...]:
+    """The patient's health plan cards valid on the day the booking asks (#207), read by the service."""
+    from django import forms
+    from django.core.exceptions import ValidationError
+
+    if patient is None:
+        return ()
+    try:
+        day = forms.DateField().clean((data or {}).get("day") or "") or today
+    except ValidationError:
+        day = today
+    try:
+        return _service().booking_coverages(actor=request.user, patient_id=patient.sysid, day=day)
+    except (NotFound, Forbidden, InvalidInput):
+        return ()
+
+
 def _schedules_taking(request: HttpRequest, schedules: list[Any], kind_id: str, kinds: tuple[Any, ...]) -> list[Any]:
     """The schedules of the list, in its order, that take the kind (``kind_id``, as the page sends it)."""
     return [
@@ -1053,6 +1075,15 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         # Nothing chosen yet: the browser asks for a choice before "Ver horários" (the field is required).
         type_choices.insert(0, ("", gettext("Escolha o tipo de atendimento")))
     form = scheduling_forms.BookForm(data, schedules=schedules, type_choices=type_choices, initial=initial)
+    # The ways to pay (#207): the kind's, or a health plan card of the patient valid on the day.
+    coverages = _booking_coverages(request, patient, data, today)
+    form.fields["coverage"].choices = [
+        ("", scheduling_forms.payment_label(selected["kind"].payment_kind) if selected else gettext("Particular")),
+        *((str(item.sysid), _coverage_label(item)) for item in coverages),
+    ]
+    if data is not None and "coverage" not in data:
+        # Not chosen yet: the primary card comes chosen.
+        data["coverage"] = next((str(item.sysid) for item in coverages if item.is_primary), "")
     # For the optional script: the duration of each kind offered, so it follows the kind as it is picked.
     form.fields["appointment_type"].widget.attrs["data-kind-durations"] = json.dumps(
         {str(item["kind"].sysid): item["minutes"] for item in offered}
@@ -1104,6 +1135,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                                 duration_minutes=duration,
                                 mode=mode,
                                 acknowledged=acknowledged,
+                                coverage_id=_uuid_or_none(values["coverage"]),
                             )
                         else:
                             appointment = _service().book(
@@ -1120,6 +1152,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                                 mode=mode,
                                 modality=values["modality"] or None,
                                 acknowledged=acknowledged,
+                                coverage_id=_uuid_or_none(values["coverage"]),
                             )
                         # A form sent twice finds the appointment as the first one left it.
                         if appointment.status in ("scheduled", "confirmed"):
@@ -1141,7 +1174,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 except (Forbidden, NotFound):
                     raise Http404 from None
                 except InvalidInput as error:
-                    scheduling_forms.apply_service_errors(form, error)
+                    scheduling_forms.apply_service_errors(form, error, {"coverage_id": "coverage"})
                     status = 400
                 except Conflict as error:
                     if error.code in WARNINGS:
@@ -1217,6 +1250,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             dropped=dropped,
             warning=warning,
             acknowledged=acknowledged,
+            coverages=coverages,
             # What the optional script writes on the button once a fit-in time is typed (#205).
             fit_in_label=gettext(FIT_IN_LABEL) % {"time": "{time}"},
             plan=plan,
@@ -1409,6 +1443,18 @@ def _professional_name(request: HttpRequest, professional_id: UUID | None) -> st
         return ""
 
 
+def _appointment_coverage(request: HttpRequest, row: Any) -> str:
+    """The health plan card an appointment is paid by (#207), read from the patients app; "" without one."""
+    if row.coverage_id is None:
+        return ""
+    try:
+        found = PatientService().coverages(actor=request.user, patient_id=row.patient_id)
+    except (NotFound, Forbidden):
+        found = ()
+    item = next((item for item in found if item.sysid == row.coverage_id), None)
+    return _coverage_label(item) if item is not None else gettext("Convênio (removido do cadastro do paciente)")
+
+
 def _person_name(request: HttpRequest, user_id: UUID | None) -> str:
     """The name of a person of the organization (who confirmed, #205); empty when not known or not readable."""
     if user_id is None:
@@ -1545,6 +1591,7 @@ def appointment_view(
             room=_room_name(request, row.room_id),
             kind=kind_names.get(row.appointment_type_id, ""),
             confirmed_by=_person_name(request, detail.confirmed_by_id),
+            coverage=_appointment_coverage(request, row),
             moves=moves,
             offer=_waitlist_offer(request, organization_id, row, detail, practice, zone),
             local_start=row.starts_at.astimezone(zone),

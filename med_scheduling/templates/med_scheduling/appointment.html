@@ -20,7 +20,7 @@
 </dl></section>
 <section class="form-section"><h2 class="form-section-title">{% translate "Detalhes da consulta" %}</h2><dl class="form-grid value-grid">
   <div class="field field-span-4"><dt>{% translate "Modalidade" %}</dt><dd>{{ row.modality|scheduling_label:"modality" }}</dd></div>
-  <div class="field field-span-4"><dt>{% translate "Pagamento" %}</dt><dd>{{ row.payment_kind|scheduling_label:"payment_kind" }}</dd></div>
+  <div class="field field-span-4"><dt>{% translate "Pagamento" %}</dt><dd>{% if coverage %}{{ coverage }}{% else %}{{ row.payment_kind|scheduling_label:"payment_kind" }}{% endif %}</dd></div>
   <div class="field field-span-4"><dt>{% translate "Prioridade" %}</dt><dd>{% if detail.is_priority %}{{ "warning"|scheduling_marker|marker:_("Prioritário") }} {% translate "Atendimento prioritário (Lei&nbsp;10.048)" %}{% else %}{% translate "Sem prioridade" %}{% endif %}</dd></div>
   <div class="field field-span-12"><dt>{% translate "Observação da recepção" %}</dt><dd class="whitespace-pre-line">{{ detail.notes|default:"—" }}</dd></div>
 </dl></section>

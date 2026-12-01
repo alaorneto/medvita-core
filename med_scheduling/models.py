@@ -450,6 +450,10 @@ class Appointment(OrganizationRecord):
     modality = models.CharField(max_length=10, choices=Modality.choices, default=Modality.IN_PERSON)
     # Booked by the patient in the portal (``book_external``), not by the reception.
     booked_online = models.BooleanField(default=False)
+    # The ``sysid`` of the patient's health plan card it is paid by (#207); empty: as ``payment_kind``
+    # says. Only the id, read by the patients app's service: a relation would keep the patient from
+    # ever removing a card some appointment used.
+    coverage_id = models.UUIDField(null=True, blank=True)
     immutable_fields = ("schedule_id", "code", "patient_id", "rescheduled_from_id", "booked_online")
 
     class Meta(OrganizationRecord.Meta):

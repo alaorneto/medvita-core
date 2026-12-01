@@ -127,6 +127,11 @@ WEEKDAYS = (
 )
 
 
+def payment_label(kind: str) -> str:
+    """The pt-BR name of a way of paying ("Particular", "Convênio", "Cortesia")."""
+    return str(dict(PaymentKind.choices).get(kind, kind))
+
+
 def status_label(status: str) -> str:
     """The pt-BR name of a state of an appointment ("Agendada", "Confirmada"...)."""
     return str(dict(Appointment.Status.choices).get(status, status))
@@ -224,6 +229,13 @@ class BookForm(forms.Form):
     )
     # Not shown: the appointment is paid for as its kind says. Kept for whoever posts it.
     payment_kind = forms.ChoiceField(label=_("Forma de pagamento"), choices=PaymentKind.choices, required=False)
+    # The kind's way (first, empty) or a health plan card of the patient valid on the day (#207); the
+    # page sets the choices once it knows the patient and the day.
+    coverage = forms.ChoiceField(
+        label=_("Forma de pagamento"),
+        required=False,
+        help_text=_("Os convênios do cadastro do paciente válidos no dia da consulta."),
+    )
     modality = forms.ChoiceField(
         label=_("Modalidade"),
         choices=[("", _("A do tipo de atendimento")), *Modality.choices],
