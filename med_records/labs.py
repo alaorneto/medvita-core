@@ -1,5 +1,8 @@
 """Pure rules of the lab catalog (#186): decimals, the catalog file and the choice of a reference range.
 
+The lab results (#188) use them too: the age in months on the collection day and the mark of a
+value against the photographed range.
+
 Nothing here touches the database, so the rules are tested without it. The service and the
 ``load_lab_catalog`` command call these functions; other apps never import this module.
 
@@ -13,6 +16,7 @@ import csv
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -129,18 +133,22 @@ class RangeCandidate:
     tiebreak: tuple = ()
 
 
-def applies(candidate: RangeCandidate, *, sex: str, age_months: int, pregnancy: str) -> bool:
+def applies(candidate: RangeCandidate, *, sex: str, age_months: int | None, pregnancy: str) -> bool:
     """Whether the range is for this person: sex, age in ``[min, max)`` months and pregnancy.
 
     A range for ``any`` sex fits everyone; a range for one sex fits only a person recorded with it
     (``intersex`` and ``unknown`` fit only ``any``). A range for ``any`` pregnancy situation fits
-    everyone; ``none`` fits only who is not pregnant; a trimester fits only that trimester.
+    everyone; ``none`` fits only who is not pregnant; a trimester fits only that trimester. An
+    unknown age (``None``: a patient without birth date) fits only a range without age limits.
     """
     if candidate.sex != "any" and candidate.sex != sex:
         return False
-    if candidate.age_min_months is not None and age_months < candidate.age_min_months:
-        return False
-    if candidate.age_max_months is not None and age_months >= candidate.age_max_months:
+    if age_months is None:
+        if candidate.age_min_months is not None or candidate.age_max_months is not None:
+            return False
+    elif (candidate.age_min_months is not None and age_months < candidate.age_min_months) or (
+        candidate.age_max_months is not None and age_months >= candidate.age_max_months
+    ):
         return False
     return candidate.pregnancy in ("any", pregnancy)
 
@@ -158,7 +166,7 @@ def specificity(candidate: RangeCandidate) -> tuple:
 
 
 def choose_range(
-    candidates: Iterable[RangeCandidate], *, sex: str, age_months: int, pregnancy: str
+    candidates: Iterable[RangeCandidate], *, sex: str, age_months: int | None, pregnancy: str
 ) -> RangeCandidate | None:
     """The most specific range that applies, or ``None``; ties go to the lowest ``tiebreak``."""
     fitting = [item for item in candidates if applies(item, sex=sex, age_months=age_months, pregnancy=pregnancy)]
@@ -166,6 +174,37 @@ def choose_range(
         return None
     best = max(specificity(item) for item in fitting)
     return min((item for item in fitting if specificity(item) == best), key=lambda item: item.tiebreak)
+
+
+# ------------------------------------------------------------------------------ lab results (#188)
+
+FLAGS = ("low", "normal", "high", "unknown")
+
+
+def age_in_months(born: date, on: date) -> int:
+    """Whole months from ``born`` to ``on``: a month is complete on the same day of the month or after.
+
+    Raises ``ValueError`` when ``on`` comes before ``born``; the result is capped at ``MAX_AGE_MONTHS``.
+    """
+    if on < born:
+        raise ValueError("before birth")
+    months = (on.year - born.year) * 12 + on.month - born.month - (1 if on.day < born.day else 0)
+    return min(months, MAX_AGE_MONTHS)
+
+
+def result_flag(value: Decimal | None, low: Decimal | None, high: Decimal | None) -> str:
+    """``low``, ``normal`` or ``high`` of a value against a range with inclusive limits; else ``unknown``.
+
+    Without a numeric value (a qualitative result) or without a range (both limits open) there is
+    nothing to compare: ``unknown``. An open limit never marks the value.
+    """
+    if value is None or (low is None and high is None):
+        return "unknown"
+    if low is not None and value < low:
+        return "low"
+    if high is not None and value > high:
+        return "high"
+    return "normal"
 
 
 # ------------------------------------------------------------------------------ catalog file

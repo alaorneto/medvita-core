@@ -608,6 +608,7 @@ def _patient_section_page(
             resume_url=resume_url,
             documents=_service().documents(actor=request.user, chart_id=chart.sysid),
             lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
+            lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
             encounter_form=record_forms.NewEncounterForm(
                 prefix="encounter",
@@ -1804,7 +1805,13 @@ def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) 
 @never_cache
 @tenant_page()
 def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
-    return render(request, "med_records/lab_order.html", _lab_order_context(request, organization_id, order_id))
+    context = _lab_order_context(request, organization_id, order_id)
+    header = context["header"]
+    # #188: an issued order receives its results, from the chart's writers.
+    context["can_enter_results"] = (
+        header.status == "issued" and _service().chart(actor=request.user, chart_id=header.chart_id).writable
+    )
+    return render(request, "med_records/lab_order.html", context)
 
 
 @never_cache
@@ -1876,6 +1883,375 @@ def lab_order_conflict_text(error: Conflict) -> str:
         "professional_required": gettext("Só um profissional com conselho cadastrado na agenda emite o pedido."),
     }
     return texts.get(error.code) or conflict_text(error)
+
+
+# ------------------------------------------------------------------------------------ lab results (#188)
+
+LAB_RESULT_ROWS = 100
+
+
+def lab_results_conflict_text(error: Conflict) -> str:
+    texts = {
+        "empty": gettext("Lance ao menos um resultado antes de confirmar."),
+        "confirmed": gettext("Os resultados já foram confirmados e não mudam; corrija-os com um conjunto novo."),
+        "not_confirmed": gettext("Só resultados confirmados são corrigidos."),
+        "superseded": gettext("Esses resultados já foram corrigidos; corrija o conjunto mais recente."),
+    }
+    return texts.get(error.code) or conflict_text(error)
+
+
+def _age_months_text(months: int | None) -> str:
+    """``30 anos e 5 meses``, ``1 ano``, ``8 meses``; ``Não informada`` without a birth date."""
+    if months is None:
+        return gettext("Não informada")
+    years, rest = divmod(months, 12)
+    parts = []
+    if years:
+        parts.append(ngettext("%(count)s ano", "%(count)s anos", years) % {"count": years})
+    if rest or not years:
+        parts.append(ngettext("%(count)s mês", "%(count)s meses", rest) % {"count": rest})
+    return gettext(" e ").join(parts)
+
+
+def _decimal_shown(value: str) -> str:
+    """A canonical decimal as the page shows it: comma for the decimal point."""
+    return value.replace(".", ",")
+
+
+def _photo_text(item: Any) -> str:
+    """The photographed range of a result, as the page shows it; empty without a range."""
+    low, high = _decimal_shown(item.range_low), _decimal_shown(item.range_high)
+    if low and high:
+        limits = f"{low} – {high}"
+    elif low or high:
+        limits = f"≥ {low}" if low else f"≤ {high}"
+    else:
+        return ""
+    return f"{limits} {item.unit}".strip()
+
+
+def _same_result(stored: Any, value: str, text: str) -> bool:
+    """Whether what was typed is what the result already has (nothing to write)."""
+    from .labs import decimal_text, parse_decimal
+
+    try:
+        typed = decimal_text(parse_decimal(value))
+    except ValueError:
+        return False
+    return typed == stored.value and " ".join(text.split()) == stored.value_text
+
+
+def _result_rows(
+    info: Any, *, found: tuple[Any, ...] = (), posted: Any = None, errors: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    """The rows of the editor: the results, then the ordered markers still pending, then the markers found."""
+    rows: list[dict[str, Any]] = []
+    present: set[tuple[str, str]] = set()
+
+    def key(ref: str, code: str) -> tuple[str, str]:
+        return ("g", code) if ref.startswith("g:") else ("a", ref)
+
+    for item in info.results:
+        present.add(key(item.marker_ref, item.marker_code))
+        rows.append(
+            {
+                "ref": item.marker_ref,
+                "name": item.marker_name,
+                "unit": item.unit,
+                "value": _decimal_shown(item.value),
+                "value_text": item.value_text,
+                "result": item,
+                "range": _photo_text(item),
+            }
+        )
+    for marker in (*info.pending, *found):
+        if key(marker.ref, marker.code) in present:
+            continue
+        present.add(key(marker.ref, marker.code))
+        rows.append({"ref": marker.ref, "name": marker.name, "unit": marker.unit, "value": "", "value_text": ""})
+    for number, row in enumerate(rows[:LAB_RESULT_ROWS]):
+        row["index"] = number
+        if posted is not None:
+            row["value"] = (posted.get(f"value-{row['ref']}") or "")[:30]
+            row["value_text"] = (posted.get(f"text-{row['ref']}") or "")[:200]
+        row["error"] = (errors or {}).get(row["ref"], "")
+    return rows[:LAB_RESULT_ROWS]
+
+
+def _save_results(request: HttpRequest, info: Any) -> tuple[Any, dict[str, str]]:
+    """Write every row that changed, with the revision of the page first; the errors by marker reference.
+
+    A row left empty without a result is skipped; an empty row of a result removes it. The caller
+    runs this in a transaction and rolls it back when a row is refused, so nothing is half saved.
+    """
+    stored = {item.marker_ref: item for item in info.results}
+    revision = _revision(request)
+    errors: dict[str, str] = {}
+    current = info
+    for ref in list(dict.fromkeys(request.POST.getlist("refs")))[:LAB_RESULT_ROWS]:
+        value = (request.POST.get(f"value-{ref}") or "").strip()
+        text = (request.POST.get(f"text-{ref}") or "").strip()
+        before = stored.get(ref)
+        if (before is None and not value and not text) or (before is not None and _same_result(before, value, text)):
+            continue
+        try:
+            current = _service().set_lab_result(
+                actor=request.user,
+                result_set_id=info.header.sysid,
+                marker_ref=ref,
+                value=value or None,
+                value_text=text,
+                expected_revision=revision,
+            )
+        except InvalidInput as error:
+            errors[ref] = _errors(error)
+            continue
+        revision = current.header.revision
+    return current, errors
+
+
+def _usable_markers(request: HttpRequest, info: Any, query: str = "") -> tuple[Any, ...]:
+    """The active markers of the set's archive (the catalog's current version and the own ones), found by ``query``."""
+    archive_id = _service().chart(actor=request.user, chart_id=info.header.chart_id).archive_id
+    try:
+        return _service().lab_markers(actor=request.user, archive_id=archive_id, query=query)
+    except InvalidInput:
+        return ()
+
+
+def _lab_results_context(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> dict[str, Any]:
+    try:
+        info = _service().lab_result_set(actor=request.user, result_set_id=result_set_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    header = info.header
+    return _context(
+        organization_id,
+        info=info,
+        header=header,
+        patient=_patient(request, header.patient_id),
+        age_text=_age_months_text(info.age_months),
+        idempotency_key=uuid.uuid4().hex,
+    )
+
+
+@never_cache
+@tenant_page()
+def lab_results_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """A new set of lab results of the chart (#188): the collection, then the editor of the values.
+
+    ``?order=<sysid>`` starts from an issued lab order of the chart. The pregnancy is asked only
+    when no active app informs it and the patient is not of the male sex.
+    """
+    from django.utils import timezone
+
+    from .extension import has_pregnancy_provider
+
+    try:
+        chart = _service().chart(actor=request.user, chart_id=chart_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    patient = _patient(request, chart.patient_id)
+    if not chart.writable or patient is None:
+        raise Http404
+    orders = [item for item in _service().lab_orders(actor=request.user, chart_id=chart_id) if item.status == "issued"]
+    provider = has_pregnancy_provider(request.user)
+    ask = patient.sex != "male" and not provider
+    initial = {"collected_on": timezone.localdate(), "order": request.GET.get("order") or ""}
+    form = record_forms.NewLabResultsForm(
+        request.POST or None,
+        initial=initial,
+        orders=orders,
+        attachments=_service().attachments(actor=request.user, chart_id=chart_id),
+        ask_pregnancy=ask,
+    )
+    form.fields["collected_on"].widget.attrs["max"] = timezone.localdate().isoformat()
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    info = _service().draft_lab_results(
+                        actor=request.user,
+                        chart_id=chart_id,
+                        collected_on=values["collected_on"],
+                        lab_name=values["lab_name"],
+                        order_id=_uuid(values["order"]) if values["order"] else None,
+                        attachment_id=_uuid(values["attachment"]) if values["attachment"] else None,
+                        pregnancy=values.get("pregnancy") or None,
+                        idempotency_key=_key(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error, record_forms.LAB_RESULTS_ALIASES)
+            else:
+                return redirect("med_records:lab_results_edit", organization_id, info.header.sysid)
+    context = _context(
+        organization_id,
+        chart=chart,
+        patient=patient,
+        form=form,
+        provider=provider and patient.sex != "male",
+        idempotency_key=request.POST.get("idempotency_key") or uuid.uuid4().hex,
+    )
+    return render(request, "med_records/lab_results_new.html", context, status=status)
+
+
+@never_cache
+@tenant_page()
+def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    """The author's draft of results: one row per marker, the search of loose markers, then the confirmation.
+
+    Every button saves the typed values first, all or nothing: a refused value comes back on its
+    row, with the message of the service (which never repeats it), and nothing is written. The
+    search term goes by POST, never to the URL. Works without JavaScript.
+    """
+    context = _lab_results_context(request, organization_id, result_set_id)
+    info = context["info"]
+    if not info.writable:
+        return redirect("med_records:lab_results", organization_id, result_set_id)
+    form = record_forms.LabResultsForm(request.POST or None)
+    status, found, posted, errors = 200, (), None, {}
+    if request.method == "POST":
+        action = request.POST.get("action") or "save"
+        query = ""
+        if form.is_valid():
+            query = form.cleaned_data["query"].strip()
+        try:
+            with transaction.atomic():
+                info, errors = _save_results(request, info)
+                if errors:
+                    transaction.set_rollback(True)
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except Conflict as error:
+            form.add_error(None, lab_results_conflict_text(error))
+        if errors:
+            form.add_error(None, gettext("Confira os valores marcados: nenhum resultado foi gravado."))
+        if form.errors:
+            # The page again with what was typed, the rows of markers found before included.
+            status, posted = 400, request.POST
+            context = _lab_results_context(request, organization_id, result_set_id)
+            refs = request.POST.getlist("refs")[:LAB_RESULT_ROWS]
+            found = tuple(item for item in _usable_markers(request, info) if item.ref in refs)
+        elif action == "confirm":
+            return redirect("med_records:lab_results_confirm", organization_id, result_set_id)
+        elif action == "search" and query:
+            context = _lab_results_context(request, organization_id, result_set_id)
+            found = _usable_markers(request, info, query)[:SEARCH_RESULTS]
+            context["searched"] = True
+        else:
+            messages.success(request, gettext("Resultados salvos."))
+            return redirect("med_records:lab_results_edit", organization_id, result_set_id)
+    context.update(
+        form=form,
+        rows=_result_rows(context["info"], found=found, posted=posted, errors=errors),
+        strip_allergies=_strip_allergies(request, context["header"].chart_id),
+    )
+    return render(request, "med_records/lab_results_edit.html", context, status=status)
+
+
+@never_cache
+@tenant_page()
+def lab_results_view(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    context = _lab_results_context(request, organization_id, result_set_id)
+    info = context["info"]
+    header = info.header
+    chart = _service().chart(actor=request.user, chart_id=header.chart_id)
+    context.update(
+        rows=_result_rows(info),
+        can_correct=chart.writable and header.status == "confirmed" and not header.superseded_by_code,
+        chart=chart,
+    )
+    return render(request, "med_records/lab_results.html", context)
+
+
+def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_results_context(request, organization_id, result_set_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404
+    count = header.result_count
+    return Confirmation(
+        title=gettext("Confirmar os resultados"),
+        eyebrow=header.code,
+        subject=ngettext("%(count)s resultado", "%(count)s resultados", count) % {"count": count},
+        message=gettext(
+            "Confirmados, os resultados e as faixas de referência usadas ficam selados e não mudam mais: "
+            "uma correção é um conjunto novo, que substitui este."
+        ),
+        submit_label=gettext("Confirmar os resultados"),
+        cancel_url=reverse("med_records:lab_results_edit", args=(organization_id, result_set_id)),
+        hidden={"revision": header.revision},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_lab_results_confirm)
+@require_POST
+def lab_results_confirm(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            _service().confirm_lab_results(
+                actor=request.user, result_set_id=result_set_id, expected_revision=_revision(request)
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        return confirmation_page(
+            request,
+            _describe_lab_results_confirm(request, organization_id, result_set_id),
+            error=lab_results_conflict_text(error),
+            status=409,
+        )
+    messages.success(request, gettext("Resultados confirmados."))
+    return redirect("med_records:lab_results", organization_id, result_set_id)
+
+
+def _describe_lab_results_supersede(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_results_context(request, organization_id, result_set_id)
+    header = context["header"]
+    if header.status != "confirmed" or header.superseded_by_code:
+        raise Http404
+    return Confirmation(
+        title=gettext("Corrigir os resultados"),
+        eyebrow=header.code,
+        subject=ngettext("%(count)s resultado", "%(count)s resultados", header.result_count)
+        % {"count": header.result_count},
+        message=gettext(
+            "Um rascunho novo nasce com a mesma coleta e os mesmos resultados, para você corrigir. Quando ele for "
+            "confirmado, este conjunto passa a constar como corrigido e sai da evolução; o original continua guardado."
+        ),
+        submit_label=gettext("Criar o rascunho da correção"),
+        cancel_url=reverse("med_records:lab_results", args=(organization_id, result_set_id)),
+        hidden={"idempotency_key": uuid.uuid4().hex},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_lab_results_supersede)
+@require_POST
+def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            info = _service().supersede_lab_results(
+                actor=request.user, result_set_id=result_set_id, idempotency_key=_key(request)
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, lab_results_conflict_text(error))
+        return redirect("med_records:lab_results", organization_id, result_set_id)
+    return redirect("med_records:lab_results_edit", organization_id, info.header.sysid)
 
 
 # ------------------------------------------------------------------------------------ templates and trail

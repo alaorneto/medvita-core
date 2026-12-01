@@ -11,15 +11,15 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 ## Tabelas
 
 - Contêiner `Archive` (arquivo clínico da clínica ou de um profissional).
-- Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument`, `LabOrder` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `LabOrderItem` (do pedido de exames); `EntryTemplate`, `ArchiveLabMarker`, `ArchiveLabRange` e `ArchiveLabPanel` (do arquivo).
+- Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument`, `LabOrder`, `LabResultSet` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `LabOrderItem` (do pedido de exames); `LabResult` (do conjunto de resultados); `EntryTemplate`, `ArchiveLabMarker`, `ArchiveLabRange` e `ArchiveLabPanel` (do arquivo).
 - Globais, não expostas, escritas só por comando: `Icd10Code` (`load_icd10`); `LabMarker`, `LabReferenceRange` e `LabPanel` (`load_lab_catalog`, versões novas nunca alteram as antigas).
-- Seladas: `Encounter` (com `EncounterSection`), `ClinicalDocument` e `LabOrder` (com `LabOrderItem`, #187).
+- Seladas: `Encounter` (com `EncounterSection`), `ClinicalDocument`, `LabOrder` (com `LabOrderItem`, #187) e `LabResultSet` (com `LabResult`, #188).
 - Todo conteúdo clínico é `sensitive_fields`.
 
 ## Serviços e pontos de extensão
 
-- Oferece `RecordsService`, os registries `register_section_type`, `register_document_kind` e `register_lab_scope` (regra de quem pede quais exames, só restringe, #187) e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento e do documento, #176); `register_encounter_panel` e `register_document_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
-- Publica `encounter_signed`, `document_issued` e `lab_order_issued`, com o `seal_digest`.
+- Oferece `RecordsService`, os registries `register_section_type`, `register_document_kind`, `register_lab_scope` (regra de quem pede quais exames, só restringe, #187) e `register_pregnancy_status_provider` (gestação ativa para as faixas dos resultados, #188) e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento e do documento, #176); `register_encounter_panel` e `register_document_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
+- Publica `encounter_signed`, `document_issued`, `lab_order_issued` e `lab_results_confirmed`, com o `seal_digest`.
 - Consome `PatientService`, `SchedulingService` e os serviços de selo, arquivos e eventos do núcleo.
 - Contribui para outras apps em `registration.py` e `integration.py`: guarda de retenção, passo de configuração, ação "Atender" nas consultas, aba "Prontuário" (só para quem lê um arquivo), linha do tempo e relatório do titular.
 - Superfícies: páginas em `views.py` (todas `never_cache`) e API REST só de leitura em `api.py`; nenhuma consulta modelo.

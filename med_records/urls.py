@@ -18,6 +18,7 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/encounters/new/", views.encounter_new, name="encounter_new"),
     path("charts/<uuid:chart_id>/documents/new/", views.document_new, name="document_new"),
     path("charts/<uuid:chart_id>/lab-orders/new/", views.lab_order_new, name="lab_order_new"),
+    path("charts/<uuid:chart_id>/lab-results/new/", views.lab_results_new, name="lab_results_new"),
     path("charts/<uuid:chart_id>/lists/", views.lists_view, name="lists"),
     path("charts/<uuid:chart_id>/lists/<slug:kind>/<uuid:item_id>/end/", views.list_end, name="list_end"),
     path("charts/<uuid:chart_id>/attach/", views.chart_attach, name="chart_attach"),
@@ -49,4 +50,8 @@ urlpatterns = [
     path("lab-orders/<uuid:order_id>/edit/", views.lab_order_edit, name="lab_order_edit"),
     path("lab-orders/<uuid:order_id>/issue/", views.lab_order_issue, name="lab_order_issue"),
     path("lab-orders/<uuid:order_id>/print/", views.lab_order_print, name="lab_order_print"),
+    path("lab-results/<uuid:result_set_id>/", views.lab_results_view, name="lab_results"),
+    path("lab-results/<uuid:result_set_id>/edit/", views.lab_results_edit, name="lab_results_edit"),
+    path("lab-results/<uuid:result_set_id>/confirm/", views.lab_results_confirm, name="lab_results_confirm"),
+    path("lab-results/<uuid:result_set_id>/correct/", views.lab_results_supersede, name="lab_results_supersede"),
 ]

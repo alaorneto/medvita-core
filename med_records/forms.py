@@ -10,6 +10,7 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import NON_FIELD_ERRORS
+from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
@@ -511,6 +512,76 @@ class LabOrderForm(PrivateForm):
         widget=forms.Textarea(attrs={"rows": 3}),
         help_text=_("Sai no pedido impresso, depois dos exames."),
     )
+    query = forms.CharField(
+        label=_("Buscar marcador (nome, código ou LOINC)"),
+        max_length=100,
+        required=False,
+        widget=forms.SearchInput(attrs={"spellcheck": "false", "aria-describedby": "query-hint"}),
+    )
+
+
+# The keys of the lab results service whose field has another name on the pages (#188).
+LAB_RESULTS_ALIASES = {"order_id": "order", "attachment_id": "attachment"}
+
+
+class NewLabResultsForm(PrivateForm):
+    """A new set of lab results (#188): the collection, the laboratory, the order, the report and the pregnancy.
+
+    The pregnancy is asked only when no app informs it and the patient is not of the male sex; the
+    view removes the field otherwise. Orders and attachments are those of the chart, by ``sysid``.
+    """
+
+    collected_on = forms.DateField(label=_("Data da coleta"), widget=_date())
+    lab_name = forms.CharField(
+        label=_("Laboratório"),
+        max_length=120,
+        required=False,
+        help_text=_("Com o nome, valem as faixas desse laboratório cadastradas no catálogo de exames."),
+    )
+    order = forms.ChoiceField(label=_("Pedido de exames"), required=False)
+    attachment = forms.ChoiceField(label=_("Laudo anexado ao prontuário"), required=False)
+    pregnancy = forms.ChoiceField(
+        label=_("Gestação na data da coleta"),
+        choices=(
+            ("none", _("Fora da gestação")),
+            ("t1", _("1º trimestre")),
+            ("t2", _("2º trimestre")),
+            ("t3", _("3º trimestre")),
+        ),
+        initial="none",
+        widget=Radios,
+        help_text=_("Escolhe as faixas de referência de gestante."),
+    )
+
+    sections = (
+        (
+            _("Coleta"),
+            (("collected_on", 4), ("lab_name", 8), ("order", 6), ("attachment", 6), ("pregnancy", 12)),
+        ),
+    )
+
+    def __init__(
+        self, *args: Any, orders: Any = (), attachments: Any = (), ask_pregnancy: bool = True, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["order"].choices = [
+            ("", _("Lançamento avulso")),
+            *((str(item.sysid), item.code) for item in orders),
+        ]
+        self.fields["attachment"].choices = [
+            ("", _("Sem laudo anexado")),
+            *(
+                (str(item.sysid), f"{item.filename} · {timezone.localtime(item.created_at):%d/%m/%Y}")
+                for item in attachments
+            ),
+        ]
+        if not ask_pregnancy:
+            del self.fields["pregnancy"]
+
+
+class LabResultsForm(PrivateForm):
+    """The search of loose markers in the results editor (#188); the values of each row are read by the view."""
+
     query = forms.CharField(
         label=_("Buscar marcador (nome, código ou LOINC)"),
         max_length=100,

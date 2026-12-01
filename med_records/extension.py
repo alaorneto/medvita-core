@@ -13,6 +13,8 @@ while its app is active in the current organization.
   the author of a draft may record as consumed in the encounter.
 - ``register_lab_scope``: a rule that limits the markers and panels an actor may order (#187);
   with more than one active rule, the intersection applies.
+- ``register_pregnancy_status_provider``: an app that follows pregnancies (nutrition, obstetrics)
+  tells the lab results the active trimester of a patient on the collection day (#188).
 
 The panels of a signed encounter and of an issued document go through the core's slots
 (``slots.py``, #176). The DTOs ``EncounterPanel`` and ``DocumentPanel`` stay here for the deprecated
@@ -311,7 +313,9 @@ SECTION_TYPES = _VersionedRegistry()
 DOCUMENT_KINDS = _Registry("register_document_kind")
 CONSUMABLE_PROVIDERS = _Registry("register_consumable_provider")
 LAB_SCOPES = _Registry("register_lab_scope")
-REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS, LAB_SCOPES)
+PREGNANCY_PROVIDERS = _Registry("register_pregnancy_status_provider")
+REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS, LAB_SCOPES, PREGNANCY_PROVIDERS)
+TRIMESTERS = ("t1", "t2", "t3")
 
 
 def register_section_type(section_type: SectionType) -> SectionType:
@@ -368,6 +372,46 @@ def active_lab_scope(actor: Any) -> LabScope:
             return NOTHING
         scopes.append(value)
     return intersect_scopes(scopes)
+
+
+def register_pregnancy_status_provider(code: str, provider: Callable[..., str | None]) -> Callable[..., str | None]:
+    """Tell the lab results the patient's active pregnancy (#188); call it in ``ready()``.
+
+    ``provider(*, actor, patient_id, on)`` authorizes with the app's own service and returns the
+    trimester on the date ``on`` (``"t1"``, ``"t2"`` or ``"t3"``) or ``None`` when the app knows no
+    active pregnancy (or the actor reads nothing of it). The answer is photographed in the result set
+    when it is created; without an active provider, the professional informs the trimester.
+    """
+    if not callable(provider):
+        raise TypeError("register_pregnancy_status_provider takes a callable.")
+    PREGNANCY_PROVIDERS.add(code, _Provider(code, provider), caller=_caller_label())
+    return provider
+
+
+def has_pregnancy_provider(actor: Any) -> bool:
+    """Whether an active app informs the pregnancy (the form of a new result set does not ask it then)."""
+    return bool(_active(actor, PREGNANCY_PROVIDERS.all()))
+
+
+def active_pregnancy_status(actor: Any, *, patient_id: Any, on: Any) -> str | None:
+    """The pregnancy the active providers report on ``on``: a trimester, ``"none"``, or ``None`` if none answered.
+
+    Providers are asked in the order of their codes; the first trimester wins. A provider that fails
+    or answers something else is left out (logged by code and error type only), so with no valid
+    answer the caller falls back to what the professional informed.
+    """
+    answered = False
+    for entry in _active(actor, PREGNANCY_PROVIDERS.all()):
+        ok, value = call_safely(entry.code, entry.provider, actor=actor, patient_id=patient_id, on=on)
+        if not ok:
+            continue
+        if value in TRIMESTERS:
+            return value
+        if value is None:
+            answered = True
+        else:
+            logger.warning("med_records.pregnancy_status_invalid", extra={"contribution": entry.code})
+    return "none" if answered else None
 
 
 def active_consumable_providers(actor: Any) -> tuple[_Provider, ...]:

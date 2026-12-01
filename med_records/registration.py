@@ -455,6 +455,107 @@ def register_lab_orders() -> None:
     )
 
 
+LAB_RESULTS_SEQUENCE = "med_records.lab_results"
+
+
+def register_lab_results() -> None:
+    """The lab result sets and their results (#188): derived from the chart, sealed when confirmed."""
+    from skeleton.events.registry import EventType, register_event_type
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.registry import SealPolicy, TableSpec, register
+
+    from .models import LabResult, LabResultSet
+
+    register(
+        TableSpec(
+            model=LabResultSet,
+            description=_(
+                "Conjuntos de resultados de exames do prontuário: rascunho do autor até a confirmação, que sela o "
+                "conjunto com as faixas de referência usadas; correção é um conjunto novo que substitui o anterior."
+            ),
+            label=_("Resultados de exames"),
+            scope="organization",
+            read_fields=(
+                "chart",
+                "patient",
+                "code",
+                "author",
+                "collected_on",
+                "lab_name",
+                "order",
+                "attachment",
+                "sex",
+                "age_months",
+                "pregnancy",
+                "status",
+                "source",
+                "supersedes",
+                "confirmed_at",
+                "seal_digest",
+            ),
+            write_fields=(),
+            # The photographs of the patient: sex and age are personal data, pregnancy is health data.
+            sensitive_fields=("lab_name", "pregnancy"),
+            personal_fields=("sex", "age_months"),
+            expose_api=False,
+            access_parent="chart",
+            seal=SealPolicy(attachments="frozen", comments="frozen"),
+        )
+    )
+    register(
+        TableSpec(
+            model=LabResult,
+            description=_(
+                "Cada resultado de um conjunto, com o valor e a faixa de referência fotografada no lançamento; "
+                "são dado de saúde."
+            ),
+            label=_("Resultados de exame"),
+            scope="organization",
+            read_fields=(
+                "result_set",
+                "marker_ref",
+                "marker_code",
+                "marker_name",
+                "unit",
+                "value",
+                "value_text",
+                "range_ref",
+                "range_low",
+                "range_high",
+                "range_label",
+                "range_source",
+                "flag",
+                "position",
+            ),
+            write_fields=(),
+            sensitive_fields=(
+                "marker_code",
+                "marker_name",
+                "value",
+                "value_text",
+                "range_low",
+                "range_high",
+                "range_label",
+                "range_source",
+                "flag",
+            ),
+            expose_api=False,
+            access_parent="result_set",
+        )
+    )
+    register_sequence(
+        SequenceSpec(key=LAB_RESULTS_SEQUENCE, period="none", template="R{number:08d}", owner_app=APP_LABEL)
+    )
+    register_event_type(
+        EventType(
+            code="med_records.lab_results_confirmed",
+            table_key="med_records.labresultset",
+            payload_fields=("code", "chart", "patient", "status", "supersedes", "seal_digest"),
+            owner_app=APP_LABEL,
+        )
+    )
+
+
 def register_access_log() -> None:
     from skeleton.system.registry import TableSpec, register
 

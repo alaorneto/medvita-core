@@ -46,6 +46,7 @@ from .extension import (
     register_consumable_provider,
     register_document_kind,
     register_lab_scope,
+    register_pregnancy_status_provider,
     register_section_type,
 )
 from .models import (
@@ -68,6 +69,8 @@ from .models import (
     LabPanel,
     LabPregnancy,
     LabReferenceRange,
+    LabResult,
+    LabResultSet,
     LabSex,
     Medication,
     PatientChart,
@@ -122,6 +125,11 @@ __all__ = [
     "LabOrderInfo",
     "LabScope",
     "register_lab_scope",
+    "LabResultSetHeader",
+    "LabResultInfo",
+    "LabResultSetInfo",
+    "LabPoint",
+    "register_pregnancy_status_provider",
 ]
 
 
@@ -832,6 +840,164 @@ def lab_order_extra(order: LabOrder) -> dict[str, Any]:
                 "marker_name": row.marker_name,
                 "panel_code": row.panel_code,
                 "panel_name": row.panel_name,
+                "position": row.position,
+            }
+            for row in rows
+        ],
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class LabResultSetHeader:
+    """A lab result set without its results nor the photographs (#188): what lists show.
+
+    ``status`` is ``draft`` or ``confirmed``; ``supersedes_id`` is the confirmed set this one corrects
+    and ``superseded_by_code`` the code of the confirmed set that corrected this one (empty while
+    none did). ``order_id`` is the issued lab order the results answer, when any.
+    """
+
+    sysid: UUID
+    chart_id: UUID
+    patient_id: UUID
+    code: str
+    status: str
+    collected_on: date
+    author_id: UUID
+    order_id: UUID | None
+    supersedes_id: UUID | None
+    superseded_by_code: str
+    result_count: int
+    confirmed_at: datetime | None
+    seal_digest: str
+    revision: int
+
+
+def lab_result_set_header(row: LabResultSet, *, result_count: int, superseded_by_code: str = "") -> LabResultSetHeader:
+    return LabResultSetHeader(
+        row.pk,
+        row.chart_id,
+        row.patient_id,
+        row.code,
+        row.status,
+        row.collected_on,
+        row.author_id,
+        row.order_id,
+        row.supersedes_id,
+        superseded_by_code,
+        result_count,
+        as_utc(row.confirmed_at) if row.confirmed_at is not None else None,
+        row.seal_digest,
+        row.revision,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabResultInfo:
+    """One result with the range photographed when it was entered (clinical content).
+
+    ``value`` is the decimal in canonical text (point; empty for a qualitative result) and
+    ``value_text`` the qualitative result or a note. ``range_low`` and ``range_high`` are canonical
+    decimals, empty when open; ``range_ref`` is the range used (``g:``/``a:``), empty without one.
+    ``flag`` is ``low``, ``normal``, ``high`` or ``unknown`` (no value or no range to compare with).
+    """
+
+    sysid: UUID
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    unit: str
+    value: str
+    value_text: str
+    range_ref: str
+    range_low: str
+    range_high: str
+    range_label: str
+    range_source: str
+    flag: str
+    position: int
+
+
+def lab_result_info(row: LabResult) -> LabResultInfo:
+    return LabResultInfo(
+        row.pk,
+        row.marker_ref,
+        row.marker_code,
+        row.marker_name,
+        row.unit,
+        row.value,
+        row.value_text,
+        row.range_ref,
+        row.range_low,
+        row.range_high,
+        row.range_label,
+        row.range_source,
+        row.flag,
+        row.position,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabResultSetInfo:
+    """A lab result set with its photographs and results (clinical content: the read goes to the trail).
+
+    ``sex``, ``age_months`` (``None`` without birth date) and ``pregnancy`` were photographed when the
+    set was created; ``attachment_id`` is the chart attachment with the laboratory's report. In a
+    draft from a lab order, ``pending`` are the ordered markers that have no result yet.
+    """
+
+    header: LabResultSetHeader
+    lab_name: str
+    attachment_id: UUID | None
+    sex: str
+    age_months: int | None
+    pregnancy: str
+    results: tuple[LabResultInfo, ...]
+    pending: tuple[LabMarkerInfo, ...]
+    writable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LabPoint:
+    """One point of the history of a marker: a result of a confirmed set that no correction replaced."""
+
+    result_set_id: UUID
+    code: str
+    collected_on: date
+    value: str
+    value_text: str
+    unit: str
+    flag: str
+    range_low: str
+    range_high: str
+    range_label: str
+
+
+def lab_results_extra(result_set: LabResultSet) -> dict[str, Any]:
+    """What the seal digest of a result set covers besides the frozen columns: the references and the results."""
+    rows = LabResult.objects.filter(result_set_id=result_set.pk).order_by("sysid")
+    return {
+        "references": {
+            "chart": result_set.chart_id,
+            "patient": result_set.patient_id,
+            "author": result_set.author_id,
+            "order": result_set.order_id,
+            "supersedes": result_set.supersedes_id,
+        },
+        "results": [
+            {
+                "sysid": row.pk,
+                "marker_ref": row.marker_ref,
+                "marker_code": row.marker_code,
+                "marker_name": row.marker_name,
+                "unit": row.unit,
+                "value": row.value,
+                "value_text": row.value_text,
+                "range_ref": row.range_ref,
+                "range_low": row.range_low,
+                "range_high": row.range_high,
+                "range_label": row.range_label,
+                "range_source": row.range_source,
+                "flag": row.flag,
                 "position": row.position,
             }
             for row in rows
@@ -1820,6 +1986,247 @@ def _refuse_outside_scope(actor: Any, items: Any) -> None:
     scope = active_lab_scope(actor)
     if not all(scope.allows(marker_code=marker, panel_code=panel) for marker, panel in items):
         raise Forbidden(gettext("O pedido tem exame que uma regra da clínica não deixa você pedir."), code="lab_scope")
+
+
+def _suggested_range(
+    actor: Any, archive: Archive, marker: Any, *, sex: str, age_months: int | None, pregnancy: str, lab_name: str
+) -> Any:
+    """The range row for one person: an active range of the clinic's laboratory first, then the catalog's.
+
+    With ``lab_name``, only the ranges of that laboratory compete among the clinic's; an own marker
+    has no catalog range. ``None`` when nothing applies.
+    """
+    from .labs import choose_range
+
+    person = {"sex": sex, "age_months": age_months, "pregnancy": pregnancy}
+    own = _own_ranges(actor, archive, marker).filter(is_active=True)
+    if lab_name.strip():
+        own = own.filter(lab_name__iexact=lab_name.strip())
+    chosen = choose_range((_range_candidate(row) for row in own), **person)
+    if chosen is None and isinstance(marker, LabMarker):
+        chosen = choose_range(
+            (_range_candidate(row) for row in LabReferenceRange.objects.filter(marker=marker)), **person
+        )
+    return None if chosen is None else chosen.key
+
+
+# -------------------------------------------------------------------------- lab results (#188)
+
+LAB_RESULTS_LIMIT = 100
+VALUE_TEXT_LENGTH = 200
+NO_RANGE = "none"
+_NO_PHOTO = {"range_ref": "", "range_low": "", "range_high": "", "range_label": "", "range_source": ""}
+
+
+def _lab_result_set(actor: Any, result_set_id: object, *, write: bool = False, lock: bool = False) -> LabResultSet:
+    return common.row(actor, LabResultSet, result_set_id, field="result_set_id", write=write, lock=lock)
+
+
+def _own_lab_results_draft(actor: Any, result_set_id: object, expected_revision: object) -> LabResultSet:
+    """A result set draft the actor wrote, locked, at the expected revision."""
+    result_set = _lab_result_set(actor, result_set_id, write=True, lock=True)
+    if result_set.sealed_at is not None:
+        raise Conflict("confirmed", gettext("Os resultados já foram confirmados e não mudam."))
+    if result_set.author_id != actor.pk:
+        raise Forbidden(gettext("Só o autor altera o rascunho."))
+    common.check_revision(result_set, expected_revision)
+    return result_set
+
+
+def _result_rows(actor: Any, result_set: LabResultSet) -> list[LabResult]:
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set=result_set)
+    return list(rows.order_by("position", "sysid"))
+
+
+def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
+    """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did)."""
+    from skeleton.access.policies import authorized_queryset
+
+    rows = (
+        authorized_queryset(LabResultSet, user=actor, action="read")
+        .filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
+        .order_by("-confirmed_at")
+        .values_list("supersedes_id", "code")
+    )
+    return dict(rows)
+
+
+def _pending_markers(actor: Any, result_set: LabResultSet, results: list[LabResult]) -> tuple[LabMarkerInfo, ...]:
+    """The markers of the set's lab order that have no result yet (only in a draft)."""
+    from skeleton.access.policies import authorized_queryset
+
+    if result_set.order_id is None or result_set.sealed_at is not None:
+        return ()
+    archive = result_set.chart.archive
+    present = {
+        (row.marker_ref[:1], row.marker_code if row.marker_ref.startswith("g:") else row.marker_ref) for row in results
+    }
+    pending: list[LabMarkerInfo] = []
+    items = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order_id=result_set.order_id)
+    for item in items.order_by("position", "sysid"):
+        try:
+            marker = _lab_marker(actor, archive, item.marker_ref)
+        except (NotFound, InvalidInput):
+            continue  # A marker gone from the archive is no longer pending.
+        if isinstance(marker, LabMarker):
+            key, info = ("g", marker.code), _global_marker_info(marker)
+        elif marker.is_active:
+            key, info = ("a", _marker_ref(marker)), _archive_marker_info(marker)
+        else:
+            continue
+        if key not in present:
+            present.add(key)
+            pending.append(info)
+    return tuple(pending)
+
+
+def _lab_results_info(actor: Any, result_set: LabResultSet) -> LabResultSetInfo:
+    results = _result_rows(actor, result_set)
+    writable = (
+        result_set.sealed_at is None
+        and result_set.author_id == actor.pk
+        and result_set.chart.archive_id in _writable_ids(actor, Archive)
+    )
+    corrected = _correction_codes(actor, [result_set.pk]).get(result_set.pk, "")
+    return LabResultSetInfo(
+        lab_result_set_header(result_set, result_count=len(results), superseded_by_code=corrected),
+        result_set.lab_name,
+        result_set.attachment,
+        result_set.sex,
+        result_set.age_months,
+        result_set.pregnancy,
+        tuple(lab_result_info(row) for row in results),
+        _pending_markers(actor, result_set, results),
+        writable,
+    )
+
+
+def _touch_results(result_set: LabResultSet) -> None:
+    """Bump the set's revision (the CAS of its results) and the chart's last entry."""
+    result_set.save(update_fields={"updated_at"})
+    _mark_entry(PatientChart.objects.get(pk=result_set.chart_id))
+
+
+def _collected_on(value: object) -> date:
+    if type(value) is not date:
+        raise InvalidInput({"collected_on": [gettext("Informe a data da coleta.")]})
+    if value > timezone.localdate():
+        raise InvalidInput({"collected_on": [gettext("A data da coleta não pode ser futura.")]})
+    return value
+
+
+def _lab_name(value: object) -> str:
+    if not isinstance(value, str) or len(value.strip()) > 120:
+        raise InvalidInput({"lab_name": [gettext("Use um texto de até %(limit)s caracteres.") % {"limit": 120}]})
+    return " ".join(value.split())
+
+
+def _patient_photo(actor: Any, chart: PatientChart, collected_on: date) -> tuple[str, int | None]:
+    """``(sex, age in months on the collection day)`` from the patient's registration, by its public service."""
+    from applications.med_patients.service_api import PatientService
+
+    from .labs import age_in_months
+
+    patient = PatientService().header(actor=actor, patient_id=chart.patient_id)
+    sex = patient.sex if patient.sex in LAB_SEXES else "unknown"
+    if patient.birth_date is None:
+        return sex, None
+    try:
+        return sex, age_in_months(patient.birth_date, collected_on)
+    except ValueError:
+        raise InvalidInput({"collected_on": [gettext("A data da coleta não pode ser antes do nascimento.")]}) from None
+
+
+def _pregnancy_photo(actor: Any, chart: PatientChart, sex: str, on: date, informed: object) -> str:
+    """The pregnancy of the set: an active provider's answer wins; without one, what the professional informed."""
+    from .extension import active_pregnancy_status
+
+    if informed is not None and informed not in LAB_PREGNANCIES:
+        raise InvalidInput({"pregnancy": [gettext("Escolha uma das opções.")]})
+    if sex == "male":
+        if informed not in (None, "none"):
+            raise InvalidInput({"pregnancy": [gettext("Escolha uma das opções.")]})
+        return "none"
+    provided = active_pregnancy_status(actor, patient_id=chart.patient_id, on=on)
+    if provided is not None:
+        return provided
+    return str(informed or "none")
+
+
+def _order_for_results(actor: Any, chart: PatientChart, order_id: object) -> LabOrder | None:
+    if order_id is None:
+        return None
+    try:
+        order = _lab_order(actor, order_id)
+    except NotFound:
+        raise InvalidInput({"order_id": [gettext("Pedido de exames desconhecido.")]}) from None
+    if order.chart_id != chart.pk:
+        raise InvalidInput({"order_id": [gettext("O pedido de exames é de outro prontuário.")]})
+    if order.status != LabOrder.Status.ISSUED:
+        raise InvalidInput({"order_id": [gettext("Só um pedido emitido recebe resultados.")]})
+    return order
+
+
+def _chart_attachment(actor: Any, chart: PatientChart, attachment_id: object) -> UUID | None:
+    from skeleton.service_api.files import FileService
+
+    if attachment_id is None:
+        return None
+    pk = as_uuid(attachment_id, field="attachment_id")
+    items = FileService().list(actor=actor, table_key="med_records.patientchart", record_id=chart.pk, page_size=100)
+    if pk not in {item.sysid for item in items.items}:
+        raise InvalidInput({"attachment_id": [gettext("Anexo desconhecido no prontuário.")]})
+    return pk
+
+
+def _result_marker(actor: Any, archive: Archive, ref: object) -> Any:
+    try:
+        return _lab_marker(actor, archive, ref)
+    except NotFound:
+        raise InvalidInput({"marker_ref": [gettext("Marcador desconhecido.")]}) from None
+
+
+def _existing_result(result_set: LabResultSet, marker: Any) -> LabResult | None:
+    """The live result of the marker in the set; a catalog marker matches its code in any catalog version."""
+    rows = LabResult.objects.filter(result_set=result_set)
+    if isinstance(marker, LabMarker):
+        rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
+    else:
+        rows = rows.filter(marker_ref=_marker_ref(marker))
+    return rows.first()
+
+
+def _chosen_range(actor: Any, archive: Archive, marker: Any, choice: str) -> Any:
+    """The range the professional chose instead of the suggested one: a range of the marker, or none."""
+    if choice == NO_RANGE:
+        return None
+    kind, pk = _lab_ref(choice, "range_choice")
+    row = None
+    if kind == "g" and isinstance(marker, LabMarker):
+        row = LabReferenceRange.objects.filter(pk=pk, marker__code=marker.code).first()
+    elif kind == "a":
+        row = _own_ranges(actor, archive, marker).filter(pk=pk, is_active=True).first()
+    if row is None:
+        raise InvalidInput({"range_choice": [gettext("Faixa de referência desconhecida para este marcador.")]})
+    return row
+
+
+def _range_photo(row: Any) -> dict[str, str]:
+    """The copy of a range kept in the result: its reference, limits, label and source."""
+    from .labs import decimal_text
+
+    if row is None:
+        return dict(_NO_PHOTO)
+    own = isinstance(row, ArchiveLabRange)
+    return {
+        "range_ref": f"{'a' if own else 'g'}:{row.pk}",
+        "range_low": decimal_text(row.low),
+        "range_high": decimal_text(row.high),
+        "range_label": row.label,
+        "range_source": (row.lab_name if own else row.source)[:200],
+    }
 
 
 class RecordsService(ServiceAPI):
@@ -2840,7 +3247,7 @@ class RecordsService(ServiceAPI):
         none, t1, t2 e t3 (ou de um trimestre no sexo masculino) e laboratório acima de 120 caracteres.
         Efeitos: nenhum.
         """
-        from .labs import MAX_AGE_MONTHS, choose_range
+        from .labs import MAX_AGE_MONTHS
 
         errors: dict[str, list[str]] = {}
         if sex not in LAB_SEXES:
@@ -2855,19 +3262,12 @@ class RecordsService(ServiceAPI):
             raise InvalidInput(errors)
         archive = _archive(actor, archive_id)
         marker = _lab_marker(actor, archive, marker_ref)
-        person = {"sex": sex, "age_months": age_months, "pregnancy": pregnancy}
-        own = _own_ranges(actor, archive, marker).filter(is_active=True)
-        if lab_name.strip():
-            own = own.filter(lab_name__iexact=lab_name.strip())
-        chosen = choose_range((_range_candidate(row) for row in own), **person)
-        if chosen is not None:
-            return _own_range_infos([chosen.key])[0]
-        if isinstance(marker, ArchiveLabMarker):
-            return None
-        chosen = choose_range(
-            (_range_candidate(row) for row in LabReferenceRange.objects.filter(marker=marker)), **person
+        row = _suggested_range(
+            actor, archive, marker, sex=sex, age_months=age_months, pregnancy=pregnancy, lab_name=lab_name
         )
-        return None if chosen is None else _global_range_info(chosen.key, _marker_ref(marker))
+        if isinstance(row, ArchiveLabRange):
+            return _own_range_infos([row])[0]
+        return None if row is None else _global_range_info(row, _marker_ref(marker))
 
     @service_method(read_only=False, since="0.4.0")
     def create_lab_marker(
@@ -3758,6 +4158,381 @@ class RecordsService(ServiceAPI):
         order = _lab_order(actor, order_id)
         record_access(actor, order.chart, "print_lab_order" if printing else "view_lab_order", order)
         return _lab_order_info(actor, order)
+
+    # ------------------------------------------------------------------ lab results (#188)
+
+    @service_method(read_only=False, since="0.4.0")
+    def draft_lab_results(
+        self,
+        *,
+        actor: Any,
+        chart_id: UUID,
+        collected_on: date,
+        lab_name: str = "",
+        order_id: UUID | None = None,
+        attachment_id: UUID | None = None,
+        pregnancy: str | None = None,
+        idempotency_key: str,
+    ) -> LabResultSetInfo:
+        """Start a draft of lab results of one collection, written by the actor, loose or from an issued lab order.
+
+        O conjunto fotografa o sexo e a idade em meses no dia da coleta, lidos do cadastro pelo
+        ``PatientService`` (sem data de nascimento, a idade fica vazia e só faixas sem idade se
+        aplicam), e a gestação: a resposta de um provedor ``register_pregnancy_status_provider``
+        ativo vence; sem provedor que responda, vale ``pregnancy`` (``none``, ``t1``, ``t2``, ``t3``;
+        vazio é ``none``), e no sexo masculino é sempre ``none``. Com ``order_id``, os marcadores do
+        pedido aparecem como pendentes até receberem resultado.
+        Autorização: alteração no arquivo do prontuário; leitura do cadastro do paciente; o anexo é do prontuário.
+        Erros: NotFound para prontuário ou paciente ilegíveis; Forbidden sem alteração no arquivo;
+        InvalidInput para data de coleta ausente, futura ou antes do nascimento, laboratório acima de
+        120 caracteres, gestação fora das opções (ou um trimestre no sexo masculino), pedido
+        desconhecido, de outro prontuário ou em rascunho e anexo que não é do prontuário.
+        Efeitos: cria o rascunho com o código da sequência ``med_records.lab_results`` e atualiza o
+        último registro do prontuário. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.access.policies import require_parent_action
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import LAB_RESULTS_SEQUENCE
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("lab_results", actor, key)
+        existing = LabResultSet.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _lab_results_info(actor, existing)
+        collected = _collected_on(collected_on)
+        name = _lab_name(lab_name)
+        chart = _chart(actor, chart_id, write=True)
+        order = _order_for_results(actor, chart, order_id)
+        attachment = _chart_attachment(actor, chart, attachment_id)
+        sex, age_months = _patient_photo(actor, chart, collected)
+        situation = _pregnancy_photo(actor, chart, sex, collected, pregnancy)
+        require_parent_action(LabResultSet, chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=LAB_RESULTS_SEQUENCE)
+        result_set = LabResultSet(
+            sysid=sysid,
+            organization_id=chart.organization_id,
+            chart=chart,
+            patient_id=chart.patient_id,
+            code=number.formatted,
+            author_id=actor.pk,
+            collected_on=collected,
+            lab_name=name,
+            order=order,
+            attachment=attachment,
+            sex=sex,
+            age_months=age_months,
+            pregnancy=situation,
+        )
+        result_set.save()
+        _mark_entry(chart)
+        return _lab_results_info(actor, result_set)
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_lab_result(
+        self,
+        *,
+        actor: Any,
+        result_set_id: UUID,
+        marker_ref: str,
+        value: str | Decimal | int | None = None,
+        value_text: str = "",
+        range_choice: str | None = None,
+        expected_revision: int,
+    ) -> LabResultSetInfo:
+        """Write (or rewrite) the result of one marker in the actor's draft, photographing the reference range.
+
+        ``value`` é um decimal (texto com vírgula ou ponto, ``Decimal`` ou inteiro; nunca ``float``),
+        gravado em texto canônico com ponto; ``value_text`` é o resultado qualitativo ou uma nota do
+        laudo (até 200 caracteres). Sem ``value`` nem ``value_text``, o resultado do marcador sai do
+        conjunto. A faixa é a sugerida para as fotografias do conjunto e o laboratório dele (a do
+        laboratório da clínica vence a do catálogo), ou ``range_choice``: a referência de outra faixa
+        do marcador (``g:``/``a:``, de ``lab_ranges``) ou ``"none"`` (sem faixa). Os limites, o rótulo
+        e a fonte da faixa são copiados no resultado, e a marcação (``low``, ``normal``, ``high``,
+        ``unknown``) compara o valor com essa cópia, limites inclusive.
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden para quem não é o autor; InvalidInput para valor que não é número
+        com até quatro casas, texto acima de 200 caracteres, marcador desconhecido, malformado ou
+        desativado, faixa que não é do marcador e mais de 100 resultados (a mensagem nunca repete o
+        valor); Conflict("confirmed") ou Conflict("stale_revision").
+        Efeitos: grava o resultado (ou a exclusão lógica dele) e sobe a revisão do conjunto.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        from .labs import decimal_text, parse_decimal, result_flag
+
+        errors: dict[str, list[str]] = {}
+        number = None
+        try:
+            number = parse_decimal(value)
+        except ValueError:
+            errors["value"] = [gettext("Use um número com até quatro casas decimais, com vírgula ou ponto.")]
+        if not isinstance(value_text, str) or len(value_text.strip()) > VALUE_TEXT_LENGTH:
+            errors["value_text"] = [gettext("Use até %(limit)s caracteres.") % {"limit": VALUE_TEXT_LENGTH}]
+        if range_choice is not None and not isinstance(range_choice, str):
+            errors["range_choice"] = [gettext("Faixa de referência desconhecida para este marcador.")]
+        if errors:
+            raise InvalidInput(errors)
+        text = " ".join(value_text.split())
+        result_set = _own_lab_results_draft(actor, result_set_id, expected_revision)
+        archive = result_set.chart.archive
+        marker = _result_marker(actor, archive, marker_ref)
+        current = _existing_result(result_set, marker)
+        if number is None and not text:
+            if current is not None:
+                current.delete()
+                _touch_results(result_set)
+            return _lab_results_info(actor, result_set)
+        if isinstance(marker, ArchiveLabMarker) and not marker.is_active:
+            raise InvalidInput({"marker_ref": [gettext("Marcador desativado.")]})
+        if range_choice is None:
+            row = _suggested_range(
+                actor,
+                archive,
+                marker,
+                sex=result_set.sex,
+                age_months=result_set.age_months,
+                pregnancy=result_set.pregnancy,
+                lab_name=result_set.lab_name,
+            )
+        else:
+            row = _chosen_range(actor, archive, marker, range_choice)
+        photo = _range_photo(row)
+        values = {
+            "value": decimal_text(number),
+            "value_text": text,
+            **photo,
+            "flag": result_flag(number, parse_decimal(photo["range_low"]), parse_decimal(photo["range_high"])),
+        }
+        if current is None:
+            rows = LabResult.objects.filter(result_set=result_set)
+            if rows.count() >= LAB_RESULTS_LIMIT:
+                raise InvalidInput({"marker_ref": [gettext("Use até 100 resultados por conjunto.")]})
+            require_parent_action(LabResult, result_set, user=actor, action="create")
+            LabResult(
+                organization_id=result_set.organization_id,
+                result_set=result_set,
+                marker_ref=_marker_ref(marker),
+                marker_code=marker.code,
+                marker_name=marker.name,
+                unit=marker.unit,
+                position=max(rows.values_list("position", flat=True), default=-1) + 1,
+                **values,
+            ).save()
+            _touch_results(result_set)
+        elif common.apply_changes(current, values):
+            _touch_results(result_set)
+        return _lab_results_info(actor, result_set)
+
+    @service_method(read_only=False, since="0.4.0")
+    def confirm_lab_results(self, *, actor: Any, result_set_id: UUID, expected_revision: int) -> LabResultSetInfo:
+        """Confirm the actor's draft: the set is sealed with its results and the ranges photographed in them.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden para quem não é o autor; Conflict("empty") sem resultado;
+        Conflict("superseded") para a correção de um conjunto que outra correção confirmada já
+        substituiu; Conflict("confirmed") ou Conflict("stale_revision").
+        Efeitos: grava ``confirmed`` e a hora, sela o conjunto com os resultados e publica
+        ``lab_results_confirmed`` com ``code``, ``chart``, ``patient``, ``status``, ``supersedes`` e
+        ``seal_digest`` (nunca marcador, valor nem faixa).
+        """
+        from skeleton.records.sealing import seal_record
+        from skeleton.service_api.events import EventService
+
+        result_set = _own_lab_results_draft(actor, result_set_id, expected_revision)
+        if not LabResult.objects.filter(result_set=result_set).exists():
+            raise Conflict("empty", gettext("O conjunto não tem nenhum resultado."))
+        if (
+            result_set.supersedes_id is not None
+            and LabResultSet.objects.filter(
+                supersedes_id=result_set.supersedes_id, status=LabResultSet.Status.CONFIRMED
+            ).exists()
+        ):
+            raise Conflict("superseded", gettext("Esses resultados já foram corrigidos por outro conjunto."))
+        result_set.status = LabResultSet.Status.CONFIRMED
+        result_set.confirmed_at = timezone.now()
+        result_set.save(update_fields={"status", "confirmed_at"})
+        current = LabResultSet.objects.get(pk=result_set.pk)
+        sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=lab_results_extra(current))
+        EventService().publish(
+            actor=actor,
+            event_type="med_records.lab_results_confirmed",
+            record_id=sealed.pk,
+            data=(
+                ("code", sealed.code),
+                ("chart", str(sealed.chart_id)),
+                ("patient", str(sealed.patient_id)),
+                ("status", sealed.status),
+                ("supersedes", str(sealed.supersedes_id) if sealed.supersedes_id is not None else None),
+                ("seal_digest", sealed.seal_digest),
+            ),
+        )
+        _mark_entry(PatientChart.objects.get(pk=sealed.chart_id))
+        return _lab_results_info(actor, sealed)
+
+    @service_method(read_only=False, since="0.4.0")
+    def supersede_lab_results(self, *, actor: Any, result_set_id: UUID, idempotency_key: str) -> LabResultSetInfo:
+        """Start a draft that corrects a confirmed set: the same collection, photographs and results, to change.
+
+        O conjunto confirmado não muda; o rascunho novo (``supersedes``) copia a data, o laboratório,
+        o pedido, o anexo, as fotografias e os resultados com as faixas fotografadas, e cada
+        resultado regravado tem a faixa sugerida de novo. Confirmada a correção, o conjunto antigo
+        aparece como corrigido e sai da evolução do marcador.
+        Autorização: alteração no arquivo do conjunto.
+        Erros: NotFound; Forbidden sem alteração no arquivo; Conflict("not_confirmed") para conjunto
+        em rascunho; Conflict("superseded") para conjunto já corrigido (corrija o mais recente).
+        Efeitos: cria o rascunho com um código novo. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.access.policies import require_parent_action
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import LAB_RESULTS_SEQUENCE
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("lab_results_correction", actor, key)
+        existing = LabResultSet.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _lab_results_info(actor, existing)
+        original = _lab_result_set(actor, result_set_id, write=True)
+        if original.sealed_at is None:
+            raise Conflict("not_confirmed", gettext("Só um conjunto confirmado é corrigido."))
+        if _correction_codes(actor, [original.pk]):
+            raise Conflict(
+                "superseded", gettext("Esses resultados já foram corrigidos; corrija o conjunto mais recente.")
+            )
+        require_parent_action(LabResultSet, original.chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=LAB_RESULTS_SEQUENCE)
+        correction = LabResultSet(
+            sysid=sysid,
+            organization_id=original.organization_id,
+            chart_id=original.chart_id,
+            patient_id=original.patient_id,
+            code=number.formatted,
+            author_id=actor.pk,
+            collected_on=original.collected_on,
+            lab_name=original.lab_name,
+            order_id=original.order_id,
+            attachment=original.attachment,
+            sex=original.sex,
+            age_months=original.age_months,
+            pregnancy=original.pregnancy,
+            source=original.source,
+            supersedes=original,
+        )
+        correction.save()
+        copied = ("marker_ref", "marker_code", "marker_name", "unit", "value", "value_text", "flag", "position")
+        for row in LabResult.objects.filter(result_set=original).order_by("position", "sysid"):
+            require_parent_action(LabResult, correction, user=actor, action="create")
+            LabResult(
+                organization_id=correction.organization_id,
+                result_set=correction,
+                **{name: getattr(row, name) for name in copied},
+                **{name: getattr(row, name) for name in _NO_PHOTO},
+            ).save()
+        _mark_entry(PatientChart.objects.get(pk=original.chart_id))
+        return _lab_results_info(actor, correction)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_results(self, *, actor: Any, chart_id: UUID) -> tuple[LabResultSetHeader, ...]:
+        """Headers of the chart's lab result sets, newest collection first, without results nor photographs.
+
+        Rascunhos aparecem a todos os leitores do arquivo, marcados como rascunho; um conjunto
+        corrigido traz o código da correção confirmada.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count
+
+        from skeleton.access.policies import authorized_queryset
+
+        chart = _chart(actor, chart_id)
+        rows = list(
+            authorized_queryset(LabResultSet, user=actor, action="read")
+            .filter(chart=chart)
+            .order_by("-collected_on", "-created_at", "-sysid")[:200]
+        )
+        ids = [row.pk for row in rows]
+        counts = dict(
+            authorized_queryset(LabResult, user=actor, action="read")
+            .filter(result_set_id__in=ids)
+            .values("result_set_id")
+            .annotate(total=Count("sysid"))
+            .values_list("result_set_id", "total")
+        )
+        corrections = _correction_codes(actor, ids)
+        return tuple(
+            lab_result_set_header(
+                row, result_count=counts.get(row.pk, 0), superseded_by_code=corrections.get(row.pk, "")
+            )
+            for row in rows
+        )
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_result_set(self, *, actor: Any, result_set_id: UUID) -> LabResultSetInfo:
+        """One lab result set with its photographs, results and, in a draft from an order, the pending markers.
+
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para conjunto inexistente, de outra organização ou ilegível.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``).
+        """
+        from .trail import record_access
+
+        result_set = _lab_result_set(actor, result_set_id)
+        record_access(actor, result_set.chart, "view_lab_results", result_set)
+        return _lab_results_info(actor, result_set)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_marker_history(self, *, actor: Any, chart_id: UUID, marker_ref: str) -> tuple[LabPoint, ...]:
+        """The results of one marker in the chart's confirmed sets, oldest collection first.
+
+        Um conjunto corrigido por outro confirmado sai da evolução (vale a correção); rascunhos não
+        entram. Um marcador do catálogo junta os resultados do mesmo código em qualquer versão.
+        Autorização: leitura do arquivo do prontuário; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .trail import record_access
+
+        chart = _chart(actor, chart_id)
+        marker = _lab_marker(actor, chart.archive, marker_ref)
+        sets = {
+            row.pk: row
+            for row in authorized_queryset(LabResultSet, user=actor, action="read").filter(
+                chart=chart, status=LabResultSet.Status.CONFIRMED
+            )
+        }
+        replaced = {row.supersedes_id for row in sets.values() if row.supersedes_id is not None}
+        live = [pk for pk in sets if pk not in replaced]
+        rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=live)
+        if isinstance(marker, LabMarker):
+            rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
+        else:
+            rows = rows.filter(marker_ref=_marker_ref(marker))
+        record_access(actor, chart, "view_lab_results", chart)
+        points = [
+            LabPoint(
+                row.result_set_id,
+                sets[row.result_set_id].code,
+                sets[row.result_set_id].collected_on,
+                row.value,
+                row.value_text,
+                row.unit,
+                row.flag,
+                row.range_low,
+                row.range_high,
+                row.range_label,
+            )
+            for row in rows
+        ]
+        return tuple(
+            sorted(
+                points,
+                key=lambda item: (item.collected_on, sets[item.result_set_id].confirmed_at, str(item.result_set_id)),
+            )
+        )
 
     # ------------------------------------------------------------------ read trail and attachments
 

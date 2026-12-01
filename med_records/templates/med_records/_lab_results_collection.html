@@ -1,0 +1,8 @@
+{% load i18n skeleton_format med_records_labels %}{# #188: the collection of a result set and the photographs that chose its ranges; health data, shown escaped. #}<section class="card mb-4" aria-labelledby="collection-heading"><h2 id="collection-heading" class="section-heading">{% translate "Coleta" %}</h2><dl class="meta-list">
+<dt>{% translate "Data da coleta" %}</dt><dd>{{ header.collected_on|moment:"date" }}</dd>
+<dt>{% translate "Laboratório" %}</dt><dd>{{ info.lab_name|default:"—" }}</dd>
+<dt>{% translate "Sexo no cadastro" %}</dt><dd>{{ info.sex|records_label:"result_sex" }}</dd>
+<dt>{% translate "Idade na coleta" %}</dt><dd>{{ age_text }}</dd>
+<dt>{% translate "Gestação" %}</dt><dd>{{ info.pregnancy|records_label:"result_pregnancy" }}</dd>
+{% if info.attachment_id %}<dt>{% translate "Laudo" %}</dt><dd><a href="{% url 'med_records:attachment' organization_id info.attachment_id %}?chart={{ header.chart_id }}">{% translate "Abrir o laudo anexado" %}</a></dd>{% endif %}
+</dl><p class="helptext mt-2">{% translate "Sexo, idade e gestação foram fotografados quando o conjunto foi aberto e escolhem a faixa de referência de cada resultado." %}</p></section>

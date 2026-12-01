@@ -559,6 +559,135 @@ class LabOrderItem(OrganizationRecord):
         ordering = ("position", "sysid")
 
 
+class LabResultSet(SealableMixin, OrganizationRecord):
+    """The results of one collection of the chart (#188): a draft only its author changes, sealed when confirmed.
+
+    ``sex``, ``age_months`` (on the collection day; empty without birth date) and ``pregnancy`` are
+    photographs taken when the draft is created, so the range chosen for each result never depends
+    on a later change of the registration. ``order`` is the issued lab order the results answer and
+    ``attachment`` the chart attachment with the laboratory's report (the ``sysid`` of the core's
+    attachment, checked by the service). A confirmed set never changes; a correction is a new set
+    with ``supersedes``.
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", gettext_lazy("Rascunho")
+        CONFIRMED = "confirmed", gettext_lazy("Confirmado")
+
+    class Source(models.TextChoices):
+        MANUAL = "manual", gettext_lazy("Lançamento manual")
+
+    class Sex(models.TextChoices):
+        FEMALE = "female", gettext_lazy("Feminino")
+        MALE = "male", gettext_lazy("Masculino")
+        INTERSEX = "intersex", gettext_lazy("Intersexo")
+        UNKNOWN = "unknown", gettext_lazy("Não informado")
+
+    class Pregnancy(models.TextChoices):
+        NONE = "none", gettext_lazy("Fora da gestação")
+        T1 = "t1", gettext_lazy("Gestação, 1º trimestre")
+        T2 = "t2", gettext_lazy("Gestação, 2º trimestre")
+        T3 = "t3", gettext_lazy("Gestação, 3º trimestre")
+
+    chart = models.ForeignKey(PatientChart, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=20)
+    author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    collected_on = models.DateField()
+    lab_name = models.CharField(max_length=120, blank=True)
+    order = models.ForeignKey(LabOrder, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    attachment = models.UUIDField(null=True, blank=True)
+    sex = models.CharField(max_length=8, choices=Sex.choices)
+    age_months = models.PositiveSmallIntegerField(null=True, blank=True)
+    pregnancy = models.CharField(max_length=8, choices=Pregnancy.choices, default=Pregnancy.NONE)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.MANUAL)
+    supersedes = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    # The references are immutable from creation; the seal digest covers them through ``lab_results_extra``.
+    seal_fields = (
+        "code",
+        "collected_on",
+        "lab_name",
+        "attachment",
+        "sex",
+        "age_months",
+        "pregnancy",
+        "status",
+        "source",
+        "confirmed_at",
+    )
+    immutable_fields = ("chart_id", "patient_id", "author_id", "order_id", "supersedes_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("organization", "code"), name="med_records_lab_results_code"),
+            models.CheckConstraint(
+                condition=Q(status="draft", confirmed_at__isnull=True)
+                | Q(status="confirmed", confirmed_at__isnull=False),
+                name="med_records_lab_results_confirmed",
+            ),
+            models.CheckConstraint(
+                condition=Q(sex__in=("female", "male", "intersex", "unknown")), name="med_records_lab_results_sex"
+            ),
+            models.CheckConstraint(
+                condition=Q(pregnancy__in=("none", "t1", "t2", "t3")) & (Q(pregnancy="none") | ~Q(sex="male")),
+                name="med_records_lab_results_pregnancy",
+            ),
+            models.CheckConstraint(condition=Q(age_months__lte=1800), name="med_records_lab_results_age"),
+        ]
+        indexes = [models.Index(fields=("chart", "collected_on"), name="med_records_lab_results_chart")]
+        ordering = ("-collected_on", "-created_at", "sysid")
+
+
+class LabResult(OrganizationRecord):
+    """One result of a set (#188), with the reference range photographed when it was entered.
+
+    ``value`` is the decimal in canonical text (point, never a float), ``value_text`` the qualitative
+    result or a note of the report. ``range_low``, ``range_high``, ``range_label`` and ``range_source``
+    copy the range used (``range_ref`` says which one it was), so a new catalog version never changes
+    a result; ``flag`` compares the value with that copy. Everything but the reference is health data.
+    """
+
+    class Flag(models.TextChoices):
+        LOW = "low", gettext_lazy("Abaixo da faixa")
+        NORMAL = "normal", gettext_lazy("Na faixa")
+        HIGH = "high", gettext_lazy("Acima da faixa")
+        UNKNOWN = "unknown", gettext_lazy("Sem comparação")
+
+    result_set = models.ForeignKey(LabResultSet, on_delete=models.PROTECT, related_name="+")
+    marker_ref = models.CharField(max_length=40)
+    marker_code = models.CharField(max_length=40)
+    marker_name = models.CharField(max_length=120)
+    unit = models.CharField(max_length=20, blank=True)
+    value = models.CharField(max_length=24, blank=True)
+    value_text = models.CharField(max_length=200, blank=True)
+    range_ref = models.CharField(max_length=40, blank=True)
+    range_low = models.CharField(max_length=24, blank=True)
+    range_high = models.CharField(max_length=24, blank=True)
+    range_label = models.CharField(max_length=120, blank=True)
+    range_source = models.CharField(max_length=200, blank=True)
+    flag = models.CharField(max_length=8, choices=Flag.choices, default=Flag.UNKNOWN)
+    position = models.PositiveSmallIntegerField(default=0)
+    seal_parent = "result_set"
+    immutable_fields = ("result_set_id", "marker_ref", "marker_code", "marker_name", "unit")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("result_set", "marker_ref"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_records_one_result_per_marker",
+                violation_error_code="unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(flag__in=("low", "normal", "high", "unknown")), name="med_records_lab_result_flag"
+            ),
+            models.CheckConstraint(condition=~Q(value="") | ~Q(value_text=""), name="med_records_lab_result_value"),
+        ]
+        ordering = ("position", "sysid")
+
+
 class AccessLog(OrganizationRecord):
     """One read of clinical content of a chart (the core audit covers writes only). Never changes."""
 
@@ -572,6 +701,8 @@ class AccessLog(OrganizationRecord):
         # The lab order (#187): its indication and items are clinical content.
         VIEW_LAB_ORDER = "view_lab_order", gettext_lazy("Leitura de pedido de exames")
         PRINT_LAB_ORDER = "print_lab_order", gettext_lazy("Impressão de pedido de exames")
+        # The lab results (#188): one set, or the history of a marker in the chart.
+        VIEW_LAB_RESULTS = "view_lab_results", gettext_lazy("Leitura de resultados de exames")
         # Reads of another app's clinical content, by ``RecordsService.record_read`` (#183), with ``export``.
         READ = "read", gettext_lazy("Leitura")
         PRINT = "print", gettext_lazy("Impressão")

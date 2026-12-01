@@ -1,0 +1,9 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static %}{% block title %}{% translate "Lançar resultados de exames" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_records:patient_section' organization_id chart.patient_id %}" translate="no">{{ patient.code }}</a></p><h1>{% translate "Lançar resultados de exames" %}</h1><p class="page-description">{% translate "Informe a coleta; na próxima página, os valores de cada marcador. O sexo e a idade na data da coleta vêm do cadastro do paciente e escolhem a faixa de referência de cada resultado." %}</p></div></div>
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
+{% if provider %}<p class="helptext">{% translate "A gestação na data da coleta é informada pelo acompanhamento do paciente em outra app da clínica." %}</p>{% endif %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Continuar para os valores" %}</button><a class="btn btn-ghost" href="{% url 'med_records:patient_section' organization_id chart.patient_id %}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}
