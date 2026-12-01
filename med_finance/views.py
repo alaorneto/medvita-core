@@ -80,7 +80,7 @@ def conflict_text(error: Conflict) -> str:
 
 
 # Conflicts whose message the service writes with what the page cannot know (the code repeated, #212).
-DETAILED_CONFLICTS = ("duplicate_code",)
+DETAILED_CONFLICTS = ("duplicate_code", "appointment_charged")
 
 
 def _errors(error: InvalidInput) -> str:
@@ -165,6 +165,28 @@ def _patients(request: HttpRequest, ids: list[UUID]) -> dict[UUID, Any]:
     return {item.sysid: item for item in found}
 
 
+# How far back the desk looks for appointments seen and not billed, and the patient's new charge (#213).
+UNBILLED_DAYS_DESK = 60
+UNBILLED_DAYS_PATIENT = 365
+
+
+def _unbilled(request: HttpRequest, *, days: int, patient_id: UUID | None = None, limit: int = 20) -> list[Any]:
+    """The appointments seen and not billed, with the patient, read by the services (#213); none on a refusal."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    # Seen is the state, not the clock: no end, an appointment concluded early still shows.
+    try:
+        rows = _service().unbilled_appointments(
+            actor=request.user, patient_id=patient_id, start=timezone.now() - timedelta(days=days), limit=limit
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        return []
+    names = _patients(request, [item.patient_id for item in rows])
+    return [{"appointment": item, "patient": names.get(item.patient_id)} for item in rows]
+
+
 def _run(request: HttpRequest, action: Any, success: str) -> bool:
     """Run a service command in a transaction; show the outcome as a message. 404 for unreadable."""
     try:
@@ -235,6 +257,8 @@ def desk_view(
             charges=[{"charge": item, "patient": names.get(item.patient_id)} for item in charges],
             more_charges=bool(page.next_cursor),
             outstanding_query=_charges_query(status=OUTSTANDING, due_to=today),
+            unbilled=_unbilled(request, days=UNBILLED_DAYS_DESK),
+            unbilled_days=UNBILLED_DAYS_DESK,
             idempotency_key=uuid.uuid4().hex,
             # A refused form comes back bound in ``forms`` and replaces its empty one (#154).
             **{
@@ -523,7 +547,13 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         count = 1
     count = min(max(count, 1), finance_forms.MAX_ITEMS)
     adding = posted and "add_row" in request.POST and count < finance_forms.MAX_ITEMS
-    form = finance_forms.ChargeForm(request.POST if posted and not adding else None, initial=_typed(request, "", ()))
+    # The patient's appointments seen and not billed (#213): "Gerar a conta" or the origin of this charge.
+    unbilled = _unbilled(request, days=UNBILLED_DAYS_PATIENT, patient_id=patient.sysid) if patient else []
+    form = finance_forms.ChargeForm(
+        request.POST if posted and not adding else None,
+        initial=_typed(request, "", ("payer_name", "payer_document", "appointment")),
+        appointments=[row["appointment"] for row in unbilled],
+    )
     if adding:
         # "Acrescentar item": the same page with one more line and what was typed, nothing validated yet.
         count += 1
@@ -556,6 +586,7 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                         items=items,
                         payer_name=values["payer_name"],
                         payer_document=values["payer_document"],
+                        appointment_id=UUID(values["appointment"]) if values.get("appointment") else None,
                         idempotency_key=_key(request),
                     )
             except (NotFound, Forbidden):
@@ -563,7 +594,8 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except InvalidInput as error:
                 finance_forms.apply_service_errors(form, error, rows=filled)
             except Conflict as error:
-                form.add_error(None, conflict_text(error))
+                # A second live charge of the appointment names the one it has, on the field (#213).
+                form.add_error("appointment" if error.code == "appointment_charged" else None, conflict_text(error))
             else:
                 messages.success(request, gettext("Conta criada."))
                 return redirect("med_finance:charge", organization_id, detail.charge.sysid)
@@ -604,6 +636,9 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             row_count=len(rows),
             can_add=len(rows) < finance_forms.MAX_ITEMS,
             item_errors=item_errors,
+            unbilled=unbilled,
+            unbilled_days=UNBILLED_DAYS_PATIENT,
+            can_charge=desks[0].writable,
             idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
         ),
         status=status,
@@ -614,7 +649,7 @@ def _typed(request: HttpRequest, prefix: str, names: Any) -> dict[str, str]:
     """What was typed in a form, as initial values: "Acrescentar item" shows it back without validating."""
     if request.method != "POST":
         return {}
-    names = names or ("payer_name", "payer_document")
+    names = names or ("payer_name", "payer_document", "appointment")
     return {name: request.POST[f"{prefix}{name}"] for name in names if f"{prefix}{name}" in request.POST}
 
 
@@ -659,6 +694,7 @@ def charge_view(
             organization_id,
             detail=detail,
             charge=charge,
+            origin=_service().charge_appointment(actor=request.user, charge_id=charge.sysid),
             patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
             payer_reading=finance_forms.ChargeForm(
                 initial={"payer_name": charge.payer_name, "payer_document": charge.payer_document}
@@ -821,13 +857,66 @@ def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUI
     return redirect("med_finance:charge", organization_id, charge_id)
 
 
+# Where "Cancelar" of the confirmation of "Receber" goes back to: a name, never an address the page was given.
+COLLECT_BACK = ("appointment", "desk", "new")
+
+
+def _collect_back(request: HttpRequest, organization_id: UUID, billing: Any) -> str:
+    from django.urls import reverse
+    from django.utils.http import urlencode
+
+    back = request.POST.get("back", "")
+    if back == "desk":
+        return reverse("med_finance:desk", args=(organization_id,))
+    if back == "new":
+        return (
+            f"{reverse('med_finance:charge_new', args=(organization_id,))}?{urlencode({'patient': billing.patient_id})}"
+        )
+    return reverse("med_scheduling:appointment", args=(organization_id, billing.appointment.appointment_id))
+
+
 @require_POST
 @clinic_page()
 def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
-    """From an appointment ("Receber", a POST since #131): the charge of the appointment, created on first use.
+    """ "Receber" of an appointment (a POST since #131), in two steps (#213): what it bills, then the charge.
 
-    A GET answers 405 and creates nothing.
+    The first POST shows the item and the price the charge will have and creates nothing; the
+    confirmation creates the charge linked to the appointment and says "Conta criada.". An
+    appointment with a live charge goes straight to it. A GET answers 405 and creates nothing.
     """
+    from .templatetags.med_finance_format import brl
+
+    try:
+        billing = _service().appointment_billing(actor=request.user, appointment_id=appointment_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if billing.charge_id is not None:
+        messages.info(request, gettext("Esta consulta já tem a conta %(code)s.") % {"code": billing.charge_code})
+        return redirect("med_finance:charge", organization_id, billing.charge_id)
+    back = _collect_back(request, organization_id, billing)
+    if request.POST.get("confirmed") != "1":
+        if billing.amount is None:
+            message = gettext(
+                "O código de cobrança %(code)s não tem preço ativo na tabela: inclua ou reative o item em Preços."
+            ) % {"code": billing.billing_code}
+            messages.error(request, message)
+            return redirect(back)
+        appointment = billing.appointment
+        patient = _patients(request, [billing.patient_id]).get(billing.patient_id)
+        confirmation = Confirmation(
+            title=gettext("Criar a conta da consulta"),
+            eyebrow=appointment.code,
+            subject=patient.display_name if patient else "",
+            message=gettext(
+                "A conta sai com 1x %(item)s, %(amount)s, ligada à consulta %(appointment)s. "
+                "Depois de criada, você recebe nela."
+            )
+            % {"item": billing.description, "amount": brl(billing.amount), "appointment": appointment.code},
+            submit_label=gettext("Criar a conta"),
+            cancel_url=back,
+            hidden={"confirmed": "1", "back": request.POST.get("back", "")},
+        )
+        return confirmation_page(request, confirmation)
     try:
         with transaction.atomic():
             detail = _service().charge_for_appointment(
@@ -837,10 +926,11 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
         raise Http404 from None
     except InvalidInput as error:
         messages.error(request, _errors(error))
-        return redirect("med_scheduling:appointment", organization_id, appointment_id)
+        return redirect(back)
     except Conflict as error:
         messages.error(request, conflict_text(error))
-        return redirect("med_scheduling:appointment", organization_id, appointment_id)
+        return redirect(back)
+    messages.success(request, gettext("Conta criada."))
     return redirect("med_finance:charge", organization_id, detail.charge.sysid)
 
 

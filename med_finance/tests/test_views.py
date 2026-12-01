@@ -152,9 +152,18 @@ def test_collect_and_patient_tab(ready):
         assert not FinanceService().charges_for_origin(
             actor=actor, origin_app="med_scheduling", origin_key=str(appointment.sysid)
         )
-    response = client.post(url(ready, "collect", appointment.sysid))
+    # #213: the first POST shows what the charge will bill and creates nothing; the confirmation creates it.
+    asked = assert_safe(client.post(url(ready, "collect", appointment.sysid)))
+    assert "Criar a conta" in asked and brl(25000) in asked and appointment.code in asked
+    with ready.as_user(ready.a.reception) as actor:
+        assert not FinanceService().charges(actor=actor, patient_id=patient.sysid).items
+    response = client.post(url(ready, "collect", appointment.sysid), {"confirmed": "1"})
     assert response.status_code == 302 and "/charges/" in response["Location"]
-    assert client.post(url(ready, "collect", appointment.sysid))["Location"] == response["Location"]
+    assert "Conta criada." in client.get(response["Location"]).content.decode()
+    # With its charge, "Receber" goes straight to it, saying so.
+    again = client.post(url(ready, "collect", appointment.sysid))
+    assert again["Location"] == response["Location"]
+    assert "Esta consulta já tem a conta" in client.get(again["Location"]).content.decode()
     assert brl(25000) in assert_safe(client.get(url(ready, "patient_section", patient.sysid)))
 
 

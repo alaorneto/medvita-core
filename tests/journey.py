@@ -5,7 +5,9 @@ clinic fixture) and her schedule (Mondays 08:00–12:00, written by the receptio
 clinical archive (professionals), the cash desk (reception and finance) and the price C1.
 
 ``set_up(..., pages=True)`` creates the four containers through the setup page of each app instead,
-submitted as it comes: with the groups of the suite's access profiles checked by default (#181).
+submitted as it comes: with the groups of the suite's access profiles checked by default (#181), and
+the schedule gets the groups the form "Nova agenda" comes with: the reception writes, the
+professionals, the finance and the clinic's administrators only read (#195, #213).
 """
 
 from __future__ import annotations
@@ -70,6 +72,7 @@ def set_up(clinic: Any, side: Any, *, pages: bool = False) -> Clinic:
     if pages:
         confirm_setups(side)
     scheduling = SchedulingService()
+    SCHEDULE_READERS = tuple(groups[name] for name in ("physicians", "professionals", "finance", "clinic_admins"))
     with clinic.as_user(side.admin, side.organization) as admin:
         if not pages:
             _set_up_by_services(admin, groups)
@@ -90,6 +93,7 @@ def set_up(clinic: Any, side: Any, *, pages: bool = False) -> Clinic:
             name="Agenda da Dra. Ana",
             professional_id=professional.sysid,
             writer_group_ids=(groups["reception"],),
+            reader_group_ids=SCHEDULE_READERS if pages else (),
             writer_user_ids=(side.doctor.pk,),
             idempotency_key="schedule",
         )

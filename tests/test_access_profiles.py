@@ -40,7 +40,8 @@ EXPECTED = {
         "Médico",
         {REGISTRY: RW, PRACTICE: R, SCHEDULE: RW, ARCHIVE: RW, PRICES: R},
     ),
-    "med_finance.finance": ("Financeiro", {REGISTRY: R, PRACTICE: R, DESK: RW, PRICES: RW}),
+    # The finance reads the schedules (#213): what was seen and not billed; it never books.
+    "med_finance.finance": ("Financeiro", {REGISTRY: R, PRACTICE: R, SCHEDULE: R, DESK: RW, PRICES: RW}),
     "med_patients.clinic_admin": ("Administrador da clínica", {REGISTRY: R, PRACTICE: R, PRICES: R}),
 }
 NEVER_THE_CHART = ("med_patients.reception", "med_finance.finance", "med_patients.clinic_admin")

@@ -40,6 +40,14 @@ Add an item to a price list (the default one when not informed).
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("duplicate_code") para código que a tabela já tem, ativo ou não, com a mensagem que diz o código.
 - **Efeitos:** grava o item. A mesma chave devolve o já gravado.
 
+#### `appointment_billing(*, actor, appointment_id) -> AppointmentBilling`
+
+What "Receber" of the appointment would bill, before billing it (#213).
+
+- **Autorização:** leitura da consulta (a agenda) e de um caixa.
+- **Erros:** NotFound para consulta ilegível ou para quem não lê caixa nenhum.
+- **Efeitos:** nenhum.
+
 #### `cancel_charge(*, actor, charge_id, reason, expected_revision) -> ChargeDetail`
 
 Cancel a charge without registered payments (reverse them first); its title is cancelled.
@@ -61,6 +69,14 @@ Give a price item a new amount from a day on (#212); the price before it keeps i
 One charge with its items.
 
 - **Autorização:** leitura do caixa.
+- **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `charge_appointment(*, actor, charge_id) -> ChargeAppointmentInfo | None`
+
+The appointment the charge came from, with its date and professional, or ``None`` (#213).
+
+- **Autorização:** leitura do caixa (e a da agenda para o que vem dela).
 - **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
@@ -117,7 +133,7 @@ Confirm a draft charge: its items freeze and it becomes a receivable title in th
 Create a charge of the patient at a desk; confirmed (the default), it becomes a receivable title.
 
 - **Autorização:** alteração no caixa e leitura do paciente (e da consulta, quando informada).
-- **Erros:** NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada, consulta de outro paciente ou total zero ao confirmar; Conflict("ledger_rejected").
+- **Erros:** NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada, consulta de outro paciente, cancelada ou com falta, ou total zero ao confirmar; Conflict("appointment_charged") para consulta que já tem conta viva, com a mensagem que diz a conta; Conflict("ledger_rejected").
 - **Efeitos:** grava a conta e os itens; ao confirmar, cria o título no livro (sem nome nem documento do paciente, só ``party_ref``) e publica ``charge_confirmed``. A mesma chave devolve a já criada.
 
 #### `current_session(*, actor, desk_id=None) -> SessionInfo | None`
@@ -312,6 +328,14 @@ Create the default price list and cash desk, and prepare the ledger book for the
 - **Erros:** Forbidden; InvalidInput para nome inválido ou mais de 20 grupos; Conflict("already_set_up") com um caixa padrão criado por outra chave; Unavailable com o livro contábil desativado.
 - **Efeitos:** cria o livro padrão (se faltar), aplica o plano de serviços, cria as contas e vincula as chaves do financeiro; cria a tabela de preços e o caixa padrão (privados, do ator), dá ao papel ``member`` leitura e alteração das duas tabelas, concede leitura aos grupos de leitura, leitura e alteração do caixa aos de escrita e alteração da tabela de preços aos gestores de preço. A mesma chave devolve o já criado.
 
+#### `unbilled_appointments(*, actor, patient_id=None, start=None, end=None, limit=50) -> tuple[UnbilledAppointment, ...]`
+
+The private appointments seen ("Realizada") with no live charge, newest first (#213).
+
+- **Autorização:** leitura de um caixa e, de cada consulta, a da agenda dela.
+- **Erros:** NotFound para quem não lê caixa nenhum; InvalidInput para datas sem fuso ou limite fora de 1 a 200.
+- **Efeitos:** nenhum.
+
 #### `update_price_item(*, actor, item_id, changes, expected_revision) -> PriceItemInfo`
 
 Change the description or activity of a price item, with CAS (the code never changes).
@@ -349,6 +373,36 @@ One bucket of the receivables; ``due_from`` and ``due_to`` (both included, ``Non
 | `count` | `int` |
 | `due_from` | `date | None` |
 | `due_to` | `date | None` |
+
+### `AppointmentBilling`
+
+What "Receber" of an appointment would bill (#213): the item of its billing code and the charge it has.
+
+| Campo | Tipo |
+|---|---|
+| `appointment` | `ChargeAppointmentInfo` |
+| `patient_id` | `UUID` |
+| `payment_kind` | `str` |
+| `billing_code` | `str` |
+| `description` | `str` |
+| `amount` | `int | None` |
+| `charge_id` | `UUID | None` |
+| `charge_code` | `str` |
+
+### `ChargeAppointmentInfo`
+
+The appointment a charge came from, read through the scheduling service as the actor reads it (#213).
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `readable` | `bool` |
+| `code` | `str` |
+| `starts_at` | `datetime | None` |
+| `status` | `str` |
+| `professional_id` | `UUID | None` |
+| `professional_name` | `str` |
+| `professional_council` | `str` |
 
 ### `ChargeDetail`
 
@@ -653,6 +707,21 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `expected_cash` | `int` |
 | `movements` | `tuple[MovementInfo, ...]` |
 
+### `UnbilledAppointment`
+
+A completed private appointment with no active charge (#213), with the item its charge would have.
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `code` | `str` |
+| `patient_id` | `UUID` |
+| `starts_at` | `datetime` |
+| `professional_name` | `str` |
+| `billing_code` | `str` |
+| `description` | `str` |
+| `amount` | `int | None` |
+
 <!-- END GENERATED -->
 
 ## Eventos publicados
@@ -703,3 +772,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.4.0 | Encaixes da conta e do recibo (#177): `med_finance.charge_panels` e `med_finance.receipt_panels`, desenhados junto com os painéis de `register_charge_panel` e `register_receipt_panel`; "Receber" passa a ser a contribuição `med_finance.collect` ao encaixe `med_scheduling.appointment_actions` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_charge_panel` (use `med_finance.charge_panels`) e `register_receipt_panel` (use `med_finance.receipt_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `charge_panels` e `receipt_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
 | 0.5.0 | Preço com vigência (#212): `change_price`, `price_item`, `price_history` e `PriceChangeInfo`; `valid_from`, `next_amount` e `next_valid_from` no fim de `PriceItemInfo`, com padrão, e `amount` passa a ser o valor que vale hoje; um `amount` em `update_price_item` vira vigência a partir de hoje; código repetido em `add_price_item` é `Conflict("duplicate_code")` (era `integrity_conflict`) com a mensagem que diz o código |
+| 0.5.0 | Conta ligada à consulta (#213): `appointment_billing` (`AppointmentBilling`), `charge_appointment` (`ChargeAppointmentInfo`) e `unbilled_appointments` (`UnbilledAppointment`); `create_charge` recusa a segunda conta viva da consulta com `Conflict("appointment_charged")` e a consulta cancelada ou com falta; `charge_for_appointment` devolve a conta viva da consulta, feita por qualquer caminho, e cria outra, sem a origem, depois de cancelada a primeira |

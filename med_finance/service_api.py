@@ -74,6 +74,9 @@ __all__ = [
     "ChargeItemInput",
     "ChargeOrigin",
     "register_charge_origin",
+    "ChargeAppointmentInfo",
+    "AppointmentBilling",
+    "UnbilledAppointment",
     "ChargePanel",
     "ReceiptPanel",
     "PanelInfo",
@@ -406,6 +409,112 @@ class ChargeDetail:
     charge: ChargeInfo
     items: tuple[ChargeItemInfo, ...]
     writable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChargeAppointmentInfo:
+    """The appointment a charge came from, read through the scheduling service as the actor reads it (#213).
+
+    The charge keeps only the appointment's ``sysid``. ``readable`` false: the actor does not read
+    the schedule (or the agenda is off), and the rest is empty.
+    """
+
+    appointment_id: UUID
+    readable: bool
+    code: str = ""
+    starts_at: datetime | None = None
+    status: str = ""
+    professional_id: UUID | None = None
+    professional_name: str = ""
+    professional_council: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AppointmentBilling:
+    """What "Receber" of an appointment would bill (#213): the item of its billing code and the charge it has.
+
+    ``amount`` is the price in force today (``None`` without an active item the actor reads);
+    ``charge_id`` and ``charge_code`` are the active charge of the appointment, when it has one.
+    """
+
+    appointment: ChargeAppointmentInfo
+    patient_id: UUID
+    payment_kind: str
+    billing_code: str
+    description: str
+    amount: int | None
+    charge_id: UUID | None
+    charge_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class UnbilledAppointment:
+    """A completed private appointment with no active charge (#213), with the item its charge would have."""
+
+    appointment_id: UUID
+    code: str
+    patient_id: UUID
+    starts_at: datetime
+    professional_name: str
+    billing_code: str
+    description: str
+    amount: int | None
+
+
+# "Atendimentos realizados": the appointments that were seen; cancelled ones and no-shows never bill.
+BILLABLE_STATUS = "completed"
+UNBILLED_SCAN = 1000
+
+
+def _active_charge(appointment_id: UUID) -> Charge | None:
+    """The live charge of an appointment, in any desk: one appointment has at most one (#213)."""
+    return (
+        Charge.objects.filter(appointment_id=appointment_id)
+        .exclude(status=Charge.Status.CANCELLED)
+        .order_by("created_at", "sysid")
+        .first()
+    )
+
+
+def _appointment_of(actor: Any, appointment_id: UUID) -> ChargeAppointmentInfo:
+    """The appointment as the actor reads it through the scheduling service; unreadable, only its sysid."""
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api import Unavailable
+
+    scheduling = SchedulingService()
+    try:
+        appointment = scheduling.appointment(actor=actor, appointment_id=appointment_id).appointment
+    except (NotFound, Forbidden, Unavailable):
+        return ChargeAppointmentInfo(appointment_id, False)
+    name, council = "", ""
+    if appointment.professional_id is not None:
+        try:
+            professional = scheduling.professional(actor=actor, professional_id=appointment.professional_id)
+            name, council = professional.display_name, professional.council_label
+        except (NotFound, Forbidden):
+            pass
+    return ChargeAppointmentInfo(
+        appointment.sysid,
+        True,
+        appointment.code,
+        appointment.starts_at,
+        appointment.status,
+        appointment.professional_id,
+        name,
+        council,
+    )
+
+
+def _prices_by_code(actor: Any) -> dict[str, PriceItemInfo]:
+    """The active items of the default price list the actor reads, by code (empty when it reads none)."""
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        prices = _default(actor, PriceList, None, field="price_list_id")
+    except NotFound:
+        return {}
+    rows = authorized_queryset(PriceItem, user=actor, action="read").filter(price_list=prices, is_active=True)
+    return {item.code: item for item in _price_item_infos(rows.order_by("code", "sysid")[:500])}
 
 
 CHARGE_EVENT_PAYLOAD = ("code", "desk", "patient", "status", "total", "origin_app", "origin_key")
@@ -1560,9 +1669,13 @@ class FinanceService(ServiceAPI):
 
         With ``origin_app`` (a registered charge origin) and ``origin_key``, the same origin returns
         the same charge.
+        With ``appointment_id``, the charge is the appointment's: one appointment has at most one
+        live (not cancelled) charge (#213).
         Autorização: alteração no caixa e leitura do paciente (e da consulta, quando informada).
         Erros: NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada,
-        consulta de outro paciente ou total zero ao confirmar; Conflict("ledger_rejected").
+        consulta de outro paciente, cancelada ou com falta, ou total zero ao confirmar;
+        Conflict("appointment_charged") para consulta que já tem conta viva, com a mensagem que diz a
+        conta; Conflict("ledger_rejected").
         Efeitos: grava a conta e os itens; ao confirmar, cria o título no livro (sem nome nem
         documento do paciente, só ``party_ref``) e publica ``charge_confirmed``. A mesma chave
         devolve a já criada.
@@ -1606,6 +1719,17 @@ class FinanceService(ServiceAPI):
             )
             if appointment.patient_id != patient.sysid:
                 raise InvalidInput({"appointment_id": [gettext("A consulta é de outro paciente.")]})
+            if appointment.status in ("cancelled", "no_show"):
+                raise InvalidInput({"appointment_id": [gettext("A consulta foi cancelada ou o paciente faltou.")]})
+            # One live charge per appointment (#213): the desk is locked, so two tabs do not both create one.
+            _container(actor, CashDesk, desk.pk, field="desk_id", write=True, lock=True)
+            taken = _active_charge(appointment.sysid)
+            if taken is not None:
+                raise Conflict(
+                    "appointment_charged",
+                    gettext("A consulta %(appointment)s já tem a conta %(charge)s.")
+                    % {"appointment": appointment.code, "charge": taken.code},
+                )
         number = SequenceService().next_number(actor=actor, key=CHARGE_SEQUENCE)
         charge = Charge(
             sysid=sysid,
@@ -2148,7 +2272,9 @@ class FinanceService(ServiceAPI):
     ) -> ChargeDetail:
         """The charge of a private appointment, created on first use from its billing code and the desk's price list.
 
-        The same appointment always returns the same charge (origin ``med_scheduling``).
+        The appointment's live charge comes back, whatever desk or page created it (#213). The first
+        one has the origin ``med_scheduling``; after it is cancelled, a new one is created linked to
+        the appointment, without the origin.
         Autorização: leitura da consulta e do paciente; alteração no caixa padrão.
         Erros: NotFound; Forbidden; InvalidInput("not_private") para convênio ou cortesia,
         InvalidInput para consulta cancelada ou sem preço ativo para o código de cobrança.
@@ -2162,22 +2288,151 @@ class FinanceService(ServiceAPI):
             .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
             .appointment
         )
-        existing = Charge.objects.filter(origin_app="med_scheduling", origin_key=str(appointment.sysid)).first()
-        if existing is not None:
-            return _charge_detail(actor, _charge(actor, existing.pk))
+        live = _active_charge(appointment.sysid)
+        if live is not None:
+            return _charge_detail(actor, _charge(actor, live.pk))
         if appointment.payment_kind != "private":
             raise InvalidInput({"appointment_id": [gettext("Consulta de convênio ou cortesia não gera conta.")]})
         if appointment.status in ("cancelled", "no_show"):
             raise InvalidInput({"appointment_id": [gettext("A consulta foi cancelada ou o paciente faltou.")]})
+        origin_key = str(appointment.sysid)
+        cancelled = Charge.objects.filter(appointment_id=appointment.sysid).order_by("-created_at", "-sysid").first()
+        origin_free = not Charge.objects.filter(origin_app="med_scheduling", origin_key=origin_key).exists()
         return self.create_charge(
             actor=actor,
             patient_id=appointment.patient_id,
             items=(ChargeItemInput(code=appointment.billing_code),),
             appointment_id=appointment.sysid,
-            origin_app="med_scheduling",
-            origin_key=str(appointment.sysid),
+            origin_app="med_scheduling" if origin_free else "",
+            origin_key=origin_key if origin_free else "",
             confirm=confirm,
-            idempotency_key=key,
+            # After a cancelled charge the same page key would bring it back: the new one has its own.
+            idempotency_key=key if cancelled is None else f"{key}:{cancelled.pk}",
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def appointment_billing(self, *, actor: Any, appointment_id: UUID) -> AppointmentBilling:
+        """What "Receber" of the appointment would bill, before billing it (#213).
+
+        The appointment and its professional as the actor reads them, the item of its billing code
+        with the price in force today in the default price list, and the live charge it already has.
+        Autorização: leitura da consulta (a agenda) e de um caixa.
+        Erros: NotFound para consulta ilegível ou para quem não lê caixa nenhum.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.access.policies import authorized_queryset
+
+        if not authorized_queryset(CashDesk, user=actor, action="read").exists():
+            raise NotFound()
+        appointment = (
+            SchedulingService()
+            .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
+            .appointment
+        )
+        price = _prices_by_code(actor).get(appointment.billing_code)
+        live = _active_charge(appointment.sysid)
+        return AppointmentBilling(
+            _appointment_of(actor, appointment.sysid),
+            appointment.patient_id,
+            appointment.payment_kind,
+            appointment.billing_code,
+            price.description if price else "",
+            price.amount if price else None,
+            live.pk if live is not None else None,
+            live.code if live is not None else "",
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def charge_appointment(self, *, actor: Any, charge_id: UUID) -> ChargeAppointmentInfo | None:
+        """The appointment the charge came from, with its date and professional, or ``None`` (#213).
+
+        Read through the scheduling service as the actor reads it: who reads the desk but not the
+        schedule gets ``readable`` false and only the sysid.
+        Autorização: leitura do caixa (e a da agenda para o que vem dela).
+        Erros: NotFound para conta inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        charge = _charge(actor, charge_id)
+        if charge.appointment_id is None:
+            return None
+        return _appointment_of(actor, charge.appointment_id)
+
+    @service_method(read_only=True, since="0.5.0")
+    def unbilled_appointments(
+        self,
+        *,
+        actor: Any,
+        patient_id: UUID | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 50,
+    ) -> tuple[UnbilledAppointment, ...]:
+        """The private appointments seen ("Realizada") with no live charge, newest first (#213).
+
+        By patient and by period of the appointment (``start`` and ``end`` with time zone). Cancelled
+        appointments, no-shows, health plan and courtesy appointments never show; an appointment
+        whose charge was cancelled shows again. Read through the scheduling service: only the
+        schedules the actor reads, of the current organization; the agenda off gives nothing.
+        Autorização: leitura de um caixa e, de cada consulta, a da agenda dela.
+        Erros: NotFound para quem não lê caixa nenhum; InvalidInput para datas sem fuso ou limite fora de 1 a 200.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.access.policies import authorized_queryset
+        from skeleton.service_api import Unavailable
+
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Use de 1 a 200.")]})
+        if not authorized_queryset(CashDesk, user=actor, action="read").exists():
+            raise NotFound()
+        scheduling = SchedulingService()
+        seen = []
+        cursor = None
+        try:
+            while len(seen) < UNBILLED_SCAN:
+                page = scheduling.appointments(
+                    actor=actor,
+                    patient_id=patient_id,
+                    start=start,
+                    end=end,
+                    status=BILLABLE_STATUS,
+                    cursor=cursor,
+                    page_size=100,
+                )
+                seen += [item for item in page.items if item.payment_kind == "private"]
+                cursor = page.next_cursor
+                if not cursor:
+                    break
+        except Unavailable:
+            return ()
+        try:
+            professionals = {
+                item.sysid: item.display_name for item in scheduling.professionals(actor=actor, active_only=False)
+            }
+        except (NotFound, Forbidden):
+            professionals = {}
+        charged = set(
+            Charge.objects.filter(appointment_id__in=[item.sysid for item in seen])
+            .exclude(status=Charge.Status.CANCELLED)
+            .values_list("appointment_id", flat=True)
+        )
+        prices = _prices_by_code(actor)
+        rows = sorted(
+            (item for item in seen if item.sysid not in charged), key=lambda item: item.starts_at, reverse=True
+        )
+        return tuple(
+            UnbilledAppointment(
+                item.sysid,
+                item.code,
+                item.patient_id,
+                item.starts_at,
+                professionals.get(item.professional_id, ""),
+                item.billing_code,
+                prices[item.billing_code].description if item.billing_code in prices else "",
+                prices[item.billing_code].amount if item.billing_code in prices else None,
+            )
+            for item in rows[:limit]
         )
 
     # ------------------------------------------------------------------ reports

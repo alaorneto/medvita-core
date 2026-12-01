@@ -110,6 +110,12 @@
               "read"
             ],
             "table_key": "med_scheduling.practice"
+          },
+          {
+            "actions": [
+              "read"
+            ],
+            "table_key": "med_scheduling.schedule"
           }
         ]
       }

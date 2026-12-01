@@ -79,7 +79,8 @@ READS = {
 EXPECTED = {
     "reception": {"patient", "appointment", "queue", "charge"},
     "doctor": {"patient", "appointment", "queue", "chart", "encounter"},
-    "finance": {"patient", "charge"},
+    # The finance reads the agenda (#213), never the chart.
+    "finance": {"patient", "appointment", "queue", "charge"},
     "admin": {"patient", "appointment", "queue", "chart", "encounter", "charge"},
 }
 
@@ -122,8 +123,33 @@ def test_writes_follow_the_containers(ready):
         with pytest.raises(NotFound):
             FinanceService().open_session(actor=doctor, idempotency_key="x")
     with ready.as_user(ready.a.finance) as actor:
-        current = SchedulingService().schedules(actor=actor)
-        assert current == ()
+        # The finance reads the schedule and never books, moves nor cancels in it (#213).
+        (current,) = SchedulingService().schedules(actor=actor)
+        appointment = SchedulingService().appointment(actor=actor, appointment_id=ready.ids["appointment"])
+        assert appointment.writable is False
+        with pytest.raises((Forbidden, NotFound)):
+            SchedulingService().book(
+                actor=actor,
+                schedule_id=current.sysid,
+                patient_id=ready.ids["patient"],
+                appointment_type_id=appointment.appointment.appointment_type_id,
+                starts_at=monday_at(10),
+                idempotency_key="finance-book",
+            )
+        with pytest.raises((Forbidden, NotFound)):
+            SchedulingService().reschedule(
+                actor=actor,
+                appointment_id=ready.ids["appointment"],
+                starts_at=monday_at(11),
+                expected_revision=appointment.appointment.revision,
+            )
+        with pytest.raises((Forbidden, NotFound)):
+            SchedulingService().cancel(
+                actor=actor,
+                appointment_id=ready.ids["appointment"],
+                reason="patient",
+                expected_revision=appointment.appointment.revision,
+            )
     with ready.as_user(ready.a.reception) as actor:
         FinanceService().open_session(actor=actor, idempotency_key="open")
     with ready.as_user(ready.a.finance) as actor:

@@ -75,11 +75,15 @@ def book(
     billing_code: str = "C1",
     side: Any = None,
     kind_payment: str = "private",
+    readers: tuple[str, ...] = (),
+    check_in: bool = True,
 ) -> Any:
     """A Monday 09:00 appointment of the patient with the doctor, checked in by the reception.
 
     ``kind_payment`` is how the kind of appointment is paid for; ``payment_kind=None`` books without
-    saying it, so the appointment takes the one of the kind.
+    saying it, so the appointment takes the one of the kind. ``readers`` names the groups that only
+    read the schedule (the first booking of the side creates it, #213); ``check_in=False`` leaves the
+    appointment booked.
     """
     from datetime import date, datetime, timedelta
     from zoneinfo import ZoneInfo
@@ -111,6 +115,7 @@ def book(
             name="Agenda",
             professional_id=doctor.sysid,
             writer_group_ids=(side.groups["reception"],),
+            reader_group_ids=tuple(side.groups[name] for name in readers),
             idempotency_key="schedule",
         )
     day = date.today() + timedelta(days=7)
@@ -134,6 +139,8 @@ def book(
             payment_kind=payment_kind,
             idempotency_key=f"book-{patient.sysid}",
         )
+        if not check_in:
+            return booked
         # The arrival is registered only on the day of the appointment (#205): the clock is Monday's.
         with mock.patch("django.utils.timezone.now", return_value=booked.starts_at - timedelta(minutes=10)):
             return scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)

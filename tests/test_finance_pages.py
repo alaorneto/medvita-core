@@ -10,7 +10,7 @@ from django.urls import reverse
 
 from applications.med_finance.service_api import FinanceService
 from applications.med_finance.templatetags.med_finance_format import brl
-from applications.med_finance.tests.helpers import add_price, prepare
+from applications.med_finance.tests.helpers import add_price, book, new_patient, prepare
 from applications.med_records.tests.browser import submit
 
 
@@ -96,3 +96,121 @@ def test_a_deactivated_item_is_reactivated_after_a_confirmation(ready):
         assert FinanceService().price_for(actor=actor, code="C1").amount == 25000
     # Active again: nothing left to reactivate.
     assert finance.get(url(ready, "price_reactivate", item.sysid)).status_code == 404
+
+
+# ------------------------------------------------------------------ the charge of the appointment (#213)
+
+
+def seen(ready, patient, **values):
+    """An appointment of the patient seen by the doctor ("Realizada"), on a schedule the finance reads."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    appointment = book(ready, patient, readers=("finance",), **values)
+    with ready.as_user(ready.a.doctor) as actor:
+        return SchedulingService().complete(
+            actor=actor, appointment_id=appointment.sysid, expected_revision=appointment.revision
+        )
+
+
+def test_receber_on_the_appointment_asks_before_creating_the_charge(ready):
+    """B10: "Receber" shows the item and the price, then creates the charge linked to the appointment."""
+    patient = new_patient(ready, full_name="Fernanda Receber")
+    appointment = book(ready, patient)
+    reception = client_for(ready.a.reception)
+    appointment_page = reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid))
+    asked = submit(reception, appointment_page, "Receber")
+    assert asked.status_code == 200
+    html = asked.content.decode()
+    assert "Criar a conta" in html and "1x Consulta C1" in html and brl(25000) in html
+    with ready.as_user(ready.a.reception) as actor:
+        assert not FinanceService().charges(actor=actor, patient_id=patient.sysid).items
+    from applications.med_records.tests.browser import payload
+
+    action, data = payload(html, "Criar a conta")
+    done = reception.post(action or url(ready, "collect", appointment.sysid), data)
+    assert done.status_code == 302 and "/charges/" in done["Location"]
+    charge_page = page(reception, done["Location"])
+    assert "Conta criada." in charge_page and "Consulta de origem" in charge_page
+    assert appointment.code in charge_page and "Dra. Ana" in charge_page and "CRM-SP 123456" in charge_page
+    with ready.as_user(ready.a.reception) as actor:
+        (charge,) = FinanceService().charges(actor=actor, patient_id=patient.sysid).items
+    assert charge.appointment_id == appointment.sysid
+
+
+def test_the_finance_sees_what_was_seen_and_not_billed_and_bills_it(ready):
+    """E3, E4: the finance reads the agenda, lists the appointments seen without a charge and bills one."""
+    patient = new_patient(ready, full_name="Roberto Sem Conta")
+    appointment = seen(ready, patient)
+    finance = client_for(ready.a.finance)
+    day = page(
+        finance, reverse("med_scheduling:day", args=(ready.org_a.pk,)) + f"?date={appointment.starts_at:%Y-%m-%d}"
+    )
+    assert appointment.code in day or "Roberto Sem Conta" in day
+    desk = page(finance, url(ready, "desk"))
+    assert "Atendimentos realizados sem conta" in desk and appointment.code in desk and "Roberto Sem Conta" in desk
+    asked = submit(finance, url(ready, "desk"), f"Gerar a conta {appointment.code}")
+    assert asked.status_code == 200 and "Criar a conta" in asked.content.decode()
+    from applications.med_records.tests.browser import payload
+
+    action, data = payload(asked.content.decode(), "Criar a conta")
+    assert data["back"] == "desk"
+    done = finance.post(action or url(ready, "collect", appointment.sysid), data)
+    assert done.status_code == 302
+    charge_page = page(finance, done["Location"])
+    assert "Conta criada." in charge_page
+    assert reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid)) in charge_page
+    assert appointment.code not in page(finance, url(ready, "desk")).split("Atendimentos realizados sem conta")[1]
+
+
+def test_the_new_charge_lists_the_patient_appointments_and_links_the_one_chosen(ready):
+    patient = new_patient(ready, full_name="Paciente da Nova Conta")
+    appointment = seen(ready, patient)
+    finance = client_for(ready.a.finance)
+    with ready.as_user(ready.a.finance) as actor:
+        FinanceService().open_session(actor=actor, idempotency_key="open")
+    new = url(ready, "charge_new") + f"?patient={patient.sysid}"
+    html = page(finance, new)
+    assert "Atendimentos realizados sem conta" in html and f'value="{appointment.sysid}"' in html
+    done = submit(
+        finance,
+        new,
+        "Criar e confirmar a conta",
+        {"item-0-code": "C1", "item-0-quantity": "1", "appointment": str(appointment.sysid)},
+    )
+    assert done.status_code == 302, done.status_code
+    with ready.as_user(ready.a.finance) as actor:
+        (charge,) = FinanceService().charges(actor=actor, patient_id=patient.sysid).items
+    assert charge.appointment_id == appointment.sysid
+    # A second charge of the same appointment names the first and creates nothing.
+    again = finance.post(
+        new,
+        {
+            "patient": patient.sysid,
+            "mode": "table",
+            "rows": 1,
+            "item-0-code": "C1",
+            "item-0-quantity": 1,
+            "appointment": str(appointment.sysid),
+            "idempotency_key": "second",
+        },
+    )
+    assert again.status_code == 400
+    assert f"A consulta {appointment.code} já tem a conta {charge.code}." in again.content.decode()
+    with ready.as_user(ready.a.finance) as actor:
+        assert len(FinanceService().charges(actor=actor, patient_id=patient.sysid).items) == 1
+
+
+def test_the_finance_has_no_booking_action_on_the_agenda(ready):
+    patient = new_patient(ready)
+    appointment = book(ready, patient, readers=("finance",))
+    finance = client_for(ready.a.finance)
+    detail = page(finance, reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid)))
+    assert appointment.code in detail
+    cancel = reverse("med_scheduling:cancel", args=(ready.org_a.pk, appointment.sysid))
+    assert finance.post(cancel, {"reason": "patient", "revision": appointment.revision}).status_code in (403, 404)
+    from applications.med_scheduling.service_api import SchedulingService
+
+    with ready.as_user(ready.a.reception) as actor:
+        assert SchedulingService().appointment(actor=actor, appointment_id=appointment.sysid).appointment.status == (
+            "arrived"
+        )

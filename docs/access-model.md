@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | `med_patients` | `PatientRegistry` | O cadastro de pacientes da clínica | todos os grupos | Recepção, Profissionais |
 | `med_scheduling` | `Practice` | O consultório: estabelecimento, profissionais, salas, tipos de atendimento, lista de espera | todos os grupos | administrador e o grupo de gestão (em geral a Recepção, que cuida da lista de espera) |
-| `med_scheduling` | `Schedule` | A agenda de um profissional, sala ou equipamento: grade (com os tipos de cada período), bloqueios, tipos atendidos e consultas | Recepção, Profissionais | Recepção, o próprio profissional (dono) |
+| `med_scheduling` | `Schedule` | A agenda de um profissional, sala ou equipamento: grade (com os tipos de cada período), bloqueios, tipos atendidos e consultas | Recepção, Profissionais, Financeiro, Administrador da clínica | Recepção, o próprio profissional (dono) |
 | `med_records` | `Archive` | Um arquivo clínico: da clínica inteira ou de um profissional | Profissionais do arquivo | Profissionais do arquivo |
 | `med_finance` | `CashDesk` | Um caixa (ponto de recebimento) | Recepção, Financeiro | Recepção, Financeiro |
 | `med_finance` | `PriceList` | Uma tabela de preços | Recepção, Financeiro, Profissionais | Financeiro |
@@ -43,7 +43,7 @@ O link de assinatura de um calendário é do núcleo e segue o mesmo acesso: é 
 
 O caixa (`CashDesk`) **não** tem espelho: o livro contábil autoriza títulos, baixas e lançamentos de regra pelo registro de origem do financeiro (a conta, o pagamento, o movimento), e o caixa guarda as contas do livro de cada forma de pagamento, resolvidas no `setup` (ADR-002 do financeiro).
 
-A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolation_matrix.py`, com as pessoas só nos grupos dos perfis e as quatro páginas de `setup` enviadas como vêm: recepção lê paciente, consulta e conta; profissional lê paciente, consulta, prontuário e atendimento; financeiro lê paciente e conta; administrador lê tudo; ninguém da organização B lê nada da A. Os perfis e as permissões deles são conferidos por `tests/test_access_profiles.py`.
+A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolation_matrix.py`, com as pessoas só nos grupos dos perfis e as quatro páginas de `setup` enviadas como vêm: recepção lê paciente, consulta e conta; profissional lê paciente, consulta, prontuário e atendimento; financeiro lê paciente, consulta e conta e não marca, remarca nem cancela (#213); administrador lê tudo; ninguém da organização B lê nada da A. Os perfis e as permissões deles são conferidos por `tests/test_access_profiles.py`.
 
 ## Perfis da suíte
 
@@ -54,11 +54,12 @@ As apps declaram no manifesto os perfis de acesso da clínica ([perfis de acesso
 | `med_patients.reception` | Recepção | `med_patients` | lê e altera | lê e altera | lê e altera | — | lê e altera | lê |
 | `med_patients.health_professional` | Profissional de saúde | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê |
 | `med_patients.physician` | Médico | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê |
-| `med_finance.finance` | Financeiro | `med_finance` | lê | lê | — | — | lê e altera | lê e altera |
+| `med_finance.finance` | Financeiro | `med_finance` | lê | lê | lê | — | lê e altera | lê e altera |
 | `med_patients.clinic_admin` | Administrador da clínica | `med_patients` | lê | lê | — | — | — | lê |
 
 - **Perfil é permissão de tabela, nunca capacidade.** Pôr alguém num grupo de perfil não dá `access.manage` nem nada de administração: administrar continua sendo do papel interno `organization_admin`, inclusive para quem está no grupo Administrador da clínica.
 - **Permissão de tabela não é acesso a registro.** Quem lê um cadastro, uma agenda, um arquivo clínico ou um caixa continua sendo decidido pelas concessões por registro do `setup` de cada app e da criação de cada agenda. O `setup` dá também ao papel `member` a permissão de tabela do contêiner, como antes: os perfis não mudam quem já tinha acesso.
+- **O Financeiro lê a agenda (#213), só lê.** A contribuição da agenda ao perfil Financeiro dá leitura de `Schedule`, e a agenda nasce com o grupo Financeiro só consultando: o Financeiro vê as consultas realizadas e o que ainda não virou conta, e confere a origem de cada conta. Marcar, remarcar e cancelar exigem alteração na agenda, que ele não tem; é dado administrativo, sem conteúdo clínico.
 - **O prontuário nunca vai por perfil para a Recepção, o Financeiro ou o Administrador da clínica.** A separação da recepção continua vindo da ausência de concessão no `Archive`, que o `setup` do prontuário mantém.
 - **Os grupos dos perfis vêm marcados no `setup`.** Cada página de configuração abre com os grupos dos perfis marcados (`AccessService.profile_group`), e o administrador confirma ou muda antes de enviar:
 
@@ -77,8 +78,8 @@ Um grupo da organização com o mesmo nome de um perfil (criado à mão antes da
 |---|---|---|---|---|
 | Cadastro de pacientes | lê e altera | lê e altera | lê e altera | lê |
 | Consultório | lê | lê | lê | lê |
-| Agenda da Dra. Ana | lê e altera | dona | lê | — |
-| Agenda do Dr. Bruno | lê e altera | lê | dono | — |
+| Agenda da Dra. Ana | lê e altera | dona | lê | lê |
+| Agenda do Dr. Bruno | lê e altera | lê | dono | lê |
 | Arquivo clínico da Dra. Ana | — | lê e altera | — | — |
 | Arquivo clínico do Dr. Bruno | — | — | lê e altera | — |
 | Caixa da recepção | lê, altera e fecha | — | — | lê, altera e fecha |

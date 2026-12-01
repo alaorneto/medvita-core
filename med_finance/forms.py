@@ -156,6 +156,24 @@ class CloseSessionForm(forms.Form):
     sections = ((None, (("counted_amount", 3), ("note", 9))),)
 
 
+class AppointmentField(forms.ChoiceField):
+    """The appointment a new charge bills (#213): any appointment id goes to the service, which decides.
+
+    The list shows the patient's appointments seen and not billed; one billed meanwhile, in another tab,
+    comes back from the service with the charge it has, not with "escolha inválida".
+    """
+
+    def validate(self, value: Any) -> None:
+        import uuid
+
+        forms.Field.validate(self, value)
+        if value:
+            try:
+                uuid.UUID(str(value))
+            except ValueError:
+                raise ValidationError(_("Escolha uma consulta da lista.")) from None
+
+
 class ChargeForm(forms.Form):
     """Who pays the charge; its lines are ``TableItemForm`` or ``FreeItemForm`` rows (#132)."""
 
@@ -182,7 +200,34 @@ class ChargeForm(forms.Form):
         ),
     )
 
-    sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
+    appointment = AppointmentField(
+        label=_("Consulta"),
+        required=False,
+        help_text=_("A consulta realizada que esta conta cobra; em branco, a conta fica sem consulta."),
+    )
+
+    sections = (
+        (_("Pagador"), (("payer_name", 8), ("payer_document", 4))),
+        (_("Origem"), (("appointment", 12),)),
+    )
+
+    def __init__(self, *args: Any, appointments: Any = (), **kwargs: Any) -> None:
+        from django.utils import timezone
+
+        super().__init__(*args, **kwargs)
+        choices = [("", _("Sem consulta"))]
+        for item in appointments:
+            local = timezone.localtime(item.starts_at)
+            label = f"{item.code} · {local:%d/%m/%Y %H:%M}"
+            if item.professional_name:
+                label += f" · {item.professional_name}"
+            choices.append((str(item.appointment_id), label))
+        self.fields["appointment"].choices = choices
+        if len(choices) == 1 and not (self.is_bound and self.data.get("appointment")):
+            # No appointment to choose: the field leaves the page (and the reading of the charge). One
+            # posted stays, so the service says why it does not bill it (billed meanwhile, #213).
+            del self.fields["appointment"]
+            self.sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
 
 
 # The most lines of one charge, as FinanceService.create_charge accepts them.
