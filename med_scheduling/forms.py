@@ -348,7 +348,7 @@ class ProfessionalForm(forms.Form):
 
     sections = (
         (_("Identificação"), (("display_name", 6), ("specialty", 6))),
-        (_("Conselho"), (("council", 4), ("council_number", 3), ("council_state", 5), ("council_region", 5))),
+        (_("Conselho"), (("council", 6), ("council_number", 6), ("council_state", 6), ("council_region", 6))),
         (_("Pessoa e agenda"), (("member", 12), ("create_schedule", 12))),
     )
 
@@ -370,11 +370,50 @@ def council_place_fields(form: forms.Form) -> None:
     show_when(form.fields["council_state"], controller, *by_state)
 
 
+class ProfessionalEditForm(forms.Form):
+    """A professional that already exists (#211): the person linked never changes, and inactive leaves the lists."""
+
+    display_name = ProfessionalForm.base_fields["display_name"]
+    council = ProfessionalForm.base_fields["council"]
+    council_number = ProfessionalForm.base_fields["council_number"]
+    council_state = ProfessionalForm.base_fields["council_state"]
+    council_region = ProfessionalForm.base_fields["council_region"]
+    specialty = ProfessionalForm.base_fields["specialty"]
+    is_active = forms.BooleanField(
+        label=_("Ativo"),
+        required=False,
+        help_text=_(
+            "Um profissional inativo sai das listas e não recebe agenda nova. As consultas já marcadas não mudam."
+        ),
+    )
+
+    sections = (
+        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("is_active", 12))),
+        ProfessionalForm.sections[1],
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        council_place_fields(self)
+
+
 class RoomForm(forms.Form):
     name = forms.CharField(label=_("Nome"), max_length=80)
     kind = forms.ChoiceField(label=_("Tipo"), choices=Room.Kind.choices, initial=Room.Kind.ROOM, widget=Radios)
 
     sections = ((_("Sala ou equipamento"), (("name", 12), ("kind", 12))),)
+
+
+class RoomEditForm(RoomForm):
+    """A room that already exists (#211); inactive leaves the choices, and what was booked in it keeps it."""
+
+    is_active = forms.BooleanField(
+        label=_("Ativa"),
+        required=False,
+        help_text=_("Uma sala inativa deixa de ser oferecida. As consultas já marcadas continuam com ela."),
+    )
+
+    sections = ((_("Sala ou equipamento"), (("name", 8), ("is_active", 4), ("kind", 12))),)
 
 
 CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")

@@ -1450,3 +1450,131 @@ def test_setup_page_checks_the_profile_groups(clinic):
         str(groups[key]) for key in ("professionals", "physicians", "finance", "clinic_admins")
     }
     assert form["practice_name"].value() == "Consultório"
+
+
+# ---------------------------------------------------------- #211 edit and deactivate rooms and professionals
+
+
+def _rooms(ready, active_only=False):
+    with ready.as_user(ready.a.admin) as actor:
+        return {item.name: item for item in SchedulingService().rooms(actor=actor, active_only=active_only)}
+
+
+def _edit_fields(form, current, **values):
+    """What the edit page of a professional or a room sends: the record as it is, then ``values``."""
+    data = {"revision": current.revision, **form}
+    data.update(values)
+    return {name: value for name, value in data.items() if value is not None}
+
+
+def _professional_fields(item, **values):
+    form = {
+        "display_name": item.display_name,
+        "council": item.council,
+        "council_number": item.council_number,
+        "council_state": item.council_state,
+        "council_region": item.council_region or "",
+        "specialty": item.specialty,
+        "is_active": "on" if item.is_active else None,
+    }
+    return _edit_fields(form, item, **values)
+
+
+def test_rooms_and_professionals_are_edited_and_deactivated(ready, subtests):
+    admin = client_for(ready.a.admin)
+    settings = url(ready, "settings")
+    with ready.as_user(ready.a.admin) as actor:
+        room = SchedulingService().add_room(actor=actor, name="Consultório 1", idempotency_key="room")
+    booked = book(ready, 9, room_id=room.sysid)
+    with subtests.test("the settings lead to each edit"):
+        html = assert_safe(admin.get(settings))
+        assert url(ready, "room-edit", room.sysid) in html
+        assert url(ready, "professional-edit", ready.doctor.sysid) in html
+        assert_safe(admin.get(url(ready, "room-edit", room.sysid)))
+        assert_safe(admin.get(url(ready, "professional-edit", ready.doctor.sysid)))
+    with subtests.test("a second Consultório 1 is refused on the name"):
+        data = {"form": "room", "room-name": "consultório 1 ", "room-kind": "room", "idempotency_key": "twice"}
+        response = admin.post(settings, data)
+        assert response.status_code == 400 and response.context["forms"]["room"].errors["name"]
+        assert list(_rooms(ready)) == ["Consultório 1"]
+    with subtests.test("renaming the room changes the list and the appointment shows it"):
+        current = _rooms(ready)["Consultório 1"]
+        data = _edit_fields({"name": "Consultório Azul", "kind": "room", "is_active": "on"}, current)
+        response = admin.post(url(ready, "room-edit", room.sysid), data)
+        assert response.status_code == 302 and response["Location"] == settings
+        assert "Consultório Azul" in assert_safe(admin.get(settings))
+        assert "Consultório Azul" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+    with subtests.test("renaming the professional changes the list and the appointments"):
+        with ready.as_user(ready.a.admin) as actor:
+            item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+        response = admin.post(
+            url(ready, "professional-edit", item.sysid), _professional_fields(item, display_name="Dra. Ana Souza")
+        )
+        assert response.status_code == 302
+        assert "Dra. Ana Souza" in assert_safe(admin.get(settings))
+        assert "Dra. Ana Souza" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+    with subtests.test("the deactivated room leaves the choices; the appointment keeps it"):
+        current = _rooms(ready)["Consultório Azul"]
+        data = _edit_fields({"name": current.name, "kind": "room"}, current)
+        assert admin.post(url(ready, "room-edit", room.sysid), data).status_code == 302
+        assert "Consultório Azul" not in _rooms(ready, active_only=True)
+        new_schedule = assert_safe(admin.get(url(ready, "schedules")))
+        assert f'value="{room.sysid}"' not in new_schedule
+        assert "Consultório Azul" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+        assert "Inativa" in assert_safe(admin.get(settings))
+    with subtests.test("the deactivated professional leaves the lists; the appointment stays"):
+        with ready.as_user(ready.a.admin) as actor:
+            item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+        assert (
+            admin.post(url(ready, "professional-edit", item.sysid), _professional_fields(item, is_active=None))
+        ).status_code == 302
+        assert "Dra. Ana Souza" not in {p.display_name for p in _active_professionals(ready)}
+        assert detail(ready, booked.sysid).status == "scheduled"
+
+
+def _active_professionals(ready):
+    with ready.as_user(ready.a.admin) as actor:
+        return SchedulingService().professionals(actor=actor)
+
+
+def test_the_edit_of_a_room_with_a_stale_revision_saves_nothing(ready):
+    admin = client_for(ready.a.admin)
+    with ready.as_user(ready.a.admin) as actor:
+        room = SchedulingService().add_room(actor=actor, name="Sala 1", idempotency_key="room")
+        SchedulingService().update_room(
+            actor=actor, room_id=room.sysid, changes=(("name", "Sala Um"),), expected_revision=room.revision
+        )
+    page = url(ready, "room-edit", room.sysid)
+    data = _edit_fields({"name": "Sala Antiga", "kind": "room", "is_active": "on"}, room)
+    response = admin.post(page, data, follow=True)
+    assert response.redirect_chain[-1][0] == page
+    assert "A sala mudou desde que a página abriu" in response.content.decode()
+    assert list(_rooms(ready)) == ["Sala Um"]
+
+
+def test_who_does_not_manage_the_practice_neither_sees_nor_sends_the_edits(ready, subtests):
+    with ready.as_user(ready.a.admin) as actor:
+        room = SchedulingService().add_room(actor=actor, name="Sala 1", idempotency_key="room")
+        item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+    pages = {"room": url(ready, "room-edit", room.sysid), "professional": url(ready, "professional-edit", item.sysid)}
+    posts = {
+        "room": _edit_fields({"name": "Outra", "kind": "room", "is_active": "on"}, room),
+        "professional": _professional_fields(item, display_name="Outra"),
+    }
+    doctor = client_for(ready.a.doctor)  # Reads the practice, does not change it.
+    with subtests.test("no edit link"):
+        html = assert_safe(doctor.get(url(ready, "settings")))
+        assert pages["room"] not in html and pages["professional"] not in html
+    for name, page in pages.items():
+        with subtests.test("refused", record=name):
+            assert doctor.get(page).status_code == 404
+            assert doctor.post(page, posts[name]).status_code == 404
+    other = client_for(ready.b.admin)
+    for name in pages:
+        with subtests.test("organization B", record=name):
+            address = url(ready, f"{name}-edit", room.sysid if name == "room" else item.sysid, organization=ready.org_b)
+            assert other.get(address).status_code == 404
+            assert other.post(address, posts[name]).status_code == 404
+    assert list(_rooms(ready)) == ["Sala 1"]
+    with ready.as_user(ready.a.admin) as actor:
+        assert SchedulingService().professional(actor=actor, professional_id=item.sysid).display_name == "Dra. Ana"

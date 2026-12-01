@@ -531,8 +531,12 @@ def _child_page(
     rows: Any,
     template: str,
     extra: dict[str, Any] | None = None,
+    after: Any = None,
 ) -> HttpResponse:
-    """The pattern of the guardians, coverages and consents tabs: a list and an add form."""
+    """The pattern of the guardians, coverages and consents tabs: a list and an add form.
+
+    ``after`` is called with what ``add`` returned, once it is saved: the coverage warns there (#211).
+    """
     patient = _patient_or_404(request, patient_id)
     status = 200
     if request.method == "POST":
@@ -540,7 +544,7 @@ def _child_page(
         if form.is_valid():
             try:
                 with transaction.atomic():
-                    add(form.cleaned_data)
+                    added = add(form.cleaned_data)
             except (Forbidden, NotFound):
                 raise Http404 from None
             except InvalidInput as error:
@@ -549,6 +553,8 @@ def _child_page(
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, done)
+                if after is not None:
+                    after(added)
                 return redirect(f"med_patients:{tab}", organization_id, patient_id)
     context = patient_context(request, organization_id, patient, tab)
     context.update({"rows": rows(), "form": form, "idempotency_key": _key(request), **(extra or {})})
@@ -592,7 +598,103 @@ def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: U
         done=gettext("Convênio incluído."),
         rows=lambda: _service().coverages(actor=request.user, patient_id=patient_id),
         template="med_patients/coverages.html",
+        after=lambda coverage: _warn_expired(request, coverage),
     )
+
+
+def _warn_expired(request: HttpRequest, coverage: Any) -> None:
+    """A coverage saved with a validity already past is kept, with a warning (#211): it shows as "Vencido"."""
+    from django.utils import timezone as dj_timezone
+
+    if coverage.valid_until is not None and coverage.valid_until < dj_timezone.localdate():
+        messages.warning(
+            request,
+            gettext("A validade da carteirinha já passou: o convênio foi salvo e aparece como vencido."),
+        )
+
+
+# The edit page of each row of the guardians and coverages tabs (#211): its form, input, service call and texts.
+ROW_EDITS = {
+    "guardians": {
+        "form": patient_forms.GuardianForm,
+        "input": GuardianInput,
+        "heading": gettext_noop("Alterar o responsável"),
+        "done": gettext_noop("Responsável salvo."),
+    },
+    "coverages": {
+        "form": patient_forms.CoverageForm,
+        "input": CoverageInput,
+        "heading": gettext_noop("Alterar o convênio"),
+        "done": gettext_noop("Convênio salvo."),
+    },
+}
+
+
+def _row_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID, tab: str) -> HttpResponse:
+    """Change a guardian or a coverage of a patient (#211), with CAS; only who changes the patient opens it."""
+    patient = _patient_or_404(request, patient_id)
+    if not patient.writable or getattr(patient, "anonymized_at", None):
+        raise Http404
+    spec = ROW_EDITS[tab]
+    try:
+        rows = (
+            _service().guardians(actor=request.user, patient_id=patient_id)
+            if tab == "guardians"
+            else _service().coverages(actor=request.user, patient_id=patient_id)
+        )
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    row = next((item for item in rows if item.sysid == row_id), None)
+    if row is None:
+        raise Http404
+    form_class = spec["form"]
+    form = form_class(request.POST or None, initial={name: getattr(row, name) for name in form_class.base_fields})
+    here = reverse(f"med_patients:{tab[:-1]}-edit", args=(organization_id, patient_id, row_id))
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            data = spec["input"](**form.cleaned_data)
+            try:
+                with transaction.atomic():
+                    if tab == "guardians":
+                        saved = _service().update_guardian(
+                            actor=request.user, guardian_id=row_id, data=data, expected_revision=_revision(request)
+                        )
+                    else:
+                        saved = _service().update_coverage(
+                            actor=request.user, coverage_id=row_id, data=data, expected_revision=_revision(request)
+                        )
+            except (Forbidden, NotFound):
+                raise Http404 from None
+            except InvalidInput as error:
+                patient_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                if error.code != "stale_revision":
+                    form.add_error(None, conflict_text(error))
+                else:
+                    # On purpose: the page reopens with the row as it is now, so nobody saves over what they did not see.
+                    messages.error(request, conflict_text(error))
+                    return redirect(here)
+            else:
+                messages.success(request, gettext(spec["done"]))
+                if tab == "coverages":
+                    _warn_expired(request, saved)
+                return redirect(f"med_patients:{tab}", organization_id, patient_id)
+    context = patient_context(request, organization_id, patient, tab)
+    back = reverse(f"med_patients:{tab}", args=(organization_id, patient_id))
+    context.update({"row": row, "form": form, "heading": gettext(spec["heading"]), "back_url": back})
+    return render(request, "med_patients/row_edit.html", context, status=status)
+
+
+@tenant_page()
+def guardian_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
+    return _row_edit(request, organization_id, patient_id, row_id, "guardians")
+
+
+@tenant_page()
+def coverage_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
+    return _row_edit(request, organization_id, patient_id, row_id, "coverages")
 
 
 def _consent_rows(request: HttpRequest, patient_id: UUID) -> list[dict[str, Any]]:

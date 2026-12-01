@@ -37,7 +37,7 @@ Block a period of a schedule; it shows as busy in the schedule's calendar too.
 Add a room or a piece of equipment.
 
 - **Autorização:** alteração no consultório.
-- **Erros:** NotFound; Forbidden; InvalidInput.
+- **Erros:** NotFound; Forbidden; InvalidInput, também para nome de outra sala ativa.
 - **Efeitos:** grava a sala; a mesma chave do mesmo ator devolve a já criada.
 
 #### `add_to_waitlist(*, actor, patient_id, earliest_date, appointment_type_id=None, schedule_id=None, preferred_period='any', latest_date=None, priority='normal', note='', idempotency_key) -> WaitlistInfo`
@@ -493,7 +493,7 @@ Change the data of a professional, with CAS; the linked person never changes.
 Rename, change the kind or (de)activate a room, with CAS.
 
 - **Autorização:** alteração no consultório.
-- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("stale_revision").
+- **Erros:** NotFound; Forbidden; InvalidInput, também para nome de outra sala ativa; Conflict("stale_revision").
 - **Efeitos:** grava só os campos que mudaram.
 
 #### `update_schedule(*, actor, schedule_id, changes, expected_revision) -> ScheduleInfo`

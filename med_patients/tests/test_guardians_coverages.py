@@ -151,3 +151,146 @@ def test_idempotent_additions(ready):
         two = service().add_guardian(actor=actor, patient_id=patient.sysid, data=data, idempotency_key="g1")
         assert one.sysid == two.sysid
         assert len(service().guardians(actor=actor, patient_id=patient.sysid)) == 1
+
+
+# ---------------------------------------------------------------- #211 edit guardians and coverages on the page
+
+
+def _client(user):
+    from django.test import Client
+
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+def _url(clinic, name, *args, organization=None):
+    from django.urls import reverse
+
+    return reverse(f"med_patients:{name}", args=((organization or clinic.org_a).pk, *args))
+
+
+def _coverage(ready, patient, **values):
+    values.setdefault("insurer_name", "Plano Bom")
+    values.setdefault("card_number", "999")
+    with ready.as_user(ready.a.reception) as actor:
+        return service().add_coverage(actor=actor, patient_id=patient.sysid, data=CoverageInput(**values))
+
+
+def _coverage_fields(row, **values):
+    data = {
+        "revision": row.revision,
+        "insurer_name": row.insurer_name,
+        "insurer_code": row.insurer_code,
+        "plan_name": row.plan_name,
+        "card_number": row.card_number,
+        "holder_name": row.holder_name,
+        "valid_until": row.valid_until.isoformat() if row.valid_until else "",
+        "is_primary": "on" if row.is_primary else None,
+        **values,
+    }
+    return {name: value for name, value in data.items() if value is not None}
+
+
+def test_a_coverage_is_edited_and_its_validity_changes_the_badge(ready, subtests):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    patient = new_patient(ready)
+    row = _coverage(ready, patient, valid_until=timezone.localdate() + timedelta(days=200))
+    reception = _client(ready.a.reception)
+    tab = _url(ready, "coverages", patient.sysid)
+    page = _url(ready, "coverage-edit", patient.sysid, row.sysid)
+    with subtests.test("the tab leads to the edit"):
+        assert page in reception.get(tab).content.decode()
+        assert reception.get(page).status_code == 200
+    with subtests.test("a validity already past is saved, with a warning, and shows as Vencido"):
+        past = timezone.localdate() - timedelta(days=3)
+        response = reception.post(page, _coverage_fields(row, valid_until=past.isoformat()), follow=True)
+        html = response.content.decode()
+        assert response.redirect_chain[-1][0] == tab
+        assert "Convênio salvo." in html and "já passou" in html and "Vencido" in html
+        with ready.as_user(ready.a.reception) as actor:
+            (row,) = service().coverages(actor=actor, patient_id=patient.sysid)
+        assert row.valid_until == past
+    with subtests.test("back to a validity ahead: no more Vencido"):
+        ahead = timezone.localdate() + timedelta(days=100)
+        response = reception.post(page, _coverage_fields(row, valid_until=ahead.isoformat()), follow=True)
+        html = response.content.decode()
+        assert "Vencido" not in html and "já passou" not in html
+    with subtests.test("adding an expired coverage warns and saves"):
+        past = (timezone.localdate() - timedelta(days=1)).isoformat()
+        response = reception.post(
+            tab, {"insurer_name": "Plano Velho", "card_number": "1", "valid_until": past}, follow=True
+        )
+        html = response.content.decode()
+        assert "Convênio incluído." in html and "já passou" in html
+        with ready.as_user(ready.a.reception) as actor:
+            assert {item.insurer_name for item in service().coverages(actor=actor, patient_id=patient.sysid)} == {
+                "Plano Bom",
+                "Plano Velho",
+            }
+
+
+def test_a_guardian_is_edited(ready):
+    patient = new_patient(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        row = service().add_guardian(
+            actor=actor, patient_id=patient.sysid, data=GuardianInput(name="Mae", relationship="mother")
+        )
+    reception = _client(ready.a.reception)
+    page = _url(ready, "guardian-edit", patient.sysid, row.sysid)
+    assert page in reception.get(_url(ready, "guardians", patient.sysid)).content.decode()
+    data = {"revision": row.revision, "name": "Maria Mãe", "relationship": "mother", "is_legal_representative": "on"}
+    response = reception.post(page, data)
+    assert response.status_code == 302
+    with ready.as_user(ready.a.reception) as actor:
+        (saved,) = service().guardians(actor=actor, patient_id=patient.sysid)
+    assert (saved.name, saved.is_legal_representative, saved.sysid) == ("Maria Mãe", True, row.sysid)
+
+
+def test_the_edits_refuse_a_stale_revision(ready, subtests):
+    patient = new_patient(ready)
+    row = _coverage(ready, patient)
+    with ready.as_user(ready.a.reception) as actor:
+        newer = service().update_coverage(
+            actor=actor,
+            coverage_id=row.sysid,
+            data=CoverageInput(insurer_name="Plano Novo", card_number="999"),
+            expected_revision=row.revision,
+        )
+    page = _url(ready, "coverage-edit", patient.sysid, row.sysid)
+    response = _client(ready.a.reception).post(page, _coverage_fields(row, insurer_name="Por cima"), follow=True)
+    assert response.redirect_chain[-1][0] == page
+    assert "mudou desde que a página abriu" in response.content.decode()
+    with ready.as_user(ready.a.reception) as actor:
+        (kept,) = service().coverages(actor=actor, patient_id=patient.sysid)
+    assert (kept.insurer_name, kept.revision) == ("Plano Novo", newer.revision)
+
+
+def test_who_only_reads_the_patient_neither_sees_nor_sends_the_edits(ready, subtests):
+    patient = new_patient(ready)
+    row = _coverage(ready, patient)
+    with ready.as_user(ready.a.reception) as actor:
+        guardian = service().add_guardian(actor=actor, patient_id=patient.sysid, data=GuardianInput(name="Mae"))
+    pages = {
+        "coverages": (_url(ready, "coverage-edit", patient.sysid, row.sysid), _coverage_fields(row, insurer_name="X")),
+        "guardians": (
+            _url(ready, "guardian-edit", patient.sysid, guardian.sysid),
+            {"revision": guardian.revision, "name": "X", "relationship": "other"},
+        ),
+    }
+    finance = _client(ready.a.finance)  # Reads the registry, does not change it.
+    for tab, (page, data) in pages.items():
+        with subtests.test("no edit link, and refused", tab=tab):
+            assert page not in finance.get(_url(ready, tab, patient.sysid)).content.decode()
+            assert finance.get(page).status_code == 404
+            assert finance.post(page, data).status_code == 404
+        with subtests.test("organization B", tab=tab):
+            other = _url(ready, f"{tab[:-1]}-edit", patient.sysid, (row if tab == "coverages" else guardian).sysid)
+            other = other.replace(str(ready.org_a.pk), str(ready.org_b.pk))
+            assert _client(ready.b.admin).post(other, data).status_code == 404
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().coverages(actor=actor, patient_id=patient.sysid)[0].insurer_name == "Plano Bom"
+        assert service().guardians(actor=actor, patient_id=patient.sysid)[0].name == "Mae"

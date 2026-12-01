@@ -775,6 +775,20 @@ def _new_child(actor: Any, model: type, practice: Practice, idempotency_key: str
     return row
 
 
+def _refuse_room_twice(actor: Any, practice: Practice, name: str, *, keep: UUID | None) -> None:
+    """``InvalidInput`` on the name when another active room of the practice has it (``services.room_key``)."""
+    from skeleton.access.policies import authorized_queryset
+
+    from .services import room_key
+
+    wanted = room_key(name)
+    others = authorized_queryset(Room, user=actor, action="read").filter(practice=practice, is_active=True)
+    if keep is not None:
+        others = others.exclude(pk=keep)
+    if any(room_key(other) == wanted for other in others.values_list("name", flat=True)):
+        raise InvalidInput({"name": [gettext("Já existe uma sala ou equipamento ativo com este nome.")]})
+
+
 def _schedule(actor: Any, schedule_id: object, *, write: bool = False, lock: bool = False) -> Schedule:
     from skeleton.access.policies import authorized_queryset
 
@@ -2314,18 +2328,21 @@ class SchedulingService(ServiceAPI):
     def add_room(self, *, actor: Any, name: str, kind: str = "room", idempotency_key: str | None = None) -> RoomInfo:
         """Add a room or a piece of equipment.
 
+        The name is unique among the active rooms of the practice, without case and with the spaces
+        folded (#211): "consultório 1 " is "Consultório 1".
         Autorização: alteração no consultório.
-        Erros: NotFound; Forbidden; InvalidInput.
+        Erros: NotFound; Forbidden; InvalidInput, também para nome de outra sala ativa.
         Efeitos: grava a sala; a mesma chave do mesmo ator devolve a já criada.
         """
         from .services import clean_room
 
         values = clean_room({"name": name, "kind": kind}, partial=False)
-        practice = _practice(actor, write=True)
+        practice = _practice(actor, write=True, lock=True)
         row = _new_child(actor, Room, practice, idempotency_key, "room")
         existing = Room.objects.filter(pk=row.sysid).first() if idempotency_key is not None else None
         if existing is not None:
             return room_info(existing)
+        _refuse_room_twice(actor, practice, values["name"], keep=None)
         for field, value in values.items():
             setattr(row, field, value)
         row.save()
@@ -2337,8 +2354,11 @@ class SchedulingService(ServiceAPI):
     ) -> RoomInfo:
         """Rename, change the kind or (de)activate a room, with CAS.
 
+        A room inactive leaves the choices of new schedules and bookings; what was booked in it
+        keeps it. An active room never takes the name of another active one (#211).
         Autorização: alteração no consultório.
-        Erros: NotFound; Forbidden; InvalidInput; Conflict("stale_revision").
+        Erros: NotFound; Forbidden; InvalidInput, também para nome de outra sala ativa;
+        Conflict("stale_revision").
         Efeitos: grava só os campos que mudaram.
         """
         from .services import ROOM_FIELDS, clean_room
@@ -2346,8 +2366,11 @@ class SchedulingService(ServiceAPI):
         values = common.changes_dict(changes)
         common.refuse_unknown(values, ROOM_FIELDS)
         clean = clean_room(values, partial=True)
+        practice = _practice(actor, write=True, lock=True)
         row = common.row(actor, Room, room_id, field="room_id", write=True, lock=True)
         common.check_revision(row, expected_revision)
+        if clean.get("is_active", row.is_active):
+            _refuse_room_twice(actor, practice, clean.get("name", row.name), keep=row.pk)
         common.apply_changes(row, clean)
         return room_info(row)
 

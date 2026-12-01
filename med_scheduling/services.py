@@ -178,11 +178,16 @@ def _check_council(clean: dict[str, Any], current: dict[str, Any], errors: dict[
     clean["council_state"] = ""
 
 
+def room_key(name: str) -> str:
+    """The name of a room as two names compare (#211): without case and with the spaces folded."""
+    return " ".join(str(name).split()).casefold()
+
+
 def clean_room(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
     errors: dict[str, list[str]] = {}
     clean: dict[str, Any] = {}
     if "name" in values or not partial:
-        clean["name"] = _text(values.get("name"))
+        clean["name"] = " ".join(_text(values.get("name")).split())
         if not clean["name"] or len(clean["name"]) > 80:
             errors["name"] = [gettext("Informe o nome (até 80 caracteres).")]
     if "kind" in values or not partial:

@@ -12,6 +12,8 @@ urlpatterns = [
     path("waitlist/<uuid:entry_id>/cancel/", views.waitlist_cancel, name="waitlist-cancel"),
     path("settings/", views.settings_view, name="settings"),
     path("settings/types/<uuid:type_id>/", views.type_edit_view, name="type-edit"),
+    path("settings/professionals/<uuid:professional_id>/", views.professional_edit_view, name="professional-edit"),
+    path("settings/rooms/<uuid:room_id>/", views.room_edit_view, name="room-edit"),
     path("setup/", views.setup_view, name="setup"),
     # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
     # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.

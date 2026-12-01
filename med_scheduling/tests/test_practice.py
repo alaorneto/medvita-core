@@ -251,3 +251,39 @@ def test_a_council_by_region_takes_its_region_not_the_uf(ready, subtests):
                 "",
                 False,
             )
+
+
+def test_an_active_room_never_takes_the_name_of_another(ready, subtests):
+    """#211: "consultório 1 " is "Consultório 1"; an inactive room frees its name."""
+    from ..services import room_key
+
+    with subtests.test("the name of a room as two names compare"):
+        assert room_key(" consultório   1 ") == room_key("Consultório 1") == "consultório 1"
+        assert room_key("Consultório 1") != room_key("Consultório 2")
+    with as_admin(ready) as admin:
+        first = service().add_room(actor=admin, name="Consultório 1", idempotency_key="one")
+        with subtests.test("a second active room with the same name is refused, on the name"):
+            with pytest.raises(InvalidInput) as error:
+                service().add_room(actor=admin, name="consultório 1 ")
+            assert set(error.value.errors) == {"name"}
+            assert service().add_room(actor=admin, name="Consultório 1", idempotency_key="one").sysid == first.sysid
+        second = service().add_room(actor=admin, name="Consultório 2")
+        with subtests.test("renaming onto another active room is refused"):
+            with pytest.raises(InvalidInput) as error:
+                service().update_room(
+                    actor=admin, room_id=second.sysid, changes=(("name", "CONSULTÓRIO 1"),), expected_revision=1
+                )
+            assert set(error.value.errors) == {"name"}
+        with subtests.test("an inactive room frees its name, and cannot come back over it"):
+            off = service().update_room(
+                actor=admin, room_id=first.sysid, changes=(("is_active", False),), expected_revision=first.revision
+            )
+            assert [room.sysid for room in service().rooms(actor=admin)] == [second.sysid]
+            renamed = service().update_room(
+                actor=admin, room_id=second.sysid, changes=(("name", "Consultório  1"),), expected_revision=1
+            )
+            assert renamed.name == "Consultório 1"
+            with pytest.raises(InvalidInput):
+                service().update_room(
+                    actor=admin, room_id=first.sysid, changes=(("is_active", True),), expected_revision=off.revision
+                )

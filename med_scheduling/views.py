@@ -1196,6 +1196,17 @@ def _professional_name(request: HttpRequest, professional_id: UUID | None) -> st
         return ""
 
 
+def _room_name(request: HttpRequest, room_id: UUID | None) -> str:
+    """The room of an appointment, inactive or not (#211): what was booked in a room keeps showing it."""
+    if room_id is None:
+        return ""
+    try:
+        rooms = _service().rooms(actor=request.user, active_only=False)
+    except (NotFound, Forbidden):
+        return ""
+    return next((room.name for room in rooms if room.sysid == room_id), "")
+
+
 @practice_page
 def appointment_view(
     request: HttpRequest,
@@ -1285,6 +1296,7 @@ def appointment_view(
             patient=patient,
             schedule=schedule,
             professional=_professional_name(request, row.professional_id),
+            room=_room_name(request, row.room_id),
             kind=kind_names.get(row.appointment_type_id, ""),
             local_start=row.starts_at.astimezone(zone),
             local_end=row.ends_at.astimezone(zone),
@@ -2030,6 +2042,142 @@ def type_edit_view(request: HttpRequest, organization_id: UUID, type_id: UUID) -
         "med_scheduling/type_edit.html",
         _context(request, organization_id, "settings", kind=kind, form=form),
         status=status,
+    )
+
+
+def _changed(form: Any, current: Any) -> tuple[tuple[str, Any], ...]:
+    """The fields of an edit form whose value differs from the record's (the service writes only these)."""
+    return tuple(
+        (name, value)
+        for name, value in form.cleaned_data.items()
+        if name != "is_active" and value != getattr(current, name)
+    )
+
+
+def _config_edit(
+    request: HttpRequest,
+    organization_id: UUID,
+    *,
+    current: Any,
+    form: Any,
+    save: Any,
+    here: str,
+    stale: str,
+    done: str,
+    template: str,
+    context: dict[str, Any],
+) -> HttpResponse:
+    """The edit of a professional or a room (#211): with CAS, back to the settings after saving.
+
+    A revision that is no longer the current one goes back to the edit with the record as it is now.
+    """
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    save(form.cleaned_data)
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                scheduling_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                if error.code == "stale_revision":
+                    messages.error(request, stale)
+                    return redirect(here)
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, done)
+                return redirect("med_scheduling:settings", organization_id)
+    return render(
+        request,
+        template,
+        _context(request, organization_id, "settings", current=current, form=form, **context),
+        status=status,
+    )
+
+
+@practice_page
+def professional_edit_view(request: HttpRequest, organization_id: UUID, professional_id: UUID) -> HttpResponse:
+    """Change or deactivate a professional (#211); only who updates the practice opens it."""
+    practice = _practice_or_none(request)
+    if practice is None or not practice.writable:
+        raise Http404
+    try:
+        current = _service().professional(actor=request.user, professional_id=professional_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    initial = {name: getattr(current, name) for name in scheduling_forms.ProfessionalEditForm.base_fields}
+    form = scheduling_forms.ProfessionalEditForm(request.POST or None, initial=initial)
+
+    def save(values: dict[str, Any]) -> None:
+        revision = _revision(request)
+        changes = _changed(form, current)
+        if changes:
+            revision = (
+                _service()
+                .update_professional(
+                    actor=request.user, professional_id=professional_id, changes=changes, expected_revision=revision
+                )
+                .revision
+            )
+        if values["is_active"] != current.is_active:
+            _service().set_professional_active(
+                actor=request.user,
+                professional_id=professional_id,
+                active=values["is_active"],
+                expected_revision=revision,
+            )
+
+    return _config_edit(
+        request,
+        organization_id,
+        current=current,
+        form=form,
+        save=save,
+        here=reverse("med_scheduling:professional-edit", args=(organization_id, professional_id)),
+        stale=gettext("O profissional mudou desde que a página abriu. Confira como ele ficou e salve de novo."),
+        done=gettext("Profissional salvo."),
+        template="med_scheduling/professional_edit.html",
+        context={},
+    )
+
+
+@practice_page
+def room_edit_view(request: HttpRequest, organization_id: UUID, room_id: UUID) -> HttpResponse:
+    """Rename or deactivate a room (#211); only who updates the practice opens it."""
+    practice = _practice_or_none(request)
+    if practice is None or not practice.writable:
+        raise Http404
+    current = next(
+        (item for item in _service().rooms(actor=request.user, active_only=False) if item.sysid == room_id), None
+    )
+    if current is None:
+        raise Http404
+    initial = {name: getattr(current, name) for name in scheduling_forms.RoomEditForm.base_fields}
+    form = scheduling_forms.RoomEditForm(request.POST or None, initial=initial)
+
+    def save(values: dict[str, Any]) -> None:
+        changes = _changed(form, current)
+        if values["is_active"] != current.is_active:
+            changes = (*changes, ("is_active", values["is_active"]))
+        if changes:
+            _service().update_room(
+                actor=request.user, room_id=room_id, changes=changes, expected_revision=_revision(request)
+            )
+
+    return _config_edit(
+        request,
+        organization_id,
+        current=current,
+        form=form,
+        save=save,
+        here=reverse("med_scheduling:room-edit", args=(organization_id, room_id)),
+        stale=gettext("A sala mudou desde que a página abriu. Confira como ela ficou e salve de novo."),
+        done=gettext("Sala ou equipamento salvo."),
+        template="med_scheduling/room_edit.html",
+        context={},
     )
 
 
