@@ -36,6 +36,6 @@
 {% elif chart.writable %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum anexo no prontuário.") hint=_("Anexe abaixo um exame ou documento externo.") icon="files"|concept_icon class="mb-4" %}
 {% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum anexo no prontuário.") icon="files"|concept_icon class="mb-4" %}{% endif %}
 {% if chart.writable %}{% include "skeleton/web/components/form-errors.html" with form=attach_form %}<form method="post" enctype="multipart/form-data" action="{% url 'med_records:chart_attach' organization_id chart.sysid %}" class="filter-bar" aria-label="{% translate "Anexar ao prontuário" %}">{% csrf_token %}<div class="field"><label for="{{ attach_form.file.id_for_label }}">{{ attach_form.file.label }}</label>{{ attach_form.file }}{{ attach_form.file.errors }}</div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_icon "files" "size-4" %}{% translate "Anexar" %}</button></div></form>{% endif %}
-<p class="mt-4"><a href="{% url 'med_records:access_log' organization_id chart.sysid %}">{% translate "Trilha de leitura (donos do arquivo e administradores)" %}</a></p>
+{# #202: the link only for who opens the trail (the owner of the archive or an administrator), by the service's answer. #}{% if chart.can_read_access_log %}<p class="mt-4"><a href="{% url 'med_records:access_log' organization_id chart.sysid %}">{% translate "Trilha de leitura" %}</a></p>{% endif %}
 {% endif %}
 {% endblock %}

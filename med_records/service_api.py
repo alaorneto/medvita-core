@@ -168,9 +168,11 @@ class ChartInfo:
     last_entry_at: datetime | None
     revision: int
     writable: bool = False
+    # #202: the actor manages the access of the archive (its owner or an administrator), so reads the trail.
+    can_read_access_log: bool = False
 
 
-def chart_info(row: PatientChart, *, writable: bool = False) -> ChartInfo:
+def chart_info(row: PatientChart, *, writable: bool = False, can_read_access_log: bool = False) -> ChartInfo:
     return ChartInfo(
         row.pk,
         row.archive_id,
@@ -179,6 +181,7 @@ def chart_info(row: PatientChart, *, writable: bool = False) -> ChartInfo:
         as_utc(row.last_entry_at) if row.last_entry_at else None,
         row.revision,
         writable,
+        can_read_access_log,
     )
 
 
@@ -1302,6 +1305,27 @@ def _writable_ids(actor: Any, model: type) -> set[UUID]:
         return set(authorized_queryset(model, user=actor, action="update").values_list("pk", flat=True))
     except PermissionDenied:
         return set()
+
+
+def _trail_archive_ids(actor: Any) -> set[UUID]:
+    """The archives whose read trail the actor reads (#202, ADR-007): its owner's and the ones it manages.
+
+    The owner of an archive (a personal one) and who manages its access (an administrator) read the
+    trail; it narrows the reading of the archive, never widens it: an owner who lost the reading of
+    its archive reads no trail either.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    owned = set(
+        authorized_queryset(Archive, user=actor, action="read").filter(owner_id=actor.pk).values_list("pk", flat=True)
+    )
+    try:
+        managed = set(authorized_queryset(Archive, user=actor, action="manage_access").values_list("pk", flat=True))
+    except PermissionDenied:
+        managed = set()
+    return owned | managed
 
 
 def _archive(actor: Any, archive_id: object, *, write: bool = False) -> Archive:
@@ -2674,7 +2698,9 @@ class RecordsService(ServiceAPI):
         require_parent_action(PatientChart, archive, user=actor, action="create")
         existing = PatientChart.objects.filter(archive=archive, patient_id=patient.sysid).first()
         if existing is not None:
-            return chart_info(existing, writable=True)
+            return chart_info(
+                existing, writable=True, can_read_access_log=existing.archive_id in _trail_archive_ids(actor)
+            )
         chart = PatientChart(
             organization_id=archive.organization_id,
             archive=archive,
@@ -2686,23 +2712,30 @@ class RecordsService(ServiceAPI):
                 chart.save()
         except IntegrityError:
             chart = PatientChart.objects.get(archive=archive, patient_id=patient.sysid)
-        return chart_info(chart, writable=True)
+        return chart_info(chart, writable=True, can_read_access_log=chart.archive_id in _trail_archive_ids(actor))
 
     @service_method(read_only=True, since="0.1.0")
     def chart(self, *, actor: Any, chart_id: UUID) -> ChartInfo:
         """One chart, without clinical content.
 
+        ``can_read_access_log`` diz se o ator lê a trilha do prontuário (#202), a mesma regra de
+        ``access_log``: a página mostra o link só a quem ele abre.
         Autorização: leitura do arquivo.
         Erros: NotFound para prontuário inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
         row = _chart(actor, chart_id)
-        return chart_info(row, writable=row.archive_id in _writable_ids(actor, Archive))
+        return chart_info(
+            row,
+            writable=row.archive_id in _writable_ids(actor, Archive),
+            can_read_access_log=row.archive_id in _trail_archive_ids(actor),
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def charts_for_patient(self, *, actor: Any, patient_id: UUID) -> tuple[ChartInfo, ...]:
         """The charts of a patient in the archives the actor reads.
 
+        Cada um diz se o ator lê a trilha dele (``can_read_access_log``, #202).
         Autorização: leitura de cada arquivo; o paciente não é conferido (sem arquivo legível, vazio).
         Erros: InvalidInput para identificador inválido.
         Efeitos: nenhum.
@@ -2711,8 +2744,11 @@ class RecordsService(ServiceAPI):
 
         pk = as_uuid(patient_id, field="patient_id")
         rows = authorized_queryset(PatientChart, user=actor, action="read").filter(patient_id=pk)
-        writable = _writable_ids(actor, Archive)
-        return tuple(chart_info(row, writable=row.archive_id in writable) for row in rows.order_by("opened_at")[:50])
+        writable, trails = _writable_ids(actor, Archive), _trail_archive_ids(actor)
+        return tuple(
+            chart_info(row, writable=row.archive_id in writable, can_read_access_log=row.archive_id in trails)
+            for row in rows.order_by("opened_at")[:50]
+        )
 
     # ------------------------------------------------------------------ encounters
 
@@ -5011,23 +5047,14 @@ class RecordsService(ServiceAPI):
     ) -> Page[AccessLogEntry]:
         """Who read clinical content of the chart, newest first.
 
-        Autorização: gestão de acesso do arquivo (dono ou administrador); quem só lê ou escreve
-        o prontuário não lê a trilha.
+        Autorização: dono do arquivo (o profissional de um arquivo pessoal) ou quem gere o acesso dele
+        (administrador); quem só lê ou escreve o prontuário não lê a trilha, nem a dos pacientes que
+        atendeu (ADR-007, #202).
         Erros: NotFound para prontuário ilegível; Forbidden sem gestão de acesso.
         Efeitos: nenhum.
         """
-        from django.core.exceptions import PermissionDenied
-
-        from skeleton.access.policies import authorized_queryset
-
         chart = _chart(actor, chart_id)
-        try:
-            manages = (
-                authorized_queryset(Archive, user=actor, action="manage_access").filter(pk=chart.archive_id).exists()
-            )
-        except PermissionDenied:
-            manages = False
-        if not manages:
+        if chart.archive_id not in _trail_archive_ids(actor):
             raise Forbidden()
         rows = AccessLog.objects.filter(chart=chart).order_by("-at", "-sysid")
         return paginate(rows, convert=access_log_entry, cursor=cursor, page_size=page_size, key=("-at", "-sysid"))

@@ -20,7 +20,7 @@ Referência de `RecordsService` (`applications.med_records.service_api`). O cont
 
 Who read clinical content of the chart, newest first.
 
-- **Autorização:** gestão de acesso do arquivo (dono ou administrador); quem só lê ou escreve o prontuário não lê a trilha.
+- **Autorização:** dono do arquivo (o profissional de um arquivo pessoal) ou quem gere o acesso dele (administrador); quem só lê ou escreve o prontuário não lê a trilha, nem a dos pacientes que atendeu (ADR-007, #202).
 - **Erros:** NotFound para prontuário ilegível; Forbidden sem gestão de acesso.
 - **Efeitos:** nenhum.
 
@@ -691,6 +691,7 @@ A chart without clinical content: which patient, which archive, when it was last
 | `last_entry_at` | `datetime | None` |
 | `revision` | `int` |
 | `writable` | `bool` |
+| `can_read_access_log` | `bool` |
 
 ### `ChartSummary`
 
@@ -1341,4 +1342,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Rascunho ligado à consulta (#199): `appointment_drafts` e `AppointmentDrafts`; `start_encounter(kind=None)` (o novo padrão) tira o tipo do tipo de atendimento da consulta, e o rascunho já leva `author_name` e `author_council` da ficha do autor; o tipo `assessment` ("Avaliação") em `Encounter.kind`, que `encounter_signed` também pode publicar |
 | 0.5.0 | Aviso de alergia na emissão (#198): `document_allergy_alerts`; `issue_document(confirmed_allergy_ids=())`, com padrão, e `Conflict("allergy")`; `allergy_confirmed` no fim de `DocumentHeader`, com padrão |
 | 0.5.0 | Revisão e arestas dos exames (#201): `discard_lab_order` e a situação `discarded` do pedido (fora de `lab_orders`); `set_ids`, `set_codes` e `lab_name` no fim de `LabTableColumn` (coletas do mesmo dia numa coluna) e `panel_code` e `panel_name` no fim de `LabTableRow` (o grupo da linha), com padrão |
+| 0.5.0 | Trilha de leitura (#202): `can_read_access_log` no fim de `ChartInfo`, com padrão, em `chart`, `charts_for_patient` e `open_chart`; `access_log` passa a aceitar também o dono do arquivo (ADR-007) |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
