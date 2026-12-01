@@ -1789,6 +1789,8 @@ def _check_arrival_day(actor: Any, schedule: Schedule, row: Appointment, acknowl
 
 
 def _notify_arrival(actor: Any, row: Appointment) -> None:
+    from zoneinfo import ZoneInfo
+
     from skeleton.service_api.notifications import NotificationService, Recipients
 
     from .registration import ARRIVAL_NOTIFICATION
@@ -1798,11 +1800,19 @@ def _notify_arrival(actor: Any, row: Appointment) -> None:
     person = Professional.objects.filter(pk=row.professional_id).values_list("user_id", flat=True).first()
     if person is None:
         return
+    # The hour on the practice's clock (#208, #217): the text says it as the pages do.
+    timezone = Schedule.objects.filter(pk=row.schedule_id).values_list("practice__timezone", flat=True).first()
+    hour = row.starts_at.astimezone(ZoneInfo(timezone or "UTC")).strftime("%H:%M")
     NotificationService().notify(
         actor=actor,
         type_code=ARRIVAL_NOTIFICATION,
         recipients=Recipients(users=(person,)),
-        payload=(("code", row.code), ("starts_at", as_utc(row.starts_at).isoformat())),
+        payload=(
+            ("code", row.code),
+            ("starts_at", as_utc(row.starts_at).isoformat()),
+            ("time", hour),
+            ("status", str(Appointment.Status(row.status).label)),
+        ),
         target_table_key="med_scheduling.appointment",
         target_id=row.pk,
         dedupe_key=f"arrived:{row.pk}",
@@ -4170,7 +4180,7 @@ class SchedulingService(ServiceAPI):
         ``acknowledged``, "arrived_elsewhere"), sem dar número.
         Efeitos: grava a situação, a hora, o número de chegada e a prioridade, publica
         ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda (uma vez por
-        consulta; a notificação leva o código, nunca o paciente nem a prioridade).
+        consulta; a notificação leva o código, a hora e a situação, nunca o paciente nem a prioridade).
         """
         from . import queue
 

@@ -66,6 +66,8 @@
 .reception-counts .stat-value a:hover, .reception-counts .stat-value a[aria-current] { text-decoration: underline; }
 .reception-refresh { margin-bottom: 1rem; }
 .desk-wait { display: block; margin-top: 0.25rem; font-variant-numeric: tabular-nums; }
+/* Whether the arrival reached the professional (#208): the desk knows if someone still has to tell them. */
+.desk-notice { display: block; margin-top: 0.125rem; }
 /* The slot picker (#130): the day before and after; the page of an appointment keeps the changes under "Alterar" (#131). */
 .slot-days { margin: 0 0 0.75rem; }
 .appointment-change > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }

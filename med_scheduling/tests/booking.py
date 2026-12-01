@@ -64,3 +64,34 @@ def book(ready: Any, hour: int, minute: int = 0, *, key: str | None = None, user
             idempotency_key=key or f"book-{hour}-{minute}",
             **extra,
         )
+
+
+def second_schedule(ready: Any, *, linked: Any = None) -> Any:
+    """Dr. Bruno's schedule (Mondays 08:00-12:00): the reception writes, the professionals read (#208).
+
+    ``linked`` is the person the professional is linked to; without one, nobody is told of an arrival.
+    """
+    service = SchedulingService()
+    with as_admin(ready) as admin:
+        bruno = service.register_professional(
+            actor=admin,
+            display_name="Dr. Bruno",
+            membership_user_id=linked.pk if linked else None,
+            idempotency_key="bruno",
+        )
+        schedule = service.create_schedule(
+            actor=admin,
+            name="Agenda do Dr. Bruno",
+            professional_id=bruno.sysid,
+            writer_group_ids=(ready.a.groups["reception"],),
+            reader_group_ids=(ready.a.groups["professionals"],),
+            idempotency_key="bruno",
+        )
+    with ready.as_user(ready.a.reception) as actor:
+        service.set_availability(
+            actor=actor,
+            schedule_id=schedule.sysid,
+            rules=(AvailabilityRuleInput(0, 8 * 60, 12 * 60, date(2026, 1, 1)),),
+            expected_revision=schedule.revision,
+        )
+        return service.schedule(actor=actor, schedule_id=schedule.sysid)

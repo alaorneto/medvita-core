@@ -182,7 +182,7 @@ Register that the patient arrived, with CAS, and tell the professional.
 
 - **Autorização:** alteração na agenda.
 - **Erros:** NotFound; Forbidden; InvalidInput para prioridade que não seja verdadeiro ou falso ou aviso desconhecido; Conflict("stale_revision", "invalid_transition", "not_today"; com ``acknowledged``, "arrived_elsewhere"), sem dar número.
-- **Efeitos:** grava a situação, a hora, o número de chegada e a prioridade, publica ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda (uma vez por consulta; a notificação leva o código, nunca o paciente nem a prioridade).
+- **Efeitos:** grava a situação, a hora, o número de chegada e a prioridade, publica ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda (uma vez por consulta; a notificação leva o código, a hora e a situação, nunca o paciente nem a prioridade).
 
 #### `claim_schedule_calendars(*, actor) -> int`
 
@@ -1007,7 +1007,7 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 
 ## Notificações
 
-`med_scheduling.patient_arrived`: ao profissional da agenda, na chegada do paciente; payload `code` e `starts_at`.
+`med_scheduling.patient_arrived`: à pessoa ligada ao profissional da consulta, na chegada do paciente (`check_in`), uma vez por consulta (`dedupe_key` `arrived:<consulta>`); nada sai quando o profissional não tem pessoa ligada. Payload `code`, `starts_at` (UTC), `time` (a hora no relógio do consultório, `HH:MM`) e `status` (o rótulo da situação); nunca o paciente, a observação nem a prioridade. O texto de fábrica (#208) é "Paciente chegou: consulta {code} das {time}" e "A consulta {code}, das {time}, está com a situação “{status}”.", que a organização pode reescrever com os mesmos marcadores. O alvo é a consulta, tabela derivada sem página genérica no núcleo: `open_url` (`registration.arrival_link`) leva à página da consulta, só com a organização e o `sysid`, depois de o núcleo reautorizar a leitura.
 
 ## Contribuições à página do paciente
 
@@ -1028,4 +1028,5 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |
 | 0.5.0 | Avisos (#205): `acknowledged` em `book`, `book_from_waitlist` e `check_in` (padrão `None`, sem avisos) liga os conflitos `past_time`, `fit_in_overlap` e `arrived_elsewhere` (`WARNINGS`), que passam com o código em `acknowledged`; `check_in` recusa a chegada fora do dia da consulta com `not_today`; `confirm` grava quem confirmou, `confirmed_by_id` no fim de `AppointmentDetail`, com padrão |
 | 0.5.0 | Remarcação com histórico e vaga oferecida (#206): `MoveInfo` e `moves` no fim de `AppointmentDetail`, com padrão vazio (uma linha por remarcação, levada à consulta nova de uma troca de agenda); `appointment_type_id` opcional em `waitlist_candidates`; a página usa `reschedule(schedule_id=...)` e `add_to_waitlist(schedule_id=...)`, que já existiam |
+| 0.5.0 | Aviso de chegada (#208): `time` e `status` no payload de `med_scheduling.patient_arrived`, o texto com o código, a hora e a situação e o link para a consulta; as páginas do dia e da Recepção usam `my_professional` e `schedules` para "Minha agenda", sem método novo |
 | 0.5.0 | Convênio na marcação (#207): `booking_coverages` e `CoverageChoice` (os convênios do paciente válidos no dia, lidos de `PatientService.coverages`, sem o número da carteirinha); `coverage_id` em `book` e `book_from_waitlist` (recusado quando não é do paciente ou não vale no dia) e no fim de `AppointmentInfo`, com padrão `None`; a remarcação para outra agenda leva o convênio |

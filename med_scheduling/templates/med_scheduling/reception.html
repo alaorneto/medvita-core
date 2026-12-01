@@ -4,6 +4,7 @@
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Recepção" %}</p><h1>{{ today|scheduling_long_date }}</h1></div>
 <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{{ filters.upcoming }}">{% med_icon "arrival" "size-4" %}{% translate "Registrar chegada" %}</a><a class="btn btn-primary" href="{% url 'med_scheduling:book' organization_id %}">{% med_icon "booking" "size-4" %}{% translate "Marcar consulta" %}</a></nav></div>
 {% include "med_scheduling/_nav.html" %}
+{% if scope.options %}<div class="mb-4">{% include "skeleton/web/components/segmented.html" with label=_("Agendas mostradas") options=scope.options %}</div>{% endif %}
 {% comment %}The optional script swaps the board below in place and says here, politely, what changed; without it the page stays as it is until "Atualizar".{% endcomment %}<p class="sr-only" aria-live="polite" data-reception-announce></p>
 <div id="board" data-reception-board data-refresh-seconds="60" data-summary="{{ summary }}">
 <dl class="stat-grid reception-counts">

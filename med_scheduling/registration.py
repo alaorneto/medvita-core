@@ -321,17 +321,41 @@ def register_appointments() -> None:
 ARRIVAL_NOTIFICATION = "med_scheduling.patient_arrived"
 
 
+def arrival_link(user, row) -> str | None:
+    """Where the arrival notice leads (#208): the appointment page.
+
+    The appointment is a derived table without a generic page of the core, which calls this only
+    after it re-authorized the person's read of the appointment; the link takes just the
+    organization and the ``sysid``.
+    """
+    from django.urls import reverse
+
+    if not row.target_sysid:
+        return None
+    return reverse("med_scheduling:appointment", args=(row.organization_id, row.target_sysid))
+
+
 def register_notifications() -> None:
-    from skeleton.notifications.registry import NotificationType, register_notification_type
+    from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
 
     register_notification_type(
         NotificationType(
             code=ARRIVAL_NOTIFICATION,
             label="Paciente chegou",  # A plain string: the core inbox returns it as is.
-            payload_fields=("code", "starts_at"),
+            # The code, the hour on the practice's clock and the state (#208), never the patient.
+            payload_fields=("code", "starts_at", "time", "status"),
             target_table_key="med_scheduling.appointment",
             owner_app=APP_LABEL,
             group_key="arrived:{target}",
+            open_url=arrival_link,
+            description=_("Quando a recepção registra a chegada do paciente numa consulta da agenda do profissional."),
+            fields=(
+                NotificationField("code", _("Código da consulta")),
+                NotificationField("time", _("Hora da consulta")),
+                NotificationField("status", _("Situação")),
+            ),
+            title=_("Paciente chegou: consulta {code} das {time}"),
+            body=_("A consulta {code}, das {time}, está com a situação “{status}”."),
         )
     )
 

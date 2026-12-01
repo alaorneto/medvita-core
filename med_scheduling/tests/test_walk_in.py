@@ -666,7 +666,9 @@ def test_the_priority_mark_leaves_only_in_the_queue_and_in_the_detail(ready, sub
         run_pending_jobs()
         with ready.as_user(ready.a.doctor) as actor:
             (notice,) = NotificationService().inbox(actor=actor).items
-        assert {value.name for value in notice.payload} == {"code", "starts_at"}
+        # The code, the hour and the state (#208): never the mark.
+        assert {value.name for value in notice.payload} == {"code", "starts_at", "time", "status"}
+        assert "rioridad" not in f"{notice.title} {notice.body} {notice.payload} {notice.snapshot}"
     with subtests.test("redacted in the audit"):
         with as_admin(ready) as admin:
             entries = (

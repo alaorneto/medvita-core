@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from ..service_api import CHECK_IN_UNDO_MINUTES, AppointmentActionInfo, SchedulingService
 from ..views import _waited, desk_state
-from .booking import SP, at, prepare
+from .booking import SP, at, prepare, second_schedule
 from .helpers import arrival_clock
 
 # The decorative icons before a label (#144) are left out of markup comparisons.
@@ -225,6 +225,65 @@ def test_an_arrival_is_undone_from_the_board_within_the_window(ready, afternoon,
             outsider.post(url(ready, "undo-check-in", appointment.sysid, organization=ready.org_b)).status_code == 404
         )
         assert row_of(ready, appointment.sysid).appointment.status == "arrived"
+
+
+def fit_in_at(ready, schedule, starts_at, key):
+    with ready.as_user(ready.a.reception) as actor:
+        return SchedulingService().book(
+            actor=actor,
+            schedule_id=schedule.sysid,
+            patient_id=ready.patient.sysid,
+            appointment_type_id=ready.kind.sysid,
+            starts_at=starts_at,
+            fit_in=True,
+            idempotency_key=key,
+        )
+
+
+def test_the_professional_opens_the_desk_on_their_own_schedule(ready, afternoon, subtests):
+    """#208: "Minha agenda" by default for the person of a schedule; "Ver todas" shows what they read."""
+    other = second_schedule(ready)
+    mine = fit_in(ready, afternoon.now + timedelta(hours=1), "mine")
+    theirs = fit_in_at(ready, other, afternoon.now + timedelta(hours=1), "theirs")
+    reception = url(ready, "reception")
+    doctor = client_for(ready.a.doctor)
+    with subtests.test("the professional: their schedule, with the choice"):
+        html = content(page(doctor, reception))
+        assert url(ready, "appointment", mine.sysid) in html and url(ready, "appointment", theirs.sysid) not in html
+        assert '<nav class="segmented" aria-label="Agendas mostradas">' in html
+        assert f'href="{reception}?agendas=mine" aria-current="true">Minha agenda</a>' in html
+        assert f'href="{reception}?agendas=all">Ver todas</a>' in html
+        # The counts and the refresh keep the choice.
+        assert f'href="{reception}?show=waiting&amp;agendas=mine#board"' in html
+        assert f'href="{reception}?agendas=mine" data-reception-refresh>' in html
+    with subtests.test("Ver todas: every schedule the professional reads"):
+        html = content(page(doctor, reception, agendas="all"))
+        assert url(ready, "appointment", mine.sysid) in html and url(ready, "appointment", theirs.sysid) in html
+        assert f'href="{reception}?agendas=all" aria-current="true">Ver todas</a>' in html
+    with subtests.test("an unknown choice is the default one"):
+        html = content(page(doctor, reception, agendas="others"))
+        assert url(ready, "appointment", theirs.sysid) not in html
+    with subtests.test("who has no schedule of their own sees every schedule, with no choice"):
+        html = content(page(client_for(ready.a.reception), reception))
+        assert url(ready, "appointment", mine.sysid) in html and url(ready, "appointment", theirs.sysid) in html
+        assert 'class="segmented"' not in html
+        html = content(page(client_for(ready.a.reception), reception, agendas="mine"))
+        assert url(ready, "appointment", theirs.sysid) in html
+
+
+def test_the_desk_says_whether_the_professional_was_told_of_the_arrival(ready, afternoon):
+    """#208: the arrival notifies the person of the professional; the row says so, or that nobody was told."""
+    other = second_schedule(ready)
+    told = fit_in(ready, afternoon.now + timedelta(minutes=20), "told")
+    untold = fit_in_at(ready, other, afternoon.now + timedelta(minutes=20), "untold")
+    step(ready, "check_in", told)
+    step(ready, "check_in", untold)
+    board = content(page(client_for(ready.a.reception), url(ready, "reception")))
+    rows = {match: board[board.index(url(ready, "appointment", match.sysid)) :] for match in (told, untold)}
+    told_row = rows[told][: rows[told].index("</tr>")]
+    untold_row = rows[untold][: rows[untold].index("</tr>")]
+    assert "Aviso enviado ao profissional" in told_row and "Sem aviso pelo sistema" not in told_row
+    assert "Sem aviso pelo sistema" in untold_row and "Aviso enviado" not in untold_row
 
 
 # ------------------------------------------------------------------------ booking (#130)

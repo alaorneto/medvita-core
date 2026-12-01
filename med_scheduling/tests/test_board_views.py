@@ -11,7 +11,7 @@ from django.test import Client
 from django.urls import reverse
 
 from ..service_api import AvailabilityRuleInput, SchedulingService
-from .booking import SP, at, book, prepare
+from .booking import SP, at, book, prepare, second_schedule
 
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
 UNSAFE = re.compile(r"\sstyle=|\son[a-z]+=", re.IGNORECASE)
@@ -224,6 +224,36 @@ def test_a_day_without_periods_and_who_only_reads(ready):
     html = day_page(ready, reader)
     assert free_links(html) == [] and html.count('class="board-free-text"') == 8
     assert "Bloquear este dia" not in html and "Alterar este dia" not in html
+
+
+def test_the_professional_opens_the_day_on_their_own_schedule(ready, subtests):
+    """#208: "Minha agenda" by default for the person of a schedule; "Ver todas" and the days keep the choice."""
+    doctor = client_for(ready.a.doctor)
+    day = url(ready, "day")
+    monday = ready.monday.isoformat()
+    with subtests.test("a professional who reads only their own schedule has no choice to make"):
+        html = day_page(ready, doctor)
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and 'class="segmented"' not in html
+    other = second_schedule(ready)
+    with subtests.test("the professional sees their column only, with the choice"):
+        html = day_page(ready, doctor)
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' not in html
+        assert f'href="{day}?date={monday}&amp;agendas=mine" aria-current="true">Minha agenda</a>' in html
+        assert f'href="{day}?date={monday}&amp;agendas=all">Ver todas</a>' in html
+        following = (ready.monday + timedelta(days=1)).isoformat()
+        assert f'href="?date={following}&amp;agendas=mine"' in html
+    with subtests.test("Ver todas: every schedule the professional reads"):
+        html = safe(doctor.get(day, {"date": monday, "agendas": "all"}))
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' in html
+        assert 'aria-current="true">Ver todas</a>' in html
+    with subtests.test("who has no schedule of their own: every schedule, no choice"):
+        html = day_page(ready)
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' in html
+        assert 'class="segmented"' not in html
+    with subtests.test("Ver todas never widens the access: the other organization sees nothing of A"):
+        outsider = client_for(ready.b.doctor)
+        response = outsider.get(url(ready, "day", organization=ready.org_b), {"agendas": "all"})
+        assert str(ready.schedule.sysid) not in response.content.decode()
 
 
 def test_the_board_at_both_widths(ready):

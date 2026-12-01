@@ -429,6 +429,40 @@ def _arrival_text(appointment: Any) -> str:
 # ------------------------------------------------------------------------------------- agenda
 
 
+SCOPES = ("mine", "all")
+
+
+def _agenda_scope(request: HttpRequest, address: str, **query: str) -> dict[str, Any]:
+    """Which schedules the day and the desk show (#208): "Minha agenda" for a professional with one.
+
+    The person linked to the professional of a schedule opens on that schedule (``?agendas=mine``,
+    the default for them); "Ver todas" (``?agendas=all``) shows every schedule the person already
+    reads, so the choice never widens the access. Someone without a schedule of their own sees every
+    schedule, with no choice to make, as before. ``ids`` is ``None`` for every schedule.
+    """
+    try:
+        me = _service().my_professional(actor=request.user)
+        readable = _service().schedules(actor=request.user) if me is not None else ()
+    except (Forbidden, NotFound):
+        me, readable = None, ()
+    own = tuple(item.sysid for item in readable if me is not None and item.professional_id == me.sysid)
+    if not own:
+        return {"ids": None, "scope": "", "options": [], "query": {}}
+    scope = request.GET.get("agendas", "")
+    scope = scope if scope in SCOPES else "mine"
+    options = []
+    if len(readable) > len(own):
+        for value, label in (("mine", gettext("Minha agenda")), ("all", gettext("Ver todas"))):
+            options.append(
+                {
+                    "label": label,
+                    "url": f"{address}?{urlencode({**query, 'agendas': value})}",
+                    "current": scope == value,
+                }
+            )
+    return {"ids": own if scope == "mine" else None, "scope": scope, "options": options, "query": {"agendas": scope}}
+
+
 @practice_page
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if _practice_or_none(request) is None:
@@ -629,8 +663,10 @@ def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if practice is None:
         return redirect("med_scheduling:home", organization_id)
     day = _day_param(request)
+    address = reverse("med_scheduling:day", args=(organization_id,))
+    scope = _agenda_scope(request, address, date=day.isoformat())
     try:
-        agendas = _service().day(actor=request.user, date=day)
+        agendas = _service().day(actor=request.user, date=day, schedule_ids=scope["ids"])
     except (Forbidden, NotFound):
         agendas = ()
     zone = ZoneInfo(practice.timezone)
@@ -653,8 +689,9 @@ def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             organization_id,
             "day",
             day=day,
-            previous=day - timedelta(days=1),
-            following=day + timedelta(days=1),
+            previous=f"?{urlencode({'date': (day - timedelta(days=1)).isoformat(), **scope['query']})}",
+            following=f"?{urlencode({'date': (day + timedelta(days=1)).isoformat(), **scope['query']})}",
+            scope=scope,
             columns=columns,
             board=_board(columns),
             practice=practice,
@@ -1906,13 +1943,13 @@ RECEPTION_FILTERS = ("waiting", "late", "in_progress", "upcoming")
 UPCOMING = ("scheduled", "confirmed")
 
 
-def _professional_names(request: HttpRequest) -> dict[UUID, str]:
-    """The name of each professional of the practice, read once per page (empty for who does not read them)."""
+def _professionals_of(request: HttpRequest) -> dict[UUID, Any]:
+    """Each professional of the practice, read once per page (empty for who does not read them)."""
     try:
         found = _service().professionals(actor=request.user, active_only=False)
     except (Forbidden, NotFound):
         return {}
-    return {item.sysid: item.display_name for item in found}
+    return {item.sysid: item for item in found}
 
 
 def _waited(minutes: int) -> str:
@@ -1985,10 +2022,13 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     today, now = dj_timezone.localdate(), dj_timezone.now()
     show = request.GET.get("show", "")
     show = show if show in RECEPTION_FILTERS else ""
-    agendas = _service().day(actor=request.user, date=today)
+    base = reverse("med_scheduling:reception", args=(organization_id,))
+    scope = _agenda_scope(request, base, **({"show": show} if show else {}))
+    agendas = _service().day(actor=request.user, date=today, schedule_ids=scope["ids"])
     zone = ZoneInfo(practice.timezone)
     kind_names, colors = _kind_maps(request)
-    people = _professional_names(request)
+    professionals = _professionals_of(request)
+    people = {key: item.display_name for key, item in professionals.items()}
     rows = [row for agenda in agendas for row in agenda.appointments]
     names = _patient_names(request, [row.patient_id for row in rows])
     groups, counts = [], dict.fromkeys(("all", "waiting", "late", "in_progress", "upcoming"), 0)
@@ -2003,6 +2043,10 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             item["desk"] = desk_state(row, now, writable=agenda.schedule.writable)
             item["arrived"] = row.arrived_at.astimezone(zone) if row.arrived_at else None
             item["professional"] = people.get(row.professional_id, "") if row.professional_id else professional
+            if row.status == "arrived":
+                # check_in notifies the person linked to the professional of the appointment (#208).
+                linked = professionals.get(row.professional_id) if row.professional_id else None
+                item["notice"] = "sent" if linked is not None and linked.user_id else "none"
         for row in agenda.appointments:  # The counts take the walk-in appointments too.
             if row.status == "cancelled":
                 continue
@@ -2024,7 +2068,7 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         for agenda in agendas
         for card in _session_cards(agenda.sessions, agenda.schedule, organization_id, zone, names, kind_names, colors)
     ]
-    base = reverse("med_scheduling:reception", args=(organization_id,))
+    query = scope["query"]
     summary = (
         gettext(
             "%(waiting)s aguardando, %(late)s atrasados e %(in_progress)s em atendimento, de %(all)s consultas hoje."
@@ -2043,9 +2087,10 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             show=show,
             counts=counts,
             summary=summary,
-            filters={name: f"{base}?show={name}#board" for name in RECEPTION_FILTERS},
-            all_url=f"{base}#board",
-            refresh_url=f"{base}?show={show}" if show else base,
+            filters={name: f"{base}?{urlencode({'show': name, **query})}#board" for name in RECEPTION_FILTERS},
+            all_url=f"{base}?{urlencode(query)}#board" if query else f"{base}#board",
+            refresh_url=f"{base}?{urlencode({'show': show, **query} if show else query)}" if show or query else base,
+            scope=scope,
             groups=groups,
             queues=queues,
             undo_minutes=CHECK_IN_UNDO_MINUTES,

@@ -124,7 +124,7 @@ scheduled ──confirm──► confirmed ──check_in──► arrived ─�
 arrived ──undo_check_in──► scheduled ou confirmed   (a situação de antes da chegada, por alguns minutos)
 ```
 
-`completed`, `no_show` e `cancelled` são finais: erro de situação se corrige com outra consulta. Cada transição grava a hora, usa CAS e publica o evento dela. A chegada (`check_in`) notifica o profissional da agenda, uma vez por consulta; a notificação leva o código e o horário, nunca o paciente.
+`completed`, `no_show` e `cancelled` são finais: erro de situação se corrige com outra consulta. Cada transição grava a hora, usa CAS e publica o evento dela. A chegada (`check_in`) notifica o profissional da agenda (a pessoa ligada a ele, `Professional.user`), uma vez por consulta, pelas notificações do núcleo (#208): o texto diz o código, a hora no relógio do consultório e a situação ("Paciente chegou: consulta A0000002 das 08:00"), nunca o paciente nem a prioridade, e abrir a notificação leva à página da consulta, depois de o núcleo reautorizar a leitura dela. O profissional sem pessoa ligada não é avisado, e a chegada é registrada do mesmo jeito.
 
 **Desfazer a chegada (#129).** `undo_check_in` desfaz a chegada registrada por engano, com CAS, até `CHECK_IN_UNDO_MINUTES` (10) minutos depois dela: a consulta volta a "confirmada" se tinha sido confirmada, a "agendada" se não, e a hora da chegada é apagada; a gravação é auditada pelo núcleo e publica `appointment_arrival_undone`, sem o paciente nem a prioridade. Depois do prazo responde `Conflict("undo_expired")` com o prazo na mensagem; fora de "aguardando", `invalid_transition`. A autorização é a de registrar a chegada (alteração na agenda): quem só lê recebe `Forbidden`, a organização B `NotFound`. Na ordem de chegada, o número dado fica gasto na sessão (a chegada seguinte recebe o próximo), e a consulta deixa de mostrá-lo; a marca de prioridade fica como está. `AppointmentInfo.arrived_at` diz a hora da chegada, para a recepção contar a espera.
 
@@ -175,12 +175,12 @@ Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura
 
 | Nome | Página |
 |---|---|
-| `day` | Agenda do dia como quadro de horários (#135): uma coluna por agenda legível no mesmo eixo de horas, as consultas na hora e na duração delas, os horários livres que abrem a marcação, um cartão por período de ordem de chegada e os bloqueios |
+| `day` | Agenda do dia como quadro de horários (#135): uma coluna por agenda legível no mesmo eixo de horas, as consultas na hora e na duração delas, os horários livres que abrem a marcação, um cartão por período de ordem de chegada e os bloqueios; "Minha agenda" e "Ver todas" (`?agendas=mine`, `all`, #208, abaixo) |
 | `week` | Semana de uma agenda, com o cartão de cada período de ordem de chegada, a marca "Dia alterado" e os horários livres que abrem a marcação |
 | `book` | Marcar: busca de paciente (com nascimento e código) e "Cadastrar paciente", agenda, tipo, dia (com dia anterior e próximo), duração, os períodos do dia (horário livre, ou o período de ordem de chegada), encaixe, chegada, prioridade e observação |
 | `appointment` | Consulta: paciente (com link), profissional, agenda, tipo, modo, situação e chegada; uma ação principal; prioridade, modalidade e remarcação sob "Alterar"; ações de outras apps por `POST`; cancelar |
 | `check-in`, `undo-check-in`, `priority` | Registrar a chegada (com ou sem prioridade), desfazê-la dentro do prazo e corrigir a prioridade de uma consulta (só `POST`) |
-| `reception` | Recepção do dia: as contagens que filtram o quadro (`?show=waiting`, `late`, `in_progress`, `upcoming`), as consultas com hora de cada agenda e a fila de cada período de ordem de chegada; não se recarrega sozinha |
+| `reception` | Recepção do dia: as contagens que filtram o quadro (`?show=waiting`, `late`, `in_progress`, `upcoming`), as consultas com hora de cada agenda e a fila de cada período de ordem de chegada; na linha de quem chegou, "Aviso enviado ao profissional" ou "Sem aviso pelo sistema" (#208); "Minha agenda" e "Ver todas" como no dia; não se recarrega sozinha |
 | `queue` | Fila de uma agenda num dia (`schedules/<id>/queue/<AAAA-MM-DD>/`): os períodos de ordem de chegada com quem aguarda, quem é esperado e quem já foi atendido |
 | `waitlist` | Lista de espera: entradas (paginadas), incluir pela busca de paciente e tirar |
 | `settings` | Dados do consultório (fuso e UF escolhidos de listas), profissionais (com a agenda dele no mesmo passo, para quem tem `access.manage`), salas e tipos (com a forma de pagamento); cada botão diz o que grava |
@@ -193,6 +193,8 @@ Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura
 | `setup` | Configuração inicial (administradores) |
 | `screen_practice` | Entrada do cartão "Consultório" em Configurações → Apps (#182): o núcleo exige `apps.manage` e a rota só redireciona para `settings`, que continua aberta a quem lê o consultório (só `GET`) |
 | `patient_section` | Aba "Consultas" da página do paciente |
+
+**Minha agenda (#208).** Quem é a pessoa ligada ao profissional de uma agenda ativa (`my_professional`) abre o dia e a Recepção só nas agendas desse profissional (`?agendas=mine`, o padrão para essa pessoa). "Ver todas" (`?agendas=all`) mostra todas as agendas que ela já lê: a escolha só filtra o que `day` devolveria, nunca amplia o acesso. A escolha aparece só para quem lê também outras agendas e acompanha o dia anterior e o seguinte, as contagens e o "Atualizar"; quem não tem agenda própria (a Recepção) vê todas, sem escolha, e um `agendas` desconhecido vale o padrão.
 
 Agenda ou consulta que o ator não lê responde 404. Quem lê a agenda e não lê o paciente vê "Paciente não disponível". A cor do tipo é uma classe do CSS da app, nunca `style=`.
 
