@@ -44,7 +44,8 @@ def without_icons(html):
 def ready(clinic):
     a = set_up(clinic, clinic.a)
     set_up(clinic, clinic.b)
-    born = timezone.localdate().replace(year=timezone.localdate().year - 10, day=1)
+    # Two months past the tenth birthday: "10 anos" whatever the timezone a page uses (UTC or the clinic's).
+    born = timezone.localdate().replace(year=timezone.localdate().year - 10, day=1) - timedelta(days=60)
     patient = new_patient(clinic, clinic.a, full_name="Paciente do Resumo", birth_date=born, sex="female")
     with clinic.as_user(clinic.a.reception) as actor:
         appointment = SchedulingService().book(
