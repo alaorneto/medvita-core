@@ -160,6 +160,7 @@ def test_tabs_go_by_use(ready):
         "summary",
         "med_scheduling.appointments",
         "med_records.chart",
+        "med_records.labs",
         "med_finance.account",
         "registration",
         "timeline",
@@ -183,7 +184,7 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
             )
             main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Cadastro"]
-            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 7
+            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 8
             sub = re.search(r'<nav class="link-tabs patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
             assert re.findall(r">([^<>]+)</a>", sub) == list(names.values())

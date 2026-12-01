@@ -129,6 +129,12 @@ __all__ = [
     "LabResultInfo",
     "LabResultSetInfo",
     "LabPoint",
+    "LabCell",
+    "LabTableColumn",
+    "LabTableRow",
+    "LabTable",
+    "LabEvolution",
+    "LabSetSummary",
     "register_pregnancy_status_provider",
 ]
 
@@ -970,6 +976,81 @@ class LabPoint:
     range_low: str
     range_high: str
     range_label: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabCell:
+    """One result in the table of the chart's exams (#189): the value, the qualitative text and the mark."""
+
+    result_set_id: UUID
+    value: str
+    value_text: str
+    unit: str
+    flag: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabTableColumn:
+    """One collection of the table: a confirmed set that no correction replaced."""
+
+    result_set_id: UUID
+    code: str
+    collected_on: date
+
+
+@dataclass(frozen=True, slots=True)
+class LabTableRow:
+    """One marker of the table: a cell per column (``None`` without a result in that set).
+
+    ``marker_ref`` is the reference of the newest result (for ``lab_evolution``); ``trend`` goes from
+    the next to last numeric value to the last one in every set (``up``, ``down``, ``stable``; empty
+    with fewer than two); ``latest_flag`` is the mark of the newest result.
+    """
+
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    unit: str
+    cells: tuple[LabCell | None, ...]
+    trend: str
+    latest_flag: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabTable:
+    """The chart's results as markers by collection (clinical content: the read goes to the trail).
+
+    ``columns`` are the newest collections asked for, oldest first; ``set_count`` counts every
+    confirmed set in use, shown or not.
+    """
+
+    chart_id: UUID
+    columns: tuple[LabTableColumn, ...]
+    rows: tuple[LabTableRow, ...]
+    set_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class LabEvolution:
+    """The history of one marker with its name and unit (the current version of a catalog marker)."""
+
+    chart_id: UUID
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    unit: str
+    points: tuple[LabPoint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LabSetSummary:
+    """The newest confirmed set in use, counted: how many results and how many out of their range."""
+
+    result_set_id: UUID
+    code: str
+    collected_on: date
+    result_count: int
+    out_of_range: int
 
 
 def lab_results_extra(result_set: LabResultSet) -> dict[str, Any]:
@@ -2014,6 +2095,8 @@ def _suggested_range(
 
 LAB_RESULTS_LIMIT = 100
 VALUE_TEXT_LENGTH = 200
+# The most collections the table of the "Exames" tab shows at once (#189).
+LAB_TABLE_COLUMNS = 24
 NO_RANGE = "none"
 _NO_PHOTO = {"range_ref": "", "range_low": "", "range_high": "", "range_label": "", "range_source": ""}
 
@@ -2051,6 +2134,52 @@ def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
         .values_list("supersedes_id", "code")
     )
     return dict(rows)
+
+
+def _live_sets(actor: Any, chart: PatientChart) -> dict[UUID, LabResultSet]:
+    """The chart's confirmed result sets that no confirmed correction replaced, by ``sysid``."""
+    from skeleton.access.policies import authorized_queryset
+
+    confirmed = {
+        row.pk: row
+        for row in authorized_queryset(LabResultSet, user=actor, action="read").filter(
+            chart=chart, status=LabResultSet.Status.CONFIRMED
+        )
+    }
+    replaced = {row.supersedes_id for row in confirmed.values() if row.supersedes_id is not None}
+    return {pk: row for pk, row in confirmed.items() if pk not in replaced}
+
+
+def _set_order(row: LabResultSet) -> tuple:
+    """Oldest collection first; on the same day, the one confirmed first."""
+    return (row.collected_on, row.confirmed_at, str(row.pk))
+
+
+def _marker_points(actor: Any, marker: Any, live: dict[UUID, LabResultSet]) -> tuple[LabPoint, ...]:
+    """The results of ``marker`` in the sets ``live``, oldest first; a catalog marker joins its code in every version."""
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live))
+    if isinstance(marker, LabMarker):
+        rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
+    else:
+        rows = rows.filter(marker_ref=_marker_ref(marker))
+    points = [
+        LabPoint(
+            row.result_set_id,
+            live[row.result_set_id].code,
+            live[row.result_set_id].collected_on,
+            row.value,
+            row.value_text,
+            row.unit,
+            row.flag,
+            row.range_low,
+            row.range_high,
+            row.range_label,
+        )
+        for row in rows
+    ]
+    return tuple(sorted(points, key=lambda item: _set_order(live[item.result_set_id])))
 
 
 def _pending_markers(actor: Any, result_set: LabResultSet, results: list[LabResult]) -> tuple[LabMarkerInfo, ...]:
@@ -4492,47 +4621,119 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
         Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
         """
+        from .trail import record_access
+
+        chart = _chart(actor, chart_id)
+        marker = _lab_marker(actor, chart.archive, marker_ref)
+        points = _marker_points(actor, marker, _live_sets(actor, chart))
+        record_access(actor, chart, "view_lab_results", chart)
+        return points
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_evolution(self, *, actor: Any, chart_id: UUID, marker_ref: str) -> LabEvolution:
+        """The history of one marker (``lab_marker_history``) with its code, name and unit, for the chart page (#189).
+
+        Um marcador do catálogo traz o nome e a unidade da versão corrente e a referência dela; os
+        pontos guardam a unidade de cada resultado.
+        Autorização: leitura do arquivo do prontuário; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+        """
+        from .trail import record_access
+
+        chart = _chart(actor, chart_id)
+        marker = _lab_marker(actor, chart.archive, marker_ref)
+        points = _marker_points(actor, marker, _live_sets(actor, chart))
+        record_access(actor, chart, "view_lab_results", chart)
+        return LabEvolution(chart.pk, _marker_ref(marker), marker.code, marker.name, marker.unit, points)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_table(self, *, actor: Any, chart_id: UUID, columns: int = 8) -> LabTable:
+        """The chart's results as markers by collection, for the "Exames" tab (#189).
+
+        As colunas são as ``columns`` coletas mais recentes entre os conjuntos confirmados que
+        nenhuma correção confirmada substituiu (os da evolução), da mais antiga para a mais recente.
+        Cada linha é um marcador que tem resultado em algum desses conjuntos (um do catálogo junta o
+        mesmo código em todas as versões), por nome, com o resultado de cada coluna, a tendência
+        entre os dois últimos valores numéricos e a marcação do resultado mais recente; rascunhos
+        não entram.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .labs import parse_decimal, trend
+        from .trail import record_access
+
+        if type(columns) is not int or not 1 <= columns <= LAB_TABLE_COLUMNS:
+            raise InvalidInput({"columns": [gettext("Use de 1 a 24 colunas.")]})
+        chart = _chart(actor, chart_id)
+        live = _live_sets(actor, chart)
+        ordered = sorted(live.values(), key=_set_order)
+        shown = ordered[-columns:]
+        position = {row.pk: index for index, row in enumerate(shown)}
+        groups: dict[tuple[str, str], list[LabResult]] = {}
+        for row in authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
+            key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
+            groups.setdefault(key, []).append(row)
+        record_access(actor, chart, "view_lab_results", chart)
+        rows = []
+        for results in groups.values():
+            results.sort(key=lambda item: (_set_order(live[item.result_set_id]), item.position))
+            cells: list[LabCell | None] = [None] * len(shown)
+            for item in results:
+                if item.result_set_id in position:
+                    cells[position[item.result_set_id]] = LabCell(
+                        item.result_set_id, item.value, item.value_text, item.unit, item.flag
+                    )
+            latest = results[-1]
+            rows.append(
+                LabTableRow(
+                    latest.marker_ref,
+                    latest.marker_code,
+                    latest.marker_name,
+                    latest.unit,
+                    tuple(cells),
+                    trend([parse_decimal(item.value) for item in results]),
+                    latest.flag,
+                )
+            )
+        rows.sort(key=lambda row: (row.marker_name.casefold(), row.marker_code, row.marker_ref))
+        return LabTable(
+            chart.pk,
+            tuple(LabTableColumn(row.pk, row.code, row.collected_on) for row in shown),
+            tuple(rows),
+            len(ordered),
+        )
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_latest_summary(self, *, actor: Any, chart_id: UUID) -> LabSetSummary | None:
+        """How many results of the newest confirmed set in use are out of their range (#189), without naming any.
+
+        O conjunto é o da coleta mais recente entre os confirmados que nenhuma correção substituiu;
+        fora da faixa é ``low`` ou ``high``. ``None`` sem conjunto confirmado.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o conjunto).
+        """
         from skeleton.access.policies import authorized_queryset
 
         from .trail import record_access
 
         chart = _chart(actor, chart_id)
-        marker = _lab_marker(actor, chart.archive, marker_ref)
-        sets = {
-            row.pk: row
-            for row in authorized_queryset(LabResultSet, user=actor, action="read").filter(
-                chart=chart, status=LabResultSet.Status.CONFIRMED
-            )
-        }
-        replaced = {row.supersedes_id for row in sets.values() if row.supersedes_id is not None}
-        live = [pk for pk in sets if pk not in replaced]
-        rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=live)
-        if isinstance(marker, LabMarker):
-            rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
-        else:
-            rows = rows.filter(marker_ref=_marker_ref(marker))
-        record_access(actor, chart, "view_lab_results", chart)
-        points = [
-            LabPoint(
-                row.result_set_id,
-                sets[row.result_set_id].code,
-                sets[row.result_set_id].collected_on,
-                row.value,
-                row.value_text,
-                row.unit,
-                row.flag,
-                row.range_low,
-                row.range_high,
-                row.range_label,
-            )
-            for row in rows
-        ]
-        return tuple(
-            sorted(
-                points,
-                key=lambda item: (item.collected_on, sets[item.result_set_id].confirmed_at, str(item.result_set_id)),
-            )
+        live = _live_sets(actor, chart)
+        if not live:
+            return None
+        latest = max(live.values(), key=_set_order)
+        flags = list(
+            authorized_queryset(LabResult, user=actor, action="read")
+            .filter(result_set=latest)
+            .values_list("flag", flat=True)
         )
+        record_access(actor, chart, "view_lab_results", latest)
+        out = sum(1 for flag in flags if flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
+        return LabSetSummary(latest.pk, latest.code, latest.collected_on, len(flags), out)
 
     # ------------------------------------------------------------------ read trail and attachments
 

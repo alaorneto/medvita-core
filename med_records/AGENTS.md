@@ -21,7 +21,7 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 - Oferece `RecordsService`, os registries `register_section_type`, `register_document_kind`, `register_lab_scope` (regra de quem pede quais exames, só restringe, #187) e `register_pregnancy_status_provider` (gestação ativa para as faixas dos resultados, #188) e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento e do documento, #176); `register_encounter_panel` e `register_document_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
 - Publica `encounter_signed`, `document_issued`, `lab_order_issued` e `lab_results_confirmed`, com o `seal_digest`.
 - Consome `PatientService`, `SchedulingService` e os serviços de selo, arquivos e eventos do núcleo.
-- Contribui para outras apps em `registration.py` e `integration.py`: guarda de retenção, passo de configuração, ação "Atender" nas consultas, aba "Prontuário" (só para quem lê um arquivo), linha do tempo e relatório do titular.
+- Contribui para outras apps em `registration.py` e `integration.py`: guarda de retenção, passo de configuração, ação "Atender" nas consultas, abas "Prontuário" e "Exames" (só para quem lê um arquivo), o destaque "Fora da faixa" na faixa clínica, linha do tempo e relatório do titular.
 - Superfícies: páginas em `views.py` (todas `never_cache`) e API REST só de leitura em `api.py`; nenhuma consulta modelo.
 - As referências dos registros selados (prontuário, paciente, autor, consulta, adendo) ficam fora de `seal_fields`, porque já são imutáveis; o resumo as cobre pelo `extra` (`seal_extra`, `document_extra`). Não acrescente uma coluna a `seal_fields` e a `immutable_fields` ao mesmo tempo.
 

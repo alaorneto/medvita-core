@@ -207,6 +207,23 @@ def result_flag(value: Decimal | None, low: Decimal | None, high: Decimal | None
     return "normal"
 
 
+def trend(values: Sequence[Decimal | None]) -> str:
+    """``up``, ``down`` or ``stable`` from the next to last numeric value to the last one (#189).
+
+    ``values`` go oldest first; a qualitative result (``None``) is skipped. With fewer than two
+    numeric values there is no trend: ``""``.
+    """
+    numbers = [value for value in values if value is not None]
+    if len(numbers) < 2:
+        return ""
+    last, before = numbers[-1], numbers[-2]
+    if last > before:
+        return "up"
+    if last < before:
+        return "down"
+    return "stable"
+
+
 # ------------------------------------------------------------------------------ catalog file
 
 

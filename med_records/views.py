@@ -519,6 +519,45 @@ def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 # ------------------------------------------------------------------------------------ patient tab
 
 
+def _patient_tab_context(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, current: str, archive_id: str | None = None
+) -> dict[str, Any]:
+    """What the two tabs of this app on the patient page share: the patient header, the row of tabs and the archive.
+
+    Who reads no clinical archive (the reception, the finance) or not the patient gets 404. The
+    archive is ``archive_id`` or ``?archive=<sysid>``, else the first one the actor reads; ``chart``
+    is the patient's chart in it, or ``None``.
+    """
+    from django.urls import NoReverseMatch, reverse
+
+    patient = _patient(request, patient_id)
+    archives = _service().archives(actor=request.user)
+    if patient is None or not archives:
+        raise Http404
+    tabs = []
+    for tab in PatientService().page_tabs(actor=request.user, patient_id=patient_id):
+        try:
+            url = reverse(tab.url_name, args=(organization_id, patient_id))
+        except NoReverseMatch:
+            continue
+        tabs.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == current})
+    chosen = archive_id or request.GET.get("archive")
+    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
+    charts = {
+        chart.archive_id: chart for chart in _service().charts_for_patient(actor=request.user, patient_id=patient_id)
+    }
+    return _context(
+        organization_id,
+        patient=patient,
+        patient_header=patient,
+        header_actions=[],
+        tabs=tabs,
+        archives=archives,
+        archive=archive,
+        chart=charts.get(archive.sysid),
+    )
+
+
 @never_cache
 @tenant_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
@@ -536,35 +575,12 @@ def _patient_section_page(
     status: int = 200,
 ) -> HttpResponse:
     """The chart tab; a refused attachment comes back with the error on the file (#158)."""
-    from django.urls import NoReverseMatch, reverse
+    from django.urls import reverse
 
-    patient = _patient(request, patient_id)
-    archives = _service().archives(actor=request.user)
-    if patient is None or not archives:
-        raise Http404
-    tabs = []
-    for tab in PatientService().page_tabs(actor=request.user, patient_id=patient_id):
-        try:
-            url = reverse(tab.url_name, args=(organization_id, patient_id))
-        except NoReverseMatch:
-            continue
-        tabs.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == "med_records.chart"})
-    chosen = str(archive_id) if archive_id else request.GET.get("archive")
-    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
-    charts = {
-        chart.archive_id: chart for chart in _service().charts_for_patient(actor=request.user, patient_id=patient_id)
-    }
-    chart = charts.get(archive.sysid)
-    context = _context(
-        organization_id,
-        patient=patient,
-        patient_header=patient,
-        header_actions=[],
-        tabs=tabs,
-        archives=archives,
-        archive=archive,
-        chart=chart,
+    context = _patient_tab_context(
+        request, organization_id, patient_id, "med_records.chart", str(archive_id) if archive_id else None
     )
+    archive, chart = context["archive"], context["chart"]
     if chart is not None:
         try:
             history = _service().encounter_history(
@@ -623,6 +639,161 @@ def _patient_section_page(
             idempotency_key=uuid.uuid4().hex,
         )
     return render(request, "med_records/patient_section.html", context, status=status)
+
+
+# ---------------------------------------------------------------------- the "Exames" tab and the chart (#189)
+
+# The collections the table of the tab shows at once; the chart of each exam has all of them.
+LAB_TABLE_COLUMNS = 8
+OUT_OF_RANGE = ("low", "high")
+TRENDS = {
+    "up": ("↑", gettext_lazy("Subiu")),
+    "down": ("↓", gettext_lazy("Caiu")),
+    "stable": ("→", gettext_lazy("Estável")),
+}
+
+
+def _out_mark(flag: str) -> str:
+    """The word written next to a value out of its range, so the mark is not colour alone."""
+    return {"low": gettext("baixo"), "high": gettext("alto")}.get(flag, "")
+
+
+def _lab_grid(table: Any) -> list[dict[str, Any]]:
+    """The rows of the table of markers by collection, as the tab draws them."""
+    rows = []
+    for row in table.rows:
+        cells = []
+        for cell in row.cells:
+            if cell is None:
+                cells.append(None)
+                continue
+            cells.append(
+                {
+                    "value": _decimal_shown(cell.value),
+                    "text": cell.value_text,
+                    "out": cell.flag in OUT_OF_RANGE,
+                    "mark": _out_mark(cell.flag),
+                }
+            )
+        arrow, label = TRENDS.get(row.trend, ("", ""))
+        rows.append(
+            {
+                "name": row.marker_name,
+                "unit": row.unit,
+                "marker_id": row.marker_ref.split(":", 1)[1],
+                "cells": cells,
+                "trend": row.trend,
+                "trend_arrow": arrow,
+                "trend_label": label,
+            }
+        )
+    return rows
+
+
+@never_cache
+@tenant_page()
+def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The "Exames" tab of the patient page (#189): the markers by collection, the lab orders and the result sets.
+
+    The same header, tabs and archive choice as the "Prontuário" tab; reading the table goes to the
+    chart's trail. Who reads no clinical archive gets 404.
+    """
+    context = _patient_tab_context(request, organization_id, patient_id, "med_records.labs")
+    chart = context["chart"]
+    if chart is not None:
+        table = _service().lab_table(actor=request.user, chart_id=chart.sysid, columns=LAB_TABLE_COLUMNS)
+        context.update(
+            table=table,
+            grid=_lab_grid(table),
+            hidden_sets=table.set_count - len(table.columns),
+            lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
+            lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
+            idempotency_key=uuid.uuid4().hex,
+        )
+    return render(request, "med_records/patient_labs.html", context)
+
+
+def _evolution(request: HttpRequest, chart_id: UUID, marker_id: UUID) -> Any:
+    """The evolution of a marker of the catalog or of the archive: the route carries only its ``sysid``."""
+    for kind in ("g", "a"):
+        try:
+            return _service().lab_evolution(actor=request.user, chart_id=chart_id, marker_ref=f"{kind}:{marker_id}")
+        except NotFound:
+            continue
+        except (Forbidden, InvalidInput):
+            break
+    raise Http404
+
+
+def _chart_description(points: list[Any]) -> str:
+    """What the chart shows, for who does not see it: how many points, when, how many out of the range."""
+    from django.utils import formats
+
+    if not points:
+        return ""
+    first = formats.date_format(points[0].at, "SHORT_DATE_FORMAT")
+    last = formats.date_format(points[-1].at, "SHORT_DATE_FORMAT")
+    total, out = len(points), sum(1 for point in points if point.out)
+    count = ngettext("%(count)s resultado numérico", "%(count)s resultados numéricos", total) % {"count": total}
+    when = (
+        gettext("em %(date)s") % {"date": first}
+        if first == last
+        else gettext("de %(first)s a %(last)s") % {"first": first, "last": last}
+    )
+    outside = ngettext("%(count)s fora da faixa de referência", "%(count)s fora da faixa de referência", out) % {
+        "count": out
+    }
+    legend = gettext("A faixa de referência aparece sombreada; um ponto quadrado está fora dela.")
+    return f"{count} {when}; {outside}. {legend}"
+
+
+@never_cache
+@tenant_page()
+def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID, marker_id: UUID) -> HttpResponse:
+    """The evolution of one marker in the chart (#189): an SVG drawn on the server and a table with the same values.
+
+    Only the confirmed sets in use (a corrected set gives way to its correction); a qualitative
+    result is in the table, not in the chart. The read goes to the chart's trail.
+    """
+    from django.utils import formats
+
+    from .charts import ChartPoint, line_chart
+    from .labs import parse_decimal
+    from .templatetags.med_records_labels import records_label
+
+    evolution = _evolution(request, chart_id, marker_id)
+    chart = _service().chart(actor=request.user, chart_id=chart_id)
+    rows, points = [], []
+    for point in evolution.points:
+        out = point.flag in OUT_OF_RANGE
+        date_label = formats.date_format(point.collected_on, "SHORT_DATE_FORMAT")
+        value_label = f"{_decimal_shown(point.value)} {point.unit}".strip() if point.value else ""
+        flag_label = records_label(point.flag, "lab_flag")
+        rows.append({"point": point, "value": value_label, "range": _photo_text(point), "flag_label": flag_label})
+        value = parse_decimal(point.value)
+        if value is not None:
+            points.append(
+                ChartPoint(
+                    at=point.collected_on,
+                    value=value,
+                    date_label=date_label,
+                    value_label=f"{value_label} ({flag_label})" if out else value_label,
+                    low=parse_decimal(point.range_low),
+                    high=parse_decimal(point.range_high),
+                    out=out,
+                )
+            )
+    context = _context(
+        organization_id,
+        evolution=evolution,
+        chart=chart,
+        patient=_patient(request, chart.patient_id),
+        rows=rows,
+        line=line_chart(points) if points else None,
+        chart_title=gettext("Evolução de %(marker)s") % {"marker": evolution.marker_name},
+        chart_description=_chart_description(points),
+    )
+    return render(request, "med_records/lab_marker_chart.html", context)
 
 
 @require_POST

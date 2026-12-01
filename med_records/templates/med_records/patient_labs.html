@@ -1,0 +1,22 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons %}{% block title %}{% translate "Exames" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #189: the "Exames" tab of the patient page. The markers by collection (confirmed sets in use, newest last), with the mark of a value out of its range written in text and the trend of the last two values; each exam opens its chart. Then the lab orders and the result sets of the chart. Health data, shown escaped. #}
+{% include "med_patients/_patient_header.html" with header_description=archive.name %}
+{% include "med_records/_archive_choice.html" %}
+{% if not chart %}
+{% include "skeleton/web/components/empty-state.html" with message=_("Este paciente ainda não tem prontuário neste arquivo.") hint=_("Os exames ficam no prontuário: abra-o na aba Prontuário.") %}
+<p class="mt-4"><a href="{% url 'med_records:patient_section' organization_id patient.sysid %}?archive={{ archive.sysid }}">{% translate "Ir para o prontuário" %}</a></p>
+{% else %}
+{% if chart.writable %}<div class="day-columns mb-6">{% include "med_records/_lab_cards.html" %}</div>{% endif %}
+<section class="mb-6" aria-labelledby="lab-table-heading"><h2 class="section-heading" id="lab-table-heading">{% translate "Evolução dos exames" %}</h2>
+{% if grid %}<p class="helptext mb-2">{% translate "Resultados confirmados, da coleta mais antiga para a mais recente. O que está fora da faixa de referência vem escrito ao lado do valor; a tendência compara os dois últimos valores. Abra um exame para ver o gráfico." %}</p>
+{% if hidden_sets > 0 %}<p class="helptext mb-2">{% blocktranslate count total=table.set_count %}Mostrando as coletas mais recentes de {{ total }} conjunto; o gráfico de cada exame tem todas.{% plural %}Mostrando as coletas mais recentes de {{ total }} conjuntos; o gráfico de cada exame tem todas.{% endblocktranslate %}</p>{% endif %}
+<div class="table-scroll lab-grid-scroll"><table class="lab-grid"><caption class="sr-only">{% translate "Exames por data de coleta" %}</caption>
+<thead><tr><th scope="col">{% translate "Exame" %}</th>{% for column in table.columns %}<th scope="col" class="lab-grid-date"><a class="cell-primary" href="{% url 'med_records:lab_results' organization_id column.result_set_id %}">{{ column.collected_on|moment:"date" }}</a><span class="cell-secondary" translate="no">{{ column.code }}</span></th>{% endfor %}<th scope="col">{% translate "Tendência" %}</th></tr></thead>
+<tbody>{% for row in grid %}<tr><th scope="row"><a class="cell-primary" href="{% url 'med_records:lab_marker_chart' organization_id chart.sysid row.marker_id %}">{{ row.name }}</a>{% if row.unit %}<span class="cell-secondary">{{ row.unit }}</span>{% endif %}</th>{% for cell in row.cells %}<td class="lab-grid-cell">{% if cell %}{% if cell.value %}<span class="lab-grid-value{% if cell.out %} lab-grid-out{% endif %}">{{ cell.value }}</span>{% endif %}{% if cell.out %} <span class="lab-out-mark">{{ cell.mark }}</span>{% endif %}{% if cell.text %}<span class="cell-secondary">{{ cell.text }}</span>{% endif %}{% else %}<span aria-hidden="true">—</span><span class="sr-only">{% translate "Sem resultado" %}</span>{% endif %}</td>{% endfor %}<td>{% if row.trend %}<span class="lab-trend lab-trend-{{ row.trend }}"><span aria-hidden="true">{{ row.trend_arrow }}</span> {{ row.trend_label }}</span>{% else %}<span aria-hidden="true">—</span><span class="sr-only">{% translate "Sem tendência" %}</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% elif chart.writable %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado confirmado.") hint=_("Lance os resultados de um laudo em “Lançar resultados”; confirmados, eles aparecem aqui por data de coleta.") %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado confirmado.") %}{% endif %}
+</section>
+{% include "med_records/_lab_tables.html" %}
+{% endif %}
+{% endblock %}
