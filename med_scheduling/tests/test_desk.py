@@ -14,6 +14,7 @@ from django.utils import timezone
 from ..service_api import CHECK_IN_UNDO_MINUTES, AppointmentActionInfo, SchedulingService
 from ..views import _waited, desk_state
 from .booking import SP, at, prepare
+from .helpers import arrival_clock
 
 # The decorative icons before a label (#144) are left out of markup comparisons.
 ICON = re.compile(r"<svg\b[^>]*>.*?</svg>", re.S)
@@ -70,9 +71,10 @@ def fit_in(ready, starts_at, key):
 def step(ready, name, appointment):
     with ready.as_user(ready.a.reception) as actor:
         current = SchedulingService().appointment(actor=actor, appointment_id=appointment.sysid).appointment
-        return getattr(SchedulingService(), name)(
-            actor=actor, appointment_id=appointment.sysid, expected_revision=current.revision
-        )
+        with arrival_clock(name, current):
+            return getattr(SchedulingService(), name)(
+                actor=actor, appointment_id=appointment.sysid, expected_revision=current.revision
+            )
 
 
 @pytest.fixture
@@ -288,10 +290,10 @@ def test_the_slot_plan_moves_by_day_and_says_the_time_on_the_button(ready):
     html = page(client, url(ready, "book"), **query)
     for day in (ready.monday - timedelta(days=1), ready.monday + timedelta(days=1)):
         assert f"day={day.isoformat()}" in html
-    assert re.search(r"data-slot-submit>Marcar consulta</button>", html)
+    assert re.search(r"data-slot-submit[^>]*>Marcar consulta</button>", html)
     assert 'data-submit-label="Marcar consulta às 10:00"' in html
     picked = page(client, url(ready, "book"), **query, slot=at(ready, 10).isoformat())
-    assert re.search(r"data-slot-submit>Marcar consulta às 10:00</button>", picked)
+    assert re.search(r"data-slot-submit[^>]*>Marcar consulta às 10:00</button>", picked)
     # The time of a fit-in folds with the box (optional script); the server still checks it.
     assert "data-fit-in-toggle" in html and re.search(
         r'<div class="field-span-3" data-fit-in-only>.*?name="fit_in_time"', html, re.S

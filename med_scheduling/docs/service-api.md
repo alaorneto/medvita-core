@@ -112,12 +112,12 @@ Blocks of a schedule that overlap a window.
 - **Erros:** NotFound; InvalidInput para janela sem fuso, invertida ou acima de 400 dias.
 - **Efeitos:** nenhum.
 
-#### `book(*, actor, schedule_id, patient_id, appointment_type_id, starts_at, duration_minutes=None, fit_in=False, notes='', payment_kind=None, room_id=None, idempotency_key, mode='booked', modality=None) -> AppointmentInfo`
+#### `book(*, actor, schedule_id, patient_id, appointment_type_id, starts_at, duration_minutes=None, fit_in=False, notes='', payment_kind=None, room_id=None, idempotency_key, mode='booked', modality=None, acknowledged=None) -> AppointmentInfo`
 
 Book an appointment; a fit-in skips the grid and the overlap check, never a block.
 
 - **Autorização:** alteração na agenda e leitura do paciente.
-- **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted").
+- **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com ``acknowledged``, "past_time" e "fit_in_overlap").
 - **Efeitos:** código da sequência sem lacunas, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked`` publicados; a mesma chave devolve a já marcada.
 
 #### `book_external(*, actor, schedule_id, appointment_type_id, patient_id, starts_at, idempotency_key) -> AppointmentInfo`
@@ -128,7 +128,7 @@ Book, from the portal, a free slot of a published kind for a patient the person 
 - **Erros:** Forbidden fora do portal; NotFound para agenda ou tipo não publicado e paciente não ligado; InvalidInput para horário sem fuso ou chave inválida; Conflict("slot_unavailable"), Conflict("rate_limited") acima de 3 marcações do paciente em 24 horas ou de 30 na agenda em uma hora, Conflict("patient_inactive"), Conflict("processing_restricted").
 - **Efeitos:** código da sequência, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked`` com a pessoa externa como ator; a mesma chave devolve a mesma consulta.
 
-#### `book_from_waitlist(*, actor, entry_id, schedule_id, starts_at, expected_revision, idempotency_key, duration_minutes=None, mode='booked') -> AppointmentInfo`
+#### `book_from_waitlist(*, actor, entry_id, schedule_id, starts_at, expected_revision, idempotency_key, duration_minutes=None, mode='booked', acknowledged=None) -> AppointmentInfo`
 
 Book the appointment of a waiting patient and mark the entry booked, in one transaction.
 
@@ -168,12 +168,12 @@ Take a patient off the waitlist, with CAS.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision", "invalid_transition") fora de "aguardando".
 - **Efeitos:** grava a situação "cancelado".
 
-#### `check_in(*, actor, appointment_id, expected_revision, priority=False) -> AppointmentInfo`
+#### `check_in(*, actor, appointment_id, expected_revision, priority=False, acknowledged=None) -> AppointmentInfo`
 
 Register that the patient arrived, with CAS, and tell the professional.
 
 - **Autorização:** alteração na agenda.
-- **Erros:** NotFound; Forbidden; InvalidInput para prioridade que não seja verdadeiro ou falso; Conflict("stale_revision", "invalid_transition"), sem dar número.
+- **Erros:** NotFound; Forbidden; InvalidInput para prioridade que não seja verdadeiro ou falso ou aviso desconhecido; Conflict("stale_revision", "invalid_transition", "not_today"; com ``acknowledged``, "arrived_elsewhere"), sem dar número.
 - **Efeitos:** grava a situação, a hora, o número de chegada e a prioridade, publica ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda (uma vez por consulta; a notificação leva o código, nunca o paciente nem a prioridade).
 
 #### `claim_schedule_calendars(*, actor) -> int`
@@ -206,7 +206,7 @@ Confirm a scheduled appointment, with CAS.
 
 - **Autorização:** alteração na agenda.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision", "invalid_transition").
-- **Efeitos:** grava a situação e a hora e publica ``med_scheduling.appointment_confirmed``.
+- **Efeitos:** grava a situação, a hora e quem confirmou (``AppointmentDetail.confirmed_by_id``) e publica ``med_scheduling.appointment_confirmed``.
 
 #### `create_schedule(*, actor, name, professional_id=None, room_id=None, slot_minutes=30, writer_group_ids=(), reader_group_ids=(), writer_user_ids=(), idempotency_key) -> ScheduleInfo`
 
@@ -565,6 +565,7 @@ One appointment with the notes, the history of its state and the priority mark (
 | `cancel_note` | `str` |
 | `writable` | `bool` |
 | `is_priority` | `bool` |
+| `confirmed_by_id` | `UUID | None` |
 
 ### `AppointmentInfo`
 
@@ -991,3 +992,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.2.0 | Ícone das ações de outras apps (#144): `icon` no fim de `AppointmentAction` e `AppointmentActionInfo`, com padrão vazio (o conceito cujo ícone o botão mostra) |
 | 0.4.0 | Encaixe da consulta (#177): `med_scheduling.appointment_actions`; `appointment_actions` lista também as contribuições do encaixe; `method` no fim de `AppointmentActionInfo`, com padrão `post` |
 | 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |
+| 0.5.0 | Avisos (#205): `acknowledged` em `book`, `book_from_waitlist` e `check_in` (padrão `None`, sem avisos) liga os conflitos `past_time`, `fit_in_overlap` e `arrived_elsewhere` (`WARNINGS`), que passam com o código em `acknowledged`; `check_in` recusa a chegada fora do dia da consulta com `not_today`; `confirm` grava quem confirmou, `confirmed_by_id` no fim de `AppointmentDetail`, com padrão |

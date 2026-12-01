@@ -5,6 +5,7 @@ import re
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest import mock
 from uuid import uuid4
 
 import pytest
@@ -46,9 +47,12 @@ def ready(clinic):
             starts_at=monday_at(9),
             idempotency_key="book",
         )
-        arrived = SchedulingService().check_in(
-            actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision
-        )
+        with mock.patch(
+            "django.utils.timezone.now", return_value=monday_at(8, 55)
+        ):  # The arrival is of the day of the appointment (#205).
+            arrived = SchedulingService().check_in(
+                actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision
+            )
     return clinic, patient, arrived
 
 
@@ -353,7 +357,10 @@ def appointment_subject(both, organization):
             starts_at=monday_at(9),
             idempotency_key=_key(),
         )
-        arrived = scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
+        with mock.patch(
+            "django.utils.timezone.now", return_value=monday_at(8, 55)
+        ):  # The arrival is of the day of the appointment (#205).
+            arrived = scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
     return {"appointment_id": arrived.sysid}
 
 

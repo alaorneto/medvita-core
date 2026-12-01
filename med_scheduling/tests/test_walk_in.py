@@ -21,7 +21,7 @@ from skeleton.testing.service_api import assert_cas_conflict
 from ..models import Appointment
 from ..service_api import AppointmentInfo, AvailabilityRuleInput, ScheduleTypeInput, SchedulingService
 from .booking import SP, at, book, prepare
-from .helpers import as_admin, new_patient
+from .helpers import arrival_clock, as_admin, new_patient
 
 START = date(2026, 1, 1)
 AFTERNOON = AvailabilityRuleInput(0, 14 * 60, 18 * 60, START)
@@ -59,7 +59,7 @@ def arrive(ready, hour=9, *, key, **extra):
 
 
 def step(ready, name, appointment, user=None, **extra):
-    with ready.as_user(user or ready.a.reception) as actor:
+    with ready.as_user(user or ready.a.reception) as actor, arrival_clock(name, appointment):
         return getattr(service(), name)(
             actor=actor, appointment_id=appointment.sysid, expected_revision=appointment.revision, **extra
         )
@@ -647,7 +647,9 @@ def test_the_calendar_has_one_event_per_session(ready, subtests):
 # ----------------------------------------------------------------------------------- privacy
 
 
-def test_the_priority_mark_leaves_only_in_the_queue_and_in_the_detail(ready, subtests):
+def test_the_priority_mark_leaves_only_in_the_queue_and_in_the_detail(ready, subtests, monkeypatch):
+    # Monday morning: the arrival is of the day (#205), and the inbox shows what was sent until now.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8, 10))
     appointment = arrive(ready, key="a")
     with capture_events() as events:
         arrived = step(ready, "check_in", appointment, priority=True)

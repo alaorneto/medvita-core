@@ -268,6 +268,7 @@ def register_appointments() -> None:
                 "payment_kind",
                 "notes",
                 "confirmed_at",
+                "confirmed_by",
                 "arrived_at",
                 "started_at",
                 "completed_at",

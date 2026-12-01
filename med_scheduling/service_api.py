@@ -13,7 +13,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from django.utils.translation import gettext
+from django.utils.translation import gettext, ngettext
 
 from skeleton.service_api import (
     Conflict,
@@ -63,6 +63,7 @@ __all__ = [
     "PublicSchedule",
     "PublicType",
     "APP_ID",
+    "ARRIVED_ELSEWHERE",
     "CHECK_IN_UNDO_MINUTES",
     "AppointmentAction",
     "AppointmentActionInfo",
@@ -90,6 +91,7 @@ __all__ = [
     "ScheduleTypeInput",
     "SchedulingService",
     "Slot",
+    "WARNINGS",
     "WaitlistInfo",
     "register_appointment_action",
 ]
@@ -506,6 +508,7 @@ class AppointmentDetail:
     cancel_note: str
     writable: bool
     is_priority: bool = False
+    confirmed_by_id: UUID | None = None
 
 
 def appointment_detail(row: Appointment, *, writable: bool) -> AppointmentDetail:
@@ -524,6 +527,7 @@ def appointment_detail(row: Appointment, *, writable: bool) -> AppointmentDetail
         row.cancel_note,
         writable,
         row.is_priority,
+        row.confirmed_by_id,
     )
 
 
@@ -1290,6 +1294,71 @@ def _readable_patient(actor: Any, patient_id: object) -> Any:
     return summary
 
 
+# The warnings of a booking and of an arrival (#205): a likely mistake the person confirms. The service
+# checks them only when the caller asks (``acknowledged`` given, the pages do); each is a Conflict with
+# its code, and passes once the code is in ``acknowledged``.
+FIT_IN_OVERLAP = "fit_in_overlap"
+PAST_TIME = "past_time"
+ARRIVED_ELSEWHERE = "arrived_elsewhere"
+WARNINGS = (FIT_IN_OVERLAP, PAST_TIME, ARRIVED_ELSEWHERE)
+
+
+def _check_acknowledged(value: object) -> frozenset[str] | None:
+    if value is None:
+        return None
+    if isinstance(value, str) or not all(item in WARNINGS for item in value):  # type: ignore[union-attr]
+        raise InvalidInput({"acknowledged": [gettext("Aviso desconhecido.")]})
+    return frozenset(value)  # type: ignore[arg-type]
+
+
+def _clock(moments: Any, timezone: str) -> str:
+    """The hours of the instants on the practice's clock, as a warning says them ("08:00 e 08:30")."""
+    from zoneinfo import ZoneInfo
+
+    from django.utils.text import get_text_list
+
+    zone = ZoneInfo(timezone)
+    return str(get_text_list([f"{moment.astimezone(zone):%H:%M}" for moment in moments], gettext("e")))
+
+
+def _warn_booking(
+    schedule: Schedule, starts_at: datetime, ends_at: datetime, *, fit_in: bool, acknowledged: frozenset[str]
+) -> None:
+    """The warnings of a booking with a time, the first not acknowledged: a past time, then a fit-in over others.
+
+    A fit-in over a live appointment with a time of the same schedule says the hours it crosses.
+    """
+    from django.utils import timezone as dj_timezone
+
+    from .transitions import LIVE
+
+    timezone = schedule.practice.timezone
+    if PAST_TIME not in acknowledged and starts_at < dj_timezone.now():
+        raise Conflict(
+            PAST_TIME,
+            gettext("O horário %(time)s já passou. Confira o dia e a hora antes de marcar.")
+            % {"time": _clock([starts_at], timezone)},
+        )
+    if fit_in and FIT_IN_OVERLAP not in acknowledged:
+        crossed = list(
+            Appointment.objects.filter(
+                schedule=schedule, mode=BOOKED, status__in=LIVE, starts_at__lt=ends_at, ends_at__gt=starts_at
+            )
+            .order_by("starts_at")
+            .values_list("starts_at", flat=True)[:10]
+        )
+        if crossed:
+            raise Conflict(
+                FIT_IN_OVERLAP,
+                ngettext(
+                    "O encaixe fica por cima da consulta das %(times)s.",
+                    "O encaixe fica por cima das consultas das %(times)s.",
+                    len(crossed),
+                )
+                % {"times": _clock(crossed, timezone)},
+            )
+
+
 def _book(
     actor: Any,
     *,
@@ -1306,9 +1375,15 @@ def _book(
     rescheduled_from: Appointment | None = None,
     mode: object = "booked",
     modality: object = None,
+    acknowledged: object = None,
 ) -> Appointment:
-    """Book an appointment (the body of ``SchedulingService.book``, shared with a reschedule)."""
+    """Book an appointment (the body of ``SchedulingService.book``, shared with a reschedule).
+
+    ``acknowledged`` turns the warnings on (``_warn_booking``); ``None`` books without them.
+    """
     from datetime import timedelta
+
+    acknowledged = _check_acknowledged(acknowledged)
 
     from skeleton.access.policies import require_parent_action
     from skeleton.service_api.sequences import SequenceService
@@ -1349,6 +1424,8 @@ def _book(
     else:
         ends_at = starts_at + timedelta(minutes=planned)
         _check_interval(actor, schedule, kind, starts_at, ends_at, fit_in=bool(fit_in), room=room)
+        if acknowledged is not None:
+            _warn_booking(schedule, starts_at, ends_at, fit_in=bool(fit_in), acknowledged=acknowledged)
     number = SequenceService().next_number(actor=actor, key=APPOINTMENT_SEQUENCE)
     row = Appointment(
         sysid=sysid,
@@ -1588,11 +1665,48 @@ def _transition(
     stamp = transitions.STAMP_OF.get(action)
     if stamp is not None:
         values[stamp] = now
+    if action == "confirm":
+        # Who confirmed, with the time (#205): the appointment page shows both.
+        values["confirmed_by_id"] = actor.pk
     if extra is not None:
         values.update(extra(schedule, row))
     common.apply_changes(row, values)
     _publish(actor, transitions.EVENT_OF[action], row)
     return row
+
+
+def _check_arrival_day(actor: Any, schedule: Schedule, row: Appointment, acknowledged: frozenset[str] | None) -> None:
+    """The arrival is of the day of the appointment, and (when warned) of a patient not arrived elsewhere (#205)."""
+    from zoneinfo import ZoneInfo
+
+    from django.utils import timezone as dj_timezone
+
+    from skeleton.access.policies import authorized_queryset
+
+    from .transitions import ARRIVED
+
+    timezone = schedule.practice.timezone
+    zone = ZoneInfo(timezone)
+    today = dj_timezone.now().astimezone(zone).date()
+    if row.starts_at.astimezone(zone).date() != today:
+        raise Conflict("not_today", gettext("A chegada só é registrada no dia da consulta."))
+    if acknowledged is None or ARRIVED_ELSEWHERE in acknowledged:
+        return
+    start, end = _day_window(today, today, timezone)
+    other = (
+        authorized_queryset(Appointment, user=actor, action="read")
+        .filter(patient_id=row.patient_id, status=ARRIVED, starts_at__lt=end, ends_at__gt=start)
+        .exclude(pk=row.pk)
+        .select_related("schedule")
+        .order_by("starts_at")
+        .first()
+    )
+    if other is not None:
+        raise Conflict(
+            ARRIVED_ELSEWHERE,
+            gettext("O paciente já está como “chegou” na consulta das %(time)s, na agenda %(schedule)s.")
+            % {"time": _clock([other.starts_at], timezone), "schedule": other.schedule.name},
+        )
 
 
 def _notify_arrival(actor: Any, row: Appointment) -> None:
@@ -3251,6 +3365,7 @@ class SchedulingService(ServiceAPI):
         idempotency_key: str,
         mode: str = "booked",
         modality: str | None = None,
+        acknowledged: tuple[str, ...] | None = None,
     ) -> AppointmentInfo:
         """Book an appointment; a fit-in skips the grid and the overlap check, never a block.
 
@@ -3268,12 +3383,18 @@ class SchedulingService(ServiceAPI):
         kind must be one the period lists. A fit-in skips the room of the session and the kinds of
         the period, and with a time it is taken inside a walk-in period too. The calendar gets one
         event per session ("Ordem de chegada · N pacientes"), not one per appointment.
+
+        ``acknowledged`` turns on the warnings of the booking with a time (#205), which the pages
+        use: ``Conflict("past_time")`` for a time already past and ``Conflict("fit_in_overlap")``
+        for a fit-in over a live appointment with a time of the schedule, each with the hours in the
+        message, until its code is in ``acknowledged``. ``None`` (the default) books without them.
         Autorização: alteração na agenda e leitura do paciente.
         Erros: NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda;
         InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento,
-        modalidade, observação longa, sala exigida pelo tipo); Conflict("type_not_allowed", "slot_unavailable",
-        "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full",
-        "room_unavailable", "patient_inactive", "processing_restricted").
+        modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido); Conflict("type_not_allowed",
+        "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário,
+        "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com
+        ``acknowledged``, "past_time" e "fit_in_overlap").
         Efeitos: código da sequência sem lacunas, consulta gravada, evento no calendário e
         ``med_scheduling.appointment_booked`` publicados; a mesma chave devolve a já marcada.
         """
@@ -3292,6 +3413,7 @@ class SchedulingService(ServiceAPI):
                 idempotency_key=idempotency_key,
                 mode=mode,
                 modality=modality,
+                acknowledged=acknowledged,
             )
         )
 
@@ -3879,13 +4001,20 @@ class SchedulingService(ServiceAPI):
 
         Autorização: alteração na agenda.
         Erros: NotFound; Forbidden; Conflict("stale_revision", "invalid_transition").
-        Efeitos: grava a situação e a hora e publica ``med_scheduling.appointment_confirmed``.
+        Efeitos: grava a situação, a hora e quem confirmou (``AppointmentDetail.confirmed_by_id``) e
+        publica ``med_scheduling.appointment_confirmed``.
         """
         return appointment_info(_transition(actor, appointment_id, expected_revision, "confirm"))
 
     @service_method(read_only=False, since="0.1.0")
     def check_in(
-        self, *, actor: Any, appointment_id: UUID, expected_revision: int, priority: bool = False
+        self,
+        *,
+        actor: Any,
+        appointment_id: UUID,
+        expected_revision: int,
+        priority: bool = False,
+        acknowledged: tuple[str, ...] | None = None,
     ) -> AppointmentInfo:
         """Register that the patient arrived, with CAS, and tell the professional.
 
@@ -3894,9 +4023,15 @@ class SchedulingService(ServiceAPI):
         ``priority`` marks the legal priority (Lei 10.048), which puts the patient ahead in the
         queue; False leaves the mark as it is (``set_priority`` takes it off). The mark is sensitive:
         it is in no event and in no notification.
+
+        The arrival is registered only on the day of the appointment, on the practice's clock (#205):
+        another day is ``Conflict("not_today")``. With ``acknowledged`` (the pages give it), a patient
+        who already arrived for another appointment of the day, in a schedule the actor reads, is
+        ``Conflict("arrived_elsewhere")`` (with the hour and the schedule) until it is acknowledged.
         Autorização: alteração na agenda.
-        Erros: NotFound; Forbidden; InvalidInput para prioridade que não seja verdadeiro ou falso;
-        Conflict("stale_revision", "invalid_transition"), sem dar número.
+        Erros: NotFound; Forbidden; InvalidInput para prioridade que não seja verdadeiro ou falso ou
+        aviso desconhecido; Conflict("stale_revision", "invalid_transition", "not_today"; com
+        ``acknowledged``, "arrived_elsewhere"), sem dar número.
         Efeitos: grava a situação, a hora, o número de chegada e a prioridade, publica
         ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda (uma vez por
         consulta; a notificação leva o código, nunca o paciente nem a prioridade).
@@ -3904,8 +4039,10 @@ class SchedulingService(ServiceAPI):
         from . import queue
 
         _check_flag(priority, "priority")
+        warned = _check_acknowledged(acknowledged)
 
         def arrival(schedule: Schedule, row: Appointment) -> dict[str, Any]:
+            _check_arrival_day(actor, schedule, row, warned)
             values: dict[str, Any] = {"is_priority": row.is_priority or priority}
             if row.mode == WALK_IN:
                 given = Appointment.all_objects.filter(schedule=schedule, mode=WALK_IN, starts_at=row.starts_at)
@@ -4203,12 +4340,13 @@ class SchedulingService(ServiceAPI):
         idempotency_key: str,
         duration_minutes: int | None = None,
         mode: str = "booked",
+        acknowledged: tuple[str, ...] | None = None,
     ) -> AppointmentInfo:
         """Book the appointment of a waiting patient and mark the entry booked, in one transaction.
 
         The kind is the one of the entry; without ``duration_minutes`` the appointment lasts what the
         schedule gives that kind. ``mode`` is the one of ``book``: "walk_in" puts the patient in the
-        session of the walk-in period that holds ``starts_at``.
+        session of the walk-in period that holds ``starts_at``. ``acknowledged`` is the one of ``book``.
         Autorização: alteração no consultório e na agenda.
         Erros: NotFound; Forbidden; InvalidInput sem tipo de atendimento na entrada ou com duração
         fora de 5 a 480 minutos;
@@ -4236,6 +4374,7 @@ class SchedulingService(ServiceAPI):
             room_id=None,
             idempotency_key=idempotency_key,
             mode=mode,
+            acknowledged=acknowledged,
         )
         common.apply_changes(entry, {"status": WaitlistEntry.Status.BOOKED, "booked_appointment_id": appointment.pk})
         return appointment_info(appointment)

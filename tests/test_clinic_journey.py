@@ -16,6 +16,7 @@ from applications.med_finance.service_api import FinanceService
 from applications.med_patients.service_api import PatientService
 from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import AvailabilityRuleInput, SchedulingService
+from applications.med_scheduling.tests.helpers import on_the_day
 from skeleton.contrib.calendar.service_api import CalendarService
 from skeleton.contrib.ledger.service_api import LedgerService
 from skeleton.service_api import InvalidInput
@@ -57,7 +58,10 @@ def test_the_day_of_the_clinic(ready, caplog):
                 notes=COMPLAINT,
                 idempotency_key="book",
             )
-            arrived = scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
+            with on_the_day(monday_at(8, 55)):  # The arrival is of the day of the appointment (#205).
+                arrived = scheduling.check_in(
+                    actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision
+                )
         records = RecordsService()
         with clinic.as_user(a.doctor) as doctor:
             chart = records.open_chart(actor=doctor, patient_id=patient.sysid)
@@ -201,12 +205,13 @@ def test_a_morning_by_order_of_arrival(ready):
                 ("walk_in", monday_at(8), monday_at(12))
             }
             assert [row.payment_kind for row in booked] == ["private", "insurance"]
-            first = scheduling.check_in(
-                actor=actor, appointment_id=booked[0].sysid, expected_revision=booked[0].revision
-            )
-            second = scheduling.check_in(
-                actor=actor, appointment_id=booked[1].sysid, expected_revision=booked[1].revision, priority=True
-            )
+            with on_the_day(monday_at(8, 30)):  # The arrival is of the day of the appointment (#205).
+                first = scheduling.check_in(
+                    actor=actor, appointment_id=booked[0].sysid, expected_revision=booked[0].revision
+                )
+                second = scheduling.check_in(
+                    actor=actor, appointment_id=booked[1].sysid, expected_revision=booked[1].revision, priority=True
+                )
             assert (first.arrival_number, second.arrival_number) == (1, 2)
             (session,) = scheduling.queue(actor=actor, schedule_id=schedule.sysid, date=monday)
             assert (session.capacity, session.taken) == (10, 2)
@@ -311,9 +316,10 @@ def test_the_calendar_file_of_a_schedule_names_no_patient(ready):
             )
             for index, patient in enumerate((walker, elder))
         ]
-        scheduling.check_in(
-            actor=actor, appointment_id=arrivals[1].sysid, expected_revision=arrivals[1].revision, priority=True
-        )
+        with on_the_day(monday_at(14, 5)):  # The arrival is of the day of the appointment (#205).
+            scheduling.check_in(
+                actor=actor, appointment_id=arrivals[1].sysid, expected_revision=arrivals[1].revision, priority=True
+            )
         scheduling.add_block(
             actor=actor,
             schedule_id=schedule.sysid,

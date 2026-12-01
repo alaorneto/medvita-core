@@ -431,6 +431,10 @@ class Appointment(OrganizationRecord):
     payment_kind = models.CharField(max_length=12, choices=PaymentKind.choices, default=PaymentKind.PRIVATE)
     notes = models.TextField(blank=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    # Who confirmed (#205): shown on the appointment with the time; empty before the column existed.
+    confirmed_by = models.ForeignKey(
+        "sk_accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     arrived_at = models.DateTimeField(null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)

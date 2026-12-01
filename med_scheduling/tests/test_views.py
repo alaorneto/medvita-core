@@ -86,7 +86,9 @@ def test_every_page_renders_safe_html(ready, subtests):
             assert_safe(client.get(address))
 
 
-def test_book_and_attend_through_the_pages(ready):
+def test_book_and_attend_through_the_pages(ready, monkeypatch):
+    # Monday morning on the practice's clock: the arrival is registered on the day (#205).
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8))
     client = client_for(ready.a.reception)
     query = {
         "patient": ready.patient.sysid,
@@ -137,7 +139,8 @@ def test_book_and_attend_through_the_pages(ready):
     assert client.get(url(ready, "cancel", row.sysid)).status_code == 404  # Nothing left to cancel.
 
 
-def test_final_transitions_ask_first(ready):
+def test_final_transitions_ask_first(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8))  # The day of the arrival (#205).
     appointment = book(ready, 9)
     client = client_for(ready.a.reception)
     page = assert_safe(client.get(url(ready, "appointment", appointment.sysid)))
@@ -349,7 +352,8 @@ def test_the_appointment_takes_the_color_of_its_type(ready, subtests, monkeypatc
         assert set(colors(day).values()) == {"gray"}
 
 
-def test_start_and_complete_through_the_pages(ready):
+def test_start_and_complete_through_the_pages(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8))  # The day of the arrival (#205).
     appointment = book(ready, 9)
     client = client_for(ready.a.reception)
     for name, status in (("check_in", "arrived"), ("start", "in_progress"), ("complete", "completed")):

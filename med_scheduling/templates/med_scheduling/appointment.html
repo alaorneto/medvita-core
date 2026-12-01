@@ -26,7 +26,7 @@
 </dl></section>
 </div>
 <dl class="meta-list mb-6">
-  {% if detail.confirmed_at %}<dt>{% translate "Confirmada em" %}</dt><dd>{{ detail.confirmed_at|moment }}</dd>{% endif %}
+  {% if detail.confirmed_at %}<dt>{% translate "Confirmada em" %}</dt><dd>{{ detail.confirmed_at|moment }}{% if confirmed_by %} · {% blocktranslate with name=confirmed_by %}por {{ name }}{% endblocktranslate %}{% endif %}</dd>{% endif %}
   {% if detail.arrived_at %}<dt>{% translate "Chegada" %}</dt><dd>{{ detail.arrived_at|moment }}{% if undo %} · {% blocktranslate with minutes=undo_minutes %}registrada por engano? Desfaça em até {{ minutes }} min.{% endblocktranslate %}{% endif %}</dd>{% endif %}
   {% if detail.started_at %}<dt>{% translate "Início do atendimento" %}</dt><dd>{{ detail.started_at|moment }}</dd>{% endif %}
   {% if detail.completed_at %}<dt>{% translate "Concluída em" %}</dt><dd>{{ detail.completed_at|moment }}</dd>{% endif %}

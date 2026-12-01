@@ -185,7 +185,8 @@ def walk_in_monday(ready, capacity=2):
         )
 
 
-def test_walk_in_through_the_api(ready, subtests):
+def test_walk_in_through_the_api(ready, subtests, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 7, 30))  # The day of the arrival (#205).
     from ..service_api import ScheduleTypeInput, SchedulingService
     from .helpers import new_patient
 

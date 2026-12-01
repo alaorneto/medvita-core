@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest import mock
 
 from applications.med_patients.service_api import PatientInput, PatientService
 from applications.med_scheduling.service_api import SchedulingService
@@ -133,4 +134,6 @@ def book(
             payment_kind=payment_kind,
             idempotency_key=f"book-{patient.sysid}",
         )
-        return scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
+        # The arrival is registered only on the day of the appointment (#205): the clock is Monday's.
+        with mock.patch("django.utils.timezone.now", return_value=booked.starts_at - timedelta(minutes=10)):
+            return scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)

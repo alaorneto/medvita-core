@@ -15,7 +15,8 @@ from skeleton.testing.slots import isolated_slots
 from ..extension import AppointmentAction
 from ..interface_slots import action_contribution, declare_slots
 from ..service_api import SchedulingService, register_appointment_action
-from .booking import book, prepare
+from .booking import at, book, prepare
+from .helpers import arrival_clock
 
 
 def service():
@@ -28,7 +29,7 @@ def ready(clinic):
 
 
 def step(ready, name, appointment, user=None):
-    with ready.as_user(user or ready.a.reception) as actor:
+    with ready.as_user(user or ready.a.reception) as actor, arrival_clock(name, appointment):
         return getattr(service(), name)(
             actor=actor, appointment_id=appointment.sysid, expected_revision=appointment.revision
         )
@@ -82,7 +83,9 @@ def test_no_show_only_after_the_start(ready):
     assert step(ready, "mark_no_show", past).status == "no_show"
 
 
-def test_arrival_notifies_the_professional_once(ready):
+def test_arrival_notifies_the_professional_once(ready, monkeypatch):
+    # Monday morning: the arrival is of the day (#205), and the inbox shows what was sent until now.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8, 50))
     appointment = book(ready, 9)
     arrived = step(ready, "check_in", appointment)
     run_pending_jobs()
@@ -186,7 +189,7 @@ def test_an_arrival_is_not_undone_after_the_window(ready, monkeypatch):
     from ..service_api import CHECK_IN_UNDO_MINUTES
 
     arrived = step(ready, "check_in", book(ready, 9))
-    later = timezone.now() + timedelta(minutes=CHECK_IN_UNDO_MINUTES, seconds=1)
+    later = arrived.arrived_at + timedelta(minutes=CHECK_IN_UNDO_MINUTES, seconds=1)
     monkeypatch.setattr("django.utils.timezone.now", lambda: later)
     with pytest.raises(Conflict) as error:
         step(ready, "undo_check_in", arrived)

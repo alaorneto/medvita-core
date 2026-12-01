@@ -17,6 +17,7 @@ from applications.med_patients.service_api import PatientInput, PatientService
 from applications.med_records.tests.helpers import open_chart, setup_archive
 from applications.med_scheduling.service_api import AvailabilityRuleInput, SchedulingService
 from applications.med_scheduling.tests.booking import at, prepare
+from applications.med_scheduling.tests.helpers import on_the_day
 
 APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
 WRITES = {
@@ -146,7 +147,8 @@ def test_the_declared_schemas_match_the_responses(ready, native_clients):
             mode="walk_in",
             idempotency_key="schema-queue",
         )
-        scheduling.check_in(actor=actor, appointment_id=waiting.sysid, expected_revision=waiting.revision)
+        with on_the_day(at(ready, 9, day=tuesday)):  # The arrival is of the day of the appointment (#205).
+            scheduling.check_in(actor=actor, appointment_id=waiting.sysid, expected_revision=waiting.revision)
     charge = token.post(
         f"/api/v1/o/{org}/apps/med_finance/charges/",
         data=json.dumps({"patient": str(ready.patient.sysid), "items": [{"code": "C1"}], "confirm": False}),

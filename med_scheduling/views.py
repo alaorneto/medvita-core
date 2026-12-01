@@ -35,7 +35,9 @@ from . import board
 from . import forms as scheduling_forms
 from .interface_slots import APPOINTMENT_ACTIONS, contribution_of, page_code
 from .service_api import (
+    ARRIVED_ELSEWHERE,
     CHECK_IN_UNDO_MINUTES,
+    WARNINGS,
     AvailabilityRuleInput,
     DayWindowInput,
     ScheduleTypeInput,
@@ -106,7 +108,12 @@ def confirmation_page(
             "cancel_url": confirmation.cancel_url,
             "subject_label": confirmation.subject,
             "eyebrow": confirmation.eyebrow,
-            "hidden": sorted(confirmation.hidden.items()),
+            # A list goes back as one input per item, as the core does (the warnings confirmed, #205).
+            "hidden": [
+                (name, item)
+                for name, value in sorted(confirmation.hidden.items())
+                for item in (value if isinstance(value, list | tuple) else (value,))
+            ],
             "reason_label": confirmation.reason_label,
             "reason_required": confirmation.reason_required,
             "error": error,
@@ -141,6 +148,7 @@ def conflict_text(error: Conflict, *, stale: str | None = None) -> str:
         "room_unavailable": gettext("A sala já está ocupada neste horário."),
         "invalid_transition": gettext("Esta mudança não é permitida na situação atual."),
         "patient_inactive": gettext("O paciente não está ativo."),
+        "not_today": gettext("A chegada só é registrada no dia da consulta."),
         "processing_restricted": gettext("O tratamento dos dados deste paciente está restrito."),
         "already_set_up": gettext("A agenda já foi configurada nesta organização."),
         "integrity_conflict": gettext("Já existe um registro com esses dados."),
@@ -372,6 +380,8 @@ def _session_cards(
                 "in_progress": items(session.in_progress),
                 "finished": items(session.finished),
                 "arrive_url": arrive_url,
+                # The arrival is registered only on the day of the session (#205).
+                "today": session.day == today,
             }
         )
     return cards
@@ -697,6 +707,20 @@ def week_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) ->
     )
 
 
+# What a warning of the booking or of the arrival offers to do anyway (#205).
+WARNING_SUBMIT = {
+    "past_time": gettext_noop("Marcar mesmo assim"),
+    "fit_in_overlap": gettext_noop("Encaixar mesmo assim"),
+    "arrived_elsewhere": gettext_noop("Registrar a chegada mesmo assim"),
+}
+FIT_IN_LABEL = gettext_noop("Marcar encaixe às %(time)s")
+
+
+def _acknowledged(request: HttpRequest) -> tuple[str, ...]:
+    """The warnings the person already confirmed on this page (#205), the known ones only."""
+    return tuple(code for code in dict.fromkeys(request.POST.getlist("acknowledged")) if code in WARNINGS)
+
+
 # What the submit button of the slot picker says for the choice made (#130): booking and rescheduling.
 BOOK_LABELS = (gettext_noop("Marcar consulta às %(time)s"), gettext_noop("Marcar consulta no período %(hours)s"))
 MOVE_LABELS = (gettext_noop("Remarcar para %(time)s"), gettext_noop("Remarcar para o período %(hours)s"))
@@ -992,6 +1016,8 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
     plan: list[dict[str, Any]] = []
     chosen: dict[str, Any] | None = None
+    warning: dict[str, str] | None = None
+    acknowledged: tuple[str, ...] = ()
     status = 200
     zone = ZoneInfo(practice.timezone)
     if data is not None and form.is_valid() and patient is not None:
@@ -1010,6 +1036,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         }
         if request.method == "POST":
             starts_at, mode = _asked_slot(values, zone)
+            acknowledged = _acknowledged(request)
             if starts_at is None:
                 form.add_error("slot", gettext("Escolha um horário, ou um período de ordem de chegada."))
                 status = 400
@@ -1033,6 +1060,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                                 idempotency_key=_key(request),
                                 duration_minutes=duration,
                                 mode=mode,
+                                acknowledged=acknowledged,
                             )
                         else:
                             appointment = _service().book(
@@ -1048,6 +1076,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                                 idempotency_key=_key(request),
                                 mode=mode,
                                 modality=values["modality"] or None,
+                                acknowledged=acknowledged,
                             )
                         # A form sent twice finds the appointment as the first one left it.
                         if appointment.status in ("scheduled", "confirmed"):
@@ -1057,6 +1086,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                                     appointment_id=appointment.sysid,
                                     expected_revision=appointment.revision,
                                     priority=values["priority"],
+                                    acknowledged=acknowledged,
                                 )
                             elif values["priority"]:
                                 appointment = _service().set_priority(
@@ -1071,7 +1101,15 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                     scheduling_forms.apply_service_errors(form, error)
                     status = 400
                 except Conflict as error:
-                    form.add_error(BOOKING_FIELDS.get(error.code), conflict_text(error))
+                    if error.code in WARNINGS:
+                        # A likely mistake (#205): the page says it and books once it is confirmed.
+                        warning = {
+                            "code": error.code,
+                            "text": str(error.detail),
+                            "submit": gettext(WARNING_SUBMIT[error.code]),
+                        }
+                    else:
+                        form.add_error(BOOKING_FIELDS.get(error.code), conflict_text(error))
                     status = 400
                 else:
                     if not values["arrived"]:
@@ -1095,7 +1133,10 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             actor=request.user, schedule_id=schedule_id, start_date=values["day"], end_date=values["day"]
         )
         plan = _booking_plan(periods, found, selected, zone, picked)
-        chosen["submit"] = _picked_submit(plan, gettext("Marcar consulta"))
+        chosen["submit"] = chosen["slot_submit"] = _picked_submit(plan, gettext("Marcar consulta"))
+        if values["fit_in"] and values["fit_in_time"]:
+            # The time a fit-in is booked at is the one typed for it, whatever free time is picked (#205).
+            chosen["submit"] = gettext(FIT_IN_LABEL) % {"time": f"{values['fit_in_time']:%H:%M}"}
         chosen["days"] = _day_links(
             values["day"],
             today,
@@ -1130,6 +1171,10 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             not_taken=_not_taken_text(active, entry_kind, taking) if entry_kind and not offered else "",
             entry_kind=entry_kind,
             dropped=dropped,
+            warning=warning,
+            acknowledged=acknowledged,
+            # What the optional script writes on the button once a fit-in time is typed (#205).
+            fit_in_label=gettext(FIT_IN_LABEL) % {"time": "{time}"},
             plan=plan,
             carried=carried,
             carry=urlencode(carried),
@@ -1246,6 +1291,19 @@ def _professional_name(request: HttpRequest, professional_id: UUID | None) -> st
         return ""
 
 
+def _person_name(request: HttpRequest, user_id: UUID | None) -> str:
+    """The name of a person of the organization (who confirmed, #205); empty when not known or not readable."""
+    if user_id is None:
+        return ""
+    from skeleton.service_api.identity import IdentityService
+
+    try:
+        found = IdentityService().people(actor=request.user, user_ids=(user_id,))
+    except (Forbidden, InvalidInput, NotFound):
+        return ""
+    return next((person.display_name for person in found), "")
+
+
 def _room_name(request: HttpRequest, room_id: UUID | None) -> str:
     """The room of an appointment, inactive or not (#211): what was booked in a room keeps showing it."""
     if room_id is None:
@@ -1296,6 +1354,7 @@ def appointment_view(
         for name in actions_from(row.status)
         if name in TRANSITION_LABELS
         and not (name == "mark_no_show" and _too_early_for_no_show(row))
+        and not (name == "check_in" and row.starts_at.astimezone(zone).date() != dj_timezone.localdate())
         and not (name == "start" and attends)
     ]
     transitions = transitions if detail.writable else []
@@ -1348,6 +1407,7 @@ def appointment_view(
             professional=_professional_name(request, row.professional_id),
             room=_room_name(request, row.room_id),
             kind=kind_names.get(row.appointment_type_id, ""),
+            confirmed_by=_person_name(request, detail.confirmed_by_id),
             local_start=row.starts_at.astimezone(zone),
             local_end=row.ends_at.astimezone(zone),
             walk_in=walk_in,
@@ -1374,21 +1434,52 @@ def appointment_view(
 @practice_page
 def appointment_check_in(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
     """Register the arrival, with the legal priority when the page says so (``priority``)."""
+    priority = request.POST.get("priority") == "on"
     try:
         with transaction.atomic():
             arrived = _service().check_in(
                 actor=request.user,
                 appointment_id=appointment_id,
                 expected_revision=_revision(request),
-                priority=request.POST.get("priority") == "on",
+                priority=priority,
+                acknowledged=_acknowledged(request),
             )
     except (NotFound, Forbidden):
         raise Http404 from None
     except Conflict as error:
+        if error.code == ARRIVED_ELSEWHERE:
+            return _arrival_warning(request, organization_id, appointment_id, error, priority=priority)
         messages.error(request, conflict_text(error))
     else:
         messages.success(request, _arrival_text(arrived))
     return _after(request, organization_id, appointment_id)
+
+
+def _arrival_warning(
+    request: HttpRequest, organization_id: UUID, appointment_id: UUID, error: Conflict, *, priority: bool = False
+) -> HttpResponse:
+    """The patient already arrived for another appointment of the day (#205): ask before registering again.
+
+    The confirmation posts back to the same address with the code in ``acknowledged`` and what the
+    first post carried (the revision, the priority and where to go back).
+    """
+    row, subject = _appointment_subject(request, appointment_id)
+    hidden: dict[str, Any] = {"revision": row.revision, "acknowledged": [*_acknowledged(request), error.code]}
+    if priority:
+        hidden["priority"] = "on"
+    for name in ("next", "schedule", "day"):
+        if request.POST.get(name):
+            hidden[name] = request.POST[name][:40]
+    confirmation = Confirmation(
+        title=gettext("Registrar a chegada"),
+        eyebrow=row.code,
+        subject=subject,
+        message=str(error.detail),
+        submit_label=gettext(WARNING_SUBMIT[error.code]),
+        cancel_url=reverse("med_scheduling:appointment", args=(organization_id, appointment_id)),
+        hidden=hidden,
+    )
+    return confirmation_page(request, confirmation, status=409)
 
 
 @require_POST
@@ -1516,14 +1607,18 @@ def appointment_transition(
 ) -> HttpResponse:
     if name not in TRANSITION_LABELS:
         raise Http404
+    # The arrival asks the warnings (#205); the other steps have none.
+    extra = {"acknowledged": _acknowledged(request)} if name == "check_in" else {}
     try:
         with transaction.atomic():
             getattr(_service(), name)(
-                actor=request.user, appointment_id=appointment_id, expected_revision=_revision(request)
+                actor=request.user, appointment_id=appointment_id, expected_revision=_revision(request), **extra
             )
     except (NotFound, Forbidden):
         raise Http404 from None
     except Conflict as error:
+        if error.code == ARRIVED_ELSEWHERE:
+            return _arrival_warning(request, organization_id, appointment_id, error)
         messages.error(request, conflict_text(error))
     else:
         messages.success(request, TRANSITION_DONE[name])
@@ -1647,12 +1742,14 @@ def desk_state(row: Any, now: datetime, *, writable: bool) -> dict[str, Any]:
     offered only after the start, as the service and the appointment page want.
     """
     arrived = row.status == "arrived" and row.arrived_at is not None
+    # The arrival is of the day of the appointment, on the clock of the page (#205).
+    on_the_day = dj_timezone.localtime(row.starts_at).date() == dj_timezone.localtime(now).date()
     return {
         "late": row.status in UPCOMING and row.mode != WALK_IN and row.starts_at < now,
         "waited": _waited(int((now - row.arrived_at).total_seconds() // 60)) if arrived else "",
         "undo": writable and arrived and now <= row.arrived_at + timedelta(minutes=CHECK_IN_UNDO_MINUTES),
         "confirm": writable and row.status == "scheduled",
-        "check_in": writable and row.status in UPCOMING,
+        "check_in": writable and row.status in UPCOMING and on_the_day,
         "no_show": writable and row.status in UPCOMING and not _too_early_for_no_show(row),
     }
 
@@ -1706,8 +1803,11 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     rows = [row for agenda in agendas for row in agenda.appointments]
     names = _patient_names(request, [row.patient_id for row in rows])
     groups, counts = [], dict.fromkeys(("all", "waiting", "late", "in_progress", "upcoming"), 0)
+    waiting: set[UUID] = set()
     for agenda in agendas:
         professional = people.get(agenda.schedule.professional_id, "") if agenda.schedule.professional_id else ""
+        # The schedule made with the professional bears the name: the header says it once (#205).
+        heading = "" if professional == agenda.schedule.name else professional
         items = _with_patients(request, _timed(agenda.appointments), zone, colors, names, kind_names)
         for item in items:
             row = item["row"]
@@ -1718,7 +1818,9 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             if row.status == "cancelled":
                 continue
             counts["all"] += 1
-            counts["waiting"] += row.status == "arrived"
+            if row.status == "arrived":
+                # A patient arrived for two appointments waits once (#205).
+                waiting.add(row.patient_id)
             counts["in_progress"] += row.status == "in_progress"
             counts["upcoming"] += row.status in UPCOMING
         counts["late"] += sum(1 for item in items if item["desk"]["late"])
@@ -1726,7 +1828,8 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         for item in shown:
             item["actions"] = _desk_actions(request, organization_id, item["row"])
         if shown or not show:
-            groups.append({"schedule": agenda.schedule, "professional": professional, "items": shown})
+            groups.append({"schedule": agenda.schedule, "professional": heading, "items": shown})
+    counts["waiting"] = len(waiting)
     queues = [
         card
         for agenda in agendas

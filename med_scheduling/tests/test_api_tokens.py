@@ -136,7 +136,8 @@ def test_scope_and_role_and_organization(ready, native_clients):
     assert outsider.get(api(ready, "appointment", appointment.sysid)).status_code == 404
 
 
-def test_token_reads_the_plan_and_runs_the_queue_like_the_session(ready, native_clients):
+def test_token_reads_the_plan_and_runs_the_queue_like_the_session(ready, native_clients, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 7, 30))  # The day of the arrival (#205).
     from .test_api import walk_in_monday
 
     walk_in_monday(ready)
