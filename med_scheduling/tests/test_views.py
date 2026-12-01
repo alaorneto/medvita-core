@@ -702,6 +702,168 @@ def test_booking_from_the_waitlist_keeps_the_kind_of_the_entry(ready):
     assert (row.appointment_type_id, row.ends_at) == (ready.kind.sysid, at(ready, 9, 45))
 
 
+# ------------------------------------------------------ changing the schedule of the booking (#204)
+
+
+def second_schedule(ready, name="A Agenda da Nutri", *kinds):
+    """A schedule first in the list (by name), the reception writes, Mondays 08:00-12:00, taking ``kinds``."""
+    service = SchedulingService()
+    with ready.as_user(ready.a.admin) as admin:
+        professional = service.register_professional(
+            actor=admin, display_name=f"Profissional {name}", idempotency_key=name
+        )
+        other = service.create_schedule(
+            actor=admin,
+            name=name,
+            professional_id=professional.sysid,
+            writer_group_ids=(ready.a.groups["reception"],),
+            idempotency_key=name,
+        )
+    with ready.as_user(ready.a.reception) as actor:
+        service.set_availability(
+            actor=actor,
+            schedule_id=other.sysid,
+            rules=(AvailabilityRuleInput(0, 8 * 60, 12 * 60, date(2026, 1, 1)),),
+            expected_revision=other.revision,
+        )
+        other = service.schedule(actor=actor, schedule_id=other.sysid)
+        if kinds:
+            service.set_schedule_types(
+                actor=actor,
+                schedule_id=other.sysid,
+                types=tuple(ScheduleTypeInput(kind.sysid) for kind in kinds),
+                expected_revision=other.revision,
+            )
+    return other
+
+
+def schedule_picked(html):
+    select = re.search(r'<select name="schedule".*?</select>', html, re.S).group(0)
+    return re.search(r'<option value="([^"]+)"[^>]*selected', select).group(1)
+
+
+def test_changing_the_schedule_brings_its_kinds_without_an_error(ready, subtests):
+    """B4: the kinds of the old schedule stayed on the page until a refused "Ver horários"."""
+    assessment = add_kind(ready, code="avaliacao", name="Avaliação", duration_minutes=45, payment_kind="private")
+    follow_up = add_kind(ready, code="retorno", name="Retorno", duration_minutes=20, payment_kind="private")
+    nutri = second_schedule(ready, "A Agenda da Nutri", assessment, follow_up)
+    take(ready, (ready.kind, None), (follow_up, None))
+    client = client_for(ready.a.reception)
+    base = {"patient": ready.patient.sysid, "day": ready.monday.isoformat()}
+
+    with subtests.test("the page opens on the first schedule, with its kinds"):
+        html = assert_safe(client.get(url(ready, "book"), {"patient": ready.patient.sysid}))
+        assert schedule_picked(html) == str(nutri.sysid)
+        assert offered_kinds(html) == ["Avaliação · 45 min", "Retorno · 20 min"]
+        assert f'name="types_of" value="{nutri.sysid}"' in html and "data-schedule-refresh" in html
+    with subtests.test("another schedule that takes the kind: the free times, without the message of the kind"):
+        asked = {**base, "types_of": nutri.sysid, "schedule": ready.schedule.sysid, "appointment_type": follow_up.sysid}
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert "não atende este tipo" not in html and "error-summary" not in html
+        assert offered_kinds(html) == ["Consulta · 30 min", "Retorno · 20 min"] and duration_shown(html) == "20"
+        assert at(ready, 9) in offered_slots(html) and f'name="types_of" value="{ready.schedule.sysid}"' in html
+    with subtests.test("another schedule that does not take the kind: the field comes empty, without an error"):
+        asked = {
+            **base,
+            "types_of": nutri.sysid,
+            "schedule": ready.schedule.sysid,
+            "appointment_type": assessment.sysid,
+        }
+        response = client.get(url(ready, "book"), asked)
+        html = assert_safe(response)
+        assert "não atende este tipo" not in html and "error-summary" not in html and 'name="slot"' not in html
+        assert offered_kinds(html) == ["Escolha o tipo de atendimento", "Consulta · 30 min", "Retorno · 20 min"]
+        assert re.search(r'<option value="" selected>Escolha o tipo de atendimento</option>', html)
+        assert "não atende o tipo escolhido antes" in html and schedule_picked(html) == str(ready.schedule.sysid)
+    with subtests.test("“Trocar agenda” only updates the form, keeping the kind the new schedule takes"):
+        asked = {
+            **base,
+            "types_of": nutri.sysid,
+            "schedule": ready.schedule.sysid,
+            "appointment_type": follow_up.sysid,
+            "step": "schedule",
+        }
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert 'name="slot"' not in html and "error-summary" not in html
+        assert re.search(rf'<option value="{follow_up.sysid}" selected>Retorno · 20 min</option>', html)
+        assert f'name="types_of" value="{ready.schedule.sysid}"' in html and duration_shown(html) == "20"
+    with subtests.test("negative: a kind forced on the same schedule is still refused with the field's message"):
+        asked = {
+            **base,
+            "types_of": ready.schedule.sysid,
+            "schedule": ready.schedule.sysid,
+            "appointment_type": assessment.sysid,
+        }
+        response = client.get(url(ready, "book"), asked)
+        html = response.content.decode()
+        assert "Esta agenda não atende este tipo de atendimento. Escolha outro." in html and 'name="slot"' not in html
+        sent = client.post(url(ready, "book"), {**asked, "slot": at(ready, 9).isoformat(), "idempotency_key": "x"})
+        assert sent.status_code == 400 and booked(ready) == []
+    with subtests.test("negative: the message of no active kind is only for a schedule without one"):
+        assert "nenhum tipo de atendimento ativo" not in html
+        for kind in (assessment, follow_up):
+            current = kinds(ready)[kind.code]
+            with ready.as_user(ready.a.admin) as admin:
+                SchedulingService().update_appointment_type(
+                    actor=admin, type_id=kind.sysid, changes=(("is_active", False),), expected_revision=current.revision
+                )
+        html = assert_safe(client.get(url(ready, "book"), {**base, "schedule": nutri.sysid}))
+        assert "Esta agenda não atende nenhum tipo de atendimento ativo" in html
+
+
+def test_booking_from_the_waitlist_opens_on_a_schedule_that_takes_the_kind(ready, subtests):
+    """B8: the waitlist opened the booking on the first schedule by name, with a false message."""
+    assessment = add_kind(ready, code="avaliacao", name="Avaliação", duration_minutes=45, payment_kind="private")
+    nutri = second_schedule(ready, "A Agenda da Nutri", assessment)
+    take(ready, (ready.kind, None))
+    with ready.as_user(ready.a.reception) as actor:
+        SchedulingService().add_to_waitlist(
+            actor=actor,
+            patient_id=ready.patient.sysid,
+            appointment_type_id=ready.kind.sysid,
+            earliest_date=ready.monday,
+            idempotency_key="entry",
+        )
+    client = client_for(ready.a.reception)
+    waitlist = assert_safe(client.get(url(ready, "waitlist")))
+    link = re.search(r'href="([^"]*entry=[^"]+)"', waitlist).group(1).replace("&amp;", "&")
+    query = dict(item.split("=", 1) for item in link.split("?", 1)[1].split("&"))
+
+    with subtests.test("“Marcar” opens on the schedule that takes the kind of the entry"):
+        html = assert_safe(client.get(url(ready, "book"), query))
+        assert schedule_picked(html) == str(ready.schedule.sysid)
+        assert offered_kinds(html) == ["Consulta · 30 min"] and "nenhum tipo de atendimento ativo" not in html
+    with subtests.test("a schedule that does not take it says which one does, without an error"):
+        asked = {**query, "schedule": nutri.sysid, "types_of": ready.schedule.sysid, "day": ready.monday.isoformat()}
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert "Esta agenda não atende Consulta. Atende: Agenda da Dra. Ana." in html
+        assert "nenhum tipo de atendimento ativo" not in html and "error-summary" not in html
+        assert 'name="slot"' not in html and f'name="entry_kind" value="{ready.kind.sysid}"' in html
+    with subtests.test("back to the schedule that takes it, the free times and the booking from the entry"):
+        asked = {
+            **query,
+            "entry_kind": ready.kind.sysid,
+            "schedule": ready.schedule.sysid,
+            "types_of": nutri.sysid,
+            "day": ready.monday.isoformat(),
+        }
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert at(ready, 9) in offered_slots(html) and "error-summary" not in html
+        chosen = {**query, "schedule": ready.schedule.sysid, "day": ready.monday.isoformat()}
+        response = client.post(
+            url(ready, "book"), {**chosen, "slot": at(ready, 9).isoformat(), "idempotency_key": "from-the-list"}
+        )
+        assert response.status_code == 302
+        (row,) = booked(ready)
+        assert (row.schedule_id, row.appointment_type_id) == (ready.schedule.sysid, ready.kind.sysid)
+    with subtests.test("negative: no schedule takes the kind, and the page says so"):
+        follow_up = add_kind(ready, code="retorno", name="Retorno", duration_minutes=20, payment_kind="private")
+        asked = {**query, "appointment_type": follow_up.sysid}
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert "Nenhuma agenda em que você marca atende Retorno." in html
+        assert "nenhum tipo de atendimento ativo" not in html
+
+
 # ------------------------------------------------------ the weekly grid: periods and their kinds
 
 MONDAY_MORNING = (0, 480, 720, ())
@@ -946,8 +1108,11 @@ def test_the_script_is_an_optional_static_file_bound_by_data_attributes(ready):
     assert 'control.closest("[data-period]")' in source
     assert source.startswith('"use strict";')
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|XMLHttpRequest", source)
-    # The one request of the script (#129): the reception asks its own address again, on the same origin.
-    assert source.count("fetch(") == 1 and 'credentials: "same-origin"' in source and "DOMParser" in source
+    # The requests of the script, on the same origin: the reception asks its own address again (#129) and
+    # the booking its own page with the schedule picked (#204).
+    assert source.count("fetch(") == 2 and source.count('credentials: "same-origin"') == 2 and "DOMParser" in source
+    assert "window.location.pathname" in source and 'query.set("step", "schedule")' in source
+    assert 'data-book-swap="kind"' in booking and "data-book-kinds" in booking
 
 
 def test_day_page_query_count_does_not_grow_with_the_periods(ready):

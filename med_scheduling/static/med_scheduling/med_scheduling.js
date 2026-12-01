@@ -4,22 +4,53 @@
 
 // Booking: a duration nobody typed follows the kind picked, as the "Atualizar horários" button
 // does on the server. The select carries the duration of each kind it offers.
-for (const select of document.querySelectorAll("[data-kind-durations]")) {
+const bindKindDurations = select => {
   const form = select.form;
   const typed = form && form.querySelector('[data-duration="typed"]');
   const suggested = form && form.querySelector('[data-duration="suggested"]');
-  if (!typed || !suggested) continue;
+  if (!typed || !suggested) return;
   let durations;
   try {
     durations = JSON.parse(select.dataset.kindDurations);
   } catch {
-    continue;
+    return;
   }
   select.addEventListener("change", () => {
     const minutes = durations[select.value];
     if (minutes === undefined) return;
     if (typed.value === "" || typed.value === suggested.value) typed.value = String(minutes);
     suggested.value = String(minutes);
+  });
+};
+for (const select of document.querySelectorAll("[data-kind-durations]")) bindKindDurations(select);
+
+// Booking (#204): picking another schedule brings its kinds at once, as "Trocar agenda" does on the
+// server. The page is asked again with step=schedule and the parts marked data-book-swap (the kinds,
+// the duration, the notice) take the place of the ones here; the button is then not needed.
+for (const form of document.querySelectorAll("form[data-book-kinds]")) {
+  const schedule = form.querySelector('select[name="schedule"]');
+  if (!schedule) continue;
+  for (const button of form.querySelectorAll("[data-schedule-refresh]")) button.hidden = true;
+  let asked = 0;
+  schedule.addEventListener("change", async () => {
+    const ticket = ++asked;
+    const query = new URLSearchParams(new FormData(form));
+    query.set("step", "schedule");
+    try {
+      const response = await fetch(`${window.location.pathname}?${query}`, { credentials: "same-origin" });
+      if (!response.ok || response.redirected || ticket !== asked) return;
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const fresh = page.querySelector("form[data-book-kinds]");
+      if (!fresh) return;
+      for (const part of form.querySelectorAll("[data-book-swap]")) {
+        const other = fresh.querySelector(`[data-book-swap="${part.dataset.bookSwap}"]`);
+        if (other) part.replaceWith(document.importNode(other, true));
+      }
+      for (const select of form.querySelectorAll("[data-kind-durations]")) bindKindDurations(select);
+    } catch {
+      // Offline or refused: "Ver horários" still sends the form, and the server does the same.
+      for (const button of form.querySelectorAll("[data-schedule-refresh]")) button.hidden = false;
+    }
   });
 }
 

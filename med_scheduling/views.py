@@ -864,6 +864,26 @@ def _day_links(day: date, today: date, carried: dict[str, Any]) -> dict[str, str
     return links
 
 
+def _schedules_taking(request: HttpRequest, schedules: list[Any], kind_id: str, kinds: tuple[Any, ...]) -> list[Any]:
+    """The schedules of the list, in its order, that take the kind (``kind_id``, as the page sends it)."""
+    return [
+        schedule
+        for schedule in schedules
+        if any(str(item["kind"].sysid) == kind_id for item in _kinds_of(request, schedule.sysid, kinds))
+    ]
+
+
+def _not_taken_text(kinds: tuple[Any, ...], kind_id: str, taking: list[Any]) -> str:
+    """What the booking from the waitlist says when the schedule chosen does not take the kind of the entry."""
+    name = next((kind.name for kind in kinds if str(kind.sysid) == kind_id), "")
+    if not taking:
+        return gettext("Nenhuma agenda em que você marca atende %(kind)s.") % {"kind": name}
+    return gettext("Esta agenda não atende %(kind)s. Atende: %(schedules)s.") % {
+        "kind": name,
+        "schedules": ", ".join(schedule.name for schedule in taking),
+    }
+
+
 @practice_page
 def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     practice = _practice_or_none(request)
@@ -888,24 +908,61 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     else:
         data = request.POST or (request.GET if request.GET.get("schedule") else None)
         asked = data if data is not None else request.GET
-    # The kinds offered are the ones of the schedule in the form: the one asked for, or the first of the list.
+    # The kinds offered are the ones of the schedule in the form: the one asked for; from the waitlist,
+    # the first that takes the kind of the entry (#204); or else the first of the list.
     writable = [item for item in schedules if item.writable]
-    schedule = next((item for item in writable if str(item.sysid) == asked.get("schedule")), None)
-    schedule = schedule or (writable[0] if writable else None)
-    offered = _kinds_of(request, schedule.sysid, _active_kinds(request)) if schedule else []
+    active = _active_kinds(request)
     wanted = asked.get("appointment_type", "")
-    if entry_id and wanted:
-        # From the waitlist the kind is the one of the entry.
-        offered = [item for item in offered if str(item["kind"].sysid) == wanted]
+    # From the waitlist the kind is the one of the entry, carried apart in case the field comes empty.
+    entry_kind = (wanted or asked.get("entry_kind", "")) if entry_id else ""
+    schedule = next((item for item in writable if str(item.sysid) == asked.get("schedule")), None)
+    if schedule is None and entry_kind:
+        schedule = next(iter(_schedules_taking(request, writable, entry_kind, active)), None)
+    schedule = schedule or (writable[0] if writable else None)
+    every = _kinds_of(request, schedule.sysid, active) if schedule else []
+    offered = every
+    taking: list[Any] = []
+    if entry_kind:
+        # A schedule that does not take the kind of the entry says which ones do.
+        offered = [item for item in offered if str(item["kind"].sysid) == entry_kind]
+        if not offered:
+            taking = _schedules_taking(request, writable, entry_kind, active)
+    # The kinds on the page were the ones of ``types_of``: after the schedule changed, a kind the new
+    # one does not take is no mistake of the person. The field comes back empty, without an error,
+    # and the page only updates the form ("Trocar agenda" does the same, #204).
+    changed = bool(schedule and asked.get("types_of") and asked.get("types_of") != str(schedule.sysid))
+    dropped = changed and wanted not in {str(item["kind"].sysid) for item in offered}
+    if dropped:
+        wanted = ""
+    refresh = (
+        data is not None
+        and request.method != "POST"
+        and (dropped or asked.get("step") == "schedule" or bool(entry_kind and not offered))
+    )
     first = offered[0] if offered else None
     if asked.get("slot", "").startswith(scheduling_forms.BookForm.WALK_IN_PREFIX):
         # The page came for a walk-in period: the kind suggested is one the schedule takes that way.
         first = next((item for item in offered if item["taken"].allow_walk_in), first)
-    selected = next((item for item in offered if str(item["kind"].sysid) == wanted), first)
+    selected = next((item for item in offered if str(item["kind"].sysid) == wanted), None if dropped else first)
     suggested = selected["minutes"] if selected else None
     today = dj_timezone.localdate()
     # What the page carries while the patient is searched for: where it came from, never who or why.
     carried = {name: asked.get(name, "")[:80] for name in ("schedule", "day", "slot", "arrived") if asked.get(name)}
+    initial: dict[str, Any] = {
+        "schedule": str(schedule.sysid) if schedule else "",
+        "day": today,
+        "appointment_type": wanted,
+        "duration": suggested,
+        "suggested_duration": suggested,
+    }
+    if refresh:
+        # Only the form follows the schedule: the day and a typed duration stay, and no time is shown yet.
+        typed, before = (data.get(name, "").strip() for name in ("duration", "suggested_duration"))
+        if typed and typed != before:
+            initial["duration"] = typed
+        if data.get("day"):
+            initial["day"] = data["day"]
+        data = None
     if data is not None:
         data = data.copy()
         # A page opened on a period ("Chegou agora") has the schedule and the day; the kind is the suggested one.
@@ -918,23 +975,17 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         if not typed or (request.method != "POST" and typed == before):
             data["duration"] = "" if suggested is None else str(suggested)
         data["suggested_duration"] = "" if suggested is None else str(suggested)
-    form = scheduling_forms.BookForm(
-        data,
-        schedules=schedules,
-        type_choices=[
-            (
-                str(item["kind"].sysid),
-                gettext("%(name)s · %(minutes)s min") % {"name": item["kind"].name, "minutes": item["minutes"]},
-            )
-            for item in offered
-        ],
-        initial={
-            "day": today,
-            "appointment_type": wanted,
-            "duration": suggested,
-            "suggested_duration": suggested,
-        },
-    )
+    type_choices = [
+        (
+            str(item["kind"].sysid),
+            gettext("%(name)s · %(minutes)s min") % {"name": item["kind"].name, "minutes": item["minutes"]},
+        )
+        for item in offered
+    ]
+    if dropped and type_choices:
+        # Nothing chosen yet: the browser asks for a choice before "Ver horários" (the field is required).
+        type_choices.insert(0, ("", gettext("Escolha o tipo de atendimento")))
+    form = scheduling_forms.BookForm(data, schedules=schedules, type_choices=type_choices, initial=initial)
     # For the optional script: the duration of each kind offered, so it follows the kind as it is picked.
     form.fields["appointment_type"].widget.attrs["data-kind-durations"] = json.dumps(
         {str(item["kind"].sysid): item["minutes"] for item in offered}
@@ -1072,7 +1123,13 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             patient=patient,
             form=form,
             chosen=chosen,
-            no_kinds=schedule is not None and not offered,
+            schedule=schedule,
+            # "No active kind" only when it is true (#204); a schedule that does not take the kind of
+            # the waitlist entry says which schedules do.
+            no_kinds=schedule is not None and not every,
+            not_taken=_not_taken_text(active, entry_kind, taking) if entry_kind and not offered else "",
+            entry_kind=entry_kind,
+            dropped=dropped,
             plan=plan,
             carried=carried,
             carry=urlencode(carried),
