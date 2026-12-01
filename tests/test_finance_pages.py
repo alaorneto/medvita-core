@@ -8,7 +8,7 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
-from applications.med_finance.service_api import FinanceService
+from applications.med_finance.service_api import ChargeItemInput, FinanceService
 from applications.med_finance.templatetags.med_finance_format import brl
 from applications.med_finance.tests.helpers import add_price, book, new_patient, prepare
 from applications.med_records.tests.browser import submit
@@ -214,3 +214,78 @@ def test_the_finance_has_no_booking_action_on_the_agenda(ready):
         assert SchedulingService().appointment(actor=actor, appointment_id=appointment.sysid).appointment.status == (
             "arrived"
         )
+
+
+# ------------------------------------------------------------------ receipts and searches (#215)
+
+
+def test_the_first_print_is_the_original_and_the_next_ones_the_second_copy(ready):
+    """B12, E6: receive by the page, print the original, reprint the "2ª via"."""
+    patient = new_patient(ready, full_name="Mariana Recibo", cpf="39053344705")
+    reception = client_for(ready.a.reception)
+    with ready.as_user(ready.a.reception) as actor:
+        FinanceService().open_session(actor=actor, idempotency_key="open")
+        charge = FinanceService().create_charge(
+            actor=actor, patient_id=patient.sysid, items=(ChargeItemInput(code="C1"),), idempotency_key="c"
+        )
+    received = submit(
+        reception,
+        url(ready, "charge", charge.charge.sysid),
+        "Receber e emitir recibo",
+        {"method": "credit_card", "amount": "100,00", "installments": "2"},
+    )
+    assert received.status_code == 302 and "/receipts/" in received["Location"]
+    receipt_page = page(reception, received["Location"])
+    assert "390.533.447-05" in receipt_page and "em 2 parcelas" in receipt_page
+    assert "Pagamento parcial da conta" in receipt_page and brl(15000) in receipt_page
+    receipt_id = received["Location"].rstrip("/").split("/")[-1]
+    original = page(reception, url(ready, "receipt_print", receipt_id))
+    assert "2ª via" not in original and "Assinatura de quem recebeu" in original
+    copy = page(reception, url(ready, "receipt_print", receipt_id))
+    assert "2ª via" in copy and "Segunda via impressa em" in copy
+    # Another person, another session: the second copy too.
+    assert "2ª via" in page(client_for(ready.a.finance), url(ready, "receipt_print", receipt_id))
+
+
+def test_charges_and_receipts_are_searched_by_post_never_in_the_address(ready):
+    patient = new_patient(ready, full_name="Fernanda Procura", cpf="39053344705")
+    other = new_patient(ready, full_name="Roberto Outro")
+    with ready.as_user(ready.a.reception) as actor:
+        FinanceService().open_session(actor=actor, idempotency_key="open")
+        mine = FinanceService().create_charge(
+            actor=actor, patient_id=patient.sysid, items=(ChargeItemInput(code="C1"),), idempotency_key="m"
+        )
+        theirs = FinanceService().create_charge(
+            actor=actor, patient_id=other.sysid, items=(ChargeItemInput(code="C1"),), idempotency_key="t"
+        )
+        FinanceService().register_payment(
+            actor=actor,
+            charge_id=mine.charge.sysid,
+            method="pix",
+            amount=25000,
+            expected_revision=mine.charge.revision,
+            idempotency_key="p",
+        )
+        (receipt,) = FinanceService().receipts(actor=actor, charge_id=mine.charge.sysid).items
+    finance = client_for(ready.a.finance)
+    found = finance.post(url(ready, "charges"), {"q": patient.code})
+    assert found.status_code == 200
+    html = found.content.decode()
+    assert mine.charge.code in html and theirs.charge.code not in html
+    assert patient.code not in found.request["PATH_INFO"] and "q=" not in found.request.get("QUERY_STRING", "")
+    by_number = finance.post(url(ready, "charges"), {"q": f"c{int(theirs.charge.code[1:])}"}).content.decode()
+    assert theirs.charge.code in by_number and mine.charge.code not in by_number
+    by_cpf = finance.post(url(ready, "charges"), {"q": "390.533.447-05"}).content.decode()
+    assert mine.charge.code in by_cpf and theirs.charge.code not in by_cpf
+    listing = page(finance, url(ready, "receipts"))
+    assert receipt.number in listing and "Fernanda Procura" in listing
+    searched = finance.post(url(ready, "receipts"), {"q": receipt.number})
+    assert searched.status_code == 200 and receipt.number in searched.content.decode()
+    nothing = finance.post(url(ready, "receipts"), {"q": "Roberto Outro"}).content.decode()
+    assert receipt.number not in nothing and "Nenhum recibo com esta busca." in nothing
+    wrong = finance.post(url(ready, "receipts"), {"q": "", "issued_from": "2026-12-10", "issued_to": "2026-12-01"})
+    assert wrong.status_code == 400
+    assert client_for(ready.a.doctor).get(url(ready, "receipts")).status_code == 404
+    outsider = client_for(ready.b.finance).post(url(ready, "receipts", organization=ready.org_b), {"q": receipt.number})
+    # The term comes back in its field only; organization B has no receipt of A.
+    assert "Nenhum recibo com esta busca." in outsider.content.decode()

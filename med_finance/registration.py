@@ -314,6 +314,7 @@ def register_receipts() -> None:
                 "professional_name",
                 "professional_council",
                 "professional_tax_id",
+                "details",
                 "seal_digest",
             ),
             write_fields=(),

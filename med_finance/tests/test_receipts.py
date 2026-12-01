@@ -161,3 +161,130 @@ def test_seal_contract(ready):
         foreign=lambda: ready.as_user(ready.b.reception, ready.org_b),
         extra=receipt_extra,
     )
+
+
+# ------------------------------------------------------------------ what the receipt brings and the searches (#215)
+
+PATIENT_CPF = "39053344705"
+PRACTICE_CNPJ = "11222333000181"
+
+
+def set_practice(ready, **values):
+    from applications.med_scheduling.service_api import SchedulingService
+
+    with ready.as_user(ready.a.admin) as admin:
+        practice = SchedulingService().practice(actor=admin)
+        return SchedulingService().update_practice(
+            actor=admin, changes=tuple(values.items()), expected_revision=practice.revision
+        )
+
+
+def test_the_details_enter_the_seal_only_when_the_receipt_has_them():
+    """Unit: a receipt sealed before the details keeps its digest (the extra is the same as it was)."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    old = SimpleNamespace(charge_id=uuid4(), payment_id=uuid4(), details={})
+    assert receipt_extra(old) == {"references": {"charge": old.charge_id, "payment": old.payment_id}}
+    new = SimpleNamespace(charge_id=old.charge_id, payment_id=old.payment_id, details={"balance": 0})
+    assert receipt_extra(new)["details"] == {"balance": 0}
+
+
+def test_the_receipt_of_an_appointment_brings_the_clinic_the_professional_and_the_day(ready):
+    from .helpers import book
+
+    set_practice(
+        ready,
+        legal_name="Clínica Central Ltda",
+        tax_id=PRACTICE_CNPJ,
+        address="Rua das Flores, 100",
+        city="São Paulo",
+        state="SP",
+        phone="(11) 3333-4444",
+    )
+    patient = new_patient(ready, full_name="Maria Reembolso", cpf=PATIENT_CPF)
+    appointment = book(ready, patient)
+    with ready.as_user(ready.a.reception) as actor:
+        charge = service().charge_for_appointment(actor=actor, appointment_id=appointment.sysid, idempotency_key="c")
+        service().register_payment(
+            actor=actor,
+            charge_id=charge.charge.sysid,
+            method="credit_card",
+            amount=10000,
+            installments=3,
+            expected_revision=charge.charge.revision,
+            idempotency_key="partial",
+        )
+        (receipt,) = service().receipts(actor=actor, charge_id=charge.charge.sysid).items
+    assert (receipt.issuer_name, receipt.issuer_document) == ("Clínica Central Ltda", PRACTICE_CNPJ)
+    assert (receipt.issuer_address, receipt.issuer_phone) == ("Rua das Flores, 100 · São Paulo/SP", "1133334444")
+    # The patient who pays: the CPF is the payer's.
+    assert (receipt.payer_name, receipt.payer_document) == ("Maria Reembolso", PATIENT_CPF)
+    assert (receipt.professional_name, receipt.professional_council) == ("Dra. Ana", "CRM-SP 123456")
+    assert (receipt.appointment_code, receipt.service_at) == (appointment.code, appointment.starts_at)
+    assert (receipt.installments, receipt.charge_code, receipt.charge_total, receipt.balance) == (
+        3,
+        charge.charge.code,
+        25000,
+        15000,
+    )
+    # Moving the clinic later does not change the receipt already issued, nor its seal.
+    set_practice(ready, address="Avenida Nova, 2000")
+    with ready.as_user(ready.a.reception) as actor:
+        again = service().receipt(actor=actor, receipt_id=receipt.sysid)
+        assert again.issuer_address == "Rua das Flores, 100 · São Paulo/SP"
+        assert service().verify_receipt(actor=actor, receipt_id=receipt.sysid)
+
+
+def test_a_payer_other_than_the_patient_keeps_its_own_document(ready):
+    patient = new_patient(ready, full_name="Lucas Menor", cpf=PATIENT_CPF)
+    with ready.as_user(ready.a.reception) as actor:
+        charge = service().create_charge(
+            actor=actor,
+            patient_id=patient.sysid,
+            items=(ChargeItemInput(code="C1"),),
+            payer_name="Juliana Mãe",
+            payer_document="52998224725",
+            idempotency_key="payer",
+        )
+        service().register_payment(
+            actor=actor,
+            charge_id=charge.charge.sysid,
+            method="pix",
+            amount=25000,
+            expected_revision=charge.charge.revision,
+            idempotency_key="all",
+        )
+        (receipt,) = service().receipts(actor=actor, charge_id=charge.charge.sysid).items
+    assert (receipt.payer_name, receipt.payer_document, receipt.patient_name) == (
+        "Juliana Mãe",
+        "52998224725",
+        "Lucas Menor",
+    )
+    assert (receipt.balance, receipt.installments, receipt.appointment_code, receipt.service_at) == (0, 1, "", None)
+
+
+def test_receipts_and_charges_are_found_by_number_patient_and_period(ready):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    first = new_patient(ready, full_name="Fernanda Busca")
+    other = new_patient(ready, full_name="Outra Pessoa")
+    paid(ready, "f1", patient=first)
+    paid(ready, "o1", patient=other)
+    today = timezone.localdate()
+    with ready.as_user(ready.a.reception) as actor:
+        mine = service().receipts(actor=actor, patient_ids=(first.sysid,)).items
+        assert [item.patient_name for item in mine] == ["Fernanda Busca"] and mine[0].patient_id == first.sysid
+        by_number = service().receipts(actor=actor, number=mine[0].number).items
+        assert [item.sysid for item in by_number] == [mine[0].sysid]
+        assert len(service().receipts(actor=actor, start=today, end=today).items) == 2
+        assert service().receipts(actor=actor, start=today + timedelta(days=1)).items == ()
+        charges = service().charges(actor=actor, patient_ids=(first.sysid,)).items
+        assert len(charges) == 1
+        assert [item.sysid for item in service().charges(actor=actor, code=charges[0].code).items] == [charges[0].sysid]
+        assert service().charges(actor=actor, patient_ids=()).items == ()
+    with ready.as_user(ready.b.reception, ready.org_b) as outsider:
+        assert service().receipts(actor=outsider, number=mine[0].number).items == ()
+        assert service().charges(actor=outsider, patient_ids=(first.sysid,)).items == ()

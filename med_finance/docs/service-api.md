@@ -96,12 +96,12 @@ The panels other apps add to the charge page, in order; only active apps.
 - **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
-#### `charges(*, actor, patient_id=None, status=None, desk_id=None, start=None, end=None, outstanding=False, cursor=None, page_size=50) -> Page[ChargeInfo]`
+#### `charges(*, actor, patient_id=None, status=None, desk_id=None, start=None, end=None, outstanding=False, cursor=None, page_size=50, patient_ids=None, code='') -> Page[ChargeInfo]`
 
 Charges of the desks the actor reads, newest first, by patient, status, desk, due date or balance to receive.
 
 - **Autorização:** leitura de cada caixa.
-- **Erros:** InvalidInput para situação, datas, ``outstanding``, cursor ou tamanho inválidos.
+- **Erros:** InvalidInput para situação, datas, ``outstanding``, pacientes, número, cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
 #### `charges_for_origin(*, actor, origin_app, origin_key) -> tuple[ChargeInfo, ...]`
@@ -256,12 +256,12 @@ The panels other apps add to the receipt page, in order; only active apps.
 - **Erros:** NotFound para recibo inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
-#### `receipts(*, actor, charge_id=None, year=None, cursor=None, page_size=50) -> Page[ReceiptInfo]`
+#### `receipts(*, actor, charge_id=None, year=None, cursor=None, page_size=50, number='', patient_ids=None, start=None, end=None) -> Page[ReceiptInfo]`
 
-Receipts of the desks the actor reads, newest first, by charge or year.
+Receipts of the desks the actor reads, newest first, by charge, year, number, patients or period (#215).
 
 - **Autorização:** leitura de cada caixa.
-- **Erros:** InvalidInput para ano, cursor ou tamanho inválidos.
+- **Erros:** InvalidInput para ano, número, pacientes, datas, cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
 #### `receivables(*, actor, as_of=None) -> ReceivablesReport`
@@ -655,6 +655,15 @@ An item of a price list with the amount in force today (#212).
 | `void_reason` | `str` |
 | `voided_at` | `datetime | None` |
 | `revision` | `int` |
+| `issuer_address` | `str` |
+| `issuer_phone` | `str` |
+| `charge_code` | `str` |
+| `charge_total` | `int | None` |
+| `balance` | `int | None` |
+| `installments` | `int` |
+| `appointment_code` | `str` |
+| `service_at` | `datetime | None` |
+| `patient_id` | `UUID | None` |
 
 ### `ReceiptPanel`
 
@@ -773,3 +782,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_charge_panel` (use `med_finance.charge_panels`) e `register_receipt_panel` (use `med_finance.receipt_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `charge_panels` e `receipt_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
 | 0.5.0 | Preço com vigência (#212): `change_price`, `price_item`, `price_history` e `PriceChangeInfo`; `valid_from`, `next_amount` e `next_valid_from` no fim de `PriceItemInfo`, com padrão, e `amount` passa a ser o valor que vale hoje; um `amount` em `update_price_item` vira vigência a partir de hoje; código repetido em `add_price_item` é `Conflict("duplicate_code")` (era `integrity_conflict`) com a mensagem que diz o código |
 | 0.5.0 | Conta ligada à consulta (#213): `appointment_billing` (`AppointmentBilling`), `charge_appointment` (`ChargeAppointmentInfo`) e `unbilled_appointments` (`UnbilledAppointment`); `create_charge` recusa a segunda conta viva da consulta com `Conflict("appointment_charged")` e a consulta cancelada ou com falta; `charge_for_appointment` devolve a conta viva da consulta, feita por qualquer caminho, e cria outra, sem a origem, depois de cancelada a primeira |
+| 0.5.0 | Recibo completo e buscas (#215): `issuer_address`, `issuer_phone`, `charge_code`, `charge_total`, `balance`, `installments`, `appointment_code`, `service_at` e `patient_id` no fim de `ReceiptInfo`, com padrão (vazios num recibo anterior); o recibo do paciente pagador leva o CPF dele em `payer_document`; `charges(patient_ids=, code=)` e `receipts(number=, patient_ids=, start=, end=)`, com padrão |

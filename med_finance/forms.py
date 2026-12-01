@@ -342,6 +342,40 @@ class ChargesFilterForm(forms.Form):
         return self.cleaned_data.get(name) if name not in self.errors else None
 
 
+class ReceiptSearchForm(forms.Form):
+    """The search of receipts (#215), sent by POST: the patient's name or CPF never lands in the URL."""
+
+    q = forms.CharField(
+        label=_("Número do recibo ou paciente"),
+        max_length=100,
+        required=False,
+        help_text=_("O número, como 2026/000003, ou o nome, o CPF, o código ou o telefone do paciente."),
+        widget=forms.TextInput(attrs={"type": "search", "autocomplete": "off", "spellcheck": "false"}),
+    )
+    issued_from = forms.DateField(
+        label=_("Emitido de"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+    issued_to = forms.DateField(
+        label=_("Emitido até"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+
+    def clean_q(self) -> str:
+        return self.cleaned_data["q"].strip()
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        first, last = data.get("issued_from"), data.get("issued_to")
+        if first and last and first > last:
+            self.add_error("issued_to", _("Use uma data igual ou depois de “Emitido de”."))
+        return data
+
+
 class ReasonForm(forms.Form):
     """The reason of a confirmation, as long as the service takes for that action (#158)."""
 

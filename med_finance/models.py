@@ -305,6 +305,10 @@ class Receipt(SealableMixin, OrganizationRecord):
     professional_name = models.CharField(max_length=200, blank=True)
     professional_council = models.CharField(max_length=60, blank=True)
     professional_tax_id = models.CharField(max_length=11, blank=True)
+    # What else the receipt photographs (#215): the clinic's address and phone, the charge's number,
+    # total and balance after the payment, the installments and the appointment's code and date.
+    # Outside ``seal_fields`` so the receipts sealed before keep their digest: the extra covers it.
+    details = models.JSONField(default=dict, blank=True)
     # The references are immutable from creation; the seal digest covers them through the extra.
     seal_fields = (
         "number",
@@ -321,7 +325,7 @@ class Receipt(SealableMixin, OrganizationRecord):
         "professional_council",
         "professional_tax_id",
     )
-    immutable_fields = ("charge_id", "payment_id")
+    immutable_fields = ("charge_id", "payment_id", "details")
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [

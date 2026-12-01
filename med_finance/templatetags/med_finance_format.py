@@ -87,6 +87,26 @@ def finance_marker(tone: object) -> str:
 
 
 @register.filter
+def tax_id(value: object) -> str:
+    """``12345678909`` → ``123.456.789-09`` and a CNPJ with its dots, bar and dash; anything else as it came (#215)."""
+    digits = "".join(char for char in str(value or "") if char.isdigit())
+    if len(digits) == 11:
+        return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+    if len(digits) == 14:
+        return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+    return str(value or "")
+
+
+@register.filter
+def phone(value: object) -> str:
+    """``1133334444`` → ``(11) 3333-4444`` and a mobile with nine digits; anything else as it came (#215)."""
+    digits = "".join(char for char in str(value or "") if char.isdigit())
+    if len(digits) in (10, 11):
+        return f"({digits[:2]}) {digits[2:-4]}-{digits[-4:]}"
+    return str(value or "")
+
+
+@register.filter
 def in_words(value: object) -> str:
     from ..money_words import amount_words
 

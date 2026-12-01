@@ -466,13 +466,53 @@ def _query_date(request: HttpRequest, name: str) -> Any:
         raise Http404 from None
 
 
+CHARGE_CODE = r"[Cc]0*\d{1,8}"
+RECEIPT_NUMBER = r"(\d{4})/0*(\d{1,6})"
+
+
+def _search_patients(request: HttpRequest, query: str) -> tuple[UUID, ...]:
+    """The patients a search term finds (name, CPF, code or phone), by the patients' service; none on a refusal.
+
+    A CPF typed with its dots and dash ("390.533.447-05") goes as its 11 digits.
+    """
+    import re
+
+    if re.fullmatch(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}", query):
+        query = re.sub(r"\D", "", query)
+    try:
+        return tuple(
+            item.sysid for item in PatientService().search(actor=request.user, query=query, page_size=100).items
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        return ()
+
+
+def _search_term(request: HttpRequest) -> str:
+    """The search term of a list, posted (#215): a name or a CPF never lands in the URL, as in the patients."""
+    if request.method != "POST":
+        return ""
+    return request.POST.get("q", "").strip()[:100]
+
+
 @clinic_page()
 def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The charges, filtered by status ("A receber" too) and due dates; the filter travels in the query string."""
+    """The charges, filtered by status ("A receber" too) and due dates; the filter travels in the query string.
+
+    The search by patient (name, CPF, code or phone) or by the charge's number goes by POST (#215).
+    """
+    import re
+
     from django.utils.http import urlencode
 
     from .models import Charge
 
+    query = _search_term(request)
+    searched: dict[str, Any] = {}
+    if query:
+        if re.fullmatch(CHARGE_CODE, query):
+            searched["code"] = "C" + re.sub(r"\D", "", query).zfill(8)
+        else:
+            searched["patient_ids"] = _search_patients(request, query)
     statuses = ((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices)
     form = finance_forms.ChargesFilterForm(request.GET or None, statuses=statuses, auto_id="%s")
     valid = form.is_valid() if form.is_bound else True
@@ -488,16 +528,17 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             outstanding=status == OUTSTANDING,
             start=due_from,
             end=due_to,
-            cursor=request.GET.get("cursor") or None,
+            cursor=None if query else request.GET.get("cursor") or None,
             page_size=50,
+            **searched,
         )
     except InvalidInput:
         raise Http404 from None
     names = _patients(request, [item.patient_id for item in page.items])
-    query = _charges_query(status=status, due_from=due_from, due_to=due_to)
+    filters = _charges_query(status=status, due_from=due_from, due_to=due_to)
     next_url = ""
-    if page.next_cursor:
-        next_url = "?" + "&".join(part for part in (query, urlencode({"cursor": page.next_cursor})) if part)
+    if page.next_cursor and not query:
+        next_url = "?" + "&".join(part for part in (filters, urlencode({"cursor": page.next_cursor})) if part)
     return render(
         request,
         "med_finance/charges.html",
@@ -507,7 +548,9 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             status=status,
             due_from=due_from,
             due_to=due_to,
-            filtered=bool(query) or not valid,
+            query=query,
+            more_found=bool(query and page.next_cursor),
+            filtered=bool(filters) or bool(query) or not valid,
             filter_form=form,
             next_url=next_url,
             rows=[{"charge": item, "patient": names.get(item.patient_id)} for item in page.items],
@@ -765,6 +808,7 @@ def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, 
             # #132: straight to the receipt, whose first action is printing it.
             receipt = _receipt_of(request, charge_id, received[0].sysid)
             if receipt is not None:
+                _mark_issued(request, receipt.sysid)
                 return redirect("med_finance:receipt", organization_id, receipt.sysid)
             return redirect("med_finance:charge", organization_id, charge_id)
         return charge_view(request, organization_id=organization_id, charge_id=charge_id, payment_form=form, status=400)
@@ -971,13 +1015,81 @@ def _practice(request: HttpRequest) -> Any:
         return None
 
 
+# The receipts issued in this browser session and not printed yet: their first print is the original (#215).
+ISSUED_KEY = "med_finance.issued_receipts"
+
+
+def _mark_issued(request: HttpRequest, receipt_id: UUID) -> None:
+    issued = [item for item in request.session.get(ISSUED_KEY, []) if item != str(receipt_id)][-19:]
+    request.session[ISSUED_KEY] = [*issued, str(receipt_id)]
+
+
+def _first_print(request: HttpRequest, receipt_id: UUID) -> bool:
+    """Whether this print is the original: the first one, by who issued it, in the session it was issued."""
+    issued = request.session.get(ISSUED_KEY, [])
+    if str(receipt_id) not in issued:
+        return False
+    request.session[ISSUED_KEY] = [item for item in issued if item != str(receipt_id)]
+    return True
+
+
 @clinic_page()
 def receipt_print(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
+    """The receipt to print: the first print after issuing it is the original; any other is the "2ª via" (#215)."""
+    from django.utils import timezone
+
     receipt = _receipt(request, receipt_id)
+    original = _first_print(request, receipt.sysid)
     return render(
         request,
         "med_finance/receipt_print.html",
-        _context(organization_id, receipt=receipt, practice=_practice(request)),
+        _context(
+            organization_id,
+            receipt=receipt,
+            # A receipt issued before the details (0.5.0) has no photograph of the address: today's one.
+            practice=None if receipt.issuer_address else _practice(request),
+            second_copy=not original,
+            printed_at=timezone.now(),
+        ),
+    )
+
+
+@clinic_page()
+def receipts_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The receipts, newest first; the search by number, patient or period goes by POST (#215)."""
+    import re
+
+    if not _service().desks(actor=request.user):
+        raise Http404
+    form = finance_forms.ReceiptSearchForm(request.POST if request.method == "POST" else None)
+    query, searched = "", {}
+    valid = True
+    if form.is_bound:
+        valid = form.is_valid()
+        if valid:
+            query = form.cleaned_data["q"]
+            searched = {"start": form.cleaned_data["issued_from"], "end": form.cleaned_data["issued_to"]}
+            found = re.fullmatch(RECEIPT_NUMBER, query) if query else None
+            if found:
+                searched["number"] = f"{found.group(1)}/{found.group(2).zfill(6)}"
+            elif query:
+                searched["patient_ids"] = _search_patients(request, query)
+    try:
+        page = _service().receipts(actor=request.user, page_size=50, **searched)
+    except InvalidInput:
+        raise Http404 from None
+    names = _patients(request, [item.patient_id for item in page.items if item.patient_id])
+    return render(
+        request,
+        "med_finance/receipts.html",
+        _context(
+            organization_id,
+            form=form,
+            searched=form.is_bound,
+            more_found=bool(page.next_cursor),
+            rows=[{"receipt": item, "patient": names.get(item.patient_id)} for item in page.items],
+        ),
+        status=200 if valid else 400,
     )
 
 

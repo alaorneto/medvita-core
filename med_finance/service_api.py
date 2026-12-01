@@ -615,9 +615,21 @@ class ReceiptInfo:
     void_reason: str
     voided_at: datetime | None
     revision: int
+    # What the receipt photographed besides the columns (#215); empty on a receipt issued before 0.5.0.
+    issuer_address: str = ""
+    issuer_phone: str = ""
+    charge_code: str = ""
+    charge_total: int | None = None
+    balance: int | None = None
+    installments: int = 1
+    appointment_code: str = ""
+    service_at: datetime | None = None
+    patient_id: UUID | None = None
 
 
-def receipt_info(row: Receipt, void: ReceiptVoid | None = None) -> ReceiptInfo:
+def receipt_info(row: Receipt, void: ReceiptVoid | None = None, *, patient_id: UUID | None = None) -> ReceiptInfo:
+    details = row.details or {}
+    service_at = details.get("service_at")
     return ReceiptInfo(
         row.pk,
         row.charge_id,
@@ -640,6 +652,15 @@ def receipt_info(row: Receipt, void: ReceiptVoid | None = None) -> ReceiptInfo:
         void.reason if void is not None else "",
         as_utc(void.voided_at) if void is not None else None,
         row.revision,
+        str(details.get("issuer_address", "")),
+        str(details.get("issuer_phone", "")),
+        str(details.get("charge_code", "")),
+        details.get("charge_total"),
+        details.get("balance"),
+        int(details.get("installments", 1)),
+        str(details.get("appointment_code", "")),
+        datetime.fromisoformat(service_at) if service_at else None,
+        patient_id,
     )
 
 
@@ -680,12 +701,27 @@ class PaymentFiscalData:
 
 
 def receipt_extra(receipt: Receipt) -> dict[str, Any]:
-    """What the seal digest covers besides the frozen columns: the immutable references."""
-    return {"references": {"charge": receipt.charge_id, "payment": receipt.payment_id}}
+    """What the seal digest covers besides the frozen columns: the immutable references and the details.
+
+    The details (#215) enter only when the receipt has them: a receipt sealed before them keeps its digest.
+    """
+    extra: dict[str, Any] = {"references": {"charge": receipt.charge_id, "payment": receipt.payment_id}}
+    if receipt.details:
+        extra["details"] = receipt.details
+    return extra
 
 
 def _receipt_with_void(row: Receipt) -> ReceiptInfo:
-    return receipt_info(row, ReceiptVoid.objects.filter(receipt=row).first())
+    patient_id = Charge.objects.filter(pk=row.charge_id).values_list("patient_id", flat=True).first()
+    return receipt_info(row, ReceiptVoid.objects.filter(receipt=row).first(), patient_id=patient_id)
+
+
+def _practice_address(practice: Any) -> str:
+    """The address of the practice in one line, as the receipt prints it."""
+    if practice is None:
+        return ""
+    place = "/".join(part for part in (practice.city, practice.state) if part)
+    return " · ".join(part for part in (practice.address, place) if part)
 
 
 def _has_live_receipt(payment: Payment) -> bool:
@@ -734,10 +770,24 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
     if payment.status != Payment.Status.REGISTERED:
         raise Conflict("reversed", gettext("Pagamento estornado não recebe recibo."))
     charge = payment.charge
-    patient = PatientService().summary(actor=actor, patient_id=charge.patient_id)
+    patient = PatientService().get(actor=actor, patient_id=charge.patient_id)
     practice, professional = _parties(actor, charge)
     issuer_name, issuer_document = (practice.legal_name or practice.name, practice.tax_id) if practice else ("", "")
     description = _description(charge)
+    # What the patient asks for a refund or the income tax (#215), photographed with the seal.
+    details: dict[str, Any] = {
+        "issuer_address": _practice_address(practice),
+        "issuer_phone": practice.phone if practice else "",
+        "charge_code": charge.code,
+        "charge_total": charge.total,
+        "balance": max(charge.total - charge.paid_total, 0),
+        "installments": payment.installments,
+    }
+    if charge.appointment_id is not None:
+        appointment = _appointment_of(actor, charge.appointment_id)
+        if appointment.readable:
+            details["appointment_code"] = appointment.code
+            details["service_at"] = appointment.starts_at.isoformat()
     issued_at = timezone.now()
     require_parent_action(Receipt, charge, user=actor, action="create")
     number = SequenceService().next_number(actor=actor, key=RECEIPT_SEQUENCE, at=issued_at)
@@ -751,7 +801,8 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         amount=payment.amount,
         method=payment.method,
         payer_name=charge.payer_name or patient.display_name,
-        payer_document=charge.payer_document,
+        # The patient who pays is the payer: the CPF goes too (#215).
+        payer_document=charge.payer_document if charge.payer_name else (charge.payer_document or patient.cpf),
         patient_name=patient.display_name,
         description=description or gettext("Atendimento"),
         issuer_name=issuer_name or gettext("Consultório"),
@@ -759,6 +810,7 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         professional_name=professional.display_name if professional else "",
         professional_council=professional.council_label if professional else "",
         professional_tax_id=professional.tax_id if professional else "",
+        details=details,
     )
     receipt.save()
     sealed = seal_record(receipt, user=actor, expected_revision=receipt.revision, extra=receipt_extra(receipt))
@@ -1106,6 +1158,12 @@ def _add_price_change(actor: Any, item: PriceItem, amount: int, valid_from: date
     change.save()
     # The item's revision moves with its price: a page opened before the change does not save over it.
     item.save(update_fields={"updated_at"})
+
+
+def _patient_ids(value: object) -> tuple[UUID, ...]:
+    if not isinstance(value, tuple) or len(value) > 200:
+        raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
+    return tuple(as_uuid(item, field="patient_ids") for item in value)
 
 
 def _grant(actor: Any, table: str, record_id: UUID, groups: tuple[UUID, ...], actions: tuple[str, ...]) -> None:
@@ -1857,13 +1915,17 @@ class FinanceService(ServiceAPI):
         outstanding: bool = False,
         cursor: str | None = None,
         page_size: int = 50,
+        patient_ids: tuple[UUID, ...] | None = None,
+        code: str = "",
     ) -> Page[ChargeInfo]:
         """Charges of the desks the actor reads, newest first, by patient, status, desk, due date or balance to receive.
 
         ``outstanding`` keeps only the charges with a balance to receive (open or partially paid);
-        ``start`` and ``end`` bound the due date, both included.
+        ``start`` and ``end`` bound the due date, both included. ``patient_ids`` (up to 200) keeps the
+        charges of those patients, as a patient search found them, and ``code`` the charge of that
+        number (#215).
         Autorização: leitura de cada caixa.
-        Erros: InvalidInput para situação, datas, ``outstanding``, cursor ou tamanho inválidos.
+        Erros: InvalidInput para situação, datas, ``outstanding``, pacientes, número, cursor ou tamanho inválidos.
         Efeitos: nenhum.
         """
         from skeleton.access.policies import authorized_queryset
@@ -1871,6 +1933,12 @@ class FinanceService(ServiceAPI):
         rows = authorized_queryset(Charge, user=actor, action="read")
         if patient_id is not None:
             rows = rows.filter(patient_id=as_uuid(patient_id, field="patient_id"))
+        if patient_ids is not None:
+            rows = rows.filter(patient_id__in=_patient_ids(patient_ids))
+        if not isinstance(code, str) or len(code) > 20:
+            raise InvalidInput({"code": [gettext("Use até 20 caracteres.")]})
+        if code:
+            rows = rows.filter(code=code.strip().upper())
         if desk_id is not None:
             rows = rows.filter(desk_id=as_uuid(desk_id, field="desk_id"))
         if status is not None:
@@ -2189,11 +2257,17 @@ class FinanceService(ServiceAPI):
         year: int | None = None,
         cursor: str | None = None,
         page_size: int = 50,
+        number: str = "",
+        patient_ids: tuple[UUID, ...] | None = None,
+        start: date | None = None,
+        end: date | None = None,
     ) -> Page[ReceiptInfo]:
-        """Receipts of the desks the actor reads, newest first, by charge or year.
+        """Receipts of the desks the actor reads, newest first, by charge, year, number, patients or period (#215).
 
+        ``number`` is the receipt's ("2026/000003"); ``patient_ids`` (up to 200) keeps the receipts of
+        those patients' charges; ``start`` and ``end`` bound the local day of issue, both included.
         Autorização: leitura de cada caixa.
-        Erros: InvalidInput para ano, cursor ou tamanho inválidos.
+        Erros: InvalidInput para ano, número, pacientes, datas, cursor ou tamanho inválidos.
         Efeitos: nenhum.
         """
         from skeleton.access.policies import authorized_queryset
@@ -2205,6 +2279,17 @@ class FinanceService(ServiceAPI):
             if type(year) is not int or not 2000 <= year <= 2200:
                 raise InvalidInput({"year": [gettext("Informe um ano.")]})
             rows = rows.filter(issued_at__year=year)
+        if not isinstance(number, str) or len(number) > 20:
+            raise InvalidInput({"number": [gettext("Use até 20 caracteres.")]})
+        if number:
+            rows = rows.filter(number=number.strip())
+        if patient_ids is not None:
+            rows = rows.filter(charge__patient_id__in=_patient_ids(patient_ids))
+        for value, name, lookup in ((start, "start", "issued_at__date__gte"), (end, "end", "issued_at__date__lte")):
+            if value is not None:
+                if not isinstance(value, date) or isinstance(value, datetime):
+                    raise InvalidInput({name: [gettext("Informe uma data.")]})
+                rows = rows.filter(**{lookup: value})
         return paginate(
             rows.order_by("-issued_at", "-sysid"),
             convert=_receipt_with_void,

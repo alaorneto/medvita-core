@@ -21,6 +21,7 @@ urlpatterns = [
     path("charges/<uuid:charge_id>/<slug:action>/", views.charge_action, name="charge_action"),
     path("payments/<uuid:payment_id>/reverse/", views.payment_reverse, name="payment_reverse"),
     path("appointments/<uuid:appointment_id>/collect/", views.collect, name="collect"),
+    path("receipts/", views.receipts_view, name="receipts"),
     path("receipts/<uuid:receipt_id>/", views.receipt_view, name="receipt"),
     path("receipts/<uuid:receipt_id>/print/", views.receipt_print, name="receipt_print"),
     path("receipts/<uuid:receipt_id>/void/", views.receipt_void, name="receipt_void"),

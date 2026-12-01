@@ -3,7 +3,10 @@
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{% translate "Contas" %}</h1><p class="page-description">{% translate "As contas dos caixas que você vê, das mais novas para as mais antigas." %}</p></div></div>
 {% with section="charges" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{# The search by patient or number goes by POST (#215): a name or a CPF never lands in the URL. #}
+<form method="post" class="filter-bar">{% csrf_token %}<div class="field"><label for="charge-search">{% translate "Paciente ou número da conta" %}</label><input id="charge-search" name="q" type="search" value="{{ query }}" maxlength="100" autocomplete="off" spellcheck="false"><p class="helptext">{% translate "O nome, o CPF, o código ou o telefone do paciente, ou o número da conta, como C00000004." %}</p></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "search" "size-4" %}{% translate "Buscar" %}</button>{% if query %}<a class="btn btn-ghost" href="?">{% translate "Limpar" %}</a>{% endif %}</div></form>
 {% include "skeleton/web/components/form-errors.html" with form=filter_form %}<form method="get" class="filter-bar">{% for field in filter_form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}<div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "filter" "size-4" %}{% translate "Filtrar" %}</button>{% if filtered %}<a class="btn btn-ghost" href="?">{% translate "Limpar" %}</a>{% endif %}</div></form>
 {% if filtered %}{% translate "Nenhuma conta com estes filtros." as empty_message %}{% translate "Mude a situação ou o vencimento, ou limpe os filtros." as empty_hint %}{% endif %}{% include "med_finance/_charge_rows.html" %}
+{% if more_found %}<p class="helptext mb-6">{% translate "Mostrando as 50 mais novas da busca: refine pelo número da conta ou pelo paciente." %}</p>{% endif %}
 {% include "skeleton/web/components/cursor-pagination.html" with next_url=next_url label=_("Mais antigas") %}
 {% endblock %}

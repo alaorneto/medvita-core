@@ -115,10 +115,11 @@ def test_the_desk_and_the_payment_show_the_hour_of_the_clinic(ready, monkeypatch
 def test_a_receipt_issued_after_midnight_utc_is_dated_by_the_clinic(ready, monkeypatch, subtests):
     _session, _charge, _payment, receipt = received(ready, ready.a, monkeypatch, opened=LATE, paid=LATE)
     clinic_day, utc_day = f"{OPENED:%d/%m/%Y}", f"{LATE:%d/%m/%Y}"
-    for name in ("receipt", "receipt_print"):
+    # The print of a receipt not issued in this session is the "2ª via" (#215): its reprint time is the clinic's too.
+    for name, expected in (("receipt", [clinic_day]), ("receipt_print", [f"{clinic_day} 22:30", clinic_day])):
         with subtests.test(name):
             html = page(ready, ready.a, name, receipt.sysid)
-            assert shown_at(html, LATE) == [clinic_day] and utc_day not in visible(html)
+            assert shown_at(html, LATE) == expected and utc_day not in visible(html)
 
 
 def test_organization_b_keeps_its_own_clock(ready, monkeypatch):
