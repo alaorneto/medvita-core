@@ -509,6 +509,8 @@ class LabOrder(SealableMixin, OrganizationRecord):
     class Status(models.TextChoices):
         DRAFT = "draft", gettext_lazy("Rascunho")
         ISSUED = "issued", gettext_lazy("Emitido")
+        # #201: a draft its author gave up; it keeps its number and its items, out of the lists.
+        DISCARDED = "discarded", gettext_lazy("Descartado")
 
     chart = models.ForeignKey(PatientChart, on_delete=models.PROTECT, related_name="+")
     patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
@@ -517,7 +519,7 @@ class LabOrder(SealableMixin, OrganizationRecord):
     author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
     clinical_indication = models.TextField(blank=True)
     encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
-    status = models.CharField(max_length=8, choices=Status.choices, default=Status.DRAFT)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     document = models.ForeignKey(ClinicalDocument, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     # The references are immutable from creation; the seal digest covers them through ``lab_order_extra``.
     seal_fields = ("code", "requested_at", "clinical_indication", "status", "document")
@@ -527,7 +529,8 @@ class LabOrder(SealableMixin, OrganizationRecord):
         constraints = OrganizationRecord.Meta.constraints + [
             models.UniqueConstraint(fields=("organization", "code"), name="med_records_lab_order_code"),
             models.CheckConstraint(
-                condition=Q(status="draft", document__isnull=True) | Q(status="issued", document__isnull=False),
+                condition=Q(status__in=("draft", "discarded"), document__isnull=True)
+                | Q(status="issued", document__isnull=False),
                 name="med_records_lab_order_document",
             ),
         ]

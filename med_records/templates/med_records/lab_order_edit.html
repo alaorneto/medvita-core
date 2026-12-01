@@ -25,4 +25,6 @@
 </section>
 <div class="form-actions editor-actions"><button type="submit" name="action" value="issue" class="btn btn-primary">{% med_icon "clinical_document" "size-4" %}{% translate "Revisar e emitir" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% translate "Salvar rascunho" %}</button></div>
 </form>
+{% url 'med_records:lab_order_discard' organization_id header.sysid as discard_url %}
+<div class="mt-8">{% include "skeleton/web/components/danger-zone.html" with heading_id="discard-heading" title=_("Descartar o rascunho") text=_("O rascunho do pedido sai das listas e não pode mais ser emitido; o número fica registrado como descartado.") url=discard_url label=_("Descartar o rascunho") %}</div>
 {% endblock %}

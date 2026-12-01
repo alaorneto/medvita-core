@@ -67,6 +67,7 @@ TONES = {
     # A lab order (#187): a draft, or issued as an exam request document.
     ("lab_order", "draft"): "neutral",
     ("lab_order", "issued"): "success",
+    ("lab_order", "discarded"): "neutral",  # #201: a draft its author gave up.
     # A lab result set (#188): a draft, confirmed, or corrected by a newer confirmed set.
     ("lab_results", "draft"): "neutral",
     ("lab_results", "confirmed"): "success",

@@ -1015,11 +1015,19 @@ class LabCell:
 
 @dataclass(frozen=True, slots=True)
 class LabTableColumn:
-    """One collection of the table: a confirmed set that no correction replaced."""
+    """One collection of the table: a confirmed set that no correction replaced.
+
+    Sets collected on the same day share a column while they have no exam in common (#201); the
+    first one gives ``result_set_id`` and ``code``, and ``set_ids`` and ``set_codes`` list them all.
+    ``lab_name`` names the laboratories of the column, for two columns of the same day.
+    """
 
     result_set_id: UUID
     code: str
     collected_on: date
+    set_ids: tuple[UUID, ...] = ()
+    set_codes: tuple[str, ...] = ()
+    lab_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1038,6 +1046,10 @@ class LabTableRow:
     cells: tuple[LabCell | None, ...]
     trend: str
     latest_flag: str
+    # #201: the heading the row is read under: the panel the exam was ordered under (``panel_code`` and its
+    # name) or, loose, the catalog group of the marker (empty code); both empty: "Outros exames", last.
+    panel_code: str = ""
+    panel_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -2047,6 +2059,8 @@ def _own_lab_order_draft(actor: Any, order_id: object, expected_revision: object
     order = _lab_order(actor, order_id, write=True, lock=True)
     if order.sealed_at is not None:
         raise Conflict("issued", gettext("O pedido já foi emitido e não muda."))
+    if order.status == LabOrder.Status.DISCARDED:
+        raise Conflict("discarded", gettext("O rascunho do pedido foi descartado."))
     if order.author_id != actor.pk:
         raise Forbidden(gettext("Só o autor altera o rascunho."))
     common.check_revision(order, expected_revision)
@@ -2074,6 +2088,7 @@ def _lab_order_info(actor: Any, order: LabOrder) -> LabOrderInfo:
     items = _order_items(actor, order)
     writable = (
         order.sealed_at is None
+        and order.status == LabOrder.Status.DRAFT
         and order.author_id == actor.pk
         and order.chart.archive_id in _writable_ids(actor, Archive)
     )
@@ -2321,6 +2336,57 @@ def _lab_results_info(actor: Any, result_set: LabResultSet) -> LabResultSetInfo:
         _pending_markers(actor, result_set, results),
         writable,
     )
+
+
+def _table_groups(
+    actor: Any, live: dict[UUID, LabResultSet], groups: dict[tuple[str, str], list[LabResult]]
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """The heading each row of the table is read under (#201), by the key of ``lab_table``: ``(panel_code, name)``.
+
+    The panel the exam was ordered under, in the newest set that came from a lab order; else the
+    catalog group of the marker ("Lipídios", "Tireoide"), with an empty code; ``("", "")`` for an
+    exam of neither (read last, under "Outros exames"). ``groups`` are the results of each row, oldest first.
+    """
+    from skeleton.access.policies import authorized_queryset
+
+    order_ids = {row.order_id for row in live.values() if row.order_id}
+    ordered: dict[tuple[UUID, tuple[str, str]], tuple[str, str]] = {}
+    items = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order_id__in=order_ids)
+    for item in items.exclude(panel_code=""):
+        key = ("g", item.marker_code) if item.marker_ref.startswith("g:") else ("a", item.marker_ref)
+        ordered[(item.order_id, key)] = (item.panel_code, item.panel_name or item.panel_code)
+    categories: dict[tuple[str, str], str] = {}
+    codes = [code for kind, code in groups if kind == "g"]
+    for code, category in (
+        LabMarker.objects.filter(code__in=codes).order_by("catalog_version").values_list("code", "category")
+    ):
+        categories[("g", code)] = category  # The newest version speaks last.
+    own = [ref.split(":", 1)[1] for kind, ref in groups if kind == "a"]
+    for pk, category in (
+        authorized_queryset(ArchiveLabMarker, user=actor, action="read")
+        .filter(pk__in=own)
+        .values_list("pk", "category")
+    ):
+        categories[("a", f"a:{pk}")] = category
+    labels = dict(LabCategory.choices)
+    headings = {}
+    for key, results in groups.items():
+        found = next(
+            (
+                ordered[(live[item.result_set_id].order_id, key)]
+                for item in reversed(results)
+                if (live[item.result_set_id].order_id, key) in ordered
+            ),
+            None,
+        )
+        category = categories.get(key, LabCategory.OTHER)
+        if found is not None:
+            headings[key] = found
+        elif category != LabCategory.OTHER and category in labels:
+            headings[key] = ("", str(labels[category]))
+        else:
+            headings[key] = ("", "")
+    return headings
 
 
 def _touch_results(result_set: LabResultSet) -> None:
@@ -4389,11 +4455,28 @@ class RecordsService(ServiceAPI):
         )
         return _lab_order_info(actor, sealed)
 
+    @service_method(read_only=False, since="0.5.0")
+    def discard_lab_order(self, *, actor: Any, order_id: UUID, expected_revision: int) -> LabOrderInfo:
+        """Discard the actor's lab order draft (#201): it leaves the lists and is never deleted.
+
+        O pedido passa a ``discarded`` com os itens e o número que consumiu; não volta a ser
+        rascunho, não é emitido nem recebe resultados.
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden para quem não é o autor; Conflict("issued") para pedido emitido;
+        Conflict("discarded") para pedido já descartado; Conflict("stale_revision").
+        Efeitos: grava a situação; nenhum evento.
+        """
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        order.status = LabOrder.Status.DISCARDED
+        order.save(update_fields={"status"})
+        return _lab_order_info(actor, order)
+
     @service_method(read_only=True, since="0.4.0")
     def lab_orders(self, *, actor: Any, chart_id: UUID) -> tuple[LabOrderHeader, ...]:
         """Headers of the chart's lab orders, newest first, without indication nor items.
 
-        Rascunhos aparecem a todos os leitores do arquivo, marcados como rascunho.
+        Rascunhos aparecem a todos os leitores do arquivo, marcados como rascunho; os descartados
+        (#201) não aparecem.
         Autorização: leitura do arquivo do prontuário.
         Erros: NotFound para prontuário ilegível.
         Efeitos: nenhum.
@@ -4406,6 +4489,7 @@ class RecordsService(ServiceAPI):
         rows = list(
             authorized_queryset(LabOrder, user=actor, action="read")
             .filter(chart=chart)
+            .exclude(status=LabOrder.Status.DISCARDED)
             .order_by("-requested_at", "-sysid")[:200]
         )
         counts = dict(
@@ -4797,17 +4881,21 @@ class RecordsService(ServiceAPI):
 
         As colunas são as ``columns`` coletas mais recentes entre os conjuntos confirmados que
         nenhuma correção confirmada substituiu (os da evolução), da mais antiga para a mais recente.
+        Conjuntos coletados no mesmo dia dividem a coluna enquanto não têm exame em comum (#201);
+        com exame repetido, o dia ganha outra coluna, com o laboratório no cabeçalho.
         Cada linha é um marcador que tem resultado em algum desses conjuntos (um do catálogo junta o
-        mesmo código em todas as versões), por nome, com o resultado de cada coluna, a tendência
-        entre os dois últimos valores numéricos e a marcação do resultado mais recente; rascunhos
-        não entram.
+        mesmo código em todas as versões), com o resultado de cada coluna, a tendência entre os dois
+        últimos valores numéricos e a marcação do resultado mais recente; rascunhos não entram. As
+        linhas vêm agrupadas pelo painel em que o exame foi pedido (no conjunto mais recente que veio
+        de um pedido) ou, sem pedido, pelo grupo do marcador no catálogo ("Lipídios", "Tireoide");
+        os grupos por nome, os exames sem nenhum dos dois por último, e dentro do grupo por nome.
         Autorização: leitura do arquivo do prontuário.
         Erros: NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
         Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
         """
         from skeleton.access.policies import authorized_queryset
 
-        from .labs import parse_decimal, trend
+        from .labs import day_columns, parse_decimal, trend
         from .trail import record_access
 
         if type(columns) is not int or not 1 <= columns <= LAB_TABLE_COLUMNS:
@@ -4815,16 +4903,20 @@ class RecordsService(ServiceAPI):
         chart = _chart(actor, chart_id)
         live = _live_sets(actor, chart)
         ordered = sorted(live.values(), key=_set_order)
-        shown = ordered[-columns:]
-        position = {row.pk: index for index, row in enumerate(shown)}
         groups: dict[tuple[str, str], list[LabResult]] = {}
+        exams: dict[UUID, set[tuple[str, str]]] = {}
         for row in authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
             key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
             groups.setdefault(key, []).append(row)
+            exams.setdefault(row.result_set_id, set()).add(key)
+        shown = day_columns([(row.pk, row.collected_on) for row in ordered], exams)[-columns:]
+        position = {sysid: index for index, column in enumerate(shown) for sysid in column}
         record_access(actor, chart, "view_lab_results", chart)
-        rows = []
         for results in groups.values():
             results.sort(key=lambda item: (_set_order(live[item.result_set_id]), item.position))
+        headings = _table_groups(actor, live, groups)
+        rows = []
+        for key, results in groups.items():
             cells: list[LabCell | None] = [None] * len(shown)
             for item in results:
                 if item.result_set_id in position:
@@ -4832,6 +4924,7 @@ class RecordsService(ServiceAPI):
                         item.result_set_id, item.value, item.value_text, item.unit, item.flag
                     )
             latest = results[-1]
+            panel_code, panel_name = headings[key]
             rows.append(
                 LabTableRow(
                     latest.marker_ref,
@@ -4841,12 +4934,37 @@ class RecordsService(ServiceAPI):
                     tuple(cells),
                     trend([parse_decimal(item.value) for item in results]),
                     latest.flag,
+                    panel_code,
+                    panel_name,
                 )
             )
-        rows.sort(key=lambda row: (row.marker_name.casefold(), row.marker_code, row.marker_ref))
+        rows.sort(
+            key=lambda row: (
+                not row.panel_name,
+                row.panel_name.casefold(),
+                row.panel_code,
+                row.marker_name.casefold(),
+                row.marker_code,
+                row.marker_ref,
+            )
+        )
+        days = [live[column[0]].collected_on for column in shown]
         return LabTable(
             chart.pk,
-            tuple(LabTableColumn(row.pk, row.code, row.collected_on) for row in shown),
+            tuple(
+                LabTableColumn(
+                    column[0],
+                    live[column[0]].code,
+                    live[column[0]].collected_on,
+                    tuple(column),
+                    tuple(live[sysid].code for sysid in column),
+                    # The laboratory tells two columns of the same day apart.
+                    ", ".join(dict.fromkeys(live[sysid].lab_name for sysid in column if live[sysid].lab_name))
+                    if days.count(live[column[0]].collected_on) > 1
+                    else "",
+                )
+                for column in shown
+            ),
             tuple(rows),
             len(ordered),
         )

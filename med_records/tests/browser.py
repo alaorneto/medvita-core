@@ -152,8 +152,9 @@ def payload(html: str, button: str, typed: dict[str, Any] | None = None) -> tupl
             continue
         if control.name not in data:
             data[control.name] = value
-        elif control.kind == "checkbox" and control.name not in typed:
-            # Every ticked box of a group goes, as the browser sends them.
+        elif control.name not in typed:
+            # Every field of a name goes, as the browser sends them: the ticked boxes of a group, the
+            # hidden rows of a table (#201: the ``refs`` of the results editor).
             sent = data[control.name]
             data[control.name] = [*(sent if isinstance(sent, list) else [sent]), value]
     if pressed.attrs.get("name"):

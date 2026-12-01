@@ -54,6 +54,7 @@ urlpatterns = [
     path("lab-orders/<uuid:order_id>/", views.lab_order_view, name="lab_order"),
     path("lab-orders/<uuid:order_id>/edit/", views.lab_order_edit, name="lab_order_edit"),
     path("lab-orders/<uuid:order_id>/issue/", views.lab_order_issue, name="lab_order_issue"),
+    path("lab-orders/<uuid:order_id>/discard/", views.lab_order_discard, name="lab_order_discard"),
     path("lab-orders/<uuid:order_id>/print/", views.lab_order_print, name="lab_order_print"),
     path("lab-results/<uuid:result_set_id>/", views.lab_results_view, name="lab_results"),
     path("lab-results/<uuid:result_set_id>/edit/", views.lab_results_edit, name="lab_results_edit"),

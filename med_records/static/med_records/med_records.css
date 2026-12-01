@@ -116,3 +116,15 @@
 .allergy-warning .section-heading { margin-bottom: 0.25rem; }
 .allergy-warning-list { margin: 0.25rem 0 0; padding-left: 1.25rem; list-style: disc; }
 .allergy-warning-list li { overflow-wrap: anywhere; }
+
+/* #201: the text and the results under review before they are sealed; the grid of exams under its panels. */
+.review-text { padding: 0.75rem 1rem; border: 1px solid var(--color-default); border-radius: 0.5rem; background: var(--color-neutral-primary); }
+.lab-grid-panel th { padding-top: 0.75rem; font-weight: 600; color: var(--color-heading); text-align: left; background: var(--color-canvas); }
+.lab-grid-date .cell-primary { display: block; }
+/* The name of the panel stays in view while the grid scrolls sideways, as the exam names do. */
+.lab-grid-panel-name { position: sticky; left: 0; display: inline-block; padding-right: 0.75rem; }
+/* On a phone the grid opens on the newest collection (its right end), the exam names still pinned on the left. */
+@media (max-width: 40rem) {
+  .lab-grid-scroll { direction: rtl; }
+  .lab-grid-scroll > .lab-grid { direction: ltr; min-width: 100%; }
+}

@@ -722,6 +722,7 @@ def _lab_grid(table: Any) -> list[dict[str, Any]]:
         arrow, label = TRENDS.get(row.trend, ("", ""))
         rows.append(
             {
+                "panel": row.panel_name or gettext("Outros exames"),
                 "name": row.marker_name,
                 "unit": row.unit,
                 "marker_id": row.marker_ref.split(":", 1)[1],
@@ -749,7 +750,17 @@ def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
         context.update(
             table=table,
             grid=_lab_grid(table),
-            hidden_sets=table.set_count - len(table.columns),
+            hidden_sets=table.set_count - sum(len(column.set_ids) for column in table.columns),
+            # #201: a column may hold the sets of one day; the panel rows span the whole table.
+            columns=[
+                {
+                    "collected_on": column.collected_on,
+                    "sets": list(zip(column.set_ids, column.set_codes, strict=True)),
+                    "lab_name": column.lab_name,
+                }
+                for column in table.columns
+            ],
+            column_span=len(table.columns) + 2,
             lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
             lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
             idempotency_key=uuid.uuid4().hex,
@@ -1918,6 +1929,9 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
             "header": header,
             "organization_id": organization_id,
             "strip_allergies": context["strip_allergies"],
+            # #201: the text that will be sealed, read in the review (the read is in the trail).
+            "body": context["info"].body,
+            "notice": context["info"].notice,
         },
     )
 
@@ -2187,7 +2201,7 @@ def lab_order_print(request: HttpRequest, organization_id: UUID, order_id: UUID)
 def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> Confirmation:
     from django.urls import reverse
 
-    context = _lab_order_context(request, organization_id, order_id)
+    context = _lab_order_context(request, organization_id, order_id, strip=True)
     header = context["header"]
     if not context["info"].writable:
         raise Http404
@@ -2202,7 +2216,51 @@ def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order
         submit_label=gettext("Emitir o pedido"),
         cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
         hidden={"revision": header.revision},
+        # #201: the exams by panel and the indication, as the order will be sealed.
+        template="med_records/lab_order_issue.html",
+        context={
+            key: context[key] for key in ("organization_id", "info", "header", "groups", "patient", "strip_allergies")
+        },
     )
+
+
+def _describe_lab_order_discard(request: HttpRequest, organization_id: UUID, order_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_order_context(request, organization_id, order_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404  # An issued or discarded order, or someone else's: nothing to discard.
+    return Confirmation(
+        title=gettext("Descartar o rascunho do pedido"),
+        eyebrow=header.code,
+        message=gettext(
+            "O rascunho sai das listas do prontuário e não pode mais ser emitido. Ele não é apagado: "
+            "o número fica registrado como descartado."
+        ),
+        submit_label=gettext("Descartar o rascunho"),
+        cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
+        hidden={"revision": header.revision},
+    )
+
+
+@never_cache
+@clinic_page()
+@confirmation_step(_describe_lab_order_discard)
+@require_POST
+def lab_order_discard(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    """Discard the author's lab order draft (#201); an issued one is refused and stays as it was."""
+    header = _lab_order_context(request, organization_id, order_id)["header"]
+    try:
+        with transaction.atomic():
+            _service().discard_lab_order(actor=request.user, order_id=order_id, expected_revision=_revision(request))
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, lab_order_conflict_text(error))
+        return redirect("med_records:lab_order", organization_id, order_id)
+    messages.success(request, gettext("Rascunho do pedido descartado."))
+    return redirect("med_records:patient_labs", organization_id, header.patient_id)
 
 
 @never_cache
@@ -2235,6 +2293,7 @@ def lab_order_conflict_text(error: Conflict) -> str:
     texts = {
         "empty": gettext("Acrescente ao menos um exame antes de emitir."),
         "issued": gettext("O pedido já foi emitido e não muda."),
+        "discarded": gettext("O rascunho do pedido foi descartado e não muda mais."),
         "professional_required": gettext("Só um profissional com conselho cadastrado na agenda emite o pedido."),
     }
     return texts.get(error.code) or conflict_text(error)
@@ -2365,6 +2424,13 @@ def _save_results(request: HttpRequest, info: Any) -> tuple[Any, dict[str, str]]
     return current, errors
 
 
+def _kept_rows(request: HttpRequest, info: Any) -> tuple[Any, ...]:
+    """The markers of the rows the page sent, in their order: a row found and not typed yet stays (#201)."""
+    refs = list(dict.fromkeys(request.POST.getlist("refs")))[:LAB_RESULT_ROWS]
+    usable = {item.ref: item for item in _usable_markers(request, info)}
+    return tuple(usable[ref] for ref in refs if ref in usable)
+
+
 def _usable_markers(request: HttpRequest, info: Any, query: str = "") -> tuple[Any, ...]:
     """The active markers of the set's archive (the catalog's current version and the own ones), found by ``query``."""
     archive_id = _service().chart(actor=request.user, chart_id=info.header.chart_id).archive_id
@@ -2490,14 +2556,17 @@ def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id:
             # The page again with what was typed, the rows of markers found before included.
             status, posted = 400, request.POST
             context = _lab_results_context(request, organization_id, result_set_id)
-            refs = request.POST.getlist("refs")[:LAB_RESULT_ROWS]
-            found = tuple(item for item in _usable_markers(request, info) if item.ref in refs)
+            found = _kept_rows(request, info)
         elif action == "confirm":
             return redirect("med_records:lab_results_confirm", organization_id, result_set_id)
         elif action == "search" and query:
             context = _lab_results_context(request, organization_id, result_set_id)
-            found = _usable_markers(request, info, query)[:SEARCH_RESULTS]
-            context["searched"] = True
+            # #201: the rows found before and still empty stay; the new ones come after them.
+            kept = _kept_rows(request, info)
+            new = _usable_markers(request, info, query)[:SEARCH_RESULTS]
+            found = (*kept, *(item for item in new if item.ref not in {row.ref for row in kept}))
+            context.update(searched=True, found_none=not new)
+            form = record_forms.LabResultsForm()  # The term was used: the field comes back empty.
         else:
             messages.success(request, gettext("Resultados salvos."))
             return redirect("med_records:lab_results_edit", organization_id, result_set_id)
@@ -2532,6 +2601,15 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
     if not context["info"].writable:
         raise Http404
     count = header.result_count
+    # #201: the results that will be sealed, each with its value, range and situation.
+    review = {
+        "organization_id": organization_id,
+        "info": context["info"],
+        "header": header,
+        "patient": context["patient"],
+        "rows": _result_rows(context["info"]),
+        "strip_allergies": _strip_allergies(request, header.chart_id),
+    }
     return Confirmation(
         title=gettext("Confirmar os resultados"),
         eyebrow=header.code,
@@ -2543,6 +2621,8 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
         submit_label=gettext("Confirmar os resultados"),
         cancel_url=reverse("med_records:lab_results_edit", args=(organization_id, result_set_id)),
         hidden={"revision": header.revision},
+        template="med_records/lab_results_confirm.html",
+        context=review,
     )
 
 

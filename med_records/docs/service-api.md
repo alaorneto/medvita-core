@@ -208,6 +208,14 @@ Discard the actor's draft encounter with its sections.
 - **Erros:** NotFound; Forbidden; Conflict("signed") para atendimento assinado; Conflict("stale_revision").
 - **Efeitos:** exclusão lógica das seções e do atendimento.
 
+#### `discard_lab_order(*, actor, order_id, expected_revision) -> LabOrderInfo`
+
+Discard the actor's lab order draft (#201): it leaves the lists and is never deleted.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para pedido emitido; Conflict("discarded") para pedido já descartado; Conflict("stale_revision").
+- **Efeitos:** grava a situação; nenhum evento.
+
 #### `document(*, actor, document_id, printing=False) -> DocumentInfo`
 
 One document with its text; the read (or the print, with ``printing``) is recorded in the trail.
@@ -1129,6 +1137,9 @@ One collection of the table: a confirmed set that no correction replaced.
 | `result_set_id` | `UUID` |
 | `code` | `str` |
 | `collected_on` | `date` |
+| `set_ids` | `tuple[UUID, ...]` |
+| `set_codes` | `tuple[str, ...]` |
+| `lab_name` | `str` |
 
 ### `LabTableRow`
 
@@ -1143,6 +1154,8 @@ One marker of the table: a cell per column (``None`` without a result in that se
 | `cells` | `tuple[LabCell | None, ...]` |
 | `trend` | `str` |
 | `latest_flag` | `str` |
+| `panel_code` | `str` |
+| `panel_name` | `str` |
 
 ### `MedicationInfo`
 
@@ -1327,4 +1340,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.4.0 | Exames na página do paciente (#189): `lab_table`, `lab_evolution`, `lab_latest_summary` e os DTOs `LabCell`, `LabTableColumn`, `LabTableRow`, `LabTable`, `LabEvolution` e `LabSetSummary`; a aba `med_records.labs` e o destaque `med_records.labs_out_of_range` |
 | 0.5.0 | Rascunho ligado à consulta (#199): `appointment_drafts` e `AppointmentDrafts`; `start_encounter(kind=None)` (o novo padrão) tira o tipo do tipo de atendimento da consulta, e o rascunho já leva `author_name` e `author_council` da ficha do autor; o tipo `assessment` ("Avaliação") em `Encounter.kind`, que `encounter_signed` também pode publicar |
 | 0.5.0 | Aviso de alergia na emissão (#198): `document_allergy_alerts`; `issue_document(confirmed_allergy_ids=())`, com padrão, e `Conflict("allergy")`; `allergy_confirmed` no fim de `DocumentHeader`, com padrão |
+| 0.5.0 | Revisão e arestas dos exames (#201): `discard_lab_order` e a situação `discarded` do pedido (fora de `lab_orders`); `set_ids`, `set_codes` e `lab_name` no fim de `LabTableColumn` (coletas do mesmo dia numa coluna) e `panel_code` e `panel_name` no fim de `LabTableRow` (o grupo da linha), com padrão |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
