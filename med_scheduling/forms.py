@@ -232,7 +232,7 @@ class BookForm(forms.Form):
     # The kind's way (first, empty) or a health plan card of the patient valid on the day (#207); the
     # page sets the choices once it knows the patient and the day.
     coverage = forms.ChoiceField(
-        label=_("Forma de pagamento"),
+        label=_("Pagamento"),
         required=False,
         help_text=_("Os convênios do cadastro do paciente válidos no dia da consulta."),
     )
