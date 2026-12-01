@@ -86,7 +86,7 @@ def lipid_order(clinic, chart, key="order"):
 
 def test_a_panel_order_is_issued_as_a_sealed_exam_request(ready, chart):
     first = draft(ready, chart, clinical_indication=INDICATION)
-    assert first.header.code.startswith("E") and len(first.header.code) == 9
+    assert first.header.code.startswith("X") and len(first.header.code) == 9
     assert first.header.status == "draft" and first.writable and first.document is None and first.text == ""
     assert draft(ready, chart, clinical_indication="outra").header.sysid == first.header.sysid
     ordered = add(ready, first, panel_code="lipid_profile")

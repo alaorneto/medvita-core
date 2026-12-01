@@ -221,7 +221,7 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
             organization=archive.organization,
             chart=chart,
             patient=chart.patient,
-            code=f"E{next(NUMBERS):08d}",
+            code=f"X{next(NUMBERS):08d}",
             requested_at=datetime(2026, 1, 4, tzinfo=UTC),
             author=archive.owner,
             clinical_indication="Rastreio",

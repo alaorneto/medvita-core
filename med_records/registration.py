@@ -443,7 +443,7 @@ def register_lab_orders() -> None:
         )
     )
     register_sequence(
-        SequenceSpec(key=LAB_ORDER_SEQUENCE, period="none", template="E{number:08d}", owner_app=APP_LABEL)
+        SequenceSpec(key=LAB_ORDER_SEQUENCE, period="none", template="X{number:08d}", owner_app=APP_LABEL)
     )
     register_event_type(
         EventType(
