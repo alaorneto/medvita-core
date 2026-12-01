@@ -13,7 +13,6 @@ import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from functools import wraps
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -28,10 +27,9 @@ from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_noop, ngettext
 from django.views.decorators.http import require_GET, require_POST
 
-from applications.med_patients.service_api import PatientService
+from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
 
 from . import board
 from . import forms as scheduling_forms
@@ -188,22 +186,15 @@ def _practice_or_none(request: HttpRequest) -> Any:
 
 
 def practice_page(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
-    """A tenant page on the practice's clock.
+    """A tenant page on the clinic's clock (``clinic_page`` of the patients app, #217).
 
-    The date filters of the templates and ``localdate()`` follow the active time zone, which the core
-    sets to the reader's preference. A practice has one clock, and the hours typed in the forms are
-    read on it, so the page activates it; with no practice set up yet the reader's stays.
+    The date filters of the templates and ``localdate()`` follow the active time zone. A practice
+    has one clock, and the hours typed in the forms are read on it, so the page activates the
+    practice's zone (this app's provider of the clinic's zone), whatever the reader's own; with no
+    practice readable, the organization's default and then the instance's, as every page of the
+    suite.
     """
-
-    @wraps(view)
-    def on_practice_clock(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
-        practice = _practice_or_none(request)
-        if practice is None:
-            return view(request, *args, **kwargs)
-        with dj_timezone.override(ZoneInfo(practice.timezone)):
-            return view(request, *args, **kwargs)
-
-    return tenant_page()(on_practice_clock)
+    return clinic_page()(view)
 
 
 def _day_param(request: HttpRequest, name: str = "date") -> date:
@@ -738,6 +729,8 @@ def _booking_plan(
             {
                 "value": slot.starts_at.isoformat(),
                 "local": slot.starts_at.astimezone(zone),
+                # The accessible name: the hour at the practice, not the UTC instant of the value (#217).
+                "label": f"{slot.starts_at.astimezone(zone):%H:%M}",
                 "picked": picked_mode == "booked" and slot.starts_at == picked_at,
                 "submit": gettext(labels[0]) % {"time": f"{slot.starts_at.astimezone(zone):%H:%M}"},
             }

@@ -1026,6 +1026,21 @@ def test_the_pages_follow_the_clock_of_the_practice_not_of_the_reader(ready, sub
         assert ">09:00</time>" in html and "Maria Paciente Secreta" in html
 
 
+def test_the_accessible_names_of_the_free_hours_are_the_practice_s(ready):
+    """#217: a screen reader says the hour of the practice, not the instant in UTC the value carries."""
+    query = {
+        "patient": ready.patient.sysid,
+        "schedule": ready.schedule.sysid,
+        "appointment_type": ready.kind.sysid,
+        "day": ready.monday.isoformat(),
+    }
+    html = assert_safe(client_for(ready.a.reception).get(url(ready, "book"), query))
+    named = re.findall(r'name="slot" value="([^"]+)"[^>]* aria-label="([^"]+)">', html)
+    assert named and len(named) == html.count('name="slot"')
+    assert all(f"{datetime.fromisoformat(value).astimezone(SP):%H:%M}" == label for value, label in named)
+    assert ("09:00" in dict(named).values()) and "12:00" not in dict(named).values()
+
+
 def test_the_pages_open_before_the_practice_is_set_up(clinic):
     client = client_for(clinic.a.admin)
 

@@ -18,10 +18,9 @@ from django.shortcuts import redirect, render
 from django.utils.translation import gettext
 from django.views.decorators.http import require_GET, require_POST
 
-from applications.med_patients.service_api import PatientService
+from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
 
 from . import forms as finance_forms
 from .service_api import ChargeItemInput, FinanceService
@@ -196,7 +195,7 @@ def _form_run(form: Any, action: Any) -> bool:
 # ------------------------------------------------------------------------------------ desk
 
 
-@tenant_page()
+@clinic_page()
 def desk_view(
     request: HttpRequest, organization_id: UUID, *, forms: dict[str, Any] | None = None, status: int = 200
 ) -> HttpResponse:
@@ -244,7 +243,7 @@ def desk_view(
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def session_open(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """Open the cash desk; from a charge (#148), the desk of that charge, and back to it.
 
@@ -278,7 +277,7 @@ def session_open(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def session_movement(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     form = finance_forms.MovementForm(request.POST)
     if form.is_valid() and _form_run(
@@ -298,7 +297,7 @@ def session_movement(request: HttpRequest, organization_id: UUID, session_id: UU
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     """Close the session in two steps (#119): what was counted against what is expected, then the close."""
     from django.urls import reverse
@@ -372,7 +371,7 @@ def _session_closed(request: HttpRequest, organization_id: UUID, session_id: UUI
     return redirect("med_finance:session", organization_id, session_id)
 
 
-@tenant_page()
+@clinic_page()
 def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     try:
         report = _service().session_report(actor=request.user, session_id=session_id)
@@ -437,7 +436,7 @@ def _query_date(request: HttpRequest, name: str) -> Any:
         raise Http404 from None
 
 
-@tenant_page()
+@clinic_page()
 def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The charges, filtered by status ("A receber" too) and due dates; the filter travels in the query string."""
     from django.utils.http import urlencode
@@ -487,7 +486,7 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@tenant_page()
+@clinic_page()
 def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     desks = _service().desks(actor=request.user)
     if not desks:
@@ -622,7 +621,7 @@ def _item_row(request: HttpRequest, form_class: Any, index: int, prices: Any, *,
     return form_class(initial=_typed(request, f"{prefix}-", tuple(form_class.base_fields)), **options)
 
 
-@tenant_page()
+@clinic_page()
 def charge_view(
     request: HttpRequest,
     organization_id: UUID,
@@ -697,7 +696,7 @@ def _describe_charge_action(request: HttpRequest, organization_id: UUID, charge_
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_charge_action)
 @require_POST
 def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, action: str) -> HttpResponse:
@@ -794,7 +793,7 @@ def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: U
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_reverse)
 @require_POST
 def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> HttpResponse:
@@ -817,7 +816,7 @@ def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUI
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
     """From an appointment ("Receber", a POST since #131): the charge of the appointment, created on first use.
 
@@ -849,7 +848,7 @@ def _receipt(request: HttpRequest, receipt_id: UUID) -> Any:
         raise Http404 from None
 
 
-@tenant_page()
+@clinic_page()
 def receipt_view(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
     receipt = _receipt(request, receipt_id)
     panels = _panels(request, organization_id, RECEIPT_PANELS, receipt_id=receipt.sysid)
@@ -876,7 +875,7 @@ def _practice(request: HttpRequest) -> Any:
         return None
 
 
-@tenant_page()
+@clinic_page()
 def receipt_print(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
     receipt = _receipt(request, receipt_id)
     return render(
@@ -907,7 +906,7 @@ def _describe_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_void)
 @require_POST
 def receipt_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
@@ -931,7 +930,7 @@ def receipt_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) 
 # ------------------------------------------------------------------------------------ prices, patient, setup
 
 
-@tenant_page()
+@clinic_page()
 def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     try:
         lists = _service().price_lists(actor=request.user)
@@ -995,7 +994,7 @@ def _describe_price_deactivate(request: HttpRequest, organization_id: UUID, item
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_price_deactivate)
 @require_POST
 def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
@@ -1010,7 +1009,7 @@ def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID)
     return redirect("med_finance:prices", organization_id)
 
 
-@tenant_page()
+@clinic_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Financeiro" tab of the patient page."""
     from django.urls import NoReverseMatch, reverse
@@ -1070,7 +1069,7 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
-@tenant_page()
+@clinic_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
@@ -1132,7 +1131,7 @@ def prices_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 # ------------------------------------------------------------------------------------ reports
 
 
-@tenant_page()
+@clinic_page()
 def daily_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """One day of the desks, with the day before and the day after (#132); printed without the navigation."""
     from datetime import timedelta
@@ -1156,7 +1155,7 @@ def daily_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@tenant_page()
+@clinic_page()
 def receivables_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The receivables by days overdue; each bucket links to its charges on the charges page (#132)."""
     if not _service().desks(actor=request.user):

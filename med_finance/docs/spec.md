@@ -75,6 +75,7 @@ Valores sempre em inteiros de centavos.
 - `register_payment(issue_receipt=True)` ou `issue_receipt` emitem o recibo do pagamento (um só; repetir devolve o mesmo): o número é pedido depois de todas as validações, na mesma transação do selo, e um rollback o devolve; o recibo é selado na emissão (`seal_record`, referências no `extra`) e publica `receipt_issued` (sem nome nem documento).
 - `void_receipt` grava a anulação; o recibo continua íntegro (`verify_receipt` válido), aparece como anulado e o número não volta. O pagamento só é estornado com o recibo anulado.
 - O recibo não substitui documento fiscal (NFS-e, Receita Saúde).
+- A data do recibo, na tela e na impressão, é a do relógio da clínica (#217): um recibo emitido às 01:30 UTC sai com a data do dia anterior num consultório em UTC−3.
 
 ### Dados fiscais do pagamento
 
@@ -100,6 +101,8 @@ O financeiro não emite documento fiscal: as apps de Receita Saúde (Medvita Pro
 ### Páginas
 
 Cancelar a conta, estornar um pagamento e anular um recibo pedem o motivo numa página de confirmação; desativar um item de preço também confirma (#119). "Estornar" só aparece depois de anulado o recibo do pagamento, e "Cancelar a conta" só numa conta sem pagamento. Fechar o caixa tem dois passos: o primeiro mostra o esperado em dinheiro, o contado e a diferença; o segundo fecha. Pagamento, movimento e fechamento recusados voltam com o que foi digitado e o erro no formulário (#120). O recibo impresso tem título, endereço da clínica e a linha de assinatura de quem recebeu (#118).
+
+**Hora da clínica (#217).** Toda página do financeiro roda no relógio da clínica (`clinic_page` do `med_patients`: o fuso do consultório, senão o padrão da organização, senão o da instância), qualquer que seja o fuso da instância ou o de quem lê: "Caixa aberto desde", a abertura e o fechamento da sessão, a hora de cada pagamento, a data do recibo, o dia do resumo diário e o "hoje" dos filtros. Os instantes gravados e os DTOs da API continuam em UTC.
 
 Do recebimento ao recibo (#132): "Receber e emitir recibo" leva direto à página do recibo emitido, cuja ação principal é "Imprimir recibo" (com "Voltar à conta" para um pagamento parcial). Parcelas e código de autorização são dos cartões: o script opcional da app (`static/med_finance/med_finance.js`) esconde e não envia esses campos nas outras formas; sem ele, todos aparecem e o serviço valida como sempre (parcelas só no crédito; sem parcelas informadas, uma). A nova conta escolhe "Item da tabela" ou "Descrição livre" (`segmented`, a escolha em `?mode=`) e aceita vários itens sem JavaScript: "Acrescentar item" devolve a página com uma linha a mais e o que foi digitado, sem criar nada; linhas em branco são ignoradas e ao menos uma é exigida. O caixa lista as contas dele em aberto até hoje (em aberto ou parcialmente pagas, vencimento hoje ou antes), com o link para a lista de contas com o mesmo filtro. A lista de contas filtra por situação (também "A receber", em aberto ou parcial) e por vencimento (de, até), no endereço; um filtro sem resultado diz isso e oferece "Limpar". Uma data inválida no endereço ou "Vencimento de" depois de "Vencimento até" aparece no campo do filtro, com status 400, nunca 404 (#159). As faixas dos recebíveis levam à lista de contas da faixa; o resumo do dia anda para o dia anterior e o seguinte e imprime sem a navegação.
 

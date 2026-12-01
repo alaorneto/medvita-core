@@ -1,0 +1,48 @@
+"""The practice gives the clinic's clock of the whole suite (#217): the provider this app registers in the patients app."""
+
+import pytest
+
+from applications.med_patients.service_api import ClinicTimezone, clinic_timezone
+
+from ..service_api import SchedulingService
+from .booking import prepare
+
+
+@pytest.fixture
+def ready(clinic):
+    return prepare(clinic)
+
+
+def zone_of(clinic, side, user=None):
+    with clinic.as_user(user or side.finance, side.organization) as actor:
+        return clinic_timezone(actor=actor)
+
+
+def move_practice(clinic, side, zone):
+    service = SchedulingService()
+    with clinic.as_user(side.admin, side.organization) as admin:
+        practice = service.practice(actor=admin)
+        service.update_practice(actor=admin, changes=(("timezone", zone),), expected_revision=practice.revision)
+
+
+def test_the_clinic_clock_is_the_practice_s(ready):
+    assert zone_of(ready, ready.a) == ClinicTimezone("America/Sao_Paulo", "clinic", "med_scheduling.practice")
+    move_practice(ready, ready.a, "America/Manaus")
+    assert zone_of(ready, ready.a).name == "America/Manaus"
+    assert zone_of(ready, ready.a, ready.a.reception).name == "America/Manaus"
+
+
+def test_organization_b_keeps_its_own_practice_s_zone(ready):
+    move_practice(ready, ready.a, "America/Manaus")
+    move_practice(ready, ready.b, "America/Rio_Branco")
+    assert zone_of(ready, ready.a).name == "America/Manaus"
+    assert zone_of(ready, ready.b) == ClinicTimezone("America/Rio_Branco", "clinic", "med_scheduling.practice")
+
+
+def test_without_a_practice_or_the_app_the_clock_falls_back(clinic, settings):
+    settings.SKELETON_DEFAULT_TIMEZONE = "America/Recife"
+    assert zone_of(clinic, clinic.a) == ClinicTimezone("America/Recife", "instance")
+    prepare(clinic)
+    assert zone_of(clinic, clinic.a).source == "clinic"
+    with clinic.app_disabled("med_scheduling"):
+        assert zone_of(clinic, clinic.a) == ClinicTimezone("America/Recife", "instance")

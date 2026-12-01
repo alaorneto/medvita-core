@@ -1,7 +1,8 @@
 """Service API of the patients app: the only module other apps may import (docs/service-api.md).
 
 The pages and the REST API of this app call it too. Besides ``PatientService`` it re-exports the
-registries other apps call in ``ready()`` to plug into the patient (``extension.py``) and keeps the
+registries other apps call in ``ready()`` to plug into the patient (``extension.py``), the clinic's
+clock every page of the suite runs on (``clock.py``, #217) and keeps the
 deprecated ``register_patient_section`` and ``register_summary_panel``, which contribute to the
 slots of the patient page (#178).
 """
@@ -31,6 +32,7 @@ from skeleton.service_api import (
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 
 from . import slots
+from .clock import ClinicTimezone, clinic_page, clinic_timezone
 from .extension import (
     ConsentPurpose,
     PatientSection,
@@ -38,6 +40,7 @@ from .extension import (
     SummaryPanel,
     TimelineEntry,
     _caller_label,
+    register_clinic_timezone,
     register_consent_purpose,
     register_patient_data_provider,
     register_portal_patients,
@@ -63,6 +66,7 @@ Scalar = str | int | bool | date | None
 
 __all__ = [
     "APP_ID",
+    "ClinicTimezone",
     "ConsentInfo",
     "ConsentPurpose",
     "ConsentPurposeInfo",
@@ -87,6 +91,9 @@ __all__ = [
     "SummaryPanelInfo",
     "TimelineEntry",
     "TimelinePage",
+    "clinic_page",
+    "clinic_timezone",
+    "register_clinic_timezone",
     "register_consent_purpose",
     "register_patient_data_provider",
     "register_patient_section",

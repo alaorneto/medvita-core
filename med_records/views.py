@@ -21,10 +21,9 @@ from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from applications.med_patients.service_api import PatientService
+from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
 
 from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
@@ -272,7 +271,7 @@ def _draft_rows(request: HttpRequest, organization_id: UUID, drafts: tuple[Any, 
     return rows
 
 
-@tenant_page()
+@clinic_page()
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The entry of the records (#133): find a patient, resume one's own drafts.
 
@@ -317,7 +316,7 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
-@tenant_page()
+@clinic_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
@@ -451,7 +450,7 @@ def _ages_text(item: Any) -> str:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The archive's own lab catalog (#186): the clinic's laboratory ranges, own markers and panels.
 
@@ -575,7 +574,7 @@ def _patient_tab_context(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Prontuário" tab of the patient page: the chart of the chosen archive."""
     return _patient_section_page(request, organization_id, patient_id)
@@ -707,7 +706,7 @@ def _lab_grid(table: Any) -> list[dict[str, Any]]:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Exames" tab of the patient page (#189): the markers by collection, the lab orders and the result sets.
 
@@ -764,7 +763,7 @@ def _chart_description(points: list[Any]) -> str:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID, marker_id: UUID) -> HttpResponse:
     """The evolution of one marker in the chart (#189): an SVG drawn on the server and a table with the same values.
 
@@ -813,7 +812,7 @@ def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def chart_open(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     archive_id = request.POST.get("archive") or ""
     try:
@@ -832,7 +831,7 @@ def chart_open(request: HttpRequest, organization_id: UUID, patient_id: UUID) ->
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     form = record_forms.AttachForm(request.POST, request.FILES, auto_id="%s")
     try:
@@ -862,7 +861,7 @@ def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def attachment_download(request: HttpRequest, organization_id: UUID, attachment_id: UUID) -> HttpResponse:
     """Redirect to the core's authorized download of an attachment of a chart or encounter (trail recorded)."""
     target = {}
@@ -880,7 +879,7 @@ def attachment_download(request: HttpRequest, organization_id: UUID, attachment_
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def encounter_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     form = record_forms.NewEncounterForm(
         request.POST, prefix="encounter", templates=_service().templates(actor=request.user, kind="encounter")
@@ -903,7 +902,7 @@ def encounter_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def attend(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
     """From an appointment: open (or resume) the actor's draft encounter of that appointment.
 
@@ -952,7 +951,7 @@ def _encounter_context(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def encounter_view(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     return _encounter_page(request, organization_id, encounter_id)
 
@@ -973,7 +972,7 @@ def _encounter_page(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def encounter_print(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     from applications.med_scheduling.service_api import SchedulingService
 
@@ -1233,7 +1232,7 @@ SIDE_ERRORS = {
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     """The draft editor: one form for every section; each button saves what was typed, then acts."""
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
@@ -1285,7 +1284,7 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def encounter_attach(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     """A file for the draft, from its own form (#194): the editor comes back with what was saved."""
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
@@ -1339,7 +1338,7 @@ def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UU
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_sign)
 @require_POST
 def encounter_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
@@ -1381,7 +1380,7 @@ def _describe_section_remove(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_section_remove)
 @require_POST
 def section_remove(request: HttpRequest, organization_id: UUID, encounter_id: UUID, section_id: UUID) -> HttpResponse:
@@ -1423,7 +1422,7 @@ def _describe_consumption_remove(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_consumption_remove)
 @require_POST
 def consumption_remove(
@@ -1461,7 +1460,7 @@ def _describe_discard(request: HttpRequest, organization_id: UUID, encounter_id:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_discard)
 @require_POST
 def encounter_discard(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
@@ -1481,7 +1480,7 @@ def encounter_discard(request: HttpRequest, organization_id: UUID, encounter_id:
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def addendum(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     form = record_forms.AddendumForm(request.POST)
     if not form.is_valid():
@@ -1512,7 +1511,7 @@ LIST_ADDERS = {"allergy": "add_allergy", "medication": "add_medication"}
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lists_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     try:
         chart = _service().chart(actor=request.user, chart_id=chart_id)
@@ -1612,7 +1611,7 @@ def _describe_list_end(request: HttpRequest, organization_id: UUID, chart_id: UU
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_list_end)
 @require_POST
 def list_end(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: str, item_id: UUID) -> HttpResponse:
@@ -1648,7 +1647,7 @@ def list_end(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: 
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def document_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     form = record_forms.NewDocumentForm(
         request.POST,
@@ -1697,7 +1696,7 @@ def _document_context(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id)
     header = context["header"]
@@ -1709,7 +1708,7 @@ def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def document_print(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     from applications.med_scheduling.service_api import SchedulingService
 
@@ -1724,7 +1723,7 @@ def document_print(request: HttpRequest, organization_id: UUID, document_id: UUI
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def document_edit(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id, strip=True)
     info = context["info"]
@@ -1780,7 +1779,7 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_issue)
 @require_POST
 def document_issue(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
@@ -1820,7 +1819,7 @@ def _describe_replace(request: HttpRequest, organization_id: UUID, document_id: 
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_replace)
 @require_POST
 def document_replace(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
@@ -1847,7 +1846,7 @@ def lab_scope_text() -> str:
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def lab_order_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     """Start a lab order draft from the chart tab or, with ``encounter`` in the POST, from the encounter."""
     encounter = request.POST.get("encounter") or ""
@@ -1955,7 +1954,7 @@ LAB_ORDER_DONE = {
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     """The author's lab order draft: one form, every button saves the indication first, then acts (#187).
 
@@ -2008,7 +2007,7 @@ def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) 
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     context = _lab_order_context(request, organization_id, order_id)
     header = context["header"]
@@ -2020,7 +2019,7 @@ def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) 
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_order_print(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     from applications.med_scheduling.service_api import SchedulingService
 
@@ -2056,7 +2055,7 @@ def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_lab_order_issue)
 @require_POST
 def lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
@@ -2241,7 +2240,7 @@ def _lab_results_context(request: HttpRequest, organization_id: UUID, result_set
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_results_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     """A new set of lab results of the chart (#188): the collection, then the editor of the values.
 
@@ -2306,7 +2305,7 @@ def lab_results_new(request: HttpRequest, organization_id: UUID, chart_id: UUID)
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
     """The author's draft of results: one row per marker, the search of loose markers, then the confirmation.
 
@@ -2360,7 +2359,7 @@ def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_results_view(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
     context = _lab_results_context(request, organization_id, result_set_id)
     info = context["info"]
@@ -2397,7 +2396,7 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_lab_results_confirm)
 @require_POST
 def lab_results_confirm(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
@@ -2442,7 +2441,7 @@ def _describe_lab_results_supersede(request: HttpRequest, organization_id: UUID,
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_lab_results_supersede)
 @require_POST
 def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
@@ -2462,7 +2461,7 @@ def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_se
 # ------------------------------------------------------------------------------------ templates and trail
 
 
-@tenant_page()
+@clinic_page()
 def templates_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if not _service().archives(actor=request.user):
         raise Http404
@@ -2523,7 +2522,7 @@ def _describe_template_deactivate(request: HttpRequest, organization_id: UUID, t
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_template_deactivate)
 @require_POST
 def template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> HttpResponse:
@@ -2554,7 +2553,7 @@ def _origin(entry: Any) -> str:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def access_log_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     from skeleton.service_api.identity import IdentityService
 

@@ -1,4 +1,5 @@
-"""Contributions of the scheduling app to the patient page (tab, summary panel, timeline, data report, setup step).
+"""Contributions of the scheduling app to the patient page (tab, summary panel, timeline, data report, setup step)
+and the zone of the clinic's clock (#217).
 
 Each contribution authorizes with the actor's own access: a schedule the actor does not read adds
 nothing. Titles and report lines carry dates and statuses only, never notes.
@@ -100,6 +101,18 @@ def practice_is_set_up(*, actor: Any) -> bool:
     return True
 
 
+def practice_timezone(*, actor: Any) -> str | None:
+    """The zone of the clinic's clock (#217): the practice's, or ``None`` with none set up or readable."""
+    from skeleton.service_api import Forbidden, NotFound
+
+    from .service_api import SchedulingService
+
+    try:
+        return SchedulingService().practice(actor=actor).timezone
+    except (NotFound, Forbidden):
+        return None
+
+
 def reads_a_schedule(*, actor: Any, patient_id: UUID) -> bool:
     """The summary panel shows only to who reads some schedule (finance reads none)."""
     from .service_api import SchedulingService
@@ -111,11 +124,11 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
     """The next appointment still to happen and the last one done, on the schedules the actor reads (#136).
 
     Read by ``SchedulingService`` with the actor's access: ``AppointmentInfo`` never carries the
-    notes nor the priority mark. Times are shown in the practice's time zone.
+    notes nor the priority mark. Times are shown on the clinic's clock (the practice's zone, #217).
     """
     from django.utils import timezone
 
-    from skeleton.service_api import Forbidden, NotFound
+    from applications.med_patients.service_api import clinic_timezone
 
     from .service_api import SchedulingService
 
@@ -133,10 +146,7 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
         cursor = page.next_cursor
         if not cursor:
             break
-    try:
-        zone = service.practice(actor=actor).timezone
-    except (NotFound, Forbidden):
-        zone = "UTC"
+    zone = clinic_timezone(actor=actor).name
 
     def schedule_name(row: Any) -> str:
         schedule = schedules.get(row.schedule_id) if row is not None else None
@@ -157,6 +167,7 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
 def register() -> None:
     from applications.med_patients.service_api import (
         SetupStep,
+        register_clinic_timezone,
         register_patient_data_provider,
         register_setup_step,
         register_timeline_provider,
@@ -188,6 +199,8 @@ def register() -> None:
         )
     )
     register_timeline_provider("med_scheduling.appointments", timeline_provider)
+    # The clinic's clock of every page of the suite is the practice's (#217).
+    register_clinic_timezone("med_scheduling.practice", practice_timezone)
     register_patient_data_provider("med_scheduling.appointments", data_provider)
     register_setup_step(
         SetupStep(

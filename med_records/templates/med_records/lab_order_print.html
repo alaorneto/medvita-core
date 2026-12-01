@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format %}{% block title %}{{ header.code }} · {% translate "Impressão" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_clock %}{% block title %}{{ header.code }} · {% translate "Impressão" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <p class="med-records-no-print mb-4"><a href="{% url 'med_records:lab_order' organization_id header.sysid %}">{% translate "Voltar ao pedido" %}</a> · {% translate "Use a impressão do navegador (Ctrl+P)." %}</p>
@@ -8,6 +8,6 @@
 <div class="clinical-text mb-6">{{ info.text }}</div>
 <p>{% if practice.city %}{{ practice.city }}, {% endif %}{{ info.document.issued_at|moment:"date" }}</p>
 <div class="signature-block"><p class="signature-line">{{ info.document.author_name }}{% if info.document.author_council %} · {{ info.document.author_council }}{% endif %}</p><p class="helptext">{% translate "Assinatura e carimbo" %}</p></div>
-<footer class="mt-6 helptext"><p>{% translate "Pedido" %} <span translate="no">{{ header.code }}</span> · {% translate "Documento" %} <span translate="no">{{ info.document.code }}</span> · {% translate "Código de verificação:" %} <span class="seal-digest" translate="no">{{ info.document.seal_digest }}</span></p><p>{% translate "Sem assinatura digital ICP-Brasil." %}</p></footer>
+<footer class="mt-6 helptext"><p>{% translate "Pedido" %} <span translate="no">{{ header.code }}</span> · {% translate "Documento" %} <span translate="no">{{ info.document.code }}</span> · {% translate "Código de verificação:" %} <span class="seal-digest" translate="no">{{ info.document.seal_digest }}</span></p><p>{% blocktranslate with when=info.document.issued_at|moment zone=info.document.issued_at|zone_label %}Assinado em {{ when }} ({{ zone }}).{% endblocktranslate %}</p><p>{% translate "Sem assinatura digital ICP-Brasil." %}</p></footer>
 </article>
 {% endblock %}

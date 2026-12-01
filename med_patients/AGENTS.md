@@ -16,7 +16,7 @@ Cadastro do paciente como registro da organização (nunca um usuário): identif
 
 ## Serviços e pontos de extensão
 
-- Oferece `PatientService`, os encaixes da página do paciente (`slots.py`), os registries `register_timeline_provider`, `register_consent_purpose`, `register_retention_guard`, `register_patient_data_provider`, `register_setup_step` e `register_portal_patients` (`docs/extension-points.md` da raiz); `register_patient_section` e `register_summary_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
+- Oferece `PatientService`, os encaixes da página do paciente (`slots.py`), os registries `register_timeline_provider`, `register_consent_purpose`, `register_retention_guard`, `register_patient_data_provider`, `register_setup_step`, `register_portal_patients` e `register_clinic_timezone` (`docs/extension-points.md` da raiz), e o relógio da clínica (`clock.py`: `clinic_timezone` e `clinic_page`, que toda página das quatro apps usa, ADR-004); `register_patient_section` e `register_summary_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
 - Publica `patient_created`, `patient_updated`, `patient_status_changed` e `consent_changed`.
 - Consome só serviços do núcleo.
 

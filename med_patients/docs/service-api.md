@@ -348,6 +348,16 @@ Replace the data of a guardian, with CAS.
 
 ## DTOs
 
+### `ClinicTimezone`
+
+The zone of the clinic's clock: its IANA ``name`` and where it came from.
+
+| Campo | Tipo |
+|---|---|
+| `name` | `str` |
+| `source` | `str` |
+| `provider` | `str` |
+
 ### `ConsentInfo`
 
 | Campo | Tipo |
@@ -704,8 +714,11 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 | `register_patient_data_provider(code, provider)` | Seção do relatório do titular: `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
 | `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo da lista "Configuração da clínica"; `is_done(actor=...)` diz se está concluído |
 | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age. `resolver(*, actor, access_id)` roda no portal do núcleo e devolve os `sysid` que a app ligou àquele acesso, lidos pelo serviço dela (marcado `allow_external`, que fica indisponível com a app desligada). `portal_patients` só consulta os resolvers da app que admitiu a pessoa (`ExternalAccessInfo.app_label`); um que falha não acrescenta ninguém |
+| `register_clinic_timezone(code, provider)` | O fuso do relógio da clínica (#217): `provider(*, actor)` devolve o nome IANA do fuso da clínica, lido pelo serviço da app, ou `None` quando a organização não tem um (a agenda registra o do consultório). Vale o primeiro provedor de app ativa que der um fuso conhecido do servidor; um que falha ou dá nome desconhecido é pulado |
 
 Um provedor que levanta exceção não derruba a página: a falha vai para o log só com o código da contribuição e o tipo do erro, e a linha do tempo lista o provedor em `unavailable`.
+
+**Relógio da clínica (#217).** `clinic_timezone(actor=...)` devolve o `ClinicTimezone` (`name`, o nome IANA; `source`, `"clinic"`, `"organization"` ou `"instance"`; `provider`, o código do provedor quando é da clínica) em que as páginas da suíte mostram as horas: o do primeiro provedor de `register_clinic_timezone`, senão o padrão da organização (`OrganizationSettings.default_timezone` do núcleo), senão o da instância (`SKELETON_DEFAULT_TIMEZONE`, UTC). Não autoriza nada além do vínculo e nunca levanta erro: na falta de um, vale o seguinte. `clinic_page(admin=False, capability=None)` é o `tenant_page` do núcleo com esse fuso ativo durante a view e a renderização da resposta (lido uma vez por requisição); toda página das quatro apps o usa, e a biblioteca de templates `med_clock` dá o filtro `zone_label` ("America/Sao_Paulo, UTC−3") para documento selado e impressão. Os DTOs e a API REST continuam em UTC (ADR-004 de [`adr.md`](adr.md)).
 
 `summary_panel_context(actor=..., patient_id=..., code=...)` devolve o que o painel `code` da aba Resumo mostra: roda, sem a requisição, o `context` da contribuição a `med_patients.summary` cujo código na página é `code`, e devolve `None` quando o painel não existe, a app dele está desligada ou o `context` é recusado, falha, nada tem a mostrar ou não devolve um mapeamento de nomes (nem usa `panel`, `organization_id`, `patient_id`). A página não o usa: ela roda o encaixe pelo núcleo.
 
@@ -751,3 +764,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.2.0 | Abas do paciente sem esconder nenhuma (#149): `page_tabs` deixa de listar `guardians`, `coverages` e `consents`, que viram subabas de Cadastro nas páginas do próprio cadastro; as rotas continuam as mesmas |
 | 0.4.0 | Encaixes da página do paciente (#175): `med_patients.header_highlights`, `med_patients.notices`, `med_patients.summary` e `med_patients.tabs`; `page_tabs`, `patient_sections` e `summary_panels` listam também as contribuições dos encaixes, com os mesmos códigos de antes para as abas e os painéis da suíte |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_patient_section` (use `med_patients.tabs`) e `register_summary_panel` (use `med_patients.summary`), que viram envelopes do encaixe com `DeprecationWarning`; `page_tabs`, `patient_sections`, `summary_panels` e `summary_panel_context` passam a ler só os encaixes, e o template de um painel não recebe mais `panel` |
+| 0.5.0 | Relógio da clínica (#217): `register_clinic_timezone`, `clinic_timezone` (`ClinicTimezone`) e `clinic_page`; as páginas desta app mostram as horas no fuso da clínica |

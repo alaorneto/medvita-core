@@ -976,7 +976,7 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 
 ## Contribuições à página do paciente
 
-Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) e o painel `med_scheduling.appointments` nos encaixes `med_patients.tabs` e `med_patients.summary`; pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, e o passo de configuração `med_scheduling.practice`.
+Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) e o painel `med_scheduling.appointments` nos encaixes `med_patients.tabs` e `med_patients.summary`; pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, o passo de configuração `med_scheduling.practice` e o fuso do relógio da clínica `med_scheduling.practice` (`register_clinic_timezone`, #217: o fuso do consultório que o ator lê, ou `None`).
 
 ## API REST
 

@@ -1576,23 +1576,18 @@ def _document_info(actor: Any, document: ClinicalDocument) -> DocumentInfo:
 
 
 def _placeholder_values(actor: Any, chart: PatientChart) -> dict[str, str]:
-    from applications.med_patients.service_api import PatientService
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import PatientService, clinic_timezone
     from applications.med_scheduling.service_api import SchedulingService
 
     patient = PatientService().summary(actor=actor, patient_id=chart.patient_id)
-    zone = "America/Sao_Paulo"
     professional_name = ""
-    scheduling = SchedulingService()
-    try:
-        zone = scheduling.practice(actor=actor).timezone
-    except (NotFound, Forbidden):
-        pass
-    professional = scheduling.my_professional(actor=actor)
+    professional = SchedulingService().my_professional(actor=actor)
     if professional is not None:
         professional_name = professional.display_name
-    from zoneinfo import ZoneInfo
-
-    today = timezone.now().astimezone(ZoneInfo(zone)).date()
+    # The date of the clinic's clock (#217), whatever the page's: the text is written once and kept.
+    today = timezone.now().astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).date()
     return {
         "patient_name": patient.display_name,
         "date": today.strftime("%d/%m/%Y"),
