@@ -1,6 +1,6 @@
 # API de serviços: Pacientes
 
-Referência de `PatientService` (`applications.med_patients.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/service-api.md).
+Referência de `PatientService` (`applications.med_patients.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -724,7 +724,7 @@ Um provedor que levanta exceção não derruba a página: a falha vai para o log
 
 ## Encaixes da página do paciente
 
-A página do paciente declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A página do paciente declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
