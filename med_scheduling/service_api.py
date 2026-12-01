@@ -42,6 +42,7 @@ from .models import (
     PaymentKind,
     Practice,
     Professional,
+    ReturnRequest,
     Room,
     Schedule,
     ScheduleAppointmentType,
@@ -100,6 +101,7 @@ __all__ = [
     "CompletionWarning",
     "CompletionWarningInfo",
     "register_completion_warning",
+    "ReturnRequestInfo",
 ]
 
 
@@ -546,9 +548,14 @@ class AppointmentDetail:
     is_priority: bool = False
     confirmed_by_id: UUID | None = None
     moves: tuple[MoveInfo, ...] = ()
+    # The appointment this one is the return of, when it was booked from a return request (#203).
+    return_of_id: UUID | None = None
+    return_of_code: str = ""
 
 
-def appointment_detail(row: Appointment, *, writable: bool, moves: tuple[MoveInfo, ...] = ()) -> AppointmentDetail:
+def appointment_detail(
+    row: Appointment, *, writable: bool, moves: tuple[MoveInfo, ...] = (), return_of: Appointment | None = None
+) -> AppointmentDetail:
     def stamp(value: datetime | None) -> datetime | None:
         return as_utc(value) if value else None
 
@@ -566,6 +573,8 @@ def appointment_detail(row: Appointment, *, writable: bool, moves: tuple[MoveInf
         row.is_priority,
         row.confirmed_by_id,
         moves,
+        return_of.pk if return_of is not None else None,
+        return_of.code if return_of is not None else "",
     )
 
 
@@ -723,6 +732,49 @@ class CompletionWarningInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class ReturnRequestInfo:
+    """A return asked for at an appointment (#203): administrative only, never anything of the record.
+
+    ``origin_code`` and ``origin_starts_at`` say the appointment it came from; ``note`` is the short
+    message to the desk (sensitive: it leaves only here, to who books in the schedule).
+    """
+
+    sysid: UUID
+    schedule_id: UUID
+    origin_id: UUID
+    origin_code: str
+    origin_starts_at: datetime
+    patient_id: UUID
+    appointment_type_id: UUID | None
+    days: int
+    target_date: date
+    note: str
+    status: str
+    booked_appointment_id: UUID | None
+    dismiss_reason: str
+    revision: int
+
+
+def return_info(row: ReturnRequest) -> ReturnRequestInfo:
+    return ReturnRequestInfo(
+        row.pk,
+        row.schedule_id,
+        row.origin_id,
+        row.origin.code,
+        as_utc(row.origin.starts_at),
+        row.patient_id,
+        row.appointment_type_id,
+        row.days,
+        row.target_date,
+        row.note,
+        row.status,
+        row.booked_appointment_id,
+        row.dismiss_reason,
+        row.revision,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class WaitlistInfo:
     sysid: UUID
     patient_id: UUID
@@ -869,6 +921,26 @@ def _schedule(actor: Any, schedule_id: object, *, write: bool = False, lock: boo
         raise NotFound()
     if write:
         raise Forbidden()
+    return found
+
+
+# The states of an appointment a return may be asked from (#203): the patient came.
+RETURN_STATUSES = ("arrived", "in_progress", "completed")
+
+
+def _return_request(actor: Any, request_id: object, *, lock: bool = False) -> ReturnRequest:
+    """A return request of a schedule the actor books in (#203); ``NotFound`` for any other."""
+    from skeleton.access.policies import authorized_queryset
+
+    pk = as_uuid(request_id, field="request_id")
+    rows = authorized_queryset(ReturnRequest, user=actor, action="read").filter(
+        pk=pk, schedule_id__in=_writable_schedule_ids(actor)
+    )
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    found = rows.select_related("origin").first()
+    if found is None:
+        raise NotFound()
     return found
 
 
@@ -3483,6 +3555,7 @@ class SchedulingService(ServiceAPI):
         modality: str | None = None,
         acknowledged: tuple[str, ...] | None = None,
         coverage_id: UUID | None = None,
+        return_request_id: UUID | None = None,
     ) -> AppointmentInfo:
         """Book an appointment; a fit-in skips the grid and the overlap check, never a block.
 
@@ -3509,36 +3582,51 @@ class SchedulingService(ServiceAPI):
         ``coverage_id`` (#207) books it by a health plan card of the patient valid on the day of the
         appointment (``booking_coverages``): the appointment keeps the card's ``sysid`` and is paid
         as "insurance". A card of another patient, removed or expired that day is refused.
+
+        ``return_request_id`` (#203) books the return of an open request of the same patient: the
+        request becomes "marcado" with the appointment, in the same transaction, and the appointment
+        names its origin (``AppointmentDetail.return_of_id``). The request must be of a schedule the
+        actor books in.
         Autorização: alteração na agenda e leitura do paciente.
         Erros: NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda;
         InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento,
         modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido, convênio que não é
-        do paciente ou não vale no dia); Conflict("type_not_allowed",
+        do paciente ou não vale no dia, pedido de retorno de outro paciente); Conflict("type_not_allowed",
         "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário,
-        "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com
-        ``acknowledged``, "past_time" e "fit_in_overlap").
+        "session_full", "room_unavailable", "patient_inactive", "processing_restricted",
+        "invalid_transition" para pedido de retorno que já saiu da fila; com ``acknowledged``,
+        "past_time" e "fit_in_overlap").
         Efeitos: código da sequência sem lacunas, consulta gravada, evento no calendário e
         ``med_scheduling.appointment_booked`` publicados; a mesma chave devolve a já marcada.
         """
-        return appointment_info(
-            _book(
-                actor,
-                schedule_id=schedule_id,
-                patient_id=patient_id,
-                appointment_type_id=appointment_type_id,
-                starts_at=starts_at,
-                duration_minutes=duration_minutes,
-                fit_in=fit_in,
-                notes=notes,
-                payment_kind=payment_kind,
-                room_id=room_id,
-                idempotency_key=idempotency_key,
-                mode=mode,
-                modality=modality,
-                acknowledged=acknowledged,
-                coverage_id=coverage_id,
-            )
+        request = None
+        if return_request_id is not None:
+            request = _return_request(actor, return_request_id, lock=True)
+            if request.patient_id != as_uuid(patient_id, field="patient_id"):
+                raise InvalidInput({"return_request_id": [gettext("O pedido de retorno é de outro paciente.")]})
+            sysid = common.deterministic_id("appointment", actor, common.key(idempotency_key))
+            if request.status != ReturnRequest.Status.OPEN and request.booked_appointment_id != sysid:
+                raise Conflict("invalid_transition", gettext("Este retorno já saiu da fila."))
+        row = _book(
+            actor,
+            schedule_id=schedule_id,
+            patient_id=patient_id,
+            appointment_type_id=appointment_type_id,
+            starts_at=starts_at,
+            duration_minutes=duration_minutes,
+            fit_in=fit_in,
+            notes=notes,
+            payment_kind=payment_kind,
+            room_id=room_id,
+            idempotency_key=idempotency_key,
+            mode=mode,
+            modality=modality,
+            acknowledged=acknowledged,
+            coverage_id=coverage_id,
         )
+        if request is not None and request.status == ReturnRequest.Status.OPEN:
+            common.apply_changes(request, {"status": ReturnRequest.Status.BOOKED, "booked_appointment_id": row.pk})
+        return appointment_info(row)
 
     @service_method(read_only=True, since="0.5.0")
     def booking_coverages(self, *, actor: Any, patient_id: UUID, day: date) -> tuple[CoverageChoice, ...]:
@@ -3906,10 +3994,18 @@ class SchedulingService(ServiceAPI):
 
         row = _appointment(actor, appointment_id)
         moves = authorized_queryset(AppointmentMove, user=actor, action="read").filter(appointment=row)
+        # Booked from a return request (#203): the request, of the same schedule, names the origin.
+        origin = (
+            authorized_queryset(ReturnRequest, user=actor, action="read")
+            .filter(booked_appointment=row)
+            .select_related("origin")
+            .first()
+        )
         return appointment_detail(
             row,
             writable=row.schedule_id in _writable_schedule_ids(actor),
             moves=tuple(move_info(move) for move in moves.order_by("moved_at", "sysid")[:50]),
+            return_of=origin.origin if origin is not None else None,
         )
 
     @service_method(read_only=True, since="0.1.0")
@@ -4400,6 +4496,140 @@ class SchedulingService(ServiceAPI):
                     CompletionWarningInfo(code, str(warning.message), warning.url_name, str(warning.link_label or ""))
                 )
         return tuple(found)
+
+    # ------------------------------------------------------------------ returns (#203)
+
+    @service_method(read_only=False, since="0.5.0")
+    def request_return(
+        self,
+        *,
+        actor: Any,
+        appointment_id: UUID,
+        days: int,
+        appointment_type_id: UUID | None = None,
+        note: str = "",
+        idempotency_key: str,
+    ) -> ReturnRequestInfo:
+        """Ask the desk for a return in ``days`` days of an appointment that was attended (#203).
+
+        The request lives in the schedule of the appointment, for whoever books there: the target
+        date is the appointment's day on the practice's clock plus ``days`` (1 to 365). Without
+        ``appointment_type_id`` the return is of the appointment's kind. ``note`` is a short message
+        to the desk (up to 120 characters), never anything of the record. One open request per
+        appointment.
+        Autorização: alteração na agenda da consulta (o profissional dono dela ou quem marca nela).
+        Erros: NotFound para consulta ou tipo ilegíveis; Forbidden se só lê a agenda; InvalidInput
+        para dias fora de 1 a 365, recado longo ou tipo inativo; Conflict("not_attended") para
+        consulta que não chegou, "return_requested" com outro pedido aberto da mesma consulta.
+        Efeitos: grava o pedido; nenhum evento nem notificação. A mesma chave devolve o mesmo pedido.
+        """
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+
+        from skeleton.access.policies import require_parent_action
+
+        key = common.key(idempotency_key)
+        if type(days) is not int or not 1 <= days <= 365:
+            raise InvalidInput({"days": [gettext("Use de 1 a 365 dias.")]})
+        if not isinstance(note, str) or len(note.strip()) > 120:
+            raise InvalidInput({"note": [gettext("Use um recado de até 120 caracteres.")]})
+        sysid = common.deterministic_id("return", actor, key)
+        existing = ReturnRequest.objects.filter(pk=sysid).select_related("origin").first()
+        if existing is not None:
+            return return_info(existing)
+        row = _appointment(actor, appointment_id, write=True)
+        # The schedule locked first, as every operation does: two requests of the same appointment queue up.
+        schedule = _schedule(actor, row.schedule_id, write=True, lock=True)
+        require_parent_action(ReturnRequest, schedule, user=actor, action="create")
+        if row.status not in RETURN_STATUSES:
+            raise Conflict("not_attended", gettext("Peça o retorno de uma consulta em que o paciente chegou."))
+        kind_id = row.appointment_type_id
+        if appointment_type_id is not None:
+            kind = common.row(actor, AppointmentType, appointment_type_id, field="appointment_type_id", write=False)
+            if not kind.is_active:
+                raise InvalidInput({"appointment_type_id": [gettext("Escolha um tipo de atendimento ativo.")]})
+            kind_id = kind.pk
+        if ReturnRequest.objects.filter(origin=row, status=ReturnRequest.Status.OPEN).exists():
+            raise Conflict("return_requested", gettext("Já há um retorno pedido para esta consulta."))
+        day = row.starts_at.astimezone(ZoneInfo(schedule.practice.timezone)).date()
+        request = ReturnRequest(
+            sysid=sysid,
+            organization_id=schedule.organization_id,
+            schedule=schedule,
+            origin=row,
+            patient_id=row.patient_id,
+            appointment_type_id=kind_id,
+            days=days,
+            target_date=day + timedelta(days=days),
+            note=note.strip(),
+        )
+        request.save()
+        return return_info(request)
+
+    @service_method(read_only=True, since="0.5.0")
+    def return_requests(
+        self,
+        *,
+        actor: Any,
+        status: str | None = "open",
+        origin_id: UUID | None = None,
+        cursor: str | None = None,
+        page_size: int = 50,
+    ) -> Page[ReturnRequestInfo]:
+        """The returns to book (#203): of the schedules the actor books in, the nearest target date first.
+
+        ``status`` ``None`` lists every state; ``origin_id`` keeps the requests of one appointment.
+        Who only reads a schedule does not see its requests: the queue is of who books.
+        Autorização: alteração em cada agenda.
+        Erros: InvalidInput para situação, cursor ou página inválidos.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        rows = authorized_queryset(ReturnRequest, user=actor, action="read").filter(
+            schedule_id__in=_writable_schedule_ids(actor)
+        )
+        if status is not None:
+            if status not in ReturnRequest.Status.values:
+                raise InvalidInput({"status": [gettext("Situação desconhecida.")]})
+            rows = rows.filter(status=status)
+        if origin_id is not None:
+            rows = rows.filter(origin_id=as_uuid(origin_id, field="origin_id"))
+        return paginate(
+            rows.select_related("origin"),
+            convert=return_info,
+            cursor=cursor,
+            page_size=page_size,
+            key=("target_date", "sysid"),
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def return_request(self, *, actor: Any, request_id: UUID) -> ReturnRequestInfo:
+        """One return request (#203), for who books in its schedule.
+
+        Autorização: alteração na agenda do pedido.
+        Erros: NotFound para pedido inexistente, de outra organização ou de agenda que o ator não altera.
+        Efeitos: nenhum.
+        """
+        return return_info(_return_request(actor, request_id))
+
+    @service_method(read_only=False, since="0.5.0")
+    def dismiss_return(self, *, actor: Any, request_id: UUID, reason: str, expected_revision: int) -> ReturnRequestInfo:
+        """Take a return out of the queue without booking it (#203), with the reason, with CAS.
+
+        Autorização: alteração na agenda do pedido.
+        Erros: NotFound; InvalidInput sem motivo ou com motivo de mais de 200 caracteres;
+        Conflict("stale_revision", "invalid_transition" para pedido que não está aberto).
+        Efeitos: grava a situação e o motivo; nenhum evento.
+        """
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 200:
+            raise InvalidInput({"reason": [gettext("Informe o motivo, com até 200 caracteres.")]})
+        row = _return_request(actor, request_id, lock=True)
+        common.check_revision(row, expected_revision)
+        if row.status != ReturnRequest.Status.OPEN:
+            raise Conflict("invalid_transition", gettext("Este retorno já saiu da fila."))
+        common.apply_changes(row, {"status": ReturnRequest.Status.DISMISSED, "dismiss_reason": reason.strip()})
+        return return_info(row)
 
     # ------------------------------------------------------------------ waitlist
 

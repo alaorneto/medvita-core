@@ -20,7 +20,7 @@ O que o produto faz e o que não faz em relação às normas que se aplicam a um
 | Classe | Onde se declara | Efeito | Exemplos |
 |---|---|---|---|
 | Dado pessoal | `TableSpec.personal_fields` | Legível pela API; `[REDACTED]` na auditoria | nome, CPF, RG, CNS, telefone, email, endereço, nome da mãe |
-| Dado sensível (saúde) | `TableSpec.sensitive_fields` | `[REDACTED]` na auditoria; fora de eventos e de DTOs, salvo método que documente | conteúdo das seções da evolução, texto de documento clínico, alergia, medicamento, CID, observações da consulta, marca de prioridade na fila, descrição de um item consumido no atendimento |
+| Dado sensível (saúde) | `TableSpec.sensitive_fields` | `[REDACTED]` na auditoria; fora de eventos e de DTOs, salvo método que documente | conteúdo das seções da evolução, texto de documento clínico, alergia, medicamento, CID, observações da consulta, recado e motivo da dispensa do pedido de retorno (#203), marca de prioridade na fila, descrição de um item consumido no atendimento |
 
 - Payload de evento, snapshot de notificação e título de evento da agenda nunca levam dado pessoal nem de saúde: levam `sysid`, código comercial e situação.
 - **Aviso de chegada (#208).** A notificação que a chegada manda ao profissional da agenda diz o código da consulta, a hora e a situação ("Paciente chegou: consulta A0000002 das 08:00"); não leva nome do paciente, observação nem a marca de prioridade, nem no texto nem no payload. O link é o endereço da consulta (organização e `sysid`), reautorizado pelo núcleo a cada clique: quem deixou de ler a agenda cai na página de conteúdo indisponível. `med_scheduling/tests/test_attendance.py` confere.

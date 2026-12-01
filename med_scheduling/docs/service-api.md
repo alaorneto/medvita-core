@@ -112,12 +112,12 @@ Blocks of a schedule that overlap a window.
 - **Erros:** NotFound; InvalidInput para janela sem fuso, invertida ou acima de 400 dias.
 - **Efeitos:** nenhum.
 
-#### `book(*, actor, schedule_id, patient_id, appointment_type_id, starts_at, duration_minutes=None, fit_in=False, notes='', payment_kind=None, room_id=None, idempotency_key, mode='booked', modality=None, acknowledged=None, coverage_id=None) -> AppointmentInfo`
+#### `book(*, actor, schedule_id, patient_id, appointment_type_id, starts_at, duration_minutes=None, fit_in=False, notes='', payment_kind=None, room_id=None, idempotency_key, mode='booked', modality=None, acknowledged=None, coverage_id=None, return_request_id=None) -> AppointmentInfo`
 
 Book an appointment; a fit-in skips the grid and the overlap check, never a block.
 
 - **Autorização:** alteração na agenda e leitura do paciente.
-- **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido, convênio que não é do paciente ou não vale no dia); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted"; com ``acknowledged``, "past_time" e "fit_in_overlap").
+- **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido, convênio que não é do paciente ou não vale no dia, pedido de retorno de outro paciente); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted", "invalid_transition" para pedido de retorno que já saiu da fila; com ``acknowledged``, "past_time" e "fit_in_overlap").
 - **Efeitos:** código da sequência sem lacunas, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked`` publicados; a mesma chave devolve a já marcada.
 
 #### `book_external(*, actor, schedule_id, appointment_type_id, patient_id, starts_at, idempotency_key) -> AppointmentInfo`
@@ -256,6 +256,14 @@ The periods a schedule works between two local dates (inclusive, at most 62 days
 - **Erros:** NotFound para agenda ilegível; InvalidInput para intervalo invertido ou acima de 62 dias.
 - **Efeitos:** nenhum.
 
+#### `dismiss_return(*, actor, request_id, reason, expected_revision) -> ReturnRequestInfo`
+
+Take a return out of the queue without booking it (#203), with the reason, with CAS.
+
+- **Autorização:** alteração na agenda do pedido.
+- **Erros:** NotFound; InvalidInput sem motivo ou com motivo de mais de 200 caracteres; Conflict("stale_revision", "invalid_transition" para pedido que não está aberto).
+- **Efeitos:** grava a situação e o motivo; nenhum evento.
+
 #### `mark_no_show(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
 Mark that the patient did not come, with CAS: after the start time, or after the end of a walk-in period.
@@ -344,6 +352,14 @@ Remove a block of a schedule, with CAS, and its calendar event.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision").
 - **Efeitos:** exclusão lógica do bloqueio e do evento projetado.
 
+#### `request_return(*, actor, appointment_id, days, appointment_type_id=None, note='', idempotency_key) -> ReturnRequestInfo`
+
+Ask the desk for a return in ``days`` days of an appointment that was attended (#203).
+
+- **Autorização:** alteração na agenda da consulta (o profissional dono dela ou quem marca nela).
+- **Erros:** NotFound para consulta ou tipo ilegíveis; Forbidden se só lê a agenda; InvalidInput para dias fora de 1 a 365, recado longo ou tipo inativo; Conflict("not_attended") para consulta que não chegou, "return_requested" com outro pedido aberto da mesma consulta.
+- **Efeitos:** grava o pedido; nenhum evento nem notificação. A mesma chave devolve o mesmo pedido.
+
 #### `reschedule(*, actor, appointment_id, starts_at, expected_revision, schedule_id=None, idempotency_key=None, fit_in=None, mode=None) -> AppointmentInfo`
 
 Move an appointment to another time (same duration), with CAS; to another schedule, a new one.
@@ -351,6 +367,22 @@ Move an appointment to another time (same duration), with CAS; to another schedu
 - **Autorização:** alteração na agenda atual (e na nova, quando outra).
 - **Erros:** NotFound; Forbidden; InvalidInput; Conflict("stale_revision", "invalid_transition", "slot_unavailable", "mode_mismatch", "session_full", "room_unavailable"; "type_not_allowed" quando a agenda de destino não atende o tipo, ou não naquele modo ou período).
 - **Efeitos:** atualiza (ou cancela e cria) a consulta e os eventos do calendário (o da consulta ou o da sessão de onde sai e o da sessão aonde chega) e publica ``appointment_rescheduled`` (ou ``appointment_cancelled`` e ``appointment_booked``).
+
+#### `return_request(*, actor, request_id) -> ReturnRequestInfo`
+
+One return request (#203), for who books in its schedule.
+
+- **Autorização:** alteração na agenda do pedido.
+- **Erros:** NotFound para pedido inexistente, de outra organização ou de agenda que o ator não altera.
+- **Efeitos:** nenhum.
+
+#### `return_requests(*, actor, status='open', origin_id=None, cursor=None, page_size=50) -> Page[ReturnRequestInfo]`
+
+The returns to book (#203): of the schedules the actor books in, the nearest target date first.
+
+- **Autorização:** alteração em cada agenda.
+- **Erros:** InvalidInput para situação, cursor ou página inválidos.
+- **Efeitos:** nenhum.
 
 #### `rooms(*, actor, active_only=True) -> tuple[RoomInfo, ...]`
 
@@ -583,6 +615,8 @@ One appointment with the notes, the history of its state and the priority mark (
 | `is_priority` | `bool` |
 | `confirmed_by_id` | `UUID | None` |
 | `moves` | `tuple[MoveInfo, ...]` |
+| `return_of_id` | `UUID | None` |
+| `return_of_code` | `str` |
 
 ### `AppointmentInfo`
 
@@ -907,6 +941,27 @@ A walk-in session: a schedule and one of its walk-in periods on a day.
 | `in_progress` | `tuple[QueueEntry, ...]` |
 | `finished` | `tuple[QueueEntry, ...]` |
 
+### `ReturnRequestInfo`
+
+A return asked for at an appointment (#203): administrative only, never anything of the record.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `schedule_id` | `UUID` |
+| `origin_id` | `UUID` |
+| `origin_code` | `str` |
+| `origin_starts_at` | `datetime` |
+| `patient_id` | `UUID` |
+| `appointment_type_id` | `UUID | None` |
+| `days` | `int` |
+| `target_date` | `date` |
+| `note` | `str` |
+| `status` | `str` |
+| `booked_appointment_id` | `UUID | None` |
+| `dismiss_reason` | `str` |
+| `revision` | `int` |
+
 ### `RoomInfo`
 
 | Campo | Tipo |
@@ -1061,6 +1116,7 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |
 | 0.5.0 | Avisos (#205): `acknowledged` em `book`, `book_from_waitlist` e `check_in` (padrão `None`, sem avisos) liga os conflitos `past_time`, `fit_in_overlap` e `arrived_elsewhere` (`WARNINGS`), que passam com o código em `acknowledged`; `check_in` recusa a chegada fora do dia da consulta com `not_today`; `confirm` grava quem confirmou, `confirmed_by_id` no fim de `AppointmentDetail`, com padrão |
 | 0.5.0 | Remarcação com histórico e vaga oferecida (#206): `MoveInfo` e `moves` no fim de `AppointmentDetail`, com padrão vazio (uma linha por remarcação, levada à consulta nova de uma troca de agenda); `appointment_type_id` opcional em `waitlist_candidates`; a página usa `reschedule(schedule_id=...)` e `add_to_waitlist(schedule_id=...)`, que já existiam |
+| 0.5.0 | Retornos a marcar (#203): `request_return`, `return_requests`, `return_request`, `dismiss_return` e `ReturnRequestInfo`; `return_request_id` em `book` (padrão `None`); `return_of_id` e `return_of_code` no fim de `AppointmentDetail`, com padrão |
 | 0.5.0 | Avisos antes de concluir (#199): `register_completion_warning`, `CompletionWarning`, `completion_warnings` e `CompletionWarningInfo` |
 | 0.5.0 | Aviso de chegada (#208): `time` e `status` no payload de `med_scheduling.patient_arrived`, o texto com o código, a hora e a situação e o link para a consulta; as páginas do dia e da Recepção usam `my_professional` e `schedules` para "Minha agenda", sem método novo |
 | 0.5.0 | Convênio na marcação (#207): `booking_coverages` e `CoverageChoice` (os convênios do paciente válidos no dia, lidos de `PatientService.coverages`, sem o número da carteirinha); `coverage_id` em `book` e `book_from_waitlist` (recusado quando não é do paciente ou não vale no dia) e no fim de `AppointmentInfo`, com padrão `None`; a remarcação para outra agenda leva o convênio |

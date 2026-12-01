@@ -1226,12 +1226,15 @@ def _editor_page(
         raise Http404 from None
     side = side or _side_forms(None)
     side["consumption"].offer(consumables)
+    returns = _return_section(request, info.header, side.get("return"))
     groups = [(card["kind"].label, card["form"]) for card in cards]
     groups += [
         (gettext("Itens consumidos"), side["consumption"]),
         (gettext("Modelo"), side["template"]),
         (gettext("Anexos"), side["attach"]),
     ]
+    if returns.get("form") is not None:
+        groups.append((gettext("Retorno"), returns["form"]))
     context.update(
         editor_errors=record_forms.EditorErrors(groups, general),
         consumption_form=side["consumption"],
@@ -1244,8 +1247,33 @@ def _editor_page(
         has_icd=any(field.kind == ICD_LIST for card in cards for field in card["kind"].fields),
         idempotency_key=uuid.uuid4().hex,
         consumables=consumables,
+        return_section=returns,
     )
     return render(request, "med_records/encounter_edit.html", context, status=status)
+
+
+def _return_section(request: HttpRequest, header: Any, form: Any = None) -> dict[str, Any]:
+    """ "Pedir retorno" in the editor (#203): only for an encounter of an appointment the actor books in.
+
+    The return already asked for shows instead of the form. What goes to the agenda is the number of
+    days, the kind and a short note, through its service; nothing of the record.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    if header.kind == "addendum" or header.appointment_id is None:
+        return {}
+    scheduling = SchedulingService()
+    try:
+        detail = scheduling.appointment(actor=request.user, appointment_id=header.appointment_id)
+        if not detail.writable:
+            return {}
+        asked = scheduling.return_requests(actor=request.user, origin_id=header.appointment_id, page_size=1).items
+        types = scheduling.appointment_types(actor=request.user)
+    except (NotFound, Forbidden):
+        return {}
+    if asked:
+        return {"asked": asked[0]}
+    return {"form": form or record_forms.ReturnForm(types=types, prefix="return")}
 
 
 def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
@@ -1353,6 +1381,55 @@ def encounter_attach(request: HttpRequest, organization_id: UUID, encounter_id: 
     types = {item.code: item for item in active_section_types(request.user)}
     side = {**_side_forms(None), "attach": form}
     return _editor_page(request, organization_id, encounter_id, context, types, side=side, general=general, status=400)
+
+
+@require_POST
+@clinic_page()
+def encounter_return(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """ "Retorno em N dias" from the editor (#203), a form of its own (#194): it asks the agenda.
+
+    Only the author of a draft of an appointment; the text of the draft is not saved by this button
+    (the page says so). A refusal comes back on the editor with the error on its field.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    context = _encounter_context(request, organization_id, encounter_id, strip=True)
+    header = context["info"].header
+    if not context["info"].writable or header.appointment_id is None or header.kind == "addendum":
+        raise Http404
+    scheduling = SchedulingService()
+    try:
+        types = scheduling.appointment_types(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    form = record_forms.ReturnForm(request.POST, types=types, prefix="return")
+    general: tuple[str, ...] = ()
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                scheduling.request_return(
+                    actor=request.user,
+                    appointment_id=header.appointment_id,
+                    days=values["days"],
+                    appointment_type_id=_uuid(values["appointment_type"]) if values["appointment_type"] else None,
+                    note=values["note"],
+                    idempotency_key=_key(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            record_forms.apply_service_errors(form, error, {"appointment_type_id": "appointment_type"})
+        except Conflict as error:
+            general = (conflict_text(error),)
+        else:
+            messages.success(request, gettext("Retorno pedido à recepção."))
+            return redirect("med_records:encounter_edit", organization_id, encounter_id)
+    types_of = {item.code: item for item in active_section_types(request.user)}
+    side = {**_side_forms(None), "return": form}
+    return _editor_page(
+        request, organization_id, encounter_id, context, types_of, side=side, general=general, status=400
+    )
 
 
 def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> Confirmation:

@@ -583,3 +583,52 @@ class WaitlistEntry(OrganizationRecord):
             ),
         ]
         ordering = ("created_at", "sysid")
+
+
+class ReturnRequest(OrganizationRecord):
+    """A return the professional asked for at an appointment (#203), for whoever books in its schedule.
+
+    Derived from the schedule of the appointment it came from: the professional who owns the
+    schedule asks for it, and the reception that books there sees it in "Retornos a marcar" and
+    books from it (``booked_appointment``) or dismisses it with a reason. Administrative only: the
+    note to the reception is short and sensitive, and nothing of the record goes in it.
+    """
+
+    class Status(models.TextChoices):
+        OPEN = "open", gettext_lazy("A marcar")
+        BOOKED = "booked", gettext_lazy("Marcado")
+        DISMISSED = "dismissed", gettext_lazy("Dispensado")
+
+    schedule = models.ForeignKey(Schedule, on_delete=models.PROTECT, related_name="+")
+    origin = models.ForeignKey(Appointment, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    appointment_type = models.ForeignKey(
+        AppointmentType, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    days = models.PositiveSmallIntegerField()
+    target_date = models.DateField()
+    note = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    booked_appointment = models.ForeignKey(
+        Appointment, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    dismiss_reason = models.CharField(max_length=200, blank=True)
+    immutable_fields = ("schedule_id", "origin_id", "patient_id", "days", "target_date")
+
+    class Meta(OrganizationRecord.Meta):
+        db_table = "med_scheduling_return"
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(condition=Q(days__gte=1, days__lte=365), name="med_scheduling_return_days"),
+            models.CheckConstraint(
+                condition=Q(status__in=("open", "booked", "dismissed")), name="med_scheduling_return_status"
+            ),
+            # One open request per appointment: asking again is a mistake the service names.
+            models.UniqueConstraint(
+                fields=("origin",),
+                condition=Q(status="open", deleted_at__isnull=True),
+                name="med_scheduling_return_one_open",
+                violation_error_code="unique",
+            ),
+        ]
+        indexes = [models.Index(fields=("schedule", "status", "target_date"), name="med_sched_return_queue")]
+        ordering = ("target_date", "sysid")

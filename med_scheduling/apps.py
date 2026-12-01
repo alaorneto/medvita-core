@@ -21,6 +21,7 @@ class MedSchedulingConfig(AppConfig):
         registration.register_appointments()
         registration.register_notifications()
         registration.register_waitlist()
+        registration.register_returns()
         registration.register_quota_metrics()
         registration.register_token_scopes()
         registration.register_slots()

@@ -316,6 +316,36 @@ class AttachForm(forms.Form):
     )
 
 
+class ReturnForm(forms.Form):
+    """ "Pedir retorno" in the editor of an encounter of an appointment (#203): a form of its own (#194).
+
+    What goes to the agenda is the number of days, the kind and a short note to the desk: never the
+    text of the record.
+    """
+
+    days = forms.IntegerField(
+        label=_("Retorno em (dias)"),
+        min_value=1,
+        max_value=365,
+        widget=forms.NumberInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+    )
+    appointment_type = forms.ChoiceField(label=_("Tipo de atendimento do retorno"), required=False)
+    note = forms.CharField(
+        label=_("Recado para a recepção"),
+        max_length=120,
+        required=False,
+        help_text=_("Só o que a recepção precisa para marcar. Nada do prontuário."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+
+    def __init__(self, *args, types=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["appointment_type"].choices = [
+            ("", gettext("O mesmo da consulta")),
+            *((str(item.sysid), item.name) for item in types),
+        ]
+
+
 class AllergyForm(PrivateForm):
     """Category and severity are chosen, never taken by default: the severity guides a clinical decision (#155)."""
 

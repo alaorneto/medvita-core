@@ -1018,6 +1018,14 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     searching, query = _searched(request)
     patient_id = request.GET.get("patient") or request.POST.get("patient") or ""
     entry_id = request.GET.get("entry") or request.POST.get("entry") or ""
+    # From "Retornos a marcar" (#203): the request, read for who books in its schedule.
+    return_id = request.GET.get("return_request") or request.POST.get("return_request") or ""
+    asked_return = None
+    if return_id:
+        try:
+            asked_return = _service().return_request(actor=request.user, request_id=_uuid_or_404(return_id))
+        except (NotFound, Forbidden):
+            raise Http404 from None
     patients: tuple[Any, ...] = ()
     patient = None
     if query:
@@ -1190,6 +1198,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                                 modality=values["modality"] or None,
                                 acknowledged=acknowledged,
                                 coverage_id=_uuid_or_none(values["coverage"]),
+                                return_request_id=asked_return.sysid if asked_return else None,
                             )
                         # A form sent twice finds the appointment as the first one left it.
                         if appointment.status in ("scheduled", "confirmed"):
@@ -1257,6 +1266,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             carried={
                 "patient": patient.sysid,
                 "entry": entry_id,
+                "return_request": return_id,
                 "revision": request.GET.get("revision") or request.POST.get("revision") or "",
                 "schedule": schedule_id,
                 "appointment_type": type_id,
@@ -1297,6 +1307,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             idempotency_key=_key(request),
             entry_id=entry_id,
             entry_revision=request.GET.get("revision") or request.POST.get("revision") or "",
+            return_request=asked_return,
         ),
         status=status,
     )
@@ -1816,7 +1827,10 @@ def _describe_transition(request: HttpRequest, organization_id: UUID, appointmen
     if name == "complete":
         extra = {
             "template": "med_scheduling/confirm_complete.html",
-            "context": {"warnings": _completion_warnings(request, organization_id, appointment_id)},
+            "context": {
+                "warnings": _completion_warnings(request, organization_id, appointment_id),
+                **_return_context(request, row, None),
+            },
         }
     return Confirmation(
         title=title,
@@ -1825,9 +1839,26 @@ def _describe_transition(request: HttpRequest, organization_id: UUID, appointmen
         message=message,
         submit_label=title,
         cancel_url=reverse("med_scheduling:appointment", args=(organization_id, appointment_id)),
-        hidden={"revision": row.revision, **_next_hidden(request)},
+        hidden={
+            "revision": row.revision,
+            **_next_hidden(request),
+            # The return asked on the conclusion is recorded once, even if the form goes twice (#203).
+            **({"idempotency_key": request.POST.get("idempotency_key") or uuid.uuid4().hex} if extra else {}),
+        },
         **extra,
     )
+
+
+def _return_context(request: HttpRequest, row: Any, form: Any) -> dict[str, Any]:
+    """The return fields of the conclusion (#203): the form, or the return already asked for."""
+    try:
+        asked = _service().return_requests(actor=request.user, status=None, origin_id=row.sysid, page_size=5).items
+    except (Forbidden, NotFound):
+        asked = ()
+    current = next((item for item in asked if item.status == "open"), None)
+    if current is not None:
+        return {"return_asked": current, "return_form": None}
+    return {"return_asked": None, "return_form": form or scheduling_forms.ReturnForm(types=_active_kinds(request))}
 
 
 def _completion_warnings(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> list[dict[str, Any]]:
@@ -1860,20 +1891,54 @@ def appointment_transition(
         raise Http404
     # The arrival asks the warnings (#205); the other steps have none.
     extra = {"acknowledged": _acknowledged(request)} if name == "check_in" else {}
+    returned = None
+    if name == "complete" and request.POST.get("return_days"):
+        # "Retorno em N dias" on the conclusion (#203): refused, the page comes back with the error.
+        returned = scheduling_forms.ReturnForm(request.POST, types=_active_kinds(request))
+        if not returned.is_valid():
+            return _complete_again(request, organization_id, appointment_id, returned)
     try:
         with transaction.atomic():
+            if returned is not None:
+                values = returned.cleaned_data
+                _service().request_return(
+                    actor=request.user,
+                    appointment_id=appointment_id,
+                    days=values["return_days"],
+                    appointment_type_id=_uuid_or_none(values["return_type"]),
+                    note=values["return_note"],
+                    idempotency_key=f"{_key(request)}-return",
+                )
             getattr(_service(), name)(
                 actor=request.user, appointment_id=appointment_id, expected_revision=_revision(request), **extra
             )
     except (NotFound, Forbidden):
         raise Http404 from None
+    except InvalidInput as error:
+        if returned is None:
+            raise Http404 from None
+        scheduling_forms.apply_service_errors(returned, error, scheduling_forms.RETURN_KEYS)
+        return _complete_again(request, organization_id, appointment_id, returned)
     except Conflict as error:
+        if returned is not None and error.code in ("return_requested", "not_attended"):
+            returned.add_error(None, conflict_text(error))
+            return _complete_again(request, organization_id, appointment_id, returned)
         if error.code == ARRIVED_ELSEWHERE:
             return _arrival_warning(request, organization_id, appointment_id, error)
         messages.error(request, conflict_text(error))
     else:
         messages.success(request, TRANSITION_DONE[name])
+        if returned is not None:
+            messages.success(request, gettext("Retorno pedido à recepção."))
     return _after(request, organization_id, appointment_id)
+
+
+def _complete_again(request: HttpRequest, organization_id: UUID, appointment_id: UUID, form: Any) -> HttpResponse:
+    """The conclusion again, with the return refused and what was typed (#203, #158): nothing was saved."""
+    confirmation = _describe_transition(request, organization_id, appointment_id, "complete")
+    row, _subject = _appointment_subject(request, appointment_id)
+    confirmation.context.update(_return_context(request, row, form))
+    return confirmation_page(request, confirmation, status=400)
 
 
 @require_POST
@@ -2166,6 +2231,95 @@ def queue_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID, d
             queues=_session_cards(sessions, schedule, organization_id, zone, names, kind_names, colors),
         ),
     )
+
+
+@practice_page
+def returns_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """ "Retornos a marcar" (#203): the open requests of the schedules the person books in, by target date.
+
+    Who books in no schedule sees an empty queue; nothing of the record is shown.
+    """
+    practice = _practice_or_none(request)
+    if practice is None:
+        return redirect("med_scheduling:home", organization_id)
+    cursor = request.GET.get("cursor") or None
+    try:
+        page = _service().return_requests(actor=request.user, cursor=cursor)
+    except InvalidInput:
+        raise Http404 from None
+    names = _patient_names(request, [item.patient_id for item in page.items])
+    kinds, _colors = _kind_maps(request)
+    schedules = {item.sysid: item.name for item in _service().schedules(actor=request.user, active_only=False)}
+    today = dj_timezone.localdate()
+    requests = [
+        {
+            "request": item,
+            "patient": names.get(item.patient_id),
+            "kind": kinds.get(item.appointment_type_id, "") if item.appointment_type_id else "",
+            "schedule": schedules.get(item.schedule_id, ""),
+            # "Marcar" opens the booking on the schedule, the kind and the target day (today when it passed).
+            "book_query": urlencode(
+                {
+                    "patient": item.patient_id,
+                    "schedule": item.schedule_id,
+                    "appointment_type": item.appointment_type_id or "",
+                    "day": max(item.target_date, today).isoformat(),
+                    "return_request": item.sysid,
+                }
+            ),
+        }
+        for item in page.items
+    ]
+    next_url = f"?{urlencode({'cursor': page.next_cursor})}" if page.next_cursor else ""
+    return render(
+        request,
+        "med_scheduling/returns.html",
+        _context(request, organization_id, "returns", practice=practice, requests=requests, next_url=next_url),
+    )
+
+
+def _describe_return_dismiss(request: HttpRequest, organization_id: UUID, request_id: UUID) -> Confirmation:
+    try:
+        item = _service().return_request(actor=request.user, request_id=request_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if item.status != "open":
+        raise Http404
+    return Confirmation(
+        title=gettext("Dispensar o retorno"),
+        eyebrow=item.origin_code,
+        subject=gettext("Retorno pedido na consulta %(code)s") % {"code": item.origin_code},
+        message=gettext("O pedido sai da fila de retornos a marcar, com o motivo. Nenhuma consulta é marcada."),
+        submit_label=gettext("Dispensar o retorno"),
+        cancel_url=reverse("med_scheduling:returns", args=(organization_id,)),
+        hidden={"revision": item.revision},
+        reason_label=gettext("Motivo"),
+        reason_required=True,
+        reason_max_length=200,
+    )
+
+
+@practice_page
+@confirmation_step(_describe_return_dismiss)
+@require_POST
+def return_dismiss(request: HttpRequest, organization_id: UUID, request_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            _service().dismiss_return(
+                actor=request.user,
+                request_id=request_id,
+                reason=request.POST.get("reason", ""),
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except (Conflict, InvalidInput) as error:
+        message = conflict_text(error) if isinstance(error, Conflict) else _messages_of(error)
+        return confirmation_page(
+            request, _describe_return_dismiss(request, organization_id, request_id), error=message, status=400
+        )
+    messages.success(request, gettext("Retorno dispensado."))
+    return redirect("med_scheduling:returns", organization_id)
 
 
 @practice_page

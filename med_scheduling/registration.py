@@ -404,6 +404,38 @@ def register_waitlist() -> None:
     register_periodic(EXPIRE_WAITLIST_JOB, EXPIRE_WAITLIST_JOB, daily_at=time(6, 17))
 
 
+def register_returns() -> None:
+    """The returns asked for at an appointment (#203): derived from the schedule; the note is sensitive."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import ReturnRequest
+
+    register(
+        TableSpec(
+            model=ReturnRequest,
+            description=_("Retornos pedidos numa consulta, para quem marca na agenda; o recado é sensível."),
+            label=_("Retornos a marcar"),
+            scope="organization",
+            read_fields=(
+                "schedule",
+                "origin",
+                "patient",
+                "appointment_type",
+                "days",
+                "target_date",
+                "note",
+                "status",
+                "booked_appointment",
+                "dismiss_reason",
+            ),
+            write_fields=(),
+            sensitive_fields=("note", "dismiss_reason"),
+            expose_api=False,
+            access_parent="schedule",
+        )
+    )
+
+
 def register_quota_metrics() -> None:
     """The number of active professionals, a metric a plan of the platform billing can limit."""
     from skeleton.service_api.billing import register_quota_metric

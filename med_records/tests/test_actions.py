@@ -124,3 +124,29 @@ def test_concluding_without_a_draft_has_no_warning(ready, chart):  # noqa: F811
         )
     html = client_of(ready.a.reception).get(complete).content.decode()
     assert "data-completion-warning" not in html and "Concluir a consulta" in html
+
+
+def test_the_editor_asks_the_return_of_its_appointment_without_the_record(ready, chart):  # noqa: F811
+    """#203: "Pedir retorno" sends the days, the kind and a short note to the agenda, never the draft's text."""
+    appointment = arrived(ready, chart)
+    doctor_client = client_of(ready.a.doctor)
+    editor = doctor_client.post(reverse("med_records:attend", args=(ready.org_a.pk, appointment.sysid)))["Location"]
+    with ready.as_user(ready.a.doctor) as actor:
+        own = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid).own_id
+    html = doctor_client.get(editor).content.decode()
+    asking = reverse("med_records:encounter_return", args=(ready.org_a.pk, own))
+    assert f'action="{asking}"' in html and 'name="return-days"' in html
+    refused = doctor_client.post(asking, {"return-days": "0", "idempotency_key": "r1"})
+    assert refused.status_code == 400 and "Retorno em (dias)" in refused.content.decode()
+    with ready.as_user(ready.a.reception) as actor:
+        assert SchedulingService().return_requests(actor=actor).items == ()
+    response = doctor_client.post(
+        asking, {"return-days": "30", "return-note": "Trazer exames", "idempotency_key": "r2"}
+    )
+    assert response.status_code == 302 and response["Location"] == editor
+    with ready.as_user(ready.a.reception) as actor:
+        (asked,) = SchedulingService().return_requests(actor=actor).items
+    assert (asked.days, asked.note, asked.origin_id) == (30, "Trazer exames", appointment.sysid)
+    assert "data-return-asked" in doctor_client.get(editor).content.decode()
+    # The reception does not write the draft: the route is not theirs.
+    assert client_of(ready.a.reception).post(asking, {"return-days": "10"}).status_code == 404

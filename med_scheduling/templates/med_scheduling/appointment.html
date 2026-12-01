@@ -13,6 +13,7 @@
   <div class="field field-span-6"><dt>{% translate "Agenda" %}</dt><dd>{% if schedule %}{{ schedule.name }}{% else %}—{% endif %}</dd></div>
   <div class="field field-span-6"><dt>{% translate "Profissional" %}</dt><dd>{{ professional|default:"—" }}</dd></div>
   {% if room %}<div class="field field-span-12"><dt>{% translate "Sala" %}</dt><dd>{{ room }}</dd></div>{% endif %}
+  {% if detail.return_of_id %}<div class="field field-span-12" data-return-of><dt>{% translate "Retorno da consulta" %}</dt><dd><a href="{% url 'med_scheduling:appointment' organization_id detail.return_of_id %}" translate="no">{{ detail.return_of_code }}</a></dd></div>{% endif %}
   <div class="field field-span-9"><dt>{% translate "Tipo de atendimento" %}</dt><dd>{{ kind|default:"—" }}</dd></div>
   <div class="field field-span-3"><dt>{% translate "Duração planejada" %}</dt><dd>{% blocktranslate with minutes=row.duration_minutes %}{{ minutes }} min{% endblocktranslate %}</dd></div>
   <div class="field field-span-{% if walk_in %}8{% else %}12{% endif %}"><dt>{% translate "Modo de atendimento" %}</dt><dd>{{ row.mode|scheduling_label:"mode" }}{% if walk_in %} · {% blocktranslate with hours=hours %}período {{ hours }}{% endblocktranslate %} · <a href="{% url 'med_scheduling:queue' organization_id row.schedule_id queue_day %}">{% translate "Ver a fila" %}</a>{% endif %}</dd></div>

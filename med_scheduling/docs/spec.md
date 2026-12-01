@@ -45,6 +45,8 @@ O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do
 
 **`AvailabilityRuleType`** (derivada do período; tabela `med_scheduling_rule_type`): `rule` e `appointment_type` (imutáveis; uma linha viva por período e tipo). São os tipos que o período atende. Um período sem nenhuma linha (e sem o `appointment_type` antigo) atende todos os tipos que a agenda atende. O acesso segue a agenda pelo período: com o período excluído, as linhas dele deixam de ser alcançadas.
 
+**`ReturnRequest`** (derivada da agenda; #203, ADR-018): o retorno pedido numa consulta, para quem marca na agenda dela. `schedule`, `origin` (a consulta de origem), `patient`, `appointment_type` (o tipo do retorno; vazio só em pedido antigo), `days` (1 a 365) e `target_date` (o dia da consulta de origem no relógio do consultório mais os dias), todos imutáveis; `note` (o recado à recepção, até 120 caracteres, **sensível**), `status` (`open` "a marcar", `booked` "marcado", `dismissed` "dispensado"), `booked_appointment` (a consulta marcada a partir dele) e `dismiss_reason` (até 200, **sensível**). Um pedido aberto por consulta (restrição única no banco).
+
 **`AppointmentMove`** (derivada da consulta, a dois saltos da agenda; #206): uma linha por remarcação, nunca editada: `appointment`, `from_schedule`, `from_starts_at`, `from_ends_at`, `from_mode` (onde e quando a consulta estava) e `moved_at` (quando saiu de lá). A remarcação na mesma agenda grava a linha antes de mudar o horário; a troca de agenda grava na consulta nova as linhas da antiga e a da troca.
 
 **`ScheduleBlock`** (derivada da agenda): `starts_at`, `ends_at`, `reason` (`vacation`, `holiday`, `meeting`, `personal`, `other`), `note`.
@@ -144,6 +146,16 @@ Outras apps põem botões na consulta pelo encaixe `med_scheduling.appointment_a
 - Na página, o paciente é incluído depois de encontrado pela busca (nome, CPF, código ou telefone) e escolhido, nunca pelo código digitado; a lista é paginada por cursor, e tirar da lista confirma com uma mensagem.
 - O job diário `med_scheduling.expire_waitlist` (uma organização por job) marca como expiradas as entradas com a última data vencida; repetir não muda nada.
 
+### Retornos a marcar
+
+O profissional pede "Retorno em N dias" na conclusão da consulta ou no editor do atendimento (o prontuário chama o mesmo método), e a Recepção marca a partir da fila (#203, ADR-018).
+
+- `request_return(appointment_id, days, appointment_type_id=None, note="")` grava o pedido na agenda da consulta: exige alteração na agenda (o profissional dono dela, ou quem marca nela), consulta em que o paciente chegou (`arrived`, `in_progress` ou `completed`; senão `Conflict("not_attended")`), dias de 1 a 365 e recado de até 120 caracteres (`InvalidInput`). Sem tipo, o retorno é do tipo da consulta. Outro pedido aberto da mesma consulta é `Conflict("return_requested")`; a mesma chave devolve o mesmo pedido. Nenhum evento nem notificação.
+- `return_requests(status="open", origin_id=None)` é a fila: os pedidos das agendas que o ator **altera**, a data alvo mais próxima primeiro. Quem só lê a agenda não vê a fila (lista vazia, e `return_request` responde `NotFound`).
+- `book(return_request_id=...)` marca o retorno de um pedido aberto do mesmo paciente: na mesma transação o pedido passa a "marcado" com a consulta, e a consulta nova diz a origem (`AppointmentDetail.return_of_id` e `return_of_code`). Pedido de outro paciente é `InvalidInput`; pedido que já saiu da fila, `Conflict("invalid_transition")`, salvo a mesma chave, que devolve a mesma consulta.
+- `dismiss_return(request_id, reason, expected_revision)` tira o pedido da fila com o motivo (obrigatório, até 200), com CAS.
+- **Sem conteúdo clínico.** O pedido é dado administrativo: paciente, tipo, data e um recado curto, que a página pede "sem nada do prontuário" e a coluna guarda como sensível (redigida na auditoria, nunca em evento, notificação ou lista fora da fila de quem marca). Nem a conclusão nem o editor mandam texto do atendimento; a fila mostra só o código e o dia da consulta de origem.
+
 ### Horários livres
 
 `available_slots(schedule_id, start_date, end_date, appointment_type_id=None, duration_minutes=None)` devolve os horários livres de até 62 dias (`slots.py`, funções puras). Um tipo que a agenda não atende com hora marcada não tem horário livre.
@@ -169,7 +181,7 @@ A agenda oferece ao portal do paciente do núcleo (a página é de outra app, Me
 
 ### Páginas
 
-Marcar falta, concluir (com os avisos de outras apps antes do botão, como o rascunho de atendimento aberto, #199), cancelar a consulta (o motivo é escolhido na própria confirmação) e remover um período ou um bloqueio da agenda passam por uma página de confirmação com o alvo e a consequência (#119). Confirmar, registrar chegada e iniciar continuam a um clique. A remarcação recusada volta com o que foi digitado e o erro no formulário (#120).
+Marcar falta, concluir (com os avisos de outras apps antes do botão, como o rascunho de atendimento aberto, #199, e o "Retorno em N dias" opcional, com tipo e recado à recepção, #203; um número fora de 1 a 365 volta na página com o erro e nada é concluído), cancelar a consulta (o motivo é escolhido na própria confirmação) e remover um período ou um bloqueio da agenda passam por uma página de confirmação com o alvo e a consequência (#119). Confirmar, registrar chegada e iniciar continuam a um clique. A remarcação recusada volta com o que foi digitado e o erro no formulário (#120).
 
 Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura e escrita passa pelo `SchedulingService` e pelo `PatientService`. As horas e o dia corrente são os do relógio do consultório: toda página roda com o fuso do consultório ativo (`practice_page`, o `clinic_page` do `med_patients`), qualquer que seja a preferência de fuso de quem lê, e a hora digitada num formulário é lida no mesmo relógio. O mesmo fuso vale nas páginas das outras apps: a agenda o registra como relógio da clínica (`register_clinic_timezone`, #217). Os horários livres da marcação e da remarcação têm como nome acessível a hora local (`aria-label`), não o instante em UTC do valor.
 
@@ -183,6 +195,7 @@ Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura
 | `reception` | Recepção do dia: as contagens que filtram o quadro (`?show=waiting`, `late`, `in_progress`, `upcoming`), as consultas com hora de cada agenda e a fila de cada período de ordem de chegada; na linha de quem chegou, "Aviso enviado ao profissional" ou "Sem aviso pelo sistema" (#208); "Minha agenda" e "Ver todas" como no dia; não se recarrega sozinha |
 | `queue` | Fila de uma agenda num dia (`schedules/<id>/queue/<AAAA-MM-DD>/`): os períodos de ordem de chegada com quem aguarda, quem é esperado e quem já foi atendido |
 | `waitlist` | Lista de espera: entradas (paginadas), incluir pela busca de paciente e tirar |
+| `returns`, `return-dismiss` | Retornos a marcar (#203): a fila das agendas em que a pessoa marca, com data alvo, paciente, agenda, tipo, consulta de origem e recado; "Marcar" abre a marcação com paciente, agenda, tipo e o dia alvo (hoje, se já passou) e o pedido (`return_request`), e "Dispensar" pede o motivo na confirmação |
 | `settings` | Dados do consultório (fuso e UF escolhidos de listas), profissionais (com a agenda dele no mesmo passo, para quem tem `access.manage`), salas e tipos (com a forma de pagamento); cada botão diz o que grava |
 | `type-edit` | Alterar um tipo de atendimento: nome, duração, forma de pagamento, modalidade, cor, código de cobrança, sala, agendamento online e ativo |
 | `schedules`, `schedule` | Agendas e a seção "Calendários" (as agendas de atendimento e os outros calendários que a pessoa lê, cada um com "Baixar .ics" e "Assinar no celular"; "Abrir o calendário" e "Calendários compartilhados", a página do núcleo em que a clínica cria os calendários comuns; para quem gerencia o acesso, o aviso das agendas cujo calendário ainda não é gerenciado, com "Vincular à agenda médica"); na agenda, "Bloquear um dia", "Ver a semana" e "Assinar no celular" e a subaba Grade (a grade semanal e "Adicionar períodos"), no endereço da agenda |

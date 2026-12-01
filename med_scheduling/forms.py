@@ -1204,6 +1204,36 @@ class WaitlistForm(forms.Form):
         ]
 
 
+class ReturnForm(forms.Form):
+    """ "Retorno em N dias" at the conclusion of an appointment (#203); empty days ask for no return."""
+
+    return_days = forms.IntegerField(
+        label=_("Retorno em (dias)"),
+        required=False,
+        min_value=1,
+        max_value=365,
+        help_text=_("Deixe em branco para não pedir retorno. De 1 a 365 dias."),
+        widget=forms.NumberInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+    )
+    return_type = forms.ChoiceField(label=_("Tipo de atendimento do retorno"), required=False)
+    return_note = forms.CharField(
+        label=_("Recado para a recepção"),
+        max_length=120,
+        required=False,
+        help_text=_('Só o que a recepção precisa para marcar, como "trazer os exames". Nada do prontuário.'),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+
+    sections = ((_("Retorno"), (("return_days", 4), ("return_type", 8), ("return_note", 12))),)
+
+    def __init__(self, *args, types=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["return_type"].choices = [
+            ("", gettext("O mesmo desta consulta")),
+            *((str(item.sysid), item.name) for item in types),
+        ]
+
+
 class SetupForm(forms.Form):
     practice_name = forms.CharField(label=_("Nome do consultório"), max_length=120)
     timezone = timezone_field(initial="America/Sao_Paulo")
@@ -1252,6 +1282,8 @@ SERVICE_KEYS = {
     "reader_group_ids": "reader_groups",
     "manager_group_ids": "manager_groups",
 }
+# The keys of ``request_return`` on the return fields of the conclusion (#203).
+RETURN_KEYS = {"days": "return_days", "note": "return_note", "appointment_type_id": "return_type"}
 
 
 def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None = None) -> None:

@@ -19,6 +19,8 @@ O roteiro está em [Como criar um add-on](#como-criar-um-add-on), e a app de ref
 
 `PatientService`, `SchedulingService`, `RecordsService` e `FinanceService`, com o contrato do núcleo: métodos keyword-only com `actor`, DTO congelado, `expected_revision` nas alterações e `idempotency_key` nas criações repetíveis. A referência de cada uma está no `docs/service-api.md` do pacote (por exemplo, [a do prontuário](../med_records/docs/service-api.md)). Uma app só importa de outra o `service_api` (o check `skeleton.E019` recusa o resto e a importação de app que não está em `dependencies`) e, do núcleo, só as superfícies públicas (`skeleton.W019`).
 
+Uma ação de tela que mexe no dado de outra app chama o serviço dela, não um encaixe: o "Pedir retorno" do editor do atendimento (#203) é uma página do prontuário que chama `SchedulingService().request_return(...)` com a consulta do rascunho, os dias, o tipo e o recado à recepção, nunca o texto clínico; um add-on que queira pedir retorno (de uma avaliação nutricional, por exemplo) faz o mesmo, com a agenda em `dependencies`.
+
 ## Eventos de domínio
 
 As apps publicam pelo `EventService` do núcleo; quem consome registra `register_consumer("<tipo>", "<app>.<nome>", handler, owner_app="<app>")` no `ready()`.

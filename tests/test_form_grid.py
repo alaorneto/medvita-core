@@ -27,6 +27,7 @@ FORMS = (
     "med_scheduling.forms:ScheduleForm",
     "med_scheduling.forms:BlockForm",
     "med_scheduling.forms:WaitlistForm",
+    "med_scheduling.forms:ReturnForm",
     "med_scheduling.forms:SetupForm",
     "med_records.forms:AllergyForm",
     "med_records.forms:MedicationForm",

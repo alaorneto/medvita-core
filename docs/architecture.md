@@ -67,7 +67,7 @@ A seta aponta para a app de que se depende. No sentido da seta, uma app chama o 
 
 | Mecanismo | Sentido | Exemplos |
 |---|---|---|
-| API de serviços | da app que depende para a dependência | a agenda lê o paciente com `PatientService().summary(...)` |
+| API de serviços | da app que depende para a dependência | a agenda lê o paciente com `PatientService().summary(...)`; o prontuário pede o retorno à agenda com `SchedulingService().request_return(...)` (#203) |
 | Eventos de domínio do núcleo | da dependência para quem depende | uma app que depende registra um consumidor de `med_scheduling.appointment_completed` no `ready()`; nenhuma app da suíte consome evento hoje, e o exemplo que roda nos testes é `tests/apps/med_example` |
 | Registries de regra exportados pelo `service_api` | quem depende se registra na dependência | o prontuário e o financeiro registram guardas de retenção e passos da configuração da clínica no `med_patients`; o financeiro registra a origem de conta da consulta; o prontuário avisa do rascunho aberto antes de concluir a consulta (`register_completion_warning` da agenda, #199) |
 | Encaixes de interface do núcleo | qualquer app contribui na tela da dona só pelo nome do encaixe, sem depender dela | a agenda põe a aba "Consultas" na página do paciente; o prontuário e o financeiro põem "Atender" e "Receber" na consulta |
