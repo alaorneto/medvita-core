@@ -9,14 +9,17 @@ from skeleton.testing.sealing import assert_sealed_contract
 
 from ..models import ClinicalDocument
 from ..service_api import RecordsService, TemplateSectionInput, document_extra
-from .helpers import new_patient, open_chart, prepare, start
+from .helpers import grant_admin_reading, new_patient, open_chart, prepare, start
 
 BODY = "Paciente com quadro gripal, afastamento de 2 dias."
 
 
 @pytest.fixture
 def ready(clinic):
-    return prepare(clinic)
+    prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
+    return clinic
 
 
 @pytest.fixture

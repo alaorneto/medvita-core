@@ -45,8 +45,8 @@ def reads_patient_labs(*, actor: Any, patient_id: UUID) -> bool:
 ATTEND_STATUSES = ("arrived", "in_progress")
 
 
-def _attending(actor: Any, appointment_id: UUID) -> tuple[bool, bool]:
-    """Whether "Atender" fits the appointment's state, and whether the actor already has its draft (#199).
+def _attending(actor: Any, appointment_id: UUID) -> tuple[bool, bool, UUID | None]:
+    """Whether "Atender" fits the appointment's state, whether the actor already has its draft (#199), and its professional.
 
     The state is read by the scheduling service (NotFound hides the action); the draft by the records
     service, which counts it by the appointment, so who reads no archive simply has none.
@@ -57,20 +57,37 @@ def _attending(actor: Any, appointment_id: UUID) -> tuple[bool, bool]:
 
     detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
     if detail.appointment.status not in ATTEND_STATUSES:
-        return False, False
+        return False, False, None
     drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment_id)
-    return True, drafts.own_id is not None
+    return True, drafts.own_id is not None, detail.appointment.professional_id
 
 
 def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Atender": the patient is here and the actor has no draft of the appointment yet."""
-    fits, own = _attending(actor, appointment_id)
-    return fits and not own
+    """``visible`` of "Atender": the patient is here, the actor has no draft of it yet and is its professional (#218).
+
+    The professional of the appointment's schedule (the one linked to the actor), who writes a
+    clinical archive; an appointment of a room or equipment, without a professional, shows it to
+    who writes one. Only presentation: ``start_encounter`` keeps authorizing the archive, so the
+    reception, which writes none, is refused even by a direct post.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .service_api import RecordsService
+
+    fits, own, professional_id = _attending(actor, appointment_id)
+    if not fits or own:
+        return False
+    if not any(archive.writable for archive in RecordsService().archives(actor=actor)):
+        return False
+    if professional_id is None:
+        return True
+    mine = SchedulingService().my_professional(actor=actor)
+    return mine is not None and mine.sysid == professional_id
 
 
 def resume_fits(*, actor: Any, appointment_id: UUID) -> bool:
     """``visible`` of "Continuar atendimento" (#199): the actor's draft of the appointment is open."""
-    fits, own = _attending(actor, appointment_id)
+    fits, own, _professional = _attending(actor, appointment_id)
     return fits and own
 
 
@@ -150,15 +167,26 @@ def labs_highlight(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID
     )
 
 
-def _readable(actor: Any, model: type, patient_id: UUID) -> Any:
+def _readable(actor: Any, model: type, patient_id: UUID, *, clinical: bool = True) -> Any:
+    """The sealed rows of the patient the actor reads: clinically (#218), or by the container for the data report.
+
+    The data subject report carries only the date, the code and the professional of each record, no
+    clinical content, and is made by whom manages the patient registry (an administrator, who reads
+    no chart): it lists the records by the container's rule so the person gets them all.
+    """
     from django.core.exceptions import PermissionDenied
 
     from skeleton.access.policies import authorized_queryset
 
+    from . import common
+
     try:
-        return authorized_queryset(model, user=actor, action="read").filter(
-            patient_id=patient_id, sealed_at__isnull=False
+        rows = (
+            common.authorized(model, user=actor, action="read")
+            if clinical
+            else authorized_queryset(model, user=actor, action="read")
         )
+        return rows.filter(patient_id=patient_id, sealed_at__isnull=False)
     except PermissionDenied:
         return model.objects.none()
 
@@ -234,22 +262,22 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
     from .models import ClinicalDocument, Encounter, LabOrder, LabResultSet
 
     lines = []
-    for row in _readable(actor, Encounter, patient_id).order_by("occurred_at", "sysid")[:500]:
+    for row in _readable(actor, Encounter, patient_id, clinical=False).order_by("occurred_at", "sysid")[:500]:
         lines.append(
             (gettext("Atendimento %(code)s") % {"code": row.code}, f"{row.occurred_at:%Y-%m-%d} · {row.author_name}")
         )
-    for row in _readable(actor, ClinicalDocument, patient_id).order_by("issued_at", "sysid")[:500]:
+    for row in _readable(actor, ClinicalDocument, patient_id, clinical=False).order_by("issued_at", "sysid")[:500]:
         lines.append(
             (gettext("Documento %(code)s") % {"code": row.code}, f"{row.issued_at:%Y-%m-%d} · {row.author_name}")
         )
-    for row in _readable(actor, LabOrder, patient_id).order_by("requested_at", "sysid")[:500]:
+    for row in _readable(actor, LabOrder, patient_id, clinical=False).order_by("requested_at", "sysid")[:500]:
         lines.append(
             (
                 gettext("Pedido de exames %(code)s") % {"code": row.code},
                 f"{row.requested_at:%Y-%m-%d} · {gettext('Emitido')}",
             )
         )
-    sets = list(_readable(actor, LabResultSet, patient_id).order_by("collected_on", "sysid")[:500])
+    sets = list(_readable(actor, LabResultSet, patient_id, clinical=False).order_by("collected_on", "sysid")[:500])
     corrections = {row.supersedes_id: row.code for row in sets if row.supersedes_id is not None}
     for row in sets:
         if row.pk in corrections:

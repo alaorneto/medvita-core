@@ -57,6 +57,27 @@ def setup_archive(clinic: Any, side: Any = None, *, mode: str = "shared") -> Any
         )
 
 
+def grant_admin_reading(clinic: Any, side: Any = None) -> None:
+    """The administrator grants herself reading and writing of the clinic archive (#218).
+
+    The organization administrator reads no clinical content by her role: like anyone else, she
+    reads an archive she was granted, and the grant stays in the core's audit.
+    """
+    from skeleton.service_api.access import AccessService
+
+    side = side or clinic.a
+    with clinic.as_user(side.admin, side.organization) as admin:
+        for archive in RecordsService().managed_archives(actor=admin):
+            for action in ("read", "update"):
+                AccessService().grant_record_access(
+                    actor=admin,
+                    table_key="med_records.archive",
+                    record_id=archive.sysid,
+                    action=action,
+                    membership_user_id=admin.pk,
+                )
+
+
 def prepare(clinic: Any, *, mode: str = "shared") -> Any:
     for side in (clinic.a, clinic.b):
         setup_patients(clinic, side)

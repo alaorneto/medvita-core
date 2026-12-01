@@ -84,7 +84,7 @@ How many drafts the appointment has, and the actor's own, for the agenda's scree
 
 The clinical archives the actor reads, the default first.
 
-- **Autorização:** leitura de cada arquivo.
+- **Autorização:** leitura clínica de cada arquivo (#218): concessão à pessoa, a um grupo ou a um papel dela, ou ser dono de um arquivo pessoal. O papel de administrador da organização e ser dono do arquivo da clínica não abrem o conteúdo clínico.
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
@@ -416,6 +416,14 @@ The chart's results as markers by collection, for the "Exames" tab (#189).
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
 - **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
+#### `managed_archives(*, actor) -> tuple[ArchiveInfo, ...]`
+
+Every clinical archive of the organization, for whom manages who reads them (#218, #219).
+
+- **Autorização:** a capacidade ``access.manage``.
+- **Erros:** Forbidden sem a capacidade.
+- **Efeitos:** nenhum.
+
 #### `medications(*, actor, chart_id) -> tuple[MedicationInfo, ...]`
 
 The medications of the chart, in use first.
@@ -439,6 +447,14 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Autorização:** alteração no arquivo e leitura do paciente.
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
+
+#### `reading(*, actor) -> RecordsReading`
+
+What the records app is to the actor (#218): whether it reads, may ask to read or manages.
+
+- **Autorização:** vínculo ativo do ator.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
 
 #### `record_read(*, actor, chart_id, target_app, target_table, target_id, action='read', via='') -> None`
 
@@ -476,7 +492,7 @@ Remove one section of the actor's draft.
 
 Start a draft that replaces an issued document, with the same kind, title and text.
 
-- **Autorização:** alteração no arquivo do documento.
+- **Autorização:** alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
 - **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
 - **Efeitos:** cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
 
@@ -784,6 +800,7 @@ A clinical document with its text (clinical content: the read is recorded in the
 | `body` | `str` |
 | `notice` | `str` |
 | `writable` | `bool` |
+| `can_replace` | `bool` |
 
 ### `DocumentKind`
 
@@ -1186,6 +1203,17 @@ A panel another app adds to a signed encounter or an issued document, ready to s
 | `url_name` | `str` |
 | `order` | `int` |
 | `context` | `tuple[tuple[str, str], ...]` |
+
+### `RecordsReading`
+
+What the records app is to a person (#218), for the menu and the entry page only.
+
+| Campo | Tipo |
+|---|---|
+| `reads` | `bool` |
+| `may_read` | `bool` |
+| `manages` | `bool` |
+| `configured` | `bool` |
 
 ### `SealCheck`
 

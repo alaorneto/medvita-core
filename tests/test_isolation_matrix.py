@@ -81,7 +81,8 @@ EXPECTED = {
     "doctor": {"patient", "appointment", "queue", "chart", "encounter"},
     # The finance reads the agenda (#213), never the chart.
     "finance": {"patient", "appointment", "queue", "charge"},
-    "admin": {"patient", "appointment", "queue", "chart", "encounter", "charge"},
+    # The administrator manages who reads the chart and reads it only once granted (#218).
+    "admin": {"patient", "appointment", "queue", "charge"},
 }
 
 
@@ -182,3 +183,33 @@ def test_a_patient_with_records_is_not_deleted(ready):
         with pytest.raises(Conflict) as error:
             PatientService().delete(actor=actor, patient_id=patient.sysid, expected_revision=patient.revision)
     assert error.value.code in ("live_references", "retention")
+
+
+def test_the_administrator_reads_the_chart_only_once_granted(ready):
+    """#218: the role of organization administrator and the ownership of the clinic archive open no chart.
+
+    She still manages the archive (it is listed to her, without content) and, granting herself the
+    archive, reads it like any professional; organization B's administrator reads nothing of A.
+    """
+    records = RecordsService()
+    with ready.as_user(ready.a.admin) as admin:
+        assert records.archives(actor=admin) == ()
+        (archive,) = records.managed_archives(actor=admin)
+        assert records.charts_for_patient(actor=admin, patient_id=ready.ids["patient"]) == ()
+        with pytest.raises(NotFound):
+            records.chart_summary(actor=admin, chart_id=ready.ids["chart"])
+        with pytest.raises(Forbidden):
+            records.open_chart(actor=admin, patient_id=ready.ids["patient"])
+        AccessService().grant_record_access(
+            actor=admin,
+            table_key="med_records.archive",
+            record_id=archive.sysid,
+            action="read",
+            membership_user_id=admin.pk,
+        )
+        assert [item.sysid for item in records.archives(actor=admin)] == [archive.sysid]
+        records.encounter(actor=admin, encounter_id=ready.ids["encounter"])
+    with ready.as_user(ready.b.admin, ready.org_b) as admin:
+        assert archive.sysid not in {item.sysid for item in records.managed_archives(actor=admin)}
+        with pytest.raises(NotFound):
+            records.chart(actor=admin, chart_id=ready.ids["chart"])

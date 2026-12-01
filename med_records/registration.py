@@ -53,19 +53,35 @@ def register_archive_tables() -> None:
 
 
 def register_contributions() -> None:
-    """The retention guard and the setup step offered by the patients app."""
+    """The retention guard and the setup step offered by the patients app, and who sees the app in the menu."""
     from applications.med_patients.service_api import SetupStep, register_retention_guard, register_setup_step
+    from skeleton.system.navigation_visibility import register_navigation_visibility
 
     from .retention import retention_guard
 
     register_retention_guard("med_records.retention", retention_guard)
     register_setup_step(SetupStep("med_records.archives", _("Prontuário"), "med_records:setup", _has_archive, order=30))
+    register_navigation_visibility(APP_LABEL, menu_visible)
 
 
 def _has_archive(*, actor) -> bool:
+    """The step is done once an archive exists: the administrator who set it up reads no chart (#218)."""
     from .service_api import RecordsService
 
-    return bool(RecordsService().archives(actor=actor))
+    return RecordsService().reading(actor=actor).configured
+
+
+def menu_visible(*, actor) -> bool:
+    """Whether "Prontuário" shows in the menu and on the home page (#218): only presentation.
+
+    Who reads a clinical archive, who works in the charts and may ask for one, and who manages the
+    access (to set the archives up); the reception and the finance do not see it. The pages keep
+    authorizing, so a direct URL answers as before.
+    """
+    from .service_api import RecordsService
+
+    reading = RecordsService().reading(actor=actor)
+    return reading.may_read or reading.manages
 
 
 def register_clinical_types() -> None:

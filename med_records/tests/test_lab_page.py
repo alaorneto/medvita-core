@@ -522,7 +522,9 @@ def test_who_does_not_read_the_archive_sees_no_highlight(ready):
         )
         assert not [item for item in found if item.contribution.name == "med_records.labs_out_of_range"]
     with ready.as_user(ready.a.admin) as admin:
-        other = service().create_archive(actor=admin, name="Arquivo restrito", idempotency_key="restrito")
+        other = service().create_archive(
+            actor=admin, name="Arquivo restrito", kind="personal", idempotency_key="restrito"
+        )
         hidden = service().open_chart(actor=admin, patient_id=chart.patient_id, archive_id=other.sysid)
     with pytest.raises(NotFound):
         summary_of(ready, hidden)  # The doctor does not read the other archive.

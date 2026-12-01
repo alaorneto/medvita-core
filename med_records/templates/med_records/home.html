@@ -2,7 +2,7 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Prontuário" %}</p><h1>{% translate "Prontuário" %}</h1><p class="page-description">{% if archives %}{% translate "Ache o paciente para abrir o prontuário dele, ou retome um rascunho seu." %}{% else %}{% translate "Quem lê um arquivo clínico lê os prontuários dele." %}{% endif %}</p></div>
-<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if archives %}<a class="btn btn-secondary" href="{% url 'med_records:templates' organization_id %}">{% med_icon "record_template" "size-4" %}{% translate "Modelos" %}</a>{% endif %}{% if manager and not archives %}<a class="btn btn-primary" href="{% url 'med_records:setup' organization_id %}">{% med_icon "configuration" "size-4" %}{% translate "Configurar o prontuário" %}</a>{% endif %}</nav></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if archives %}<a class="btn btn-secondary" href="{% url 'med_records:templates' organization_id %}">{% med_icon "record_template" "size-4" %}{% translate "Modelos" %}</a>{% endif %}{% if manager and not reading.configured %}<a class="btn btn-primary" href="{% url 'med_records:setup' organization_id %}">{% med_icon "configuration" "size-4" %}{% translate "Configurar o prontuário" %}</a>{% endif %}</nav></div>
 {% if archives %}
 {# POST, not GET (#133): the term (a name, a CPF) stays out of the URL, the history and the server logs. #}
 <form method="post" class="filter-bar mb-4" role="search" aria-label="{% translate "Buscar paciente" %}">{% csrf_token %}<div class="field"><label for="q">{% translate "Paciente (nome, CPF, código ou telefone)" %}</label><input id="q" name="q" type="search" value="{{ query }}" maxlength="100" autocomplete="off" spellcheck="false"></div><div class="filter-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "search" "size-4" %}{% translate "Buscar" %}</button></div></form>
@@ -22,6 +22,8 @@
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum rascunho seu.") hint=_("Atendimentos e documentos que você começar e não assinar aparecem aqui.") %}{% endfor %}</tbody></table></div>
 <h2 class="section-heading" id="archives-heading">{% translate "Arquivos clínicos que você lê" %}</h2>
 <ul class="item-list" aria-labelledby="archives-heading">{% for item in archives %}<li><span>{{ item.name }}{% if item.is_default %} {{ "default"|marker }}{% endif %}</span></li>{% endfor %}</ul>
-{% elif manager %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum arquivo clínico que você possa ler.") hint=_("Configure o prontuário para a clínica começar a registrar atendimentos.") %}
-{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum arquivo clínico que você possa ler.") hint=_("Peça a quem administra a clínica acesso a um arquivo clínico.") %}{% endif %}
+{% elif manager and not reading.configured %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum arquivo clínico que você possa ler.") hint=_("Configure o prontuário para a clínica começar a registrar atendimentos.") %}
+{% elif reading.may_read %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum arquivo clínico que você possa ler.") hint=_("Peça a quem administra a clínica acesso a um arquivo clínico.") %}
+{% elif manager %}{% include "skeleton/web/components/empty-state.html" with message=_("O prontuário é restrito aos profissionais de saúde.") hint=_("Você decide quem lê cada arquivo clínico, mas não lê o conteúdo deles sem uma concessão.") %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("O prontuário é restrito aos profissionais de saúde.") %}{% endif %}
 {% endblock %}

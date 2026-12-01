@@ -24,11 +24,20 @@ COLLECT_STATUSES = ("arrived", "in_progress", "completed")
 
 
 def collect_fits(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Receber": the appointment's state, read by the scheduling service (NotFound hides it)."""
+    """``visible`` of "Receber": who receives at a desk (#218), on an appointment in the right state.
+
+    The state is read by the scheduling service (NotFound hides it); receiving is changing a cash
+    desk, which the professionals do not (docs/access-model.md). Only presentation: the charge
+    keeps authorizing the desk, so a direct post of who does not receive is refused.
+    """
     from applications.med_scheduling.service_api import SchedulingService
 
+    from .service_api import FinanceService
+
     detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
-    return detail.appointment.status in COLLECT_STATUSES
+    if detail.appointment.status not in COLLECT_STATUSES:
+        return False
+    return any(desk.writable for desk in FinanceService().desks(actor=actor))
 
 
 def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:

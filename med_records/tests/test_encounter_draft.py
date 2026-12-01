@@ -9,7 +9,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.service_api.audit import AuditService
 
 from ..service_api import RecordsService
-from .helpers import book_arrived, new_patient, open_chart, prepare, register_doctor, save, start
+from .helpers import book_arrived, grant_admin_reading, new_patient, open_chart, prepare, register_doctor, save, start
 
 SECRET = "dor torácica há três dias"
 
@@ -17,6 +17,8 @@ SECRET = "dor torácica há três dias"
 @pytest.fixture
 def ready(clinic):
     prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
     return clinic
 
 

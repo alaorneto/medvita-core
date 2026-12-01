@@ -13,7 +13,7 @@ from skeleton.service_api.access import AccessService
 from ..models import AccessLog, PatientChart
 from ..service_api import RecordsService
 from ..trail import write_access
-from .helpers import new_patient, open_chart, prepare, save, start
+from .helpers import grant_admin_reading, new_patient, open_chart, prepare, save, start
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 
@@ -42,6 +42,7 @@ def signed(ready, chart):
 
 def test_reads_are_recorded_once_per_person_and_window(ready, chart):
     encounter = signed(ready, chart)
+    grant_admin_reading(ready)  # #218: the administrator reads the archive, and its trail, once granted.
     for _ in range(2):
         with ready.as_user(ready.a.doctor) as doctor:
             service().encounter(actor=doctor, encounter_id=encounter.header.sysid)
@@ -122,7 +123,7 @@ def test_attachments_of_chart_and_encounter(ready, chart):
     client.force_login(ready.a.doctor)
     assert client.get(url).status_code == 200
     with ready.as_user(ready.a.admin) as admin:
-        (archive,) = service().archives(actor=admin)
+        (archive,) = service().managed_archives(actor=admin)
         for action in ("read", "update"):
             AccessService().revoke_record_access(
                 actor=admin,

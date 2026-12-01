@@ -284,13 +284,21 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The entry of the records (#133): find a patient, resume one's own drafts.
 
     The search goes by POST so the term (a name, a CPF) never lands in the URL, the history or a
-    server log; the page title never carries it. Who reads no clinical archive sees neither.
+    server log; the page title never carries it. Who reads no clinical archive sees neither, and
+    reads why (#218): who works in the charts may ask for an archive; anyone else reads that the
+    chart is for the health professionals, with no invitation to ask for an access it should not have.
     """
-    from skeleton.service_api.access import AccessService
-
     archives = _service().archives(actor=request.user)
-    manager = "access.manage" in AccessService().capabilities(actor=request.user)
-    context = _context(organization_id, archives=archives, manager=manager, query="", results=None, search_error="")
+    reading = _service().reading(actor=request.user)
+    context = _context(
+        organization_id,
+        archives=archives,
+        manager=reading.manages,
+        reading=reading,
+        query="",
+        results=None,
+        search_error="",
+    )
     if archives:
         query = (request.POST.get("q") or "").strip()[:SEARCH_LENGTH] if request.method == "POST" else ""
         if query:
@@ -303,6 +311,14 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 context["search_error"] = _errors(error)
         context["drafts"] = _draft_rows(request, organization_id, _service().my_drafts(actor=request.user))
     return render(request, "med_records/home.html", context)
+
+
+def _managed_archives(request: HttpRequest) -> tuple[Any, ...]:
+    """The archives of the organization for who manages their access (#218), or none for anyone else."""
+    try:
+        return _service().managed_archives(actor=request.user)
+    except Forbidden:
+        return ()
 
 
 def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
@@ -464,10 +480,11 @@ def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     Who reads the archive sees it; who writes it adds items. The reference catalog is loaded by the
     operator (``load_lab_catalog``) and never changes here. ``?archive=`` picks the archive by sysid.
+    Who manages the access configures the catalog of every archive without reading the charts (#218).
     """
     from django.urls import reverse
 
-    archives = _service().archives(actor=request.user)
+    archives = _service().archives(actor=request.user) or _managed_archives(request)
     if not archives:
         raise Http404
     chosen = request.POST.get("archive") or request.GET.get("archive") or ""
@@ -1967,7 +1984,8 @@ def _describe_replace(request: HttpRequest, organization_id: UUID, document_id: 
 
     context = _document_context(request, organization_id, document_id)
     header = context["header"]
-    if not header.issued or header.replaced_by_code:
+    # Who may not replace it (#218) gets the same 404 on the confirmation and on the POST.
+    if not context["info"].can_replace:
         raise Http404
     return Confirmation(
         title=gettext("Substituir o documento"),

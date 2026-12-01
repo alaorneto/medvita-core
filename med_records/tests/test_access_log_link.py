@@ -1,8 +1,9 @@
 """Who reads the read trail, and the link to it only for them (#202, ADR-007).
 
 The trail is read by who manages the access of the archive: its owner (a personal archive) or an
-administrator. A professional who only reads or writes the archive, even one who attended the
-patient, neither sees the link nor opens the page; another organization reads nothing.
+administrator, always within the clinical reading of the archive (#218: the administrator reads it
+once granted the archive). A professional who only reads or writes the archive, even one who attended
+the patient, neither sees the link nor opens the page; another organization reads nothing.
 """
 
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from skeleton.service_api import Forbidden, NotFound
 
 from ..service_api import RecordsService
 from .helpers import (
+    grant_admin_reading,
     new_patient,
     open_chart,
     prepare,
@@ -64,6 +66,7 @@ def chart(ready):
 
 
 def test_the_service_says_who_reads_the_trail(ready, chart):
+    grant_admin_reading(ready)
     with ready.as_user(ready.a.admin) as admin:
         assert service().chart(actor=admin, chart_id=chart.sysid).can_read_access_log
         (mine,) = service().charts_for_patient(actor=admin, patient_id=chart.patient_id)
@@ -78,6 +81,7 @@ def test_the_service_says_who_reads_the_trail(ready, chart):
 
 def test_the_administrator_sees_the_link_and_opens_the_trail(ready, chart):
     attended(ready, chart)
+    grant_admin_reading(ready)
     section, trail = pages(ready, chart)
     admin = client_for(ready.a.admin)
     html = admin.get(section).content.decode()
@@ -98,8 +102,9 @@ def test_the_doctor_who_attended_neither_sees_the_link_nor_opens_the_trail(ready
 
 
 def test_who_does_not_read_the_archive_reaches_no_trail(ready, chart):
+    """The administrator without a grant on the archive included (#218): managing is not reading."""
     _section, trail = pages(ready, chart)
-    for user in (ready.a.reception, ready.a.finance):
+    for user in (ready.a.reception, ready.a.finance, ready.a.admin):
         assert client_for(user).get(trail).status_code == 404
         with ready.as_user(user) as actor, pytest.raises((NotFound, Forbidden)):
             service().access_log(actor=actor, chart_id=chart.sysid)

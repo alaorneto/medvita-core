@@ -57,13 +57,15 @@ def test_atender_then_continuar_atendimento_open_the_same_draft(ready, chart):  
     html = client.get(page).content.decode()
     assert "Continuar atendimento" in html and f'action="{attend}"' in html
     assert re.search(r'class="btn btn-primary"[^>]*>(?:<svg.*?</svg>)?Continuar atendimento', html, re.S)
-    # Another professional of the archive has no draft of it: "Atender" stays theirs to start.
+    # The reception writes no clinical archive and is not the professional of the schedule: no action of the
+    # records at all (#218), and its direct post is refused.
     with ready.as_user(ready.a.reception) as actor:
         assert [
             action.code
             for action in SchedulingService().appointment_actions(actor=actor, appointment_id=appointment.sysid)
             if action.code.startswith("med_records.")
-        ] == ["med_records.attend"]
+        ] == []
+    assert client_of(ready.a.reception).post(attend).status_code == 404
 
 
 def test_the_encounter_list_says_the_appointment_and_the_professional(ready, chart):  # noqa: F811

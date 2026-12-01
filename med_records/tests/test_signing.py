@@ -10,14 +10,17 @@ from skeleton.testing.sealing import assert_sealed_contract
 from .. import service_api as records_api
 from ..models import Encounter, EncounterSection
 from ..service_api import RecordsService, seal_extra
-from .helpers import book_arrived, new_patient, open_chart, prepare, register_doctor, save, start
+from .helpers import book_arrived, grant_admin_reading, new_patient, open_chart, prepare, register_doctor, save, start
 
 SECRET = "suspeita de pneumonia"
 
 
 @pytest.fixture
 def ready(clinic):
-    return prepare(clinic)
+    prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
+    return clinic
 
 
 @pytest.fixture

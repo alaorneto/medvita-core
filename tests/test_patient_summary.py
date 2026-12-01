@@ -117,10 +117,9 @@ def test_the_patient_opens_on_the_summary_with_the_panels_of_each_role(ready, su
         assert "Nova conta" not in html and "Saldo em aberto" not in html
     with subtests.test("finance: balance and coverage; no schedule, no chart"):
         assert panel_codes(ready, ready.a.finance) == ["med_finance.balance", "med_patients.coverage"]
-    with subtests.test("admin reads everything"):
+    with subtests.test("admin reads everything but the chart (#218)"):
         assert panel_codes(ready, ready.a.admin) == [
             "med_scheduling.appointments",
-            "med_records.allergies",
             "med_finance.balance",
             "med_patients.coverage",
         ]
@@ -157,16 +156,18 @@ def test_a_disabled_app_leaves_the_summary(ready, subtests):
 def test_tabs_go_by_use(ready):
     with ready.as_user(ready.a.admin) as actor:
         tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
+    # The administrator reads no chart without a grant (#218): no "Prontuário" nor "Exames".
     assert tabs == [
         "summary",
         "med_scheduling.appointments",
-        "med_records.chart",
-        "med_records.labs",
         "med_finance.account",
         "registration",
         "timeline",
         "privacy",
     ]
+    with ready.as_user(ready.a.doctor) as actor:
+        tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
+    assert tabs[:4] == ["summary", "med_scheduling.appointments", "med_records.chart", "med_records.labs"]
 
 
 def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, subtests):
@@ -185,7 +186,7 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
             )
             main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Cadastro"]
-            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 8
+            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 6  # No chart tabs (#218).
             sub = re.search(r'<nav class="link-tabs patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
             assert re.findall(r">([^<>]+)</a>", sub) == list(names.values())

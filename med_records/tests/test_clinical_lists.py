@@ -8,7 +8,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.service_api.audit import AuditService
 
 from ..service_api import RecordsService
-from .helpers import new_patient, open_chart, prepare, save, start
+from .helpers import grant_admin_reading, new_patient, open_chart, prepare, save, start
 
 
 @pytest.fixture
@@ -113,6 +113,10 @@ def test_reception_and_other_organization(ready, chart):
         ):
             with pytest.raises(NotFound):
                 call()
+    # #218: the administrator reads no clinical content by her role, only once granted the archive.
+    with ready.as_user(ready.a.admin) as admin, pytest.raises(NotFound):
+        service().allergies(actor=admin, chart_id=chart.sysid)
+    grant_admin_reading(ready)
     with ready.as_user(ready.a.admin) as admin:
         assert [item.sysid for item in service().allergies(actor=admin, chart_id=chart.sysid)] == [row.sysid]
     with ready.as_user(ready.b.doctor, ready.org_b) as outsider, pytest.raises(NotFound):
@@ -125,7 +129,7 @@ def test_reader_only_cannot_write(ready, chart):
     from skeleton.service_api.access import AccessService
 
     with ready.as_user(ready.a.admin) as admin:
-        (archive,) = service().archives(actor=admin)
+        (archive,) = service().managed_archives(actor=admin)
         AccessService().grant_record_access(
             actor=admin,
             table_key="med_records.archive",

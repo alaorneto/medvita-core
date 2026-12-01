@@ -122,6 +122,23 @@ class Clinic:
                     add_group_member(user=admin, data={"group": group, "membership": membership})
         return person
 
+    def add_to_groups(self, user: Any, groups: tuple[str, ...], organization: Any | None = None) -> None:
+        """Put a member of ``organization`` (A by default) in more profile groups (by key), as its administrator.
+
+        For the tests of an app under ``tests/apps``, which reach the core only by its public surfaces.
+        """
+        from skeleton.access.models import AccessGroup
+        from skeleton.access.services import add_group_member
+        from skeleton.tenancy.models import Membership
+        from skeleton.testing.service_api import acting_as
+
+        side = self.side(organization or self.org_a)
+        with acting_as(side.admin, side.organization, source="fixture:clinic-groups") as admin:
+            membership = Membership.objects.get(user=user, is_active=True)
+            for group_key in groups:
+                group = AccessGroup.objects.get(pk=side.groups[group_key])
+                add_group_member(user=admin, data={"group": group, "membership": membership})
+
     def caller(self, function: Any, user: Any, organization: Any | None = None):
         """A zero-argument call of ``function(actor)`` in the user's own context (for the kit's asserts)."""
 

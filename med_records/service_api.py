@@ -81,9 +81,13 @@ APP_ID = "io.medvita.records"
 ARCHIVE_TABLE = "med_records.archive"
 # Container tables the built-in member role gets read and update on (the records decide the rest).
 MEMBER_TABLES = (ARCHIVE_TABLE,)
+# The suite's profiles whose people work in the charts (#218): who is in them and reads no archive yet
+# may ask for one; anyone else reads that the chart is for the health professionals.
+CLINICAL_PROFILES = ("med_patients.health_professional", "med_patients.physician")
 
 __all__ = [
     "AccessLogEntry",
+    "RecordsReading",
     "TemplateSectionInput",
     "TemplateInfo",
     "DocumentInfo",
@@ -155,6 +159,21 @@ class ArchiveInfo:
 
 def archive_info(row: Archive, *, writable: bool = False) -> ArchiveInfo:
     return ArchiveInfo(row.pk, row.name, row.kind, row.is_default, row.revision, writable)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordsReading:
+    """What the records app is to a person (#218), for the menu and the entry page only.
+
+    ``reads``: reads some archive clinically. ``may_read``: reads, or works in the charts (a group of
+    the profiles Profissional de saúde or Médico, or a professional of the practice) and may ask for
+    an archive. ``manages``: has ``access.manage``. ``configured``: some archive exists.
+    """
+
+    reads: bool
+    may_read: bool
+    manages: bool
+    configured: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -485,25 +504,21 @@ class ChartSummary:
 def _allergy_rows(actor: Any, chart: PatientChart) -> list[Allergy]:
     from django.db.models import Case, IntegerField, Value, When
 
-    from skeleton.access.policies import authorized_queryset
-
     order = Case(
         When(status="active", severity="severe", then=Value(0)),
         When(status="active", then=Value(1)),
         default=Value(2),
         output_field=IntegerField(),
     )
-    rows = authorized_queryset(Allergy, user=actor, action="read").filter(chart=chart)
+    rows = common.authorized(Allergy, user=actor, action="read").filter(chart=chart)
     return list(rows.order_by(order, "substance", "sysid")[:200])
 
 
 def _medication_rows(actor: Any, chart: PatientChart) -> list[Medication]:
     from django.db.models import Case, IntegerField, Value, When
 
-    from skeleton.access.policies import authorized_queryset
-
     order = Case(When(status="active", then=Value(0)), default=Value(1), output_field=IntegerField())
-    rows = authorized_queryset(Medication, user=actor, action="read").filter(chart=chart)
+    rows = common.authorized(Medication, user=actor, action="read").filter(chart=chart)
     return list(rows.order_by(order, "name", "sysid")[:200])
 
 
@@ -759,6 +774,9 @@ class DocumentInfo:
     body: str
     notice: str
     writable: bool
+    # Whether the actor may replace the issued document (#218): its author, or who manages the access
+    # of the archive, writing it in both cases.
+    can_replace: bool = False
 
 
 def document_extra(document: ClinicalDocument) -> dict[str, Any]:
@@ -1296,47 +1314,50 @@ def register_document_panel(panel: DocumentPanel) -> DocumentPanel:
 # ------------------------------------------------------------------------------------ helpers
 
 
-def _writable_ids(actor: Any, model: type) -> set[UUID]:
+def _clinical_ids(actor: Any, action: str = "read") -> set[UUID]:
+    """The archives the actor reads (or writes) clinically (#218); none without the table permission."""
     from django.core.exceptions import PermissionDenied
 
-    from skeleton.access.policies import authorized_queryset
-
     try:
-        return set(authorized_queryset(model, user=actor, action="update").values_list("pk", flat=True))
+        return set(common.clinical_archive_ids(actor, action))
     except PermissionDenied:
         return set()
+
+
+def _writable_ids(actor: Any, model: type) -> set[UUID]:
+    """The archives whose clinical content the actor writes (``model`` is always ``Archive``)."""
+    return _clinical_ids(actor, "update")
 
 
 def _trail_archive_ids(actor: Any) -> set[UUID]:
     """The archives whose read trail the actor reads (#202, ADR-007): its owner's and the ones it manages.
 
     The owner of an archive (a personal one) and who manages its access (an administrator) read the
-    trail; it narrows the reading of the archive, never widens it: an owner who lost the reading of
-    its archive reads no trail either.
+    trail; it narrows the clinical reading of the archive, never widens it (#218): an owner who lost
+    the reading of its archive, or an administrator who reads no clinical content of it, reads no
+    trail either.
     """
     from django.core.exceptions import PermissionDenied
 
-    from skeleton.access.policies import authorized_queryset
-
-    owned = set(
-        authorized_queryset(Archive, user=actor, action="read").filter(owner_id=actor.pk).values_list("pk", flat=True)
-    )
+    clinical = _clinical_ids(actor)
+    if not clinical:
+        return set()
+    owned = set(Archive.objects.filter(pk__in=clinical, owner_id=actor.pk).values_list("pk", flat=True))
     try:
-        managed = set(authorized_queryset(Archive, user=actor, action="manage_access").values_list("pk", flat=True))
+        managed = set(common.authorized(Archive, user=actor, action="manage_access").values_list("pk", flat=True))
     except PermissionDenied:
         managed = set()
-    return owned | managed
+    return (owned | managed) & clinical
 
 
 def _archive(actor: Any, archive_id: object, *, write: bool = False) -> Archive:
-    from skeleton.access.policies import authorized_queryset
 
     pk = as_uuid(archive_id, field="archive_id")
     if write:
-        found = authorized_queryset(Archive, user=actor, action="update").filter(pk=pk).first()
+        found = common.authorized(Archive, user=actor, action="update").filter(pk=pk).first()
         if found is not None:
             return found
-    found = authorized_queryset(Archive, user=actor, action="read").filter(pk=pk).first()
+    found = common.authorized(Archive, user=actor, action="read").filter(pk=pk).first()
     if found is None:
         raise NotFound()
     if write:
@@ -1345,9 +1366,8 @@ def _archive(actor: Any, archive_id: object, *, write: bool = False) -> Archive:
 
 
 def _default_writable_archive(actor: Any) -> Archive:
-    from skeleton.access.policies import authorized_queryset
 
-    rows = list(authorized_queryset(Archive, user=actor, action="update").order_by("-is_default", "name")[:2])
+    rows = list(common.authorized(Archive, user=actor, action="update").order_by("-is_default", "name")[:2])
     if not rows:
         raise Forbidden()
     if rows[0].is_default or len(rows) == 1:
@@ -1432,18 +1452,14 @@ def _touch(encounter: Encounter) -> None:
 
 
 def _sections(actor: Any, encounter: Encounter) -> tuple[SectionInfo, ...]:
-    from skeleton.access.policies import authorized_queryset
 
-    rows = authorized_queryset(EncounterSection, user=actor, action="read").filter(encounter=encounter)
+    rows = common.authorized(EncounterSection, user=actor, action="read").filter(encounter=encounter)
     return tuple(section_info(row) for row in rows.order_by("position", "section_type", "sysid"))
 
 
 def _encounter_info(actor: Any, encounter: Encounter) -> EncounterInfo:
-    from skeleton.access.policies import authorized_queryset
 
-    addenda = authorized_queryset(Encounter, user=actor, action="read").filter(
-        amends=encounter, sealed_at__isnull=False
-    )
+    addenda = common.authorized(Encounter, user=actor, action="read").filter(amends=encounter, sealed_at__isnull=False)
     writable = (
         encounter.sealed_at is None
         and encounter.author_id == actor.pk
@@ -1459,9 +1475,8 @@ def _encounter_info(actor: Any, encounter: Encounter) -> EncounterInfo:
 
 
 def _consumption(actor: Any, encounter: Encounter) -> tuple[ConsumptionInfo, ...]:
-    from skeleton.access.policies import authorized_queryset
 
-    rows = authorized_queryset(EncounterConsumption, user=actor, action="read").filter(encounter=encounter)
+    rows = common.authorized(EncounterConsumption, user=actor, action="read").filter(encounter=encounter)
     return tuple(consumption_info(row) for row in rows.order_by("created_at", "sysid"))
 
 
@@ -1505,12 +1520,11 @@ def _occurred(value: object) -> datetime:
 def _new_encounter(
     actor: Any, chart: PatientChart, *, kind: str, occurred_at: datetime, sysid: UUID, **values: Any
 ) -> Encounter:
-    from skeleton.access.policies import require_parent_action
     from skeleton.service_api.sequences import SequenceService
 
     from .registration import ENCOUNTER_SEQUENCE
 
-    require_parent_action(Encounter, chart, user=actor, action="create")
+    common.require_parent(Encounter, chart, user=actor, action="create")
     number = SequenceService().next_number(actor=actor, key=ENCOUNTER_SEQUENCE)
     encounter = Encounter(
         sysid=sysid,
@@ -1559,9 +1573,7 @@ def _visible_templates(actor: Any) -> Any:
     """Templates of the archives the actor reads: shared ones, and the actor's own personal ones."""
     from django.db.models import Q
 
-    from skeleton.access.policies import authorized_queryset
-
-    return authorized_queryset(EntryTemplate, user=actor, action="read").filter(
+    return common.authorized(EntryTemplate, user=actor, action="read").filter(
         Q(author__isnull=True) | Q(author_id=actor.pk)
     )
 
@@ -1593,7 +1605,6 @@ def _clean_template_sections(actor: Any, sections: object) -> list[dict[str, Any
 
 
 def _apply_template(actor: Any, encounter: Encounter, template: EntryTemplate) -> None:
-    from skeleton.access.policies import require_parent_action
 
     from .extension import SECTION_TYPES
 
@@ -1606,7 +1617,7 @@ def _apply_template(actor: Any, encounter: Encounter, template: EntryTemplate) -
             continue
         position = positions.get(kind.code, 0)
         positions[kind.code] = position + 1
-        require_parent_action(EncounterSection, encounter, user=actor, action="create")
+        common.require_parent(EncounterSection, encounter, user=actor, action="create")
         EncounterSection(
             organization_id=encounter.organization_id,
             encounter=encounter,
@@ -1674,10 +1685,9 @@ def _issue_document(actor: Any, document: ClinicalDocument, *, allergy_ids: tupl
 
 
 def _replaced_by(actor: Any, document: ClinicalDocument) -> str:
-    from skeleton.access.policies import authorized_queryset
 
     newer = (
-        authorized_queryset(ClinicalDocument, user=actor, action="read")
+        common.authorized(ClinicalDocument, user=actor, action="read")
         .filter(replaces=document, sealed_at__isnull=False)
         .order_by("sealed_at")
         .values_list("code", flat=True)
@@ -1686,20 +1696,45 @@ def _replaced_by(actor: Any, document: ClinicalDocument) -> str:
     return newer or ""
 
 
+def _may_replace(actor: Any, document: ClinicalDocument, writable_archives: set[UUID]) -> bool:
+    """Who replaces an issued document (#218): who writes its archive and is its author or manages the archive.
+
+    A rule beyond the container, so it only restricts: a colleague who writes the same archive does
+    not replace the prescription of another professional; the clinic gives the management of the
+    archive's access to whom corrects documents of an author who left.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    if document.chart.archive_id not in writable_archives:
+        return False
+    if document.author_id == actor.pk:
+        return True
+    try:
+        return (
+            common.authorized(Archive, user=actor, action="manage_access").filter(pk=document.chart.archive_id).exists()
+        )
+    except PermissionDenied:
+        return False
+
+
 def _document_info(actor: Any, document: ClinicalDocument) -> DocumentInfo:
     from .extension import DOCUMENT_KINDS
 
     kind = DOCUMENT_KINDS.get(document.kind)
+    writable_archives = _writable_ids(actor, Archive)
     writable = (
-        document.sealed_at is None
-        and document.author_id == actor.pk
-        and document.chart.archive_id in _writable_ids(actor, Archive)
+        document.sealed_at is None and document.author_id == actor.pk and document.chart.archive_id in writable_archives
+    )
+    replaced_by = _replaced_by(actor, document)
+    can_replace = (
+        document.sealed_at is not None and not replaced_by and _may_replace(actor, document, writable_archives)
     )
     return DocumentInfo(
-        document_header(document, replaced_by_code=_replaced_by(actor, document)),
+        document_header(document, replaced_by_code=replaced_by),
         document.body,
         str(kind.notice) if kind is not None else "",
         writable,
+        can_replace,
     )
 
 
@@ -1802,9 +1837,8 @@ def _current_global(row: LabMarker) -> LabMarker:
 
 
 def _readable_own_markers(actor: Any, archive: Archive) -> Any:
-    from skeleton.access.policies import authorized_queryset
 
-    return authorized_queryset(ArchiveLabMarker, user=actor, action="read").filter(archive=archive)
+    return common.authorized(ArchiveLabMarker, user=actor, action="read").filter(archive=archive)
 
 
 def _lab_marker(actor: Any, archive: Archive, marker_ref: object, *, field: str = "marker_ref") -> Any:
@@ -1829,18 +1863,15 @@ def _visible_lab_panels(actor: Any, archive: Archive) -> Any:
     """The own panels of the archive the actor sees: the shared ones and the actor's personal ones."""
     from django.db.models import Q
 
-    from skeleton.access.policies import authorized_queryset
-
-    return authorized_queryset(ArchiveLabPanel, user=actor, action="read").filter(
+    return common.authorized(ArchiveLabPanel, user=actor, action="read").filter(
         Q(author__isnull=True) | Q(author_id=actor.pk), archive=archive
     )
 
 
 def _own_ranges(actor: Any, archive: Archive, marker: Any = None) -> Any:
     """The own ranges of the archive; with a catalog marker, those of its code in any catalog version."""
-    from skeleton.access.policies import authorized_queryset
 
-    rows = authorized_queryset(ArchiveLabRange, user=actor, action="read").filter(archive=archive)
+    rows = common.authorized(ArchiveLabRange, user=actor, action="read").filter(archive=archive)
     if isinstance(marker, LabMarker):
         rows = rows.filter(marker__code=marker.code)
     elif marker is not None:
@@ -2100,14 +2131,12 @@ def _indication(value: object) -> str:
 
 
 def _order_items(actor: Any, order: LabOrder) -> list[LabOrderItem]:
-    from skeleton.access.policies import authorized_queryset
 
-    rows = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order=order)
+    rows = common.authorized(LabOrderItem, user=actor, action="read").filter(order=order)
     return list(rows.order_by("position", "sysid"))
 
 
 def _lab_order_info(actor: Any, order: LabOrder) -> LabOrderInfo:
-    from skeleton.access.policies import authorized_queryset
 
     items = _order_items(actor, order)
     writable = (
@@ -2118,7 +2147,7 @@ def _lab_order_info(actor: Any, order: LabOrder) -> LabOrderInfo:
     )
     document, text = None, ""
     if order.document_id is not None:
-        row = authorized_queryset(ClinicalDocument, user=actor, action="read").filter(pk=order.document_id).first()
+        row = common.authorized(ClinicalDocument, user=actor, action="read").filter(pk=order.document_id).first()
         if row is not None:
             document, text = document_header(row, replaced_by_code=_replaced_by(actor, row)), row.body
     return LabOrderInfo(
@@ -2247,18 +2276,16 @@ def _own_lab_results_draft(actor: Any, result_set_id: object, expected_revision:
 
 
 def _result_rows(actor: Any, result_set: LabResultSet) -> list[LabResult]:
-    from skeleton.access.policies import authorized_queryset
 
-    rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set=result_set)
+    rows = common.authorized(LabResult, user=actor, action="read").filter(result_set=result_set)
     return list(rows.order_by("position", "sysid"))
 
 
 def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
     """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did)."""
-    from skeleton.access.policies import authorized_queryset
 
     rows = (
-        authorized_queryset(LabResultSet, user=actor, action="read")
+        common.authorized(LabResultSet, user=actor, action="read")
         .filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
         .order_by("-confirmed_at")
         .values_list("supersedes_id", "code")
@@ -2268,11 +2295,10 @@ def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
 
 def _live_sets(actor: Any, chart: PatientChart) -> dict[UUID, LabResultSet]:
     """The chart's confirmed result sets that no confirmed correction replaced, by ``sysid``."""
-    from skeleton.access.policies import authorized_queryset
 
     confirmed = {
         row.pk: row
-        for row in authorized_queryset(LabResultSet, user=actor, action="read").filter(
+        for row in common.authorized(LabResultSet, user=actor, action="read").filter(
             chart=chart, status=LabResultSet.Status.CONFIRMED
         )
     }
@@ -2287,9 +2313,8 @@ def _set_order(row: LabResultSet) -> tuple:
 
 def _marker_points(actor: Any, marker: Any, live: dict[UUID, LabResultSet]) -> tuple[LabPoint, ...]:
     """The results of ``marker`` in the sets ``live``, oldest first; a catalog marker joins its code in every version."""
-    from skeleton.access.policies import authorized_queryset
 
-    rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live))
+    rows = common.authorized(LabResult, user=actor, action="read").filter(result_set_id__in=list(live))
     if isinstance(marker, LabMarker):
         rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
     else:
@@ -2314,7 +2339,6 @@ def _marker_points(actor: Any, marker: Any, live: dict[UUID, LabResultSet]) -> t
 
 def _pending_markers(actor: Any, result_set: LabResultSet, results: list[LabResult]) -> tuple[LabMarkerInfo, ...]:
     """The markers of the set's lab order that have no result yet (only in a draft)."""
-    from skeleton.access.policies import authorized_queryset
 
     if result_set.order_id is None or result_set.sealed_at is not None:
         return ()
@@ -2323,7 +2347,7 @@ def _pending_markers(actor: Any, result_set: LabResultSet, results: list[LabResu
         (row.marker_ref[:1], row.marker_code if row.marker_ref.startswith("g:") else row.marker_ref) for row in results
     }
     pending: list[LabMarkerInfo] = []
-    items = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order_id=result_set.order_id)
+    items = common.authorized(LabOrderItem, user=actor, action="read").filter(order_id=result_set.order_id)
     for item in items.order_by("position", "sysid"):
         try:
             marker = _lab_marker(actor, archive, item.marker_ref)
@@ -2371,11 +2395,10 @@ def _table_groups(
     catalog group of the marker ("Lipídios", "Tireoide"), with an empty code; ``("", "")`` for an
     exam of neither (read last, under "Outros exames"). ``groups`` are the results of each row, oldest first.
     """
-    from skeleton.access.policies import authorized_queryset
 
     order_ids = {row.order_id for row in live.values() if row.order_id}
     ordered: dict[tuple[UUID, tuple[str, str]], tuple[str, str]] = {}
-    items = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order_id__in=order_ids)
+    items = common.authorized(LabOrderItem, user=actor, action="read").filter(order_id__in=order_ids)
     for item in items.exclude(panel_code=""):
         key = ("g", item.marker_code) if item.marker_ref.startswith("g:") else ("a", item.marker_ref)
         ordered[(item.order_id, key)] = (item.panel_code, item.panel_name or item.panel_code)
@@ -2387,9 +2410,7 @@ def _table_groups(
         categories[("g", code)] = category  # The newest version speaks last.
     own = [ref.split(":", 1)[1] for kind, ref in groups if kind == "a"]
     for pk, category in (
-        authorized_queryset(ArchiveLabMarker, user=actor, action="read")
-        .filter(pk__in=own)
-        .values_list("pk", "category")
+        common.authorized(ArchiveLabMarker, user=actor, action="read").filter(pk__in=own).values_list("pk", "category")
     ):
         categories[("a", f"a:{pk}")] = category
     labels = dict(LabCategory.choices)
@@ -2661,14 +2682,68 @@ class RecordsService(ServiceAPI):
     def archives(self, *, actor: Any) -> tuple[ArchiveInfo, ...]:
         """The clinical archives the actor reads, the default first.
 
-        Autorização: leitura de cada arquivo.
+        Autorização: leitura clínica de cada arquivo (#218): concessão à pessoa, a um grupo ou a um
+        papel dela, ou ser dono de um arquivo pessoal. O papel de administrador da organização e ser
+        dono do arquivo da clínica não abrem o conteúdo clínico.
         Erros: nenhum além do contrato.
         Efeitos: nenhum.
         """
-        from skeleton.access.policies import authorized_queryset
-
-        rows = authorized_queryset(Archive, user=actor, action="read").order_by("-is_default", "name", "sysid")
+        readable = common.clinical_archive_ids(actor)
+        rows = Archive.objects.filter(pk__in=readable).order_by("-is_default", "name", "sysid")
         writable = _writable_ids(actor, Archive)
+        return tuple(archive_info(row, writable=row.pk in writable) for row in rows[:200])
+
+    @service_method(read_only=True, since="0.5.0")
+    def reading(self, *, actor: Any) -> RecordsReading:
+        """What the records app is to the actor (#218): whether it reads, may ask to read or manages.
+
+        Only presentation: the menu, the entry page and the clinic setup list use it to show each
+        profile what it uses; every page and method keeps authorizing on its own.
+        Autorização: vínculo ativo do ator.
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        from django.core.exceptions import PermissionDenied
+
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.service_api.access import AccessService
+
+        access = AccessService()
+        reads = bool(_clinical_ids(actor))
+        manages = "access.manage" in access.capabilities(actor=actor)
+        configured = Archive.objects.exists()
+        professional = False
+        if not reads:
+            mine = {group.sysid for group in access.my_groups(actor=actor)}
+            for profile_id in CLINICAL_PROFILES:
+                group = access.profile_group(actor=actor, profile_id=profile_id)
+                professional = professional or (group is not None and group.sysid in mine)
+            if not professional:
+                try:
+                    professional = SchedulingService().my_professional(actor=actor) is not None
+                except (PermissionDenied, NotFound, Forbidden):
+                    professional = False
+        return RecordsReading(reads=reads, may_read=reads or professional, manages=manages, configured=configured)
+
+    @service_method(read_only=True, since="0.5.0")
+    def managed_archives(self, *, actor: Any) -> tuple[ArchiveInfo, ...]:
+        """Every clinical archive of the organization, for whom manages who reads them (#218, #219).
+
+        Only the archive (name, kind, default): no chart, no clinical content. ``writable`` says
+        whether the actor changes the archive itself (its name, its own lab catalog), by the
+        container's rule; writing the charts is ``archives``.
+        Autorização: a capacidade ``access.manage``.
+        Erros: Forbidden sem a capacidade.
+        Efeitos: nenhum.
+        """
+        from django.core.exceptions import PermissionDenied
+
+        common.require_access_manager(actor)
+        rows = common.authorized(Archive, user=actor, action="read").order_by("-is_default", "name", "sysid")
+        try:
+            writable = set(common.authorized(Archive, user=actor, action="update").values_list("pk", flat=True))
+        except PermissionDenied:
+            writable = set()
         return tuple(archive_info(row, writable=row.pk in writable) for row in rows[:200])
 
     # ------------------------------------------------------------------ charts
@@ -2687,15 +2762,13 @@ class RecordsService(ServiceAPI):
         """
         from django.db import IntegrityError, transaction
 
-        from skeleton.access.policies import require_parent_action
-
         if idempotency_key is not None:
             common.key(idempotency_key)
         patient = _readable_patient(actor, patient_id)
         archive = (
             _archive(actor, archive_id, write=True) if archive_id is not None else _default_writable_archive(actor)
         )
-        require_parent_action(PatientChart, archive, user=actor, action="create")
+        common.require_parent(PatientChart, archive, user=actor, action="create")
         existing = PatientChart.objects.filter(archive=archive, patient_id=patient.sysid).first()
         if existing is not None:
             return chart_info(
@@ -2740,10 +2813,9 @@ class RecordsService(ServiceAPI):
         Erros: InvalidInput para identificador inválido.
         Efeitos: nenhum.
         """
-        from skeleton.access.policies import authorized_queryset
 
         pk = as_uuid(patient_id, field="patient_id")
-        rows = authorized_queryset(PatientChart, user=actor, action="read").filter(patient_id=pk)
+        rows = common.authorized(PatientChart, user=actor, action="read").filter(patient_id=pk)
         writable, trails = _writable_ids(actor, Archive), _trail_archive_ids(actor)
         return tuple(
             chart_info(row, writable=row.archive_id in writable, can_read_access_log=row.archive_id in trails)
@@ -2871,11 +2943,10 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível; InvalidInput para cursor ou tamanho inválidos.
         Efeitos: nenhum.
         """
-        from skeleton.access.policies import authorized_queryset
 
         chart = _chart(actor, chart_id)
         rows = (
-            authorized_queryset(Encounter, user=actor, action="read")
+            common.authorized(Encounter, user=actor, action="read")
             .filter(chart=chart)
             .order_by("-occurred_at", "-sysid")
         )
@@ -2893,13 +2964,12 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível; InvalidInput para cursor ou tamanho inválidos.
         Efeitos: registra a leitura do prontuário na trilha (a queixa principal é conteúdo clínico).
         """
-        from skeleton.access.policies import authorized_queryset
 
         from .trail import record_access
 
         chart = _chart(actor, chart_id)
         rows = (
-            authorized_queryset(Encounter, user=actor, action="read")
+            common.authorized(Encounter, user=actor, action="read")
             .filter(chart=chart)
             .order_by("-occurred_at", "-sysid")
         )
@@ -2908,7 +2978,7 @@ class RecordsService(ServiceAPI):
         )
         record_access(actor, chart, "view_chart")
         sections: dict[UUID, list[EncounterSection]] = {}
-        found = authorized_queryset(EncounterSection, user=actor, action="read").filter(
+        found = common.authorized(EncounterSection, user=actor, action="read").filter(
             encounter_id__in=[row.pk for row in page.items]
         )
         for section in found.order_by("position", "section_type", "sysid"):
@@ -2939,14 +3009,13 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível; InvalidInput para ``limit`` fora de 1 a 100.
         Efeitos: nenhum (sem conteúdo clínico).
         """
-        from skeleton.access.policies import authorized_queryset
 
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 100.")]})
-        encounters = authorized_queryset(Encounter, user=actor, action="read").filter(
+        encounters = common.authorized(Encounter, user=actor, action="read").filter(
             author_id=actor.pk, sealed_at__isnull=True
         )
-        documents = authorized_queryset(ClinicalDocument, user=actor, action="read").filter(
+        documents = common.authorized(ClinicalDocument, user=actor, action="read").filter(
             author_id=actor.pk, sealed_at__isnull=True
         )
         if chart_id is not None:
@@ -2988,7 +3057,6 @@ class RecordsService(ServiceAPI):
         gravada em centímetros, e o IMC (``bmi``, uma casa, por ``Decimal``) é calculado aqui e
         gravado com a seção, que o selo cobre; um ``bmi`` enviado em ``data`` é ignorado.
         """
-        from skeleton.access.policies import require_parent_action
 
         from .extension import SECTION_TYPES, active_section_types
         from .sections import validate_section
@@ -3003,7 +3071,7 @@ class RecordsService(ServiceAPI):
         encounter = _own_draft(actor, encounter_id, expected_revision)
         row = EncounterSection.objects.filter(encounter=encounter, section_type=kind.code, position=position).first()
         if row is None:
-            require_parent_action(EncounterSection, encounter, user=actor, action="create")
+            common.require_parent(EncounterSection, encounter, user=actor, action="create")
             row = EncounterSection(
                 organization_id=encounter.organization_id,
                 encounter=encounter,
@@ -3068,7 +3136,6 @@ class RecordsService(ServiceAPI):
         Conflict("signed") ou Conflict("stale_revision").
         Efeitos: grava o item e sobe a revisão do atendimento.
         """
-        from skeleton.access.policies import require_parent_action
 
         if not isinstance(item, ConsumptionInput):
             raise InvalidInput({"item": [gettext("Informe o item consumido.")]})
@@ -3080,7 +3147,7 @@ class RecordsService(ServiceAPI):
         if offered is None:
             raise InvalidInput({"item_ref": [gettext("Item não oferecido.")]})
         encounter = _own_draft(actor, encounter_id, expected_revision)
-        require_parent_action(EncounterConsumption, encounter, user=actor, action="create")
+        common.require_parent(EncounterConsumption, encounter, user=actor, action="create")
         EncounterConsumption(
             organization_id=encounter.organization_id,
             encounter=encounter,
@@ -3296,7 +3363,6 @@ class RecordsService(ServiceAPI):
         Efeitos: grava a alergia (substância e reação são dado de saúde) e o último registro do prontuário.
         A mesma chave devolve a já gravada.
         """
-        from skeleton.access.policies import require_parent_action
 
         from .services import clean_allergy
 
@@ -3316,7 +3382,7 @@ class RecordsService(ServiceAPI):
         if existing is not None:
             return allergy_info(existing)
         chart = _chart(actor, chart_id, write=True)
-        require_parent_action(Allergy, chart, user=actor, action="create")
+        common.require_parent(Allergy, chart, user=actor, action="create")
         row = Allergy(sysid=sysid, organization_id=chart.organization_id, chart=chart, **values)
         row.save()
         _mark_entry(chart)
@@ -3378,7 +3444,6 @@ class RecordsService(ServiceAPI):
         Efeitos: grava o medicamento (dado de saúde) e o último registro do prontuário. A mesma chave
         devolve o já gravado.
         """
-        from skeleton.access.policies import require_parent_action
 
         from .services import clean_medication
 
@@ -3399,7 +3464,7 @@ class RecordsService(ServiceAPI):
         if existing is not None:
             return medication_info(existing)
         chart = _chart(actor, chart_id, write=True)
-        require_parent_action(Medication, chart, user=actor, action="create")
+        common.require_parent(Medication, chart, user=actor, action="create")
         row = Medication(sysid=sysid, organization_id=chart.organization_id, chart=chart, **values)
         row.save()
         _mark_entry(chart)
@@ -3438,7 +3503,6 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível.
         Efeitos: registra a leitura na trilha do prontuário.
         """
-        from skeleton.access.policies import authorized_queryset
 
         from .trail import record_access
 
@@ -3447,7 +3511,7 @@ class RecordsService(ServiceAPI):
         allergies = [row for row in _allergy_rows(actor, chart) if row.status == Allergy.Status.ACTIVE]
         medications = [row for row in _medication_rows(actor, chart) if row.status == Medication.Status.ACTIVE]
         latest = (
-            authorized_queryset(Encounter, user=actor, action="read")
+            common.authorized(Encounter, user=actor, action="read")
             .filter(chart=chart)
             .order_by("-occurred_at", "-sysid")[:5]
         )
@@ -3651,7 +3715,6 @@ class RecordsService(ServiceAPI):
         catálogo de referência.
         Efeitos: grava o marcador ativo. A mesma chave devolve o já criado.
         """
-        from skeleton.access.policies import require_parent_action
 
         key = common.key(idempotency_key)
         values = _clean_lab_marker(
@@ -3666,7 +3729,7 @@ class RecordsService(ServiceAPI):
             raise InvalidInput({"code": [gettext("O catálogo de referência já tem este código; use o dele.")]})
         if ArchiveLabMarker.objects.filter(archive=archive, code=values["code"]).exists():
             raise InvalidInput({"code": [gettext("Já existe um marcador com este código no arquivo.")]})
-        require_parent_action(ArchiveLabMarker, archive, user=actor, action="create")
+        common.require_parent(ArchiveLabMarker, archive, user=actor, action="create")
         row = ArchiveLabMarker(
             sysid=sysid,
             organization_id=archive.organization_id,
@@ -3727,7 +3790,6 @@ class RecordsService(ServiceAPI):
         laboratório para o mesmo público.
         Efeitos: grava a faixa ativa. A mesma chave devolve a já criada.
         """
-        from skeleton.access.policies import require_parent_action
 
         key = common.key(idempotency_key)
         values = _clean_lab_range(
@@ -3749,7 +3811,7 @@ class RecordsService(ServiceAPI):
             return _own_range_infos([existing])[0]
         marker = _lab_marker(actor, archive, marker_ref)
         _refuse_repeated_range(archive, marker, values)
-        require_parent_action(ArchiveLabRange, archive, user=actor, action="create")
+        common.require_parent(ArchiveLabRange, archive, user=actor, action="create")
         row = ArchiveLabRange(
             sysid=sysid,
             organization_id=archive.organization_id,
@@ -3805,7 +3867,6 @@ class RecordsService(ServiceAPI):
         marcadores, marcador desconhecido, desativado ou repetido.
         Efeitos: grava o painel ativo; pessoal, só o autor o vê e altera. A mesma chave devolve o já criado.
         """
-        from skeleton.access.policies import require_parent_action
 
         key = common.key(idempotency_key)
         values: dict[str, Any] = {"code": code, "name": name}
@@ -3822,7 +3883,7 @@ class RecordsService(ServiceAPI):
         markers = _clean_panel_markers(actor, archive, marker_refs)
         if _visible_lab_panels(actor, archive).filter(code=values["code"]).exists():
             raise InvalidInput({"code": [gettext("Já existe um painel com este código no arquivo.")]})
-        require_parent_action(ArchiveLabPanel, archive, user=actor, action="create")
+        common.require_parent(ArchiveLabPanel, archive, user=actor, action="create")
         row = ArchiveLabPanel(
             sysid=sysid,
             organization_id=archive.organization_id,
@@ -3904,7 +3965,6 @@ class RecordsService(ServiceAPI):
         Erros: NotFound; Forbidden; InvalidInput para nome, tipo, seções ou tipo de documento inválidos.
         Efeitos: grava o modelo; pessoal, só o autor o vê e altera. A mesma chave devolve o já criado.
         """
-        from skeleton.access.policies import require_parent_action
 
         from .extension import DOCUMENT_KINDS
 
@@ -3930,7 +3990,7 @@ class RecordsService(ServiceAPI):
         archive = (
             _archive(actor, archive_id, write=True) if archive_id is not None else _default_writable_archive(actor)
         )
-        require_parent_action(EntryTemplate, archive, user=actor, action="create")
+        common.require_parent(EntryTemplate, archive, user=actor, action="create")
         row = EntryTemplate(
             sysid=sysid,
             organization_id=archive.organization_id,
@@ -4012,7 +4072,6 @@ class RecordsService(ServiceAPI):
         Efeitos: cria o rascunho com o código da sequência e atualiza o último registro do
         prontuário. A mesma chave devolve o mesmo rascunho.
         """
-        from skeleton.access.policies import require_parent_action
         from skeleton.service_api.sequences import SequenceService
 
         from .documents import render_placeholders
@@ -4046,7 +4105,7 @@ class RecordsService(ServiceAPI):
         if not isinstance(text, str) or len(text) > 20_000:
             raise InvalidInput({"body": [gettext("Texto longo demais.")]})
         text = render_placeholders(text, _placeholder_values(actor, chart))
-        require_parent_action(ClinicalDocument, chart, user=actor, action="create")
+        common.require_parent(ClinicalDocument, chart, user=actor, action="create")
         number = SequenceService().next_number(actor=actor, key=DOCUMENT_SEQUENCE)
         document = ClinicalDocument(
             sysid=sysid,
@@ -4144,11 +4203,11 @@ class RecordsService(ServiceAPI):
         """Start a draft that replaces an issued document, with the same kind, title and text.
 
         O documento antigo não muda; depois de emitido o novo, ele aparece como substituído.
-        Autorização: alteração no arquivo do documento.
+        Autorização: alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do
+        arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
         Erros: NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
         Efeitos: cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
         """
-        from skeleton.access.policies import require_parent_action
         from skeleton.service_api.sequences import SequenceService
 
         from .registration import DOCUMENT_SEQUENCE
@@ -4161,7 +4220,9 @@ class RecordsService(ServiceAPI):
         original = _document(actor, document_id, write=True)
         if original.sealed_at is None:
             raise Conflict("not_issued", gettext("Só um documento emitido é substituído."))
-        require_parent_action(ClinicalDocument, original.chart, user=actor, action="create")
+        if not _may_replace(actor, original, _writable_ids(actor, Archive)):
+            raise Forbidden()
+        common.require_parent(ClinicalDocument, original.chart, user=actor, action="create")
         number = SequenceService().next_number(actor=actor, key=DOCUMENT_SEQUENCE)
         document = ClinicalDocument(
             sysid=sysid,
@@ -4239,11 +4300,10 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível.
         Efeitos: nenhum.
         """
-        from skeleton.access.policies import authorized_queryset
 
         chart = _chart(actor, chart_id)
         rows = list(
-            authorized_queryset(ClinicalDocument, user=actor, action="read")
+            common.authorized(ClinicalDocument, user=actor, action="read")
             .filter(chart=chart)
             .order_by("-created_at", "-sysid")[:200]
         )
@@ -4290,7 +4350,6 @@ class RecordsService(ServiceAPI):
         Efeitos: cria o rascunho com o código da sequência ``med_records.lab_order`` e atualiza o último
         registro do prontuário. A mesma chave devolve o mesmo rascunho.
         """
-        from skeleton.access.policies import require_parent_action
         from skeleton.service_api.sequences import SequenceService
 
         from .registration import LAB_ORDER_SEQUENCE
@@ -4307,7 +4366,7 @@ class RecordsService(ServiceAPI):
             encounter = _encounter(actor, encounter_id)
             if encounter.chart_id != chart.pk:
                 raise InvalidInput({"encounter_id": [gettext("O atendimento é de outro prontuário.")]})
-        require_parent_action(LabOrder, chart, user=actor, action="create")
+        common.require_parent(LabOrder, chart, user=actor, action="create")
         number = SequenceService().next_number(actor=actor, key=LAB_ORDER_SEQUENCE)
         order = LabOrder(
             sysid=sysid,
@@ -4365,7 +4424,6 @@ class RecordsService(ServiceAPI):
         mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
         Efeitos: grava os itens novos no fim do pedido e sobe a revisão do pedido.
         """
-        from skeleton.access.policies import require_parent_action
 
         if panel_code is not None and not isinstance(panel_code, str):
             raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
@@ -4391,7 +4449,7 @@ class RecordsService(ServiceAPI):
                 continue
             if len(present) >= LAB_ORDER_ITEMS:
                 raise InvalidInput({"marker_refs": [gettext("Use até 100 exames por pedido.")]})
-            require_parent_action(LabOrderItem, order, user=actor, action="create")
+            common.require_parent(LabOrderItem, order, user=actor, action="create")
             LabOrderItem(
                 organization_id=order.organization_id,
                 order=order,
@@ -4519,17 +4577,15 @@ class RecordsService(ServiceAPI):
         """
         from django.db.models import Count
 
-        from skeleton.access.policies import authorized_queryset
-
         chart = _chart(actor, chart_id)
         rows = list(
-            authorized_queryset(LabOrder, user=actor, action="read")
+            common.authorized(LabOrder, user=actor, action="read")
             .filter(chart=chart)
             .exclude(status=LabOrder.Status.DISCARDED)
             .order_by("-requested_at", "-sysid")[:200]
         )
         counts = dict(
-            authorized_queryset(LabOrderItem, user=actor, action="read")
+            common.authorized(LabOrderItem, user=actor, action="read")
             .filter(order_id__in=[row.pk for row in rows])
             .values("order_id")
             .annotate(total=Count("sysid"))
@@ -4583,7 +4639,6 @@ class RecordsService(ServiceAPI):
         Efeitos: cria o rascunho com o código da sequência ``med_records.lab_results`` e atualiza o
         último registro do prontuário. A mesma chave devolve o mesmo rascunho.
         """
-        from skeleton.access.policies import require_parent_action
         from skeleton.service_api.sequences import SequenceService
 
         from .registration import LAB_RESULTS_SEQUENCE
@@ -4600,7 +4655,7 @@ class RecordsService(ServiceAPI):
         attachment = _chart_attachment(actor, chart, attachment_id)
         sex, age_months = _patient_photo(actor, chart, collected)
         situation = _pregnancy_photo(actor, chart, sex, collected, pregnancy)
-        require_parent_action(LabResultSet, chart, user=actor, action="create")
+        common.require_parent(LabResultSet, chart, user=actor, action="create")
         number = SequenceService().next_number(actor=actor, key=LAB_RESULTS_SEQUENCE)
         result_set = LabResultSet(
             sysid=sysid,
@@ -4650,7 +4705,6 @@ class RecordsService(ServiceAPI):
         valor); Conflict("confirmed") ou Conflict("stale_revision").
         Efeitos: grava o resultado (ou a exclusão lógica dele) e sobe a revisão do conjunto.
         """
-        from skeleton.access.policies import require_parent_action
 
         from .labs import decimal_text, parse_decimal, result_flag
 
@@ -4701,7 +4755,7 @@ class RecordsService(ServiceAPI):
             rows = LabResult.objects.filter(result_set=result_set)
             if rows.count() >= LAB_RESULTS_LIMIT:
                 raise InvalidInput({"marker_ref": [gettext("Use até 100 resultados por conjunto.")]})
-            require_parent_action(LabResult, result_set, user=actor, action="create")
+            common.require_parent(LabResult, result_set, user=actor, action="create")
             LabResult(
                 organization_id=result_set.organization_id,
                 result_set=result_set,
@@ -4776,7 +4830,6 @@ class RecordsService(ServiceAPI):
         em rascunho; Conflict("superseded") para conjunto já corrigido (corrija o mais recente).
         Efeitos: cria o rascunho com um código novo. A mesma chave devolve o mesmo rascunho.
         """
-        from skeleton.access.policies import require_parent_action
         from skeleton.service_api.sequences import SequenceService
 
         from .registration import LAB_RESULTS_SEQUENCE
@@ -4793,7 +4846,7 @@ class RecordsService(ServiceAPI):
             raise Conflict(
                 "superseded", gettext("Esses resultados já foram corrigidos; corrija o conjunto mais recente.")
             )
-        require_parent_action(LabResultSet, original.chart, user=actor, action="create")
+        common.require_parent(LabResultSet, original.chart, user=actor, action="create")
         number = SequenceService().next_number(actor=actor, key=LAB_RESULTS_SEQUENCE)
         correction = LabResultSet(
             sysid=sysid,
@@ -4815,7 +4868,7 @@ class RecordsService(ServiceAPI):
         correction.save()
         copied = ("marker_ref", "marker_code", "marker_name", "unit", "value", "value_text", "flag", "position")
         for row in LabResult.objects.filter(result_set=original).order_by("position", "sysid"):
-            require_parent_action(LabResult, correction, user=actor, action="create")
+            common.require_parent(LabResult, correction, user=actor, action="create")
             LabResult(
                 organization_id=correction.organization_id,
                 result_set=correction,
@@ -4837,17 +4890,15 @@ class RecordsService(ServiceAPI):
         """
         from django.db.models import Count
 
-        from skeleton.access.policies import authorized_queryset
-
         chart = _chart(actor, chart_id)
         rows = list(
-            authorized_queryset(LabResultSet, user=actor, action="read")
+            common.authorized(LabResultSet, user=actor, action="read")
             .filter(chart=chart)
             .order_by("-collected_on", "-created_at", "-sysid")[:200]
         )
         ids = [row.pk for row in rows]
         counts = dict(
-            authorized_queryset(LabResult, user=actor, action="read")
+            common.authorized(LabResult, user=actor, action="read")
             .filter(result_set_id__in=ids)
             .values("result_set_id")
             .annotate(total=Count("sysid"))
@@ -4929,7 +4980,6 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
         Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
         """
-        from skeleton.access.policies import authorized_queryset
 
         from .labs import day_columns, parse_decimal, trend
         from .trail import record_access
@@ -4941,7 +4991,7 @@ class RecordsService(ServiceAPI):
         ordered = sorted(live.values(), key=_set_order)
         groups: dict[tuple[str, str], list[LabResult]] = {}
         exams: dict[UUID, set[tuple[str, str]]] = {}
-        for row in authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
+        for row in common.authorized(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
             key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
             groups.setdefault(key, []).append(row)
             exams.setdefault(row.result_set_id, set()).add(key)
@@ -5020,7 +5070,6 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para prontuário ilegível.
         Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
         """
-        from skeleton.access.policies import authorized_queryset
 
         from .trail import record_access
 
@@ -5029,7 +5078,7 @@ class RecordsService(ServiceAPI):
         if not live:
             return None
         newest: dict[tuple[str, str], LabResult] = {}
-        for row in authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
+        for row in common.authorized(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
             key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
             current = newest.get(key)
             if current is None or _set_order(live[row.result_set_id]) > _set_order(live[current.result_set_id]):

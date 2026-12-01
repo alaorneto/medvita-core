@@ -49,19 +49,103 @@ def require_access_manager(actor: Any) -> None:
         raise Forbidden()
 
 
-def row(actor: Any, model: type, row_id: object, *, field: str, write: bool, lock: bool = False) -> Any:
-    """A derived row: ``NotFound`` when unreadable, ``Forbidden`` when the actor only reads it."""
+ARCHIVE_TABLE = "med_records.archive"
+# How each table of a patient's chart reaches its archive (#218): the clinical content, read only by
+# who reads the archive clinically (``clinical_archive_ids``). The archive's own settings (templates,
+# own lab catalog) stay under the container's rule, so whoever manages the clinic configures them.
+CLINICAL_PATHS: dict[str, str] = {
+    "med_records.patientchart": "archive",
+    "med_records.encounter": "chart__archive",
+    "med_records.encountersection": "encounter__chart__archive",
+    "med_records.encounterconsumption": "encounter__chart__archive",
+    "med_records.allergy": "chart__archive",
+    "med_records.medication": "chart__archive",
+    "med_records.clinicaldocument": "chart__archive",
+    "med_records.laborder": "chart__archive",
+    "med_records.laborderitem": "order__chart__archive",
+    "med_records.labresultset": "chart__archive",
+    "med_records.labresult": "result_set__chart__archive",
+    "med_records.accesslog": "chart__archive",
+}
+ARCHIVE_SETTINGS = frozenset(
+    {
+        "med_records.entrytemplate",
+        "med_records.archivelabmarker",
+        "med_records.archivelabrange",
+        "med_records.archivelabpanel",
+    }
+)
+_GRANT_BATCH = 500
+
+
+def clinical_archive_ids(actor: Any, action: str = "read") -> list[UUID]:
+    """The archives whose clinical content the actor reads (``read``) or writes (any other action) (#218).
+
+    The container's rule, narrowed (a rule beyond the container only restricts): a clinic archive
+    opens only by a record grant to the person, one of its groups or one of its roles; a personal
+    archive also to its owner, the professional. The organization administrator's role, which the
+    core lets read every record, and the ownership of whom set the clinic archive up never open the
+    content: the administrator manages who reads, and reads only if granted, like anyone else.
+    ``PermissionDenied`` of the core (no table permission) goes up as before.
+    """
+    from skeleton.access.policies import authorized_queryset
+    from skeleton.service_api.access import AccessService
+
+    from .models import Archive
+
+    mapped = "read" if action == "read" else "update"
+    rows = list(authorized_queryset(Archive, user=actor, action=mapped).values_list("pk", "kind", "owner_id"))
+    owned = [pk for pk, kind, owner in rows if kind == Archive.Kind.PERSONAL and owner == actor.pk]
+    others = tuple(pk for pk, kind, owner in rows if pk not in owned)
+    granted: list[UUID] = []
+    for start in range(0, len(others), _GRANT_BATCH):
+        granted += AccessService().granted_record_ids(
+            actor=actor, table_key=ARCHIVE_TABLE, record_ids=others[start : start + _GRANT_BATCH], action=mapped
+        )
+    return owned + granted
+
+
+def authorized(model: type, *, user: Any, action: str = "read", include_deleted: bool = False) -> Any:
+    """``authorized_queryset`` of the core, narrowed to the clinical archives for the chart's tables (#218)."""
     from skeleton.access.policies import authorized_queryset
 
+    rows = authorized_queryset(model, user=user, action=action, include_deleted=include_deleted)
+    path = CLINICAL_PATHS.get(model._meta.label_lower)
+    if path is None:
+        return rows
+    return rows.filter(**{f"{path}__in": clinical_archive_ids(user, action)})
+
+
+def require_parent(model: type, parent: Any, *, user: Any, action: str = "create") -> Any:
+    """``require_parent_action`` of the core, and, for a table of the chart, writing its archive clinically (#218)."""
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import require_parent_action
+
+    require_parent_action(model, parent, user=user, action=action)
+    if model._meta.label_lower not in CLINICAL_PATHS:
+        return parent
+    label = parent._meta.label_lower
+    if label == ARCHIVE_TABLE:
+        archive_id = parent.pk
+    else:
+        archive_id = type(parent).objects.filter(pk=parent.pk).values_list(CLINICAL_PATHS[label], flat=True).first()
+    if archive_id not in clinical_archive_ids(user, "update"):
+        raise PermissionDenied("Record permission required.")
+    return parent
+
+
+def row(actor: Any, model: type, row_id: object, *, field: str, write: bool, lock: bool = False) -> Any:
+    """A derived row: ``NotFound`` when unreadable, ``Forbidden`` when the actor only reads it."""
     pk = as_uuid(row_id, field=field)
     if write:
-        rows = authorized_queryset(model, user=actor, action="update")
+        rows = authorized(model, user=actor, action="update")
         if lock:
             rows = rows.select_for_update()
         found = rows.filter(pk=pk).first()
         if found is not None:
             return found
-    found = authorized_queryset(model, user=actor, action="read").filter(pk=pk).first()
+    found = authorized(model, user=actor, action="read").filter(pk=pk).first()
     if found is None:
         raise NotFound()
     if write:

@@ -3,7 +3,8 @@
     python tools/demo_data.py --org <slug> --as <email of an administrator> --confirm
 
 The four apps must be configured in the organization (the clinic setup list) and it must have no
-patient yet. The administrator becomes the first professional and signs the encounters. The script
+patient yet. The administrator becomes the first professional, grants herself the clinic archive (#218)
+and signs the encounters. The script
 refuses to run outside the development and test settings (``DEBUG`` or a test settings module).
 """
 
@@ -236,6 +237,20 @@ def run(organization: Any, admin: Any, *, confirm: bool, seed: int = 7, today: d
                 )
                 counts["arrivals"] += 1
         records = RecordsService()
+        # The administrator reads no chart by her role (#218): as the demo's professional she grants
+        # herself the clinic archive, as a clinic would, and the grant stays in the core's audit.
+        from skeleton.service_api.access import AccessService
+
+        for archive in records.managed_archives(actor=actor):
+            if archive.is_default:
+                for action in ("read", "update"):
+                    AccessService().grant_record_access(
+                        actor=actor,
+                        table_key="med_records.archive",
+                        record_id=archive.sysid,
+                        action=action,
+                        membership_user_id=actor.pk,
+                    )
         for number, patient in enumerate(people[:10]):
             chart = records.open_chart(actor=actor, patient_id=patient.sysid)
             draft = records.start_encounter(
