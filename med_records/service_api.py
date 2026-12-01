@@ -2830,7 +2830,10 @@ class RecordsService(ServiceAPI):
         Autorização: alteração no arquivo; só o autor do rascunho.
         Erros: NotFound; Forbidden para quem não é o autor; InvalidInput para tipo desconhecido ou
         campo inválido (citado pelo nome); Conflict("signed") ou Conflict("stale_revision").
-        Efeitos: grava a seção, sobe a revisão do atendimento e o último registro do prontuário.
+        Efeitos: grava a seção, sobe a revisão do atendimento e o último registro do prontuário. Na
+        antropometria (``med_records.anthropometry``, #200), a altura abaixo de 10 é em metros e é
+        gravada em centímetros, e o IMC (``bmi``, uma casa, por ``Decimal``) é calculado aqui e
+        gravado com a seção, que o selo cobre; um ``bmi`` enviado em ``data`` é ignorado.
         """
         from skeleton.access.policies import require_parent_action
 

@@ -119,7 +119,7 @@ def test_clinical_flow_through_the_pages(ready, patient):
     signed = doctor.post(to_sign["Location"], {"revision": current_revision(ready, encounter_id)})
     assert signed.status_code == 302
     page = assert_safe(doctor.get(url(ready, "encounter", encounter_id)))
-    assert "Registro assinado em" in page and "Sem assinatura digital ICP-Brasil" in page and "22.9" in page
+    assert "Registro assinado em" in page and "Sem assinatura digital ICP-Brasil" in page and "22,9 kg/m²" in page
     assert XSS not in page and "&lt;script&gt;" in page
     printed = assert_safe(doctor.get(url(ready, "encounter_print", encounter_id)))
     assert XSS not in printed

@@ -69,7 +69,7 @@ def _has_archive(*, actor) -> bool:
 
 
 def register_clinical_types() -> None:
-    """The seven basic section types and the five basic document kinds of the app."""
+    """The eight basic section types and the five basic document kinds of the app."""
     from .documents import BASIC_KINDS
     from .extension import register_document_kind, register_section_type
     from .sections import BASIC_TYPES

@@ -27,7 +27,7 @@ from skeleton.web.confirm import Confirmation, confirmation_step
 
 from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
-from .sections import body_mass_index
+from .sections import derived_rows, shown_decimal
 from .service_api import ConsumptionInput, RecordsService, TemplateSectionInput
 from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
@@ -215,12 +215,14 @@ def _section_rows(section: Any) -> list[dict[str, Any]]:
             value = gettext("Sim") if value else gettext("Não")
         elif field.kind == "choice":
             value = str(dict(field.choices).get(value, value))
-        elif field.unit:
-            value = f"{value} {field.unit}"  # The unit never wraps away from its number.
+        else:
+            if field.kind == "decimal":
+                value = shown_decimal(value)  # Stored with a dot, read with a comma, as it is typed (#200).
+            if field.unit:
+                value = f"{value} {field.unit}"  # The unit never wraps away from its number.
         # A date stays in ISO: the template shows it with |moment.
         rows.append({"label": field.label, "value": value, "kind": field.kind, "span": span})
-    if section.section_type == "med_records.vitals" and body_mass_index(data):
-        rows.append({"label": gettext("IMC (calculado)"), "value": body_mass_index(data), "span": 12})
+    rows += [{**row, "span": 12} for row in derived_rows(section.section_type, data)]
     return rows
 
 
@@ -1036,12 +1038,15 @@ def _stored_cards(info: Any) -> list[dict[str, Any]]:
         kind = SECTION_TYPES.get(section.section_type)
         if kind is None:
             continue
+        data = json.loads(section.data_json)
         cards.append(
             {
                 "section": section,
                 "kind": kind,
                 "position": section.position,
-                "initial": record_forms.section_initial(kind, json.loads(section.data_json), section.text),
+                "initial": record_forms.section_initial(kind, data, section.text),
+                # What the service computed on the last save (#200: the BMI), under the card's fields.
+                "derived": derived_rows(section.section_type, data),
             }
         )
     return cards

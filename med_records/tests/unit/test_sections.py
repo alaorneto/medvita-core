@@ -5,7 +5,7 @@ import pytest
 from skeleton.service_api import InvalidInput
 
 from ...extension import SECTION_TYPES, SectionField, SectionType, isolated_registries, register_section_type
-from ...sections import BASIC_TYPES, body_mass_index, validate_section
+from ...sections import BASIC_TYPES, bmi_class, body_mass_index, derived_rows, field_errors, validate_section
 
 TYPES = {item.code: item for item in BASIC_TYPES}
 
@@ -94,3 +94,54 @@ def test_versions_live_side_by_side():
         assert SECTION_TYPES.get("med_records.free_text") == newer
         assert SECTION_TYPES.get("med_records.free_text", 1) == old
     assert SECTION_TYPES.get("med_records.free_text") == old
+
+
+# ------------------------------------------------------------------ #200: anthropometry
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"weight": "96", "height": "1,75"}, {"weight": "96", "height": "175", "bmi": "31.3"}),
+        ({"weight": "96", "height": "175"}, {"weight": "96", "height": "175", "bmi": "31.3"}),
+        ({"weight": "96,0", "height": 1.75}, {"weight": "96", "height": "175", "bmi": "31.3"}),
+        ({"weight": "70", "height": "1.755"}, {"weight": "70", "height": "175.5", "bmi": "22.7"}),
+        ({"height": "1,75", "abdominal": "108,5"}, {"height": "175", "abdominal": "108.5"}),
+        ({"weight": "96", "bmi": "18"}, {"weight": "96"}),
+    ],
+)
+def test_the_anthropometry_takes_metres_or_centimetres_and_computes_the_bmi(data, expected):
+    assert validate_section(TYPES["med_records.anthropometry"], data, "") == (expected, "")
+
+
+@pytest.mark.parametrize(
+    ("data", "field"),
+    [({"weight": "0"}, "weight"), ({"height": "3,5"}, "height"), ({"height": "350"}, "height"), ({"hip": "-1"}, "hip")],
+)
+def test_the_anthropometry_refuses_values_out_of_range(data, field):
+    with pytest.raises(InvalidInput) as refused:
+        validate_section(TYPES["med_records.anthropometry"], data, "")
+    assert list(refused.value.errors) == [f"data.{field}"]
+    assert set(field_errors(TYPES["med_records.anthropometry"], data)) == {field}
+
+
+def test_the_bmi_is_decimal_rounded_half_up_with_its_adult_range():
+    assert body_mass_index({"weight": "96", "height": "175"}) == "31.3"
+    assert body_mass_index({"weight": "0.1", "height": "0"}) == ""
+    assert body_mass_index({"weight": "70"}) == ""
+    # 22.45 rounds up, as on paper (a float would give 22.4).
+    assert body_mass_index({"weight": "22.45", "height": "100"}) == "22.5"
+    assert [bmi_class(value) for value in ("18.4", "18.5", "24.9", "25", "30", "35", "39.9", "40")] == [
+        "baixo peso",
+        "peso adequado",
+        "peso adequado",
+        "sobrepeso",
+        "obesidade grau I",
+        "obesidade grau II",
+        "obesidade grau II",
+        "obesidade grau III",
+    ]
+    rows = derived_rows("med_records.anthropometry", {"bmi": "31.3"})
+    assert rows == [{"label": "IMC (calculado)", "value": "31,3 kg/m²", "note": "Faixa de adulto: obesidade grau I."}]
+    assert derived_rows("med_records.anthropometry", {"weight": "96"}) == []
+    assert derived_rows("med_records.plan", {"bmi": "31.3"}) == []

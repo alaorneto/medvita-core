@@ -1,10 +1,10 @@
-"""Validation of structured sections and the seven basic section types (pure functions, no ORM)."""
+"""Validation of structured sections and the eight basic section types (pure functions, no ORM)."""
 
 from __future__ import annotations
 
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from django.utils.translation import gettext
@@ -149,6 +149,7 @@ def field_errors(section_type: SectionType, data: dict[str, Any]) -> dict[str, s
     The same rules as ``validate_section``; an empty field is not checked (its form tells a missing value).
     """
     errors: dict[str, str] = {}
+    data = _prepared(section_type, data)
     for field in section_type.fields:
         value = data.get(field.name)
         if _empty(value):
@@ -168,6 +169,7 @@ def validate_section(section_type: SectionType, data: Any, text: Any = "") -> tu
     """
     if not isinstance(data, dict):
         raise InvalidInput({"data": [gettext("Os dados da seção são um objeto.")]})
+    data = _prepared(section_type, data)
     known = {field.name: field for field in section_type.fields}
     unknown = sorted(set(data) - set(known))
     if unknown:
@@ -184,19 +186,94 @@ def validate_section(section_type: SectionType, data: Any, text: Any = "") -> tu
         raise InvalidInput({"text": [gettext("Texto longo demais.")]})
     if text and not section_type.has_text:
         raise InvalidInput({"text": [gettext("Esta seção não aceita texto livre.")]})
+    if section_type.code == ANTHROPOMETRY:
+        bmi = body_mass_index(clean)
+        if bmi:
+            clean[BMI] = bmi  # Computed here, from what was stored: the seal covers it with the measures (#200).
     return clean, text
 
 
+ANTHROPOMETRY = "med_records.anthropometry"
+BMI = "bmi"
+METRES_BELOW = Decimal(10)
+
+
+def _prepared(section_type: SectionType, data: dict[str, Any]) -> dict[str, Any]:
+    """What the anthropometry takes before its rules (#200): never a BMI, and a height in metres becomes centimetres.
+
+    The BMI is the service's: one sent with the measures is dropped, not refused (a saved template
+    brings the one computed before). A height under 10 is in metres ("1,75"), so 3,5 m is 350 cm and
+    the range of the field refuses it.
+    """
+    if section_type.code != ANTHROPOMETRY:
+        return data
+    data = {name: value for name, value in data.items() if name != BMI}
+    height = data.get("height")
+    if isinstance(height, str | int | float | Decimal) and not isinstance(height, bool) and not _empty(height):
+        try:
+            number = Decimal(str(height).strip().replace(",", "."))
+        except InvalidOperation:
+            return data  # The field's own rule tells the mistake.
+        if number.is_finite() and 0 < number < METRES_BELOW:
+            data["height"] = format((number * 100).normalize(), "f")
+    return data
+
+
 def body_mass_index(data: dict[str, Any]) -> str:
-    """BMI shown next to the vital signs (never stored): weight (kg) / height (m)²."""
+    """Weight (kg) / height (m)², one decimal, from stored values (Decimal, never float): "31.3" or ""."""
     try:
         weight = Decimal(str(data["weight"]))
         height = Decimal(str(data["height"])) / 100
     except (KeyError, InvalidOperation):
         return ""
-    if height <= 0:
+    if not (weight.is_finite() and height.is_finite()) or weight <= 0 or height <= 0:
         return ""
-    return format((weight / (height * height)).quantize(Decimal("0.1")), "f")
+    return format((weight / (height * height)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP), "f")
+
+
+# The adult classification of the BMI (WHO), shown as a help next to the value, never stored.
+BMI_CLASSES = (
+    (Decimal("18.5"), _("baixo peso")),
+    (Decimal("25"), _("peso adequado")),
+    (Decimal("30"), _("sobrepeso")),
+    (Decimal("35"), _("obesidade grau I")),
+    (Decimal("40"), _("obesidade grau II")),
+)
+
+
+def bmi_class(bmi: str) -> str:
+    """The adult range of a BMI ("obesidade grau I"), or "" for no BMI."""
+    try:
+        value = Decimal(bmi)
+    except (InvalidOperation, TypeError):
+        return ""
+    for limit, label in BMI_CLASSES:
+        if value < limit:
+            return str(label)
+    return gettext("obesidade grau III")
+
+
+def shown_decimal(value: Any) -> str:
+    """A stored decimal as the page writes it: a comma for decimals ("96,5")."""
+    return str(value).replace(".", ",")
+
+
+def derived_rows(section_type: str, data: dict[str, Any]) -> list[dict[str, str]]:
+    """What the page reads next to a section's fields and nobody types: the BMI and its adult range.
+
+    The anthropometry shows the BMI the service stored with it (#200); the vital signs, the one
+    computed from their weight and height, never stored.
+    """
+    if section_type == ANTHROPOMETRY:
+        bmi = str(data.get(BMI) or "")
+    elif section_type == "med_records.vitals":
+        bmi = body_mass_index(data)
+    else:
+        return []
+    if not bmi:
+        return []
+    note = gettext("Faixa de adulto: %(range)s.") % {"range": bmi_class(bmi)}
+    return [{"label": gettext("IMC (calculado)"), "value": f"{shown_decimal(bmi)} kg/m²", "note": note}]
 
 
 BASIC_TYPES = (
@@ -245,4 +322,16 @@ BASIC_TYPES = (
         has_text=False,
     ),
     SectionType("med_records.free_text", _("Texto livre")),
+    # #200: the measures of a nutrition or medical assessment; the BMI is computed on saving, never typed.
+    SectionType(
+        ANTHROPOMETRY,
+        _("Antropometria"),
+        (
+            SectionField("weight", _("Peso"), "decimal", unit="kg", min=0.3, max=500),
+            SectionField("height", _("Altura"), "decimal", unit="cm", min=20, max=260),
+            SectionField("abdominal", _("Circunferência abdominal"), "decimal", unit="cm", min=10, max=300),
+            SectionField("waist", _("Circunferência da cintura"), "decimal", unit="cm", min=10, max=300),
+            SectionField("hip", _("Circunferência do quadril"), "decimal", unit="cm", min=10, max=300),
+        ),
+    ),
 )

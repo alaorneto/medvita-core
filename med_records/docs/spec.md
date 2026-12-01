@@ -172,6 +172,7 @@ Cada seção de um atendimento é de um tipo registrado (`register_section_type`
 | `med_records.plan` | só texto |
 | `med_records.evolution` | subjetivo, objetivo, avaliação e plano |
 | `med_records.free_text` | só texto |
+| `med_records.anthropometry` | peso (0,3–500 kg), altura (20–260 cm; um valor abaixo de 10 é em metros, "1,75", e é gravado em centímetros), circunferências abdominal, da cintura e do quadril (10–300 cm) e texto livre; o IMC é calculado pelo serviço ao gravar (`bmi`, uma casa, `Decimal` com arredondamento para cima no meio) e selado com o atendimento; um IMC enviado no formulário ou no serviço é ignorado (#200) |
 
 Tipos de documento básicos (`register_document_kind`): atestado, declaração de comparecimento, receita simples (com o aviso de que não serve para medicamentos sujeitos a controle especial), pedido de exame e encaminhamento. O texto padrão aceita os marcadores `{{patient_name}}`, `{{date}}` e `{{professional_name}}`, trocados por `render_placeholders` sem motor de templates: qualquer outro texto fica literal.
 
@@ -222,7 +223,7 @@ Em `/o/<org>/apps/med_records/` (nomes `med_records:<nome>`); toda leitura e esc
 | `lab_catalog` | Catálogo de exames do arquivo clínico (#186, `?archive=<sysid>` escolhe o arquivo; sem ele, o primeiro legível): faixas do laboratório, marcadores e painéis próprios, com situação; quem escreve no arquivo tem os formulários "Nova faixa do laboratório" (idades em anos inteiros, limites com vírgula ou ponto), "Novo marcador" e "Novo painel" (os marcadores na ordem da lista). Quem não lê arquivo nenhum recebe 404; o catálogo de referência não muda pela página |
 | `screen_lab_catalog` | Entrada do cartão "Catálogo de exames" em Configurações → Apps (#186): como `screen_archives`, só redireciona para `lab_catalog` |
 
-**Formulários e leitura (#162).** Alergia e medicamento têm uma seção cada na grade de 12 colunas. Os sinais vitais seguem a grade do editor: pressões e frequências numa linha (3 cada), temperatura, saturação e glicemia na seguinte (4 cada), peso e altura (6 cada), e o IMC calculado embaixo na leitura. A leitura de cada seção do atendimento repete o cartão do editor: todos os campos do tipo, na ordem e na largura da edição, com "—" no campo vazio. A lista de medicamentos mostra a observação.
+**Formulários e leitura (#162).** Alergia e medicamento têm uma seção cada na grade de 12 colunas. Os sinais vitais seguem a grade do editor: pressões e frequências numa linha (3 cada), temperatura, saturação e glicemia na seguinte (4 cada), peso e altura (6 cada), e o IMC calculado embaixo na leitura. A antropometria (#200) põe peso e altura numa linha (6 cada) e as três circunferências na seguinte (4 cada); a altura tem a ajuda "Em centímetros (175) ou em metros (1,75).". O IMC aparece embaixo do cartão do editor depois de gravado e na leitura e na impressão do atendimento, com uma casa e vírgula ("31,3 kg/m²") e a faixa de adulto da OMS como texto de apoio (baixo peso, peso adequado, sobrepeso, obesidade grau I, II ou III), que não é gravada. Na leitura, os decimais saem com vírgula, como são digitados. A leitura de cada seção do atendimento repete o cartão do editor: todos os campos do tipo, na ordem e na largura da edição, com "—" no campo vazio. A lista de medicamentos mostra a observação.
 
 ### API REST
 

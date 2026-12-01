@@ -111,7 +111,7 @@ class NewEncounterForm(forms.Form):
         self.fields["template"].choices = [("", "—"), *((str(item.sysid), item.name) for item in templates)]
 
 
-def _field(field: Any) -> forms.Field:
+def _field(field: Any, help_text: Any = "") -> forms.Field:
     """The form field of a section field. Numbers are text, so the section's own rules tell the mistake (#157)."""
     label = field.label if not field.unit else f"{field.label} ({field.unit})"
     # A field the section type requires is marked and refused empty; a boolean is never required to be ticked.
@@ -126,6 +126,8 @@ def _field(field: Any) -> forms.Field:
         return forms.CharField(widget=forms.Textarea(attrs={"rows": 3}), **options)
     if field.kind in ("integer", "decimal"):
         mode = "numeric" if field.kind == "integer" else "decimal"
+        if help_text:
+            options["help_text"] = help_text
         return forms.CharField(max_length=20, widget=forms.TextInput(attrs={"inputmode": mode}), **options)
     if field.kind == "boolean":
         return forms.BooleanField(**options)
@@ -170,6 +172,20 @@ SECTION_LAYOUTS = {
         ("weight", 6),
         ("height", 6),
     ),
+    # #200: weight and height on one row (the BMI is computed from them on saving), the circumferences on the next.
+    "med_records.anthropometry": (
+        ("weight", 6),
+        ("height", 6),
+        ("abdominal", 4),
+        ("waist", 4),
+        ("hip", 4),
+    ),
+}
+
+# A help under a section field that takes more than its unit says (#200: the height in metres too).
+FIELD_HELP = {
+    ("med_records.anthropometry", "height"): _("Em centímetros (175) ou em metros (1,75)."),
+    ("med_records.anthropometry", "weight"): _("O IMC é calculado ao salvar."),
 }
 
 
@@ -180,7 +196,9 @@ def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
     section yet. The browser does not check required fields: every button of the editor saves.
     The card is the section's group: a known layout puts its fields on the grid, untitled.
     """
-    fields: dict[str, Any] = {field.name: _field(field) for field in section_type.fields}
+    fields: dict[str, Any] = {
+        field.name: _field(field, FIELD_HELP.get((section_type.code, field.name), "")) for field in section_type.fields
+    }
     if section_type.has_text:
         fields["text"] = forms.CharField(
             label=gettext("Texto"), required=False, widget=forms.Textarea(attrs={"rows": 5})

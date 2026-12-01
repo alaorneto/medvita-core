@@ -27,4 +27,4 @@ def test_the_vital_signs_read_in_the_widths_of_the_editor(ready):
     assert '<div class="field field-span-3"><dt>Pressão diastólica</dt><dd class="clinical-text">—</dd></div>' in html
     # The glucose closes the row of the temperature and the saturation, as in the editor.
     assert re.search(r"Saturação de oxigênio</dt>.*?</div><div class=\"field field-span-4\"><dt>Glicemia capilar", html)
-    assert '<div class="field field-span-4"><dt>Temperatura</dt><dd class="clinical-text">36.5 °C</dd></div>' in html
+    assert '<div class="field field-span-4"><dt>Temperatura</dt><dd class="clinical-text">36,5 °C</dd></div>' in html
