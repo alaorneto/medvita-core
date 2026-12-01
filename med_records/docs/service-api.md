@@ -216,6 +216,14 @@ One document with its text; the read (or the print, with ``printing``) is record
 - **Erros:** NotFound para documento inexistente, de outra organização ou ilegível.
 - **Efeitos:** registra a leitura ou a impressão na trilha do prontuário.
 
+#### `document_allergy_alerts(*, actor, document_id) -> tuple[AllergyInfo, ...]`
+
+The active allergies of the patient whose substance the actor's draft document cites (#198).
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para documento emitido.
+- **Efeitos:** nenhum.
+
 #### `document_panels(*, actor, document_id) -> tuple[PanelInfo, ...]`
 
 The panels other apps add to an issued document, in order; only active apps.
@@ -288,13 +296,13 @@ Headers of the chart's encounters, newest first, without clinical content.
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
-#### `issue_document(*, actor, document_id, expected_revision) -> DocumentInfo`
+#### `issue_document(*, actor, document_id, expected_revision, confirmed_allergy_ids=()) -> DocumentInfo`
 
 Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
-- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
-- **Efeitos:** grava data de emissão, nome e conselho, sela e publica o evento (sem título nem texto).
+- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
+- **Efeitos:** grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela e publica o evento (sem título, texto nem alergia).
 
 #### `issue_lab_order(*, actor, order_id, expected_revision) -> LabOrderInfo`
 
@@ -755,6 +763,7 @@ A clinical document without its text: what lists show.
 | `replaced_by_code` | `str` |
 | `seal_digest` | `str` |
 | `revision` | `int` |
+| `allergy_confirmed` | `bool` |
 
 ### `DocumentInfo`
 
@@ -1317,4 +1326,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.4.0 | Resultados de exames (#188): `draft_lab_results`, `set_lab_result`, `confirm_lab_results`, `supersede_lab_results`, `lab_results`, `lab_result_set`, `lab_marker_history`, os DTOs `LabResultSetHeader`, `LabResultInfo`, `LabResultSetInfo` e `LabPoint`, o registry `register_pregnancy_status_provider` e o evento `lab_results_confirmed` |
 | 0.4.0 | Exames na página do paciente (#189): `lab_table`, `lab_evolution`, `lab_latest_summary` e os DTOs `LabCell`, `LabTableColumn`, `LabTableRow`, `LabTable`, `LabEvolution` e `LabSetSummary`; a aba `med_records.labs` e o destaque `med_records.labs_out_of_range` |
 | 0.5.0 | Rascunho ligado à consulta (#199): `appointment_drafts` e `AppointmentDrafts`; `start_encounter(kind=None)` (o novo padrão) tira o tipo do tipo de atendimento da consulta, e o rascunho já leva `author_name` e `author_council` da ficha do autor; o tipo `assessment` ("Avaliação") em `Encounter.kind`, que `encounter_signed` também pode publicar |
+| 0.5.0 | Aviso de alergia na emissão (#198): `document_allergy_alerts`; `issue_document(confirmed_allergy_ids=())`, com padrão, e `Conflict("allergy")`; `allergy_confirmed` no fim de `DocumentHeader`, com padrão |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

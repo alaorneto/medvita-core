@@ -52,7 +52,12 @@ def confirmation_page(
             "cancel_url": confirmation.cancel_url,
             "subject_label": confirmation.subject,
             "eyebrow": confirmation.eyebrow,
-            "hidden": sorted(confirmation.hidden.items()),
+            # A list goes back as one field per item, as the core's page sends it (#198: the allergies cited).
+            "hidden": [
+                (name, item)
+                for name, value in sorted(confirmation.hidden.items())
+                for item in (value if isinstance(value, list | tuple) else (value,))
+            ],
             "reason_label": confirmation.reason_label,
             "reason_required": confirmation.reason_required,
             "error": error,
@@ -76,6 +81,7 @@ def conflict_text(error: Conflict) -> str:
         "not_signed": gettext("Só um atendimento assinado recebe adendo."),
         "not_issued": gettext("Só um documento emitido é substituído."),
         "already_set_up": gettext("O prontuário já foi configurado nesta organização."),
+        "allergy": gettext("Marque a confirmação do aviso de alergia para emitir; o texto foi mantido."),
     }
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
 
@@ -1879,12 +1885,21 @@ def document_edit(request: HttpRequest, organization_id: UUID, document_id: UUID
 
 
 def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UUID) -> Confirmation:
+    """The review before issuing (#198): the allergy warning of the text, with its own confirmation box.
+
+    Only the author of the draft reaches it (anyone else gets 404), so only who writes the document
+    sees which allergy its text cites; the patient and the allergies stay in the clinical strip.
+    """
     from django.urls import reverse
 
-    context = _document_context(request, organization_id, document_id)
+    context = _document_context(request, organization_id, document_id, strip=True)
     header = context["header"]
     if not context["info"].writable:
         raise Http404
+    try:
+        alerts = _service().document_allergy_alerts(actor=request.user, document_id=document_id)
+    except (NotFound, Forbidden, Conflict):
+        raise Http404 from None
     return Confirmation(
         title=gettext("Emitir o documento"),
         eyebrow=f"{header.code} · {context['kind_label']}",
@@ -1894,7 +1909,16 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
         ),
         submit_label=gettext("Emitir o documento"),
         cancel_url=reverse("med_records:document_edit", args=(organization_id, document_id)),
-        hidden={"revision": header.revision},
+        hidden={"revision": header.revision, "allergy": [str(item.sysid) for item in alerts]},
+        template="med_records/document_issue.html",
+        context={
+            "alerts": alerts,
+            "allergy_checked": request.method == "POST" and request.POST.get("confirm_allergy") == "on",
+            "patient": context["patient"],
+            "header": header,
+            "organization_id": organization_id,
+            "strip_allergies": context["strip_allergies"],
+        },
     )
 
 
@@ -1903,9 +1927,16 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
 @confirmation_step(_describe_issue)
 @require_POST
 def document_issue(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+    # The allergies cited go back only with the box ticked: the confirmation is explicit (#198).
+    confirmed = request.POST.getlist("allergy")[:50] if request.POST.get("confirm_allergy") == "on" else []
     try:
         with transaction.atomic():
-            _service().issue_document(actor=request.user, document_id=document_id, expected_revision=_revision(request))
+            _service().issue_document(
+                actor=request.user,
+                document_id=document_id,
+                expected_revision=_revision(request),
+                confirmed_allergy_ids=tuple(_uuid(item) for item in confirmed),
+            )
     except (NotFound, Forbidden):
         raise Http404 from None
     except (Conflict, InvalidInput) as error:

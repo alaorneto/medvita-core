@@ -5,6 +5,7 @@
 <nav class="toolbar" aria-label="{% translate "Ações" %}">{% if info.writable %}<a class="btn btn-primary" href="{% url 'med_records:document_edit' organization_id header.sysid %}">{% med_action_icon "pencil" "size-4" %}{% translate "Continuar o rascunho" %}</a>{% endif %}{% if header.issued %}<a class="btn btn-secondary" href="{% url 'med_records:document_print' organization_id header.sysid %}">{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</a>{% if not header.replaced_by_code %}<a class="btn btn-secondary" href="{% url 'med_records:document_replace' organization_id header.sysid %}">{% translate "Substituir" %}</a>{% endif %}{% endif %}</nav></div>
 {% include "med_records/_seal.html" with signed=header.issued signed_at=header.issued_at author_name=header.author_name author_council=header.author_council digest=header.seal_digest %}
 {% if info.notice %}<p class="helptext mb-4">{{ info.notice }}</p>{% endif %}
+{% if header.allergy_confirmed %}<p class="helptext mb-4" data-allergy-confirmed>{% translate "Emitido depois de o autor confirmar o aviso de alergia do texto." %}</p>{% endif %}
 <div class="card clinical-text">{{ info.body }}</div>
 {% include "med_records/_panels.html" %}
 {% endblock %}

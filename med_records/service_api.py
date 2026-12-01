@@ -722,6 +722,8 @@ class DocumentHeader:
     replaced_by_code: str
     seal_digest: str
     revision: int
+    # #198: the author confirmed, on issuing, that the text cites a substance of an active allergy.
+    allergy_confirmed: bool = False
 
 
 def document_header(row: ClinicalDocument, *, replaced_by_code: str = "") -> DocumentHeader:
@@ -742,6 +744,7 @@ def document_header(row: ClinicalDocument, *, replaced_by_code: str = "") -> Doc
         replaced_by_code,
         row.seal_digest,
         row.revision,
+        bool(row.allergy_confirmations),
     )
 
 
@@ -756,8 +759,12 @@ class DocumentInfo:
 
 
 def document_extra(document: ClinicalDocument) -> dict[str, Any]:
-    """What the seal digest covers besides the frozen columns: the immutable references."""
-    return {
+    """What the seal digest covers besides the frozen columns: the immutable references.
+
+    A document issued over an allergy warning (#198) adds the allergies confirmed; any other keeps the
+    extra it was sealed with, so its digest does not change.
+    """
+    extra: dict[str, Any] = {
         "references": {
             "chart": document.chart_id,
             "patient": document.patient_id,
@@ -766,6 +773,9 @@ def document_extra(document: ClinicalDocument) -> dict[str, Any]:
             "replaces": document.replaces_id,
         }
     }
+    if document.allergy_confirmations:
+        extra["allergy_confirmations"] = sorted(document.allergy_confirmations)
+    return extra
 
 
 @dataclass(frozen=True, slots=True)
@@ -1584,6 +1594,47 @@ def _own_document_draft(actor: Any, document_id: object, expected_revision: obje
         raise Forbidden(gettext("Só o autor altera o rascunho."))
     common.check_revision(document, expected_revision)
     return document
+
+
+def _cited_allergies(actor: Any, document: ClinicalDocument) -> list[Allergy]:
+    """The active allergies of the chart whose substance the title or the text of the document cites (#198)."""
+    from .documents import cited_allergies
+
+    active = [row for row in _allergy_rows(actor, document.chart) if row.status == Allergy.Status.ACTIVE]
+    return cited_allergies(f"{document.title}\n{document.body}", active)
+
+
+def _issue_document(actor: Any, document: ClinicalDocument, *, allergy_ids: tuple[str, ...] = ()) -> ClinicalDocument:
+    """Issue a draft the caller holds: photograph the author, seal it and publish ``document_issued``."""
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.records.sealing import seal_record
+    from skeleton.service_api.events import EventService
+
+    if not document.body.strip():
+        raise Conflict("empty", gettext("O documento não tem texto."))
+    professional = SchedulingService().my_professional(actor=actor)
+    if professional is None or not professional.council_label:
+        raise Conflict("professional_required", gettext("Só um profissional com conselho cadastrado emite."))
+    document.issued_at = timezone.now()
+    document.author_name = professional.display_name
+    document.author_council = professional.council_label
+    document.allergy_confirmations = sorted(allergy_ids)
+    document.save(update_fields={"issued_at", "author_name", "author_council", "allergy_confirmations"})
+    current = ClinicalDocument.objects.get(pk=document.pk)
+    sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=document_extra(current))
+    EventService().publish(
+        actor=actor,
+        event_type="med_records.document_issued",
+        record_id=sealed.pk,
+        data=(
+            ("code", sealed.code),
+            ("chart", str(sealed.chart_id)),
+            ("patient", str(sealed.patient_id)),
+            ("kind", sealed.kind),
+            ("seal_digest", sealed.seal_digest),
+        ),
+    )
+    return sealed
 
 
 def _replaced_by(actor: Any, document: ClinicalDocument) -> str:
@@ -3931,44 +3982,60 @@ class RecordsService(ServiceAPI):
         return _document_info(actor, document)
 
     @service_method(read_only=False, since="0.1.0")
-    def issue_document(self, *, actor: Any, document_id: UUID, expected_revision: int) -> DocumentInfo:
+    def issue_document(
+        self,
+        *,
+        actor: Any,
+        document_id: UUID,
+        expected_revision: int,
+        confirmed_allergy_ids: tuple[UUID, ...] = (),
+    ) -> DocumentInfo:
         """Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.
 
         Sem assinatura digital ICP-Brasil: o documento emitido é selado e nunca mais muda.
         Autorização: alteração no arquivo; só o autor do rascunho.
-        Erros: NotFound; Forbidden; Conflict("empty") sem texto; Conflict("professional_required")
-        sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
-        Efeitos: grava data de emissão, nome e conselho, sela e publica o evento (sem título nem texto).
+        Erros: NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o
+        texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa,
+        #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca
+        a substância; Conflict("professional_required") sem ficha de profissional com conselho;
+        Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que
+        não são identificadores.
+        Efeitos: grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela
+        e publica o evento (sem título, texto nem alergia).
         """
-        from applications.med_scheduling.service_api import SchedulingService
-        from skeleton.records.sealing import seal_record
-        from skeleton.service_api.events import EventService
-
+        if not isinstance(confirmed_allergy_ids, tuple | list) or len(confirmed_allergy_ids) > 200:
+            raise InvalidInput({"confirmed_allergy_ids": [gettext("Informe os identificadores das alergias.")]})
+        confirmed = {str(as_uuid(item, field="confirmed_allergy_ids")) for item in confirmed_allergy_ids}
         document = _own_document_draft(actor, document_id, expected_revision)
-        if not document.body.strip():
-            raise Conflict("empty", gettext("O documento não tem texto."))
-        professional = SchedulingService().my_professional(actor=actor)
-        if professional is None or not professional.council_label:
-            raise Conflict("professional_required", gettext("Só um profissional com conselho cadastrado emite."))
-        document.issued_at = timezone.now()
-        document.author_name = professional.display_name
-        document.author_council = professional.council_label
-        document.save(update_fields={"issued_at", "author_name", "author_council"})
-        current = ClinicalDocument.objects.get(pk=document.pk)
-        sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=document_extra(current))
-        EventService().publish(
-            actor=actor,
-            event_type="med_records.document_issued",
-            record_id=sealed.pk,
-            data=(
-                ("code", sealed.code),
-                ("chart", str(sealed.chart_id)),
-                ("patient", str(sealed.patient_id)),
-                ("kind", sealed.kind),
-                ("seal_digest", sealed.seal_digest),
-            ),
-        )
+        cited = [str(row.pk) for row in _cited_allergies(actor, document)]
+        missing = [sysid for sysid in cited if sysid not in confirmed]
+        if missing:
+            raise Conflict(
+                "allergy",
+                gettext("O texto cita substância de alergia ativa do paciente; confirme o aviso para emitir.")
+                + " "
+                + ", ".join(missing),
+            )
+        sealed = _issue_document(actor, document, allergy_ids=tuple(cited))
         return _document_info(actor, sealed)
+
+    @service_method(read_only=True, since="0.5.0")
+    def document_allergy_alerts(self, *, actor: Any, document_id: UUID) -> tuple[AllergyInfo, ...]:
+        """The active allergies of the patient whose substance the actor's draft document cites (#198).
+
+        A comparação é por palavra inteira, sem acento nem caixa, no título e no texto: "Dipirona",
+        "DIPIRONA" e "dipirôna" citam a alergia a dipirona; "Dipironato" não. Alergia resolvida ou
+        descartada não conta. É o aviso de "Revisar e emitir", que só o autor do rascunho vê.
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden para quem não é o autor; Conflict("issued") para documento emitido.
+        Efeitos: nenhum.
+        """
+        document = _document(actor, document_id, write=True)
+        if document.sealed_at is not None:
+            raise Conflict("issued", gettext("O documento já foi emitido e não muda."))
+        if document.author_id != actor.pk:
+            raise Forbidden(gettext("Só o autor altera o rascunho."))
+        return tuple(allergy_info(row) for row in _cited_allergies(actor, document))
 
     @service_method(read_only=False, since="0.1.0")
     def replace_document(self, *, actor: Any, document_id: UUID, idempotency_key: str) -> DocumentInfo:
@@ -4300,12 +4367,11 @@ class RecordsService(ServiceAPI):
             encounter_id=order.encounter_id,
             idempotency_key=f"lab-order:{order.pk}",
         )
-        document = self.issue_document(
-            actor=actor, document_id=draft.header.sysid, expected_revision=draft.header.revision
-        )
+        # The text of the order comes from the catalog: the allergy warning of the documents (#198) is not asked.
+        document = _issue_document(actor, _own_document_draft(actor, draft.header.sysid, draft.header.revision))
         order.status = LabOrder.Status.ISSUED
-        order.document_id = document.header.sysid
-        order.requested_at = document.header.issued_at or timezone.now()
+        order.document_id = document.pk
+        order.requested_at = document.issued_at or timezone.now()
         order.save(update_fields={"status", "document", "requested_at"})
         current = LabOrder.objects.get(pk=order.pk)
         sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=lab_order_extra(current))

@@ -1,0 +1,16 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_records_labels %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #198: "Revisar e emitir" of a document. Only the author of the draft reaches it; the warning names the active allergy the text cites (substance and severity), and issuing over it needs the box ticked. #}
+<div class="page-header"><div class="min-w-0">{% if eyebrow %}<p class="page-eyebrow">{% if patient %}<a href="{% url 'med_records:patient_section' organization_id header.patient_id %}" translate="no">{{ patient.code }}</a> · {% endif %}{{ eyebrow }}</p>{% endif %}<h1>{{ title }}</h1>{% if subject_label %}<p class="page-description">{{ subject_label }}</p>{% endif %}</div></div>
+{% include "med_records/_clinical_strip.html" with strip_patient_id=header.patient_id strip_chart_id=header.chart_id %}
+<form method="post" class="card max-w-3xl">{% csrf_token %}{% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível emitir") extra_class="mb-4" %}
+{% if alerts %}<section class="message error mb-4 allergy-warning" aria-labelledby="allergy-warning-title" data-allergy-warning><h2 id="allergy-warning-title" class="section-heading">{% translate "Aviso de alergia" %}</h2>
+<p>{% blocktranslate count total=alerts|length %}O texto cita uma substância a que o paciente tem alergia ativa:{% plural %}O texto cita substâncias a que o paciente tem alergia ativa:{% endblocktranslate %}</p>
+<ul class="allergy-warning-list">{% for item in alerts %}<li><strong>{{ item.substance }}</strong> · {% if item.severity == "severe" %}<strong>{% translate "GRAVE" %}</strong>{% elif item.severity == "unknown" %}{% translate "gravidade não informada" %}{% else %}{{ item.severity|records_label:"allergy_severity"|lower }}{% endif %}{% if item.reaction %} · {{ item.reaction }}{% endif %}</li>{% endfor %}</ul>
+<div class="form-field-check mt-3"><input type="checkbox" name="confirm_allergy" id="confirm-allergy" value="on"{% if allergy_checked %} checked{% endif %}><label for="confirm-allergy">{% translate "Revisei o aviso e confirmo a emissão com essa substância." %}</label></div>
+<p class="helptext">{% translate "A confirmação fica registrada no documento. Para mudar o texto, volte ao rascunho." %}</p></section>{% endif %}
+<p class="confirmation">{{ message }}</p>
+<div class="form-actions"><button type="submit" class="btn btn-danger">{{ submit_label }}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+</form>
+{% endblock %}

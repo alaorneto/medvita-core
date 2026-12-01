@@ -111,3 +111,8 @@
   .line-chart-line, .line-chart-axis line { stroke: CanvasText; }
   .line-chart-band rect { fill: Canvas; stroke: CanvasText; stroke-dasharray: 4 3; }
 }
+
+/* #198: the allergy warning of "Revisar e emitir": the substances one per line, the box to confirm below them. */
+.allergy-warning .section-heading { margin-bottom: 0.25rem; }
+.allergy-warning-list { margin: 0.25rem 0 0; padding-left: 1.25rem; list-style: disc; }
+.allergy-warning-list li { overflow-wrap: anywhere; }

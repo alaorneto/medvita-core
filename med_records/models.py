@@ -483,6 +483,9 @@ class ClinicalDocument(SealableMixin, OrganizationRecord):
     author_council = models.CharField(max_length=60, blank=True)
     encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # #198: the ``sysid`` (text) of the active allergies the text cited and the author confirmed on issuing,
+    # written once with the issue; the seal digest covers it through the extra when there is one.
+    allergy_confirmations = models.JSONField(default=list, blank=True)
     # The references are immutable from creation; the seal digest covers them through the extra.
     seal_fields = ("code", "kind", "title", "body", "issued_at", "author_name", "author_council")
     immutable_fields = ("chart_id", "patient_id", "author_id", "encounter_id", "replaces_id")
