@@ -1,8 +1,9 @@
 """The demonstration data script: everything through the services, once per organization."""
 
 import importlib.util
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -45,7 +46,9 @@ def _next(weekday):
 def test_demo_data_runs_once(clinic, weekday):
     set_up(clinic)
     today = _next(weekday)
-    counts = run(clinic.org_a, clinic.a.admin, confirm=True, today=today)
+    # The clock of that day, early: the arrivals of the queue are registered on their day (#205).
+    with mock.patch("django.utils.timezone.now", return_value=datetime.combine(today, time(7), tzinfo=demo.SP)):
+        counts = run(clinic.org_a, clinic.a.admin, confirm=True, today=today)
     assert counts["professionals"] == 3 and counts["patients"] == 40
     assert counts["appointments"] >= 20 and counts["encounters"] == 10 and counts["charges"] == 15
     arrivals = 2 if weekday < 5 else 0
