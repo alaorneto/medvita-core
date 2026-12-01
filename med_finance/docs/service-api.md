@@ -54,7 +54,7 @@ Cancel a charge without registered payments (reverse them first); its title is c
 
 - **Autorização:** alteração no caixa.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"), Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
-- **Efeitos:** grava a situação e o motivo, cancela o título no livro e publica ``charge_cancelled``.
+- **Efeitos:** grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica ``charge_cancelled``.
 
 #### `change_price(*, actor, item_id, amount, valid_from, idempotency_key) -> PriceItemInfo`
 
@@ -112,13 +112,21 @@ The charge another app created for one of its records (an appointment, for examp
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
-#### `close_session(*, actor, session_id, counted_amount, expected_revision, note='') -> SessionInfo`
+#### `close_session(*, actor, session_id, counted_amount, expected_revision, note='', counted_by_method=()) -> SessionInfo`
 
-Close a session with the counted cash; the difference to the expected cash is recorded.
+Close a session with the counted cash and the amounts of the other methods; the differences are recorded.
 
 - **Autorização:** alteração no caixa.
-- **Erros:** NotFound; Forbidden para quem só lê o caixa; InvalidInput; Conflict("session_closed") ou Conflict("stale_revision").
-- **Efeitos:** grava quem fechou, quando, valor contado, esperado e diferença; a sessão fechada não recebe pagamento nem movimento.
+- **Erros:** NotFound; Forbidden para quem só lê o caixa; InvalidInput para valor, observação ou forma inválida, repetida ou em dinheiro em ``counted_by_method``; Conflict("session_closed") ou Conflict("stale_revision").
+- **Efeitos:** grava quem fechou, quando, valor contado, esperado e diferença do dinheiro e o esperado e o informado das outras formas; a sessão fechada não recebe pagamento nem movimento.
+
+#### `closing_check(*, actor, session_id, counted_amount, counted_by_method=()) -> ClosingCheck`
+
+What closing the session with these amounts would record, without closing it (#214).
+
+- **Autorização:** leitura do caixa.
+- **Erros:** NotFound para sessão ilegível; InvalidInput como em ``close_session``.
+- **Efeitos:** nenhum.
 
 #### `confirm_charge(*, actor, charge_id, expected_revision) -> ChargeDetail`
 
@@ -272,12 +280,12 @@ Open balances of the charges by days overdue: to come, 1–30, 31–60, 61–90 
 - **Erros:** InvalidInput para data inválida.
 - **Efeitos:** nenhum.
 
-#### `register_payment(*, actor, charge_id, method, amount, expected_revision, idempotency_key, installments=1, authorization_code='', issue_receipt=True) -> PaymentInfo`
+#### `register_payment(*, actor, charge_id, method, amount, expected_revision, idempotency_key, installments=1, authorization_code='', issue_receipt=True, tendered_amount=None) -> PaymentInfo`
 
 Receive a payment of a charge in the open session of its desk and settle the title in the ledger.
 
 - **Autorização:** alteração no caixa da conta.
-- **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de uma só no crédito) ou código de autorização inválidos; Conflict("not_open") para conta em rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
+- **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de uma só no crédito), código de autorização inválido, ou valor entregue em forma que não é dinheiro ou menor que o valor; Conflict("not_open") para conta em rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
 - **Efeitos:** grava o pagamento, a baixa no livro, o total pago e a situação da conta; publica ``payment_registered`` e, ao quitar, ``charge_paid``; com ``issue_receipt``, emite o recibo na mesma transação. A mesma chave devolve o já registrado.
 
 #### `remove_item(*, actor, charge_id, item_id, expected_revision) -> ChargeDetail`
@@ -288,13 +296,13 @@ Remove a line of a draft charge, with CAS on the charge.
 - **Erros:** NotFound; Forbidden; Conflict("not_draft") ou Conflict("stale_revision").
 - **Efeitos:** exclusão lógica do item e novo total.
 
-#### `reverse_payment(*, actor, payment_id, reason, expected_revision) -> PaymentInfo`
+#### `reverse_payment(*, actor, payment_id, reason, expected_revision, void_receipt=False) -> PaymentInfo`
 
 Reverse a payment: the settlement is reversed in the ledger and the charge is open again.
 
 - **Autorização:** alteração no caixa da conta.
-- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("receipt_not_voided") com recibo vivo, Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected").
-- **Efeitos:** grava o estorno, estorna a baixa, recalcula a conta e publica ``payment_reversed``. Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("receipt_not_voided") com recibo vivo e sem ``void_receipt``, Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected"). Recusado, nada muda.
+- **Efeitos:** grava o estorno (e, com ``void_receipt``, a anulação do recibo, publicando ``receipt_voided``), estorna a baixa, recalcula a conta e publica ``payment_reversed``. Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
 
 #### `session_report(*, actor, session_id) -> SessionReport`
 
@@ -436,6 +444,7 @@ The appointment a charge came from, read through the scheduling service as the a
 | `cancelled_at` | `datetime | None` |
 | `cancel_reason` | `str` |
 | `revision` | `int` |
+| `cancelled_by_id` | `UUID | None` |
 
 ### `ChargeItemInfo`
 
@@ -482,6 +491,16 @@ A panel on the charge page, after the app's own content.
 | `visible` | `Callable[..., bool] | None` |
 | `context` | `Callable[..., Mapping[str, Any]] | None` |
 
+### `ClosingCheck`
+
+What closing the session would record (#214), before closing it.
+
+| Campo | Tipo |
+|---|---|
+| `session` | `SessionInfo` |
+| `conference` | `tuple[MethodCount, ...]` |
+| `open_charges` | `int` |
+
 ### `DailySummary`
 
 | Campo | Tipo |
@@ -506,6 +525,17 @@ A panel on the charge page, after the app's own content.
 | `revision` | `int` |
 | `writable` | `bool` |
 | `fiscal_issuer` | `str` |
+
+### `MethodCount`
+
+One line of the check of a cash session (#214): what the method should have, what was informed, the gap.
+
+| Campo | Tipo |
+|---|---|
+| `method` | `str` |
+| `expected` | `int` |
+| `counted` | `int | None` |
+| `difference` | `int | None` |
 
 ### `MethodTotal`
 
@@ -587,6 +617,8 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `reverse_reason` | `str` |
 | `ledger_settlement_id` | `UUID | None` |
 | `revision` | `int` |
+| `tendered_amount` | `int | None` |
+| `change` | `int` |
 
 ### `PriceChangeInfo`
 
@@ -704,6 +736,7 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `difference` | `int | None` |
 | `note` | `str` |
 | `revision` | `int` |
+| `conference` | `tuple[MethodCount, ...]` |
 
 ### `SessionReport`
 
@@ -783,3 +816,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Preço com vigência (#212): `change_price`, `price_item`, `price_history` e `PriceChangeInfo`; `valid_from`, `next_amount` e `next_valid_from` no fim de `PriceItemInfo`, com padrão, e `amount` passa a ser o valor que vale hoje; um `amount` em `update_price_item` vira vigência a partir de hoje; código repetido em `add_price_item` é `Conflict("duplicate_code")` (era `integrity_conflict`) com a mensagem que diz o código |
 | 0.5.0 | Conta ligada à consulta (#213): `appointment_billing` (`AppointmentBilling`), `charge_appointment` (`ChargeAppointmentInfo`) e `unbilled_appointments` (`UnbilledAppointment`); `create_charge` recusa a segunda conta viva da consulta com `Conflict("appointment_charged")` e a consulta cancelada ou com falta; `charge_for_appointment` devolve a conta viva da consulta, feita por qualquer caminho, e cria outra, sem a origem, depois de cancelada a primeira |
 | 0.5.0 | Recibo completo e buscas (#215): `issuer_address`, `issuer_phone`, `charge_code`, `charge_total`, `balance`, `installments`, `appointment_code`, `service_at` e `patient_id` no fim de `ReceiptInfo`, com padrão (vazios num recibo anterior); o recibo do paciente pagador leva o CPF dele em `payer_document`; `charges(patient_ids=, code=)` e `receipts(number=, patient_ids=, start=, end=)`, com padrão |
+| 0.5.0 | Caixa conferido por forma e estorno num passo (#214): `close_session(counted_by_method=)` e `closing_check` (`ClosingCheck`), com `MethodCount` e `conference` no fim de `SessionInfo`; `register_payment(tendered_amount=)`, com `tendered_amount` e `change` no fim de `PaymentInfo`; `reverse_payment(void_receipt=)` anula o recibo vivo com o mesmo motivo na mesma transação; `cancelled_by_id` no fim de `ChargeInfo`. Tudo com padrão: quem chama como antes recebe o mesmo |

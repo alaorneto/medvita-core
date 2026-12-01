@@ -13,6 +13,11 @@
 <dt>{% translate "Suprimentos" %}</dt><dd class="amount">{{ report.supplies|brl }}</dd><dt>{% translate "Sangrias" %}</dt><dd class="amount">{{ report.withdrawals|brl }}</dd>
 <dt>{% translate "Dinheiro esperado" %}</dt><dd class="amount">{{ report.expected_cash|brl }}</dd>
 {% if report.session.status == "closed" %}<dt>{% translate "Diferença" %}</dt><dd class="amount"><strong>{{ report.session.difference|brl }}</strong></dd>{% endif %}</dl>
+{# The check recorded at closing (#214): a session closed before it has only the cash line. #}
+{% if report.session.conference %}<h2 class="section-heading">{% translate "Conferência do fechamento" %}</h2>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Conferência por forma de pagamento" %}</caption>
+<thead><tr><th scope="col">{% translate "Forma" %}</th><th scope="col" class="amount col-num">{% translate "Esperado" %}</th><th scope="col" class="amount col-num">{% translate "Informado" %}</th><th scope="col" class="amount col-num">{% translate "Diferença" %}</th></tr></thead>
+<tbody>{% for row in report.session.conference %}<tr><th scope="row" data-label="{% translate "Forma" %}">{{ row.method|finance_label:"method" }}</th><td class="amount col-num" data-label="{% translate "Esperado" %}">{{ row.expected|brl }}</td><td class="amount col-num" data-label="{% translate "Informado" %}">{% if row.counted is None %}{% translate "Não conferido" %}{% else %}{{ row.counted|brl }}{% endif %}</td><td class="amount col-num" data-label="{% translate "Diferença" %}">{% if row.difference is None %}—{% else %}{{ row.difference|brl }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 <h2 class="section-heading">{% translate "Movimentos" %}</h2>
 {% if report.movements %}<ul>{% for item in report.movements %}<li>{{ item.at|moment }} · {{ item.kind|finance_label:"movement" }} · {{ item.amount|brl }} · {{ item.reason }}</li>{% endfor %}</ul>{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum suprimento ou sangria.") %}{% endif %}
 </article>

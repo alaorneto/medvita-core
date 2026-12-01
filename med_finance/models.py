@@ -136,6 +136,11 @@ class CashSession(OrganizationRecord):
     expected_amount = models.BigIntegerField(null=True, blank=True)
     difference = models.BigIntegerField(null=True, blank=True)
     note = models.CharField(max_length=300, blank=True)
+    # The check of the other methods at closing (#214), by method code: what the session received
+    # (``expected_by_method``) and what the statement or the card machine said (``counted_by_method``,
+    # only the methods informed). Cash keeps its columns; a session closed before 0.5.0 has neither.
+    expected_by_method = models.JSONField(default=dict, blank=True)
+    counted_by_method = models.JSONField(default=dict, blank=True)
     immutable_fields = ("desk_id", "opened_by_id", "opened_at", "opening_amount")
 
     class Meta(OrganizationRecord.Meta):
@@ -198,6 +203,10 @@ class Charge(OrganizationRecord):
     confirmed_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=200, blank=True)
+    # Who cancelled it (#214); empty on a charge cancelled before 0.5.0.
+    cancelled_by = models.ForeignKey(
+        "sk_accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     immutable_fields = ("desk_id", "code", "patient_id", "origin_app", "origin_key", "appointment_id")
 
     class Meta(OrganizationRecord.Meta):
@@ -264,6 +273,9 @@ class Payment(OrganizationRecord):
     reversed_at = models.DateTimeField(null=True, blank=True)
     reverse_reason = models.CharField(max_length=200, blank=True)
     ledger_settlement = models.UUIDField(null=True, blank=True)
+    # The cash the patient handed over (#214), when more than the amount: the change is the rest.
+    # Only cash has it; the payment, the settlement and the receipt are the amount.
+    tendered_amount = models.PositiveBigIntegerField(null=True, blank=True)
     immutable_fields = (
         "charge_id",
         "session_id",
@@ -272,6 +284,7 @@ class Payment(OrganizationRecord):
         "received_at",
         "installments",
         "received_by_id",
+        "tendered_amount",
     )
 
     class Meta(OrganizationRecord.Meta):

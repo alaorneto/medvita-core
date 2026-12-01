@@ -130,7 +130,12 @@ class SetupForm(forms.Form):
 
 
 class OpenSessionForm(forms.Form):
-    opening_amount = MoneyField(label=_("Dinheiro na gaveta"), required=False)
+    # The cash left in the drawer for change at opening (#214): not the cash in the drawer later on.
+    opening_amount = MoneyField(
+        label=_("Fundo de troco"),
+        required=False,
+        help_text=_("O dinheiro deixado na gaveta para troco ao abrir. Em reais, como 1.250,00."),
+    )
 
     sections = ((None, (("opening_amount", 12),)),)
 
@@ -149,11 +154,47 @@ class MovementForm(forms.Form):
     sections = ((None, (("kind", 12), ("amount", 3), ("reason", 9))),)
 
 
+# The methods the closing checks besides cash, always offered (#214); the service's CHECKED_METHODS.
+CHECKED_METHODS = ("pix", "debit_card", "credit_card")
+
+
 class CloseSessionForm(forms.Form):
+    """The cash counted and, for each other method (#214), the total of the statement or the card machine.
+
+    ``methods`` are the methods other than cash to check: Pix and the cards always, and any other the
+    session received. A method left blank is not checked; cash is always counted.
+    """
+
     counted_amount = MoneyField(label=_("Dinheiro contado"))
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
 
     sections = ((None, (("counted_amount", 3), ("note", 9))),)
+
+    def __init__(self, *args: Any, methods: Any = CHECKED_METHODS, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        labels = dict(Payment.Method.choices)
+        self.methods = tuple(method for method in methods if method in labels and method != Payment.Method.CASH)
+        for method in self.methods:
+            self.fields[f"counted_{method}"] = MoneyField(
+                label=_("%(method)s informado") % {"method": labels[method]},
+                required=False,
+                help_text=_("O total do extrato ou da maquininha; em branco, não é conferido."),
+            )
+        # The note goes last; the amounts share the rows of the 12-column grid.
+        self.fields["note"] = self.fields.pop("note")
+        names = ["counted_amount", *(f"counted_{method}" for method in self.methods)]
+        spans = {4: [3, 3, 3, 3], 5: [4, 4, 4, 6, 6], 6: [4, 4, 4, 4, 4, 4]}.get(len(names))
+        if spans is None:
+            spans = [12 // len(names)] * len(names) if 12 % len(names) == 0 else [12] * len(names)
+        self.sections = ((None, (*zip(names, spans, strict=True), ("note", 12))),)
+
+    def counted_by_method(self) -> tuple[tuple[str, int], ...]:
+        """The amounts informed for the other methods, as the service takes them; blank ones are left out."""
+        return tuple(
+            (method, self.cleaned_data[f"counted_{method}"])
+            for method in self.methods
+            if self.cleaned_data.get(f"counted_{method}") is not None
+        )
 
 
 class AppointmentField(forms.ChoiceField):
@@ -302,7 +343,34 @@ class PaymentForm(forms.Form):
         ),
     )
 
-    sections = ((None, (("method", 6), ("amount", 3), ("installments", 3), ("authorization_code", 12))),)
+    # The change (#214): what the patient handed over in cash; the payment is the amount above.
+    tendered_amount = MoneyField(
+        label=_("Valor entregue"),
+        required=False,
+        min_amount=1,
+        help_text=_("Só no dinheiro: o que o paciente entregou. O troco sai na confirmação."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "decimal",
+                "autocomplete": "off",
+                "placeholder": "0,00",
+                "data-payment-only": Payment.Method.CASH.value,
+            }
+        ),
+    )
+
+    sections = (
+        (
+            None,
+            (
+                ("method", 6),
+                ("amount", 3),
+                ("installments", 3),
+                ("tendered_amount", 6),
+                ("authorization_code", 6),
+            ),
+        ),
+    )
 
     def clean_installments(self) -> int:
         # Not sent when the script folds the field away: a single installment.

@@ -83,6 +83,8 @@ __all__ = [
     "register_charge_panel",
     "register_receipt_panel",
     "MethodTotal",
+    "MethodCount",
+    "ClosingCheck",
     "MovementInfo",
     "SessionInfo",
     "SessionReport",
@@ -212,6 +214,44 @@ def _price_item_infos(rows: Any) -> tuple[PriceItemInfo, ...]:
 
 
 @dataclass(frozen=True, slots=True)
+class MethodCount:
+    """One line of the check of a cash session (#214): what the method should have, what was informed, the gap.
+
+    ``counted`` ``None``: the method was not informed (not checked), and ``difference`` is ``None`` too.
+    The cash line's expected is the cash in the drawer (opening, cash payments, supplies, withdrawals).
+    """
+
+    method: str
+    expected: int
+    counted: int | None
+    difference: int | None
+
+
+# The methods the closing checks besides cash, always offered (#214); any other received is checked too.
+CHECKED_METHODS = ("pix", "debit_card", "credit_card")
+
+
+def _conference(
+    expected_cash: int, counted_cash: int | None, expected: dict[str, int], counted: dict[str, int]
+) -> tuple[MethodCount, ...]:
+    """The check by method: cash first, then each other method received or informed, in the order of the methods."""
+    rows = [
+        MethodCount(
+            Payment.Method.CASH.value,
+            expected_cash,
+            counted_cash,
+            None if counted_cash is None else counted_cash - expected_cash,
+        )
+    ]
+    for method in Payment.Method.values:
+        if method == Payment.Method.CASH or (method not in expected and method not in counted):
+            continue
+        should, told = int(expected.get(method, 0)), counted.get(method)
+        rows.append(MethodCount(method, should, told, None if told is None else told - should))
+    return tuple(rows)
+
+
+@dataclass(frozen=True, slots=True)
 class SessionInfo:
     sysid: UUID
     desk_id: UUID
@@ -226,9 +266,16 @@ class SessionInfo:
     difference: int | None
     note: str
     revision: int
+    # The check recorded at closing (#214): cash and each other method; only cash on a session closed before.
+    conference: tuple[MethodCount, ...] = ()
 
 
 def session_info(row: CashSession) -> SessionInfo:
+    conference: tuple[MethodCount, ...] = ()
+    if row.status == CashSession.Status.CLOSED and row.expected_amount is not None:
+        conference = _conference(
+            row.expected_amount, row.counted_amount, row.expected_by_method or {}, row.counted_by_method or {}
+        )
     return SessionInfo(
         row.pk,
         row.desk_id,
@@ -243,6 +290,7 @@ def session_info(row: CashSession) -> SessionInfo:
         row.difference,
         row.note,
         row.revision,
+        conference,
     )
 
 
@@ -278,6 +326,19 @@ class SessionReport:
     movements: tuple[MovementInfo, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class ClosingCheck:
+    """What closing the session would record (#214), before closing it.
+
+    ``conference`` is the check by method with what was informed; ``open_charges`` the charges of
+    the desk with a balance to receive due today or before, which stay open after the closing.
+    """
+
+    session: SessionInfo
+    conference: tuple[MethodCount, ...]
+    open_charges: int
+
+
 def _payments_by_method(actor: Any, session: CashSession) -> tuple[MethodTotal, ...]:
     """Registered (not reversed) payments of the session, by method."""
     from django.db.models import Count, Sum
@@ -292,6 +353,46 @@ def _payments_by_method(actor: Any, session: CashSession) -> tuple[MethodTotal, 
         .order_by("method")
     )
     return tuple(MethodTotal(row["method"], row["total"] or 0, row["count"]) for row in rows)
+
+
+def _expected_by_method(session: CashSession) -> dict[str, int]:
+    """The registered (not reversed) payments of the session by method, without cash (#214)."""
+    from django.db.models import Sum
+
+    rows = (
+        Payment.objects.filter(session=session, status="registered")
+        .exclude(method=Payment.Method.CASH)
+        .values("method")
+        .annotate(total=Sum("amount"))
+        .order_by("method")
+    )
+    return {row["method"]: int(row["total"] or 0) for row in rows}
+
+
+def _counted_by_method(value: object) -> dict[str, int]:
+    """The amounts informed at closing for the methods other than cash, as ``((method, amount), ...)``."""
+    if not isinstance(value, tuple) or len(value) > len(Payment.Method.values):
+        raise InvalidInput({"counted_by_method": [gettext("Informe pares de forma de pagamento e valor.")]})
+    counted: dict[str, int] = {}
+    for pair in value:
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            raise InvalidInput({"counted_by_method": [gettext("Informe pares de forma de pagamento e valor.")]})
+        method, amount = pair
+        if method not in Payment.Method.values or method == Payment.Method.CASH or method in counted:
+            raise InvalidInput(
+                {"counted_by_method": [gettext("Forma de pagamento desconhecida, repetida ou em dinheiro.")]}
+            )
+        counted[method] = _amount(amount, f"counted_{method}")
+    return counted
+
+
+def _open_charges(desk_id: UUID) -> int:
+    """The charges of the desk with a balance to receive due today or before (the desk's list)."""
+    return Charge.objects.filter(
+        desk_id=desk_id,
+        status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID),
+        due_date__lte=timezone.localdate(),
+    ).count()
 
 
 def _cash_payments(session: CashSession) -> int:
@@ -377,6 +478,8 @@ class ChargeInfo:
     cancelled_at: datetime | None
     cancel_reason: str
     revision: int
+    # Who cancelled the charge (#214); ``None`` before 0.5.0 or when it was not cancelled.
+    cancelled_by_id: UUID | None = None
 
 
 def charge_info(row: Charge) -> ChargeInfo:
@@ -401,6 +504,7 @@ def charge_info(row: Charge) -> ChargeInfo:
         as_utc(row.cancelled_at) if row.cancelled_at else None,
         row.cancel_reason,
         row.revision,
+        row.cancelled_by_id,
     )
 
 
@@ -560,6 +664,9 @@ class PaymentInfo:
     reverse_reason: str
     ledger_settlement_id: UUID | None
     revision: int
+    # Cash handed over and the change given back (#214); ``None`` and 0 when no change was asked.
+    tendered_amount: int | None = None
+    change: int = 0
 
 
 def payment_info(row: Payment) -> PaymentInfo:
@@ -578,6 +685,8 @@ def payment_info(row: Payment) -> PaymentInfo:
         row.reverse_reason,
         row.ledger_settlement,
         row.revision,
+        row.tendered_amount,
+        row.tendered_amount - row.amount if row.tendered_amount is not None else 0,
     )
 
 
@@ -828,6 +937,32 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         ),
     )
     return sealed
+
+
+def _void(actor: Any, receipt: Receipt, reason: str) -> None:
+    """Record the voiding of a live receipt and publish ``receipt_voided``; the receipt stays intact."""
+    from skeleton.access.policies import require_parent_action
+    from skeleton.service_api.events import EventService
+
+    require_parent_action(ReceiptVoid, receipt, user=actor, action="create")
+    ReceiptVoid(
+        organization_id=receipt.organization_id,
+        receipt=receipt,
+        reason=reason,
+        voided_at=timezone.now(),
+        voided_by_id=actor.pk,
+    ).save()
+    EventService().publish(
+        actor=actor,
+        event_type="med_finance.receipt_voided",
+        record_id=receipt.pk,
+        data=(
+            ("number", receipt.number),
+            ("charge", str(receipt.charge_id)),
+            ("amount", receipt.amount),
+            ("seal_digest", receipt.seal_digest),
+        ),
+    )
 
 
 def _clean_payer(name: object, document: object) -> tuple[str, str]:
@@ -1611,19 +1746,32 @@ class FinanceService(ServiceAPI):
 
     @service_method(read_only=False, since="0.1.0")
     def close_session(
-        self, *, actor: Any, session_id: UUID, counted_amount: int, expected_revision: int, note: str = ""
+        self,
+        *,
+        actor: Any,
+        session_id: UUID,
+        counted_amount: int,
+        expected_revision: int,
+        note: str = "",
+        counted_by_method: tuple[tuple[str, int], ...] = (),
     ) -> SessionInfo:
-        """Close a session with the counted cash; the difference to the expected cash is recorded.
+        """Close a session with the counted cash and the amounts of the other methods; the differences are recorded.
 
         Who receives at the desk closes it, whoever opened the session (#196): the finance team
         checks and closes the session the reception opened. ``closed_by`` is who closed it.
+        ``counted_by_method`` (#214) is what the statement or the card machine says for the methods
+        other than cash, as ``(("pix", 20000), ...)``; a method left out is not checked. The session
+        records, by method, what it received (registered payments) and what was informed:
+        ``SessionInfo.conference`` gives expected, informed and difference of each one.
         Autorização: alteração no caixa.
-        Erros: NotFound; Forbidden para quem só lê o caixa; InvalidInput; Conflict("session_closed") ou
+        Erros: NotFound; Forbidden para quem só lê o caixa; InvalidInput para valor, observação ou
+        forma inválida, repetida ou em dinheiro em ``counted_by_method``; Conflict("session_closed") ou
         Conflict("stale_revision").
-        Efeitos: grava quem fechou, quando, valor contado, esperado e diferença; a sessão fechada não recebe
-        pagamento nem movimento.
+        Efeitos: grava quem fechou, quando, valor contado, esperado e diferença do dinheiro e o esperado e
+        o informado das outras formas; a sessão fechada não recebe pagamento nem movimento.
         """
         counted = _amount(counted_amount, "counted_amount")
+        others = _counted_by_method(counted_by_method)
         if not isinstance(note, str) or len(note) > 300:
             raise InvalidInput({"note": [gettext("Use até 300 caracteres.")]})
         session = common.row(actor, CashSession, session_id, field="session_id", write=True, lock=True)
@@ -1641,9 +1789,37 @@ class FinanceService(ServiceAPI):
                 "expected_amount": expected,
                 "difference": counted - expected,
                 "note": note.strip(),
+                "expected_by_method": _expected_by_method(session),
+                "counted_by_method": others,
             },
         )
         return session_info(session)
+
+    @service_method(read_only=True, since="0.5.0")
+    def closing_check(
+        self,
+        *,
+        actor: Any,
+        session_id: UUID,
+        counted_amount: int,
+        counted_by_method: tuple[tuple[str, int], ...] = (),
+    ) -> ClosingCheck:
+        """What closing the session with these amounts would record, without closing it (#214).
+
+        The check by method (cash and each other method received or informed: expected, informed,
+        difference) and the number of charges of the desk still open, due today or before.
+        Autorização: leitura do caixa.
+        Erros: NotFound para sessão ilegível; InvalidInput como em ``close_session``.
+        Efeitos: nenhum.
+        """
+        counted = _amount(counted_amount, "counted_amount")
+        others = _counted_by_method(counted_by_method)
+        session = common.row(actor, CashSession, session_id, field="session_id", write=False)
+        return ClosingCheck(
+            session_info(session),
+            _conference(_expected_cash(session), counted, _expected_by_method(session), others),
+            _open_charges(session.desk_id),
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def session_report(self, *, actor: Any, session_id: UUID) -> SessionReport:
@@ -1870,7 +2046,8 @@ class FinanceService(ServiceAPI):
         Autorização: alteração no caixa.
         Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"),
         Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
-        Efeitos: grava a situação e o motivo, cancela o título no livro e publica ``charge_cancelled``.
+        Efeitos: grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica
+        ``charge_cancelled``.
         """
         from . import ledger_bridge
 
@@ -1887,7 +2064,12 @@ class FinanceService(ServiceAPI):
                 ledger_bridge.cancel_title(actor, title_id=charge.ledger_title, reason=reason.strip())
         common.apply_changes(
             charge,
-            {"status": Charge.Status.CANCELLED, "cancelled_at": timezone.now(), "cancel_reason": reason.strip()},
+            {
+                "status": Charge.Status.CANCELLED,
+                "cancelled_at": timezone.now(),
+                "cancel_reason": reason.strip(),
+                "cancelled_by_id": actor.pk,
+            },
         )
         _publish_charge(actor, "cancelled", charge)
         return _charge_detail(actor, charge)
@@ -2009,12 +2191,17 @@ class FinanceService(ServiceAPI):
         installments: int = 1,
         authorization_code: str = "",
         issue_receipt: bool = True,
+        tendered_amount: int | None = None,
     ) -> PaymentInfo:
         """Receive a payment of a charge in the open session of its desk and settle the title in the ledger.
 
+        ``tendered_amount`` (#214) is the cash the patient handed over, when it is more than the
+        amount: the payment, the settlement and the receipt are the amount, and ``PaymentInfo.change``
+        the difference given back. Only cash has change.
         Autorização: alteração no caixa da conta.
         Erros: NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de
-        uma só no crédito) ou código de autorização inválidos; Conflict("not_open") para conta em
+        uma só no crédito), código de autorização inválido, ou valor entregue em forma que não é
+        dinheiro ou menor que o valor; Conflict("not_open") para conta em
         rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a
         revisão da conta; Conflict("ledger_rejected").
         Efeitos: grava o pagamento, a baixa no livro, o total pago e a situação da conta; publica
@@ -2035,6 +2222,12 @@ class FinanceService(ServiceAPI):
             raise InvalidInput({"installments": [gettext("Só o cartão de crédito é parcelado.")]})
         if not isinstance(authorization_code, str) or len(authorization_code) > 40:
             raise InvalidInput({"authorization_code": [gettext("Use até 40 caracteres.")]})
+        if tendered_amount is not None:
+            tendered = _amount(tendered_amount, "tendered_amount", positive=True)
+            if method != Payment.Method.CASH:
+                raise InvalidInput({"tendered_amount": [gettext("Só o pagamento em dinheiro tem troco.")]})
+            if tendered < value:
+                raise InvalidInput({"tendered_amount": [gettext("O valor entregue é menor que o valor recebido.")]})
         sysid = common.deterministic_id("payment", actor, key)
         existing = Payment.objects.filter(pk=sysid).first()
         if existing is not None:
@@ -2060,6 +2253,7 @@ class FinanceService(ServiceAPI):
             installments=installments,
             authorization_code=authorization_code.strip(),
             received_by_id=actor.pk,
+            tendered_amount=tendered_amount,
         )
         payment.save()
         with _ledger_errors():
@@ -2084,26 +2278,35 @@ class FinanceService(ServiceAPI):
         return payment_info(payment)
 
     @service_method(read_only=False, since="0.1.0")
-    def reverse_payment(self, *, actor: Any, payment_id: UUID, reason: str, expected_revision: int) -> PaymentInfo:
+    def reverse_payment(
+        self, *, actor: Any, payment_id: UUID, reason: str, expected_revision: int, void_receipt: bool = False
+    ) -> PaymentInfo:
         """Reverse a payment: the settlement is reversed in the ledger and the charge is open again.
 
+        With ``void_receipt`` (#214), the live receipt of the payment is voided with the same reason in
+        the same transaction, so the charge never stays paid with a voided receipt; both records stay.
         Autorização: alteração no caixa da conta.
         Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"),
-        Conflict("receipt_not_voided") com recibo vivo, Conflict("stale_revision") com a revisão do
-        pagamento, Conflict("ledger_rejected").
-        Efeitos: grava o estorno, estorna a baixa, recalcula a conta e publica ``payment_reversed``.
+        Conflict("receipt_not_voided") com recibo vivo e sem ``void_receipt``, Conflict("stale_revision")
+        com a revisão do pagamento, Conflict("ledger_rejected"). Recusado, nada muda.
+        Efeitos: grava o estorno (e, com ``void_receipt``, a anulação do recibo, publicando
+        ``receipt_voided``), estorna a baixa, recalcula a conta e publica ``payment_reversed``.
         Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
         """
         from . import ledger_bridge
 
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
             raise InvalidInput({"reason": [gettext("Informe o motivo (até 200 caracteres).")]})
+        if type(void_receipt) is not bool:
+            raise InvalidInput({"void_receipt": [gettext("Informe verdadeiro ou falso.")]})
         payment = common.row(actor, Payment, payment_id, field="payment_id", write=True, lock=True)
         common.check_revision(payment, expected_revision)
         if payment.status != Payment.Status.REGISTERED:
             raise Conflict("reversed", gettext("O pagamento já foi estornado."))
         if _has_live_receipt(payment):
-            raise Conflict("receipt_not_voided", gettext("Anule o recibo antes de estornar o pagamento."))
+            if not void_receipt:
+                raise Conflict("receipt_not_voided", gettext("Anule o recibo antes de estornar o pagamento."))
+            _void(actor, Receipt.objects.select_for_update().get(payment=payment), reason.strip())
         charge = Charge.objects.select_for_update().get(pk=payment.charge_id)
         with _ledger_errors():
             ledger_bridge.reverse_settlement(
@@ -2306,34 +2509,13 @@ class FinanceService(ServiceAPI):
         Erros: NotFound; Forbidden; InvalidInput sem motivo.
         Efeitos: grava a anulação e publica ``receipt_voided``. Repetir devolve o mesmo recibo anulado.
         """
-        from skeleton.access.policies import require_parent_action
-        from skeleton.service_api.events import EventService
-
         common.key(idempotency_key)
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 300:
             raise InvalidInput({"reason": [gettext("Informe o motivo (até 300 caracteres).")]})
         receipt = common.row(actor, Receipt, receipt_id, field="receipt_id", write=True, lock=True)
         if ReceiptVoid.objects.filter(receipt=receipt).exists():
             return _receipt_with_void(receipt)
-        require_parent_action(ReceiptVoid, receipt, user=actor, action="create")
-        ReceiptVoid(
-            organization_id=receipt.organization_id,
-            receipt=receipt,
-            reason=reason.strip(),
-            voided_at=timezone.now(),
-            voided_by_id=actor.pk,
-        ).save()
-        EventService().publish(
-            actor=actor,
-            event_type="med_finance.receipt_voided",
-            record_id=receipt.pk,
-            data=(
-                ("number", receipt.number),
-                ("charge", str(receipt.charge_id)),
-                ("amount", receipt.amount),
-                ("seal_digest", receipt.seal_digest),
-            ),
-        )
+        _void(actor, receipt, reason.strip())
         return _receipt_with_void(receipt)
 
     @service_method(read_only=True, since="0.1.0")

@@ -57,8 +57,27 @@ def confirmation_page(
     )
 
 
+# The confirmation of this app (#214): the core's card with "Voltar" (or the label of ``back_label``) instead of
+# "Cancelar", so "Cancelar a conta" never sits beside a "Cancelar" that does the opposite.
+CONFIRM_TEMPLATE = "med_finance/confirm.html"
+
+
 def _service() -> FinanceService:
     return FinanceService()
+
+
+def _people(request: HttpRequest, ids: Any) -> dict[str, str]:
+    """The display names of members, by id as text; one lookup, a former member shows as unavailable."""
+    from skeleton.service_api.identity import IdentityService
+
+    wanted = tuple(dict.fromkeys(item for item in ids if item))
+    if not wanted:
+        return {}
+    try:
+        found = IdentityService().people(actor=request.user, user_ids=wanted)
+    except (Forbidden, InvalidInput):
+        return {}
+    return {str(person.sysid): person.display_name for person in found}
 
 
 def conflict_text(error: Conflict) -> str:
@@ -264,7 +283,7 @@ def desk_view(
             **{
                 "open_form": finance_forms.OpenSessionForm(),
                 "movement_form": finance_forms.MovementForm(),
-                "close_form": finance_forms.CloseSessionForm(),
+                "close_form": finance_forms.CloseSessionForm(methods=_close_methods(report)),
                 **(forms or {}),
             },
         ),
@@ -326,10 +345,24 @@ def session_movement(request: HttpRequest, organization_id: UUID, session_id: UU
     return desk_view(request, organization_id=organization_id, forms={"movement_form": form}, status=400)
 
 
+def _close_methods(report: Any) -> tuple[str, ...]:
+    """The methods the closing checks besides cash (#214): Pix and the cards, and any other the session received."""
+    others = tuple(
+        item.method
+        for item in (report.by_method if report else ())
+        if item.method != "cash" and item.method not in finance_forms.CHECKED_METHODS
+    )
+    return (*finance_forms.CHECKED_METHODS, *others)
+
+
 @require_POST
 @clinic_page()
 def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
-    """Close the session in two steps (#119): what was counted against what is expected, then the close."""
+    """Close the session in two steps (#119): the check by method against what was received, then the close.
+
+    The first step (#214) shows, for cash and each other method, expected, informed and difference,
+    warns of the desk's charges still open and repeats the note; the second closes.
+    """
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl
@@ -343,32 +376,56 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
         raise Http404
     if report.session.status != "open":
         return _session_closed(request, organization_id, session_id)
-    form = finance_forms.CloseSessionForm(request.POST)
+    form = finance_forms.CloseSessionForm(request.POST, methods=_close_methods(report))
     if not form.is_valid():
         return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
     counted = form.cleaned_data["counted_amount"]
     if request.POST.get("confirmed") != "1":
-        difference = counted - report.expected_cash
-        if difference == 0:
+        try:
+            check = _service().closing_check(
+                actor=request.user,
+                session_id=session_id,
+                counted_amount=counted,
+                counted_by_method=form.counted_by_method(),
+            )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            finance_forms.apply_service_errors(form, error)
+            return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
+        cash = check.conference[0]
+        if cash.difference == 0:
             outcome = gettext("O caixa fecha sem diferença.")
-        elif difference > 0:
-            outcome = gettext("Sobram %(amount)s.") % {"amount": brl(difference)}
+        elif cash.difference > 0:
+            outcome = gettext("Sobram %(amount)s.") % {"amount": brl(cash.difference)}
         else:
-            outcome = gettext("Faltam %(amount)s.") % {"amount": brl(-difference)}
+            outcome = gettext("Faltam %(amount)s.") % {"amount": brl(-cash.difference)}
         message = gettext(
             "Esperado em dinheiro: %(expected)s. Contado: %(counted)s. %(outcome)s "
             "Fechado, o caixa não recebe mais pagamentos nem movimentos."
-        ) % {"expected": brl(report.expected_cash), "counted": brl(counted), "outcome": outcome}
+        ) % {"expected": brl(cash.expected), "counted": brl(counted), "outcome": outcome}
+        hidden = {
+            "confirmed": "1",
+            "revision": request.POST.get("revision", ""),
+            "counted_amount": request.POST.get("counted_amount", ""),
+            "note": form.cleaned_data["note"],
+        }
+        for method in form.methods:
+            hidden[f"counted_{method}"] = request.POST.get(f"counted_{method}", "")
         confirmation = Confirmation(
             title=gettext("Fechar o caixa"),
             message=message,
             submit_label=gettext("Fechar o caixa"),
             cancel_url=reverse("med_finance:desk", args=(organization_id,)),
-            hidden={
-                "confirmed": "1",
-                "revision": request.POST.get("revision", ""),
-                "counted_amount": request.POST.get("counted_amount", ""),
+            hidden=hidden,
+            template=CONFIRM_TEMPLATE,
+            context={
+                "conference": check.conference,
+                "open_charges": check.open_charges,
+                "open_charges_url": f"{reverse('med_finance:charges', args=(organization_id,))}?"
+                + _charges_query(status=OUTSTANDING, due_to=_today()),
                 "note": form.cleaned_data["note"],
+                "back_label": gettext("Voltar ao caixa"),
             },
         )
         return confirmation_page(request, confirmation)
@@ -378,6 +435,7 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
                 actor=request.user,
                 session_id=session_id,
                 counted_amount=counted,
+                counted_by_method=form.counted_by_method(),
                 note=form.cleaned_data["note"],
                 expected_revision=_revision(request),
             )
@@ -395,6 +453,12 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
     return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
 
 
+def _today() -> Any:
+    from django.utils import timezone
+
+    return timezone.localdate()
+
+
 def _session_closed(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     """A session closed meanwhile (another tab, another person): its page says who closed it and when."""
     messages.error(request, gettext("Este caixa já foi fechado. Nada foi alterado."))
@@ -407,19 +471,12 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
         report = _service().session_report(actor=request.user, session_id=session_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    from skeleton.service_api.identity import IdentityService
-
     from .templatetags.med_finance_format import brl
 
     session = report.session
     closing = {"counted_amount": brl(session.counted_amount), "note": session.note}
     # Who opened and who closed (#196): they may differ; one lookup, a former member shows as unavailable.
-    try:
-        found = IdentityService().people(
-            actor=request.user, user_ids=tuple(item for item in (session.opened_by_id, session.closed_by_id) if item)
-        )
-    except (Forbidden, InvalidInput):
-        found = ()
+    people = _people(request, (session.opened_by_id, session.closed_by_id))
     return render(
         request,
         "med_finance/session.html",
@@ -430,7 +487,7 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
             opening_values={"opening_amount": brl(session.opening_amount)},
             closing_reading=finance_forms.CloseSessionForm(),
             closing_values=closing,
-            people={str(person.sysid): person.display_name for person in found},
+            people=people,
         ),
     )
 
@@ -751,6 +808,8 @@ def charge_view(
             desk_closed=receiving and session is None,
             can_open_desk=desk is not None and desk.writable,
             open_form=open_form or finance_forms.OpenSessionForm(),
+            # Who cancelled the charge (#214), beside when and why.
+            people=_people(request, (charge.cancelled_by_id,)) if charge.status == "cancelled" else {},
         ),
         status=status,
     )
@@ -778,6 +837,8 @@ def _describe_charge_action(request: HttpRequest, organization_id: UUID, charge_
         hidden={"revision": charge.revision},
         reason_label=gettext("Motivo do cancelamento"),
         reason_required=True,
+        # #214: "Cancelar a conta" and "Voltar", never two "Cancelar" of opposite meanings.
+        template=CONFIRM_TEMPLATE,
     )
 
 
@@ -799,12 +860,25 @@ def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, 
                     amount=form.cleaned_data["amount"],
                     installments=form.cleaned_data["installments"],
                     authorization_code=form.cleaned_data["authorization_code"],
+                    tendered_amount=form.cleaned_data["tendered_amount"],
                     expected_revision=revision,
                     idempotency_key=_key(request),
                 )
             ),
         ):
-            messages.success(request, gettext("Pagamento recebido e recibo emitido."))
+            from .templatetags.med_finance_format import brl
+
+            done = gettext("Pagamento recebido e recibo emitido.")
+            if received[0].tendered_amount is not None:
+                # #214: the payment is the amount; what was handed over and the change are said once.
+                done = gettext(
+                    "Pagamento de %(amount)s recebido e recibo emitido. Entregue %(tendered)s: troco de %(change)s."
+                ) % {
+                    "amount": brl(received[0].amount),
+                    "tendered": brl(received[0].tendered_amount),
+                    "change": brl(received[0].change),
+                }
+            messages.success(request, done)
             # #132: straight to the receipt, whose first action is printing it.
             receipt = _receipt_of(request, charge_id, received[0].sysid)
             if receipt is not None:
@@ -861,21 +935,41 @@ def _payment_of(request: HttpRequest, charge_id: UUID, payment_id: UUID) -> Any:
 
 
 def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> Confirmation:
+    """The reversal in one step (#214): the receipt of the payment is voided with the same reason."""
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl, finance_label
 
     charge_id = _uuid(request.GET.get("charge") or request.POST.get("charge", ""))
     payment = _payment_of(request, charge_id, payment_id)
+    try:
+        charge = _service().charge(actor=request.user, charge_id=charge_id).charge
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    receipt = _receipt_of(request, charge_id, payment_id)
+    patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
+    subject = f"{finance_label(payment.method, 'method')} · {brl(payment.amount)}"
+    if patient is not None:
+        subject = f"{patient.display_name} · {subject}"
+    if receipt is not None and not receipt.voided:
+        message = gettext(
+            "O recibo %(number)s é anulado e o pagamento estornado, com o mesmo motivo, de uma vez. O valor volta "
+            "a ficar em aberto na conta e sai do caixa em que foi recebido; o recibo e o pagamento continuam "
+            "guardados, marcados."
+        ) % {"number": receipt.number}
+    else:
+        message = gettext("O valor volta a ficar em aberto na conta e sai do caixa em que foi recebido.")
     return Confirmation(
         title=gettext("Estornar o pagamento"),
-        subject=f"{finance_label(payment.method, 'method')} · {brl(payment.amount)}",
-        message=gettext("O valor volta a ficar em aberto na conta e sai do caixa em que foi recebido."),
+        eyebrow=gettext("Conta %(code)s") % {"code": charge.code},
+        subject=subject,
+        message=message,
         submit_label=gettext("Estornar o pagamento"),
         cancel_url=reverse("med_finance:charge", args=(organization_id, charge_id)),
         hidden={"revision": payment.revision, "charge": charge_id},
         reason_label=gettext("Motivo do estorno"),
         reason_required=True,
+        template=CONFIRM_TEMPLATE,
     )
 
 
@@ -883,6 +977,7 @@ def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: U
 @confirmation_step(_describe_reverse)
 @require_POST
 def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> HttpResponse:
+    """Reverse a payment from its line on the charge (#214): its receipt is voided in the same step."""
     form = finance_forms.ReasonForm(request.POST, limit=200)
     charge_id = _uuid(request.POST.get("charge", ""))
     if not form.is_valid():
@@ -895,6 +990,7 @@ def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUI
             payment_id=payment_id,
             reason=form.cleaned_data["reason"],
             expected_revision=_revision(request),
+            void_receipt=True,
         ),
         gettext("Pagamento estornado."),
     )
