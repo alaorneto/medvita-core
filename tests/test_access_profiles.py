@@ -126,3 +126,77 @@ def test_the_reception_reads_no_chart_through_its_profile(clinic):
                 RecordsService().chart(actor=actor, chart_id=chart.sysid)
             with pytest.raises((Forbidden, NotFound)):
                 RecordsService().open_chart(actor=actor, patient_id=patient.sysid)
+
+
+def test_the_reception_books_in_the_schedule_created_with_the_professional(clinic):
+    """#195: from an empty organization to the first "Consulta marcada." by the reception, through the
+    pages and with no grant by hand: the schedule created with the professional gets the profile groups."""
+    import re
+
+    from django.test import Client
+    from django.urls import reverse
+
+    from applications.med_records.tests.browser import payload
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .journey import confirm_setups, next_monday
+
+    side = clinic.a
+    confirm_setups(side)
+
+    def client_for(user):
+        client = Client()
+        client.force_login(user)
+        return client
+
+    def press(client, url, button, typed):
+        action, data = payload(client.get(url).content.decode(), button, typed)
+        return client.post(action or url, data)
+
+    admin, reception = client_for(side.admin), client_for(side.reception)
+    settings = reverse("med_scheduling:settings", args=(side.pk,))
+    response = press(
+        admin,
+        settings,
+        "Cadastrar tipo de atendimento",
+        {"type-code": "consulta", "type-name": "Consulta", "type-duration_minutes": "30"},
+    )
+    assert response.status_code == 302, response.status_code
+    response = press(
+        admin,
+        settings,
+        "Cadastrar profissional",
+        {"professional-display_name": "Dra. Nina", "professional-member": str(side.doctor.pk)},
+    )
+    assert response.status_code == 302, response.status_code
+    schedule_url = response["Location"]
+    with clinic.as_user(side.reception) as actor:
+        (schedule,) = SchedulingService().schedules(actor=actor)
+        (kind,) = SchedulingService().appointment_types(actor=actor)
+    assert schedule.writable and schedule_url.endswith(f"/schedules/{schedule.sysid}/")
+    # The reception sets the grid of the schedule it now writes, on its page.
+    response = press(
+        reception,
+        schedule_url,
+        "Adicionar à grade",
+        {"periods-weekdays": "0", "periods-start_1": "08:00", "periods-end_1": "12:00"},
+    )
+    assert response.status_code == 302, response.status_code
+    patient = new_patient(clinic, side, full_name="Paciente da Recepção")
+    book = reverse("med_scheduling:book", args=(side.pk,))
+    query = {
+        "patient": patient.sysid,
+        "schedule": schedule.sysid,
+        "appointment_type": kind.sysid,
+        "day": next_monday().isoformat(),
+    }
+    page = reception.get(book, query)
+    assert page.status_code == 200
+    slot = re.findall(r'name="slot" value="([^"]+)"', page.content.decode())[0]
+    booked = reception.post(
+        book, {**query, "slot": slot, "payment_kind": "private", "idempotency_key": "first"}, follow=True
+    )
+    assert "Consulta marcada." in booked.content.decode()
+    for person in (side.doctor, side.finance, side.admin):
+        with clinic.as_user(person) as actor:
+            assert SchedulingService().schedule(actor=actor, schedule_id=schedule.sysid)

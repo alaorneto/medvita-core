@@ -1902,11 +1902,15 @@ def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                             **values,
                         )
                         if with_schedule:
-                            # In the same transaction: a schedule that fails takes the professional back.
+                            # In the same transaction: a schedule that fails takes the professional back. It
+                            # gets the groups the form "Nova agenda" comes with (#195): the reception books.
+                            suggested = _profile_groups(request, scheduling_forms.ScheduleForm)
                             schedule = _service().create_schedule(
                                 actor=request.user,
                                 name=professional.display_name[:120],
                                 professional_id=professional.sysid,
+                                writer_group_ids=tuple(UUID(value) for value in suggested["writer_groups"]),
+                                reader_group_ids=tuple(UUID(value) for value in suggested["reader_groups"]),
                                 idempotency_key=_key(request),
                             )
                     elif kind == "room":
@@ -2089,6 +2093,7 @@ def schedules_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         professionals=_service().professionals(actor=request.user),
         rooms=_service().rooms(actor=request.user),
         groups=groups,
+        initial=_profile_initial(request, scheduling_forms.ScheduleForm) if manager else {},
     )
     status = 200
     if request.method == "POST":
@@ -2263,9 +2268,18 @@ SCHEDULE_TABS = (
     ("days", "med_scheduling:schedule-days", gettext_noop("Dias e bloqueios")),
     ("types", "med_scheduling:schedule-types", gettext_noop("Tipos")),
     ("online", "med_scheduling:schedule-online", gettext_noop("Marcação online")),
+    ("access", "med_scheduling:schedule-access", gettext_noop("Acesso")),
 )
 # The concept whose icon each sub-tab shows (#144).
-SCHEDULE_TAB_ICONS = {"grid": "week", "days": "block", "types": "appointment_type", "online": "online_booking"}
+SCHEDULE_TAB_ICONS = {
+    "grid": "week",
+    "days": "block",
+    "types": "appointment_type",
+    "online": "online_booking",
+    "access": "groups",
+}
+# The sub-tabs only who manages access sees (#195).
+MANAGER_TABS = {"access"}
 # The sub-tab of each form of the page: a form is shown, and comes back after saving, on its own.
 FORM_TABS = {"periods": "grid", "block": "days", "types": "types"}
 
@@ -2275,7 +2289,7 @@ def _schedule_tab_url(tab: str, organization_id: UUID, schedule_id: UUID) -> str
     return reverse(name, args=(organization_id, schedule_id))
 
 
-def _schedule_tabs(organization_id: UUID, schedule_id: UUID, current: str) -> list[dict[str, Any]]:
+def _schedule_tabs(organization_id: UUID, schedule_id: UUID, current: str, *, manager: bool) -> list[dict[str, Any]]:
     return [
         {
             "label": gettext(label),
@@ -2284,6 +2298,7 @@ def _schedule_tabs(organization_id: UUID, schedule_id: UUID, current: str) -> li
             "current": code == current,
         }
         for code, route, label in SCHEDULE_TABS
+        if manager or code not in MANAGER_TABS
     ]
 
 
@@ -2355,14 +2370,92 @@ def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UU
     return redirect(here)
 
 
+def _access_context(request: HttpRequest, schedule_id: UUID, refused: Any) -> dict[str, Any]:
+    """The access sub-tab: who books and who only reads, by group name, and the form that changes it."""
+    from skeleton.service_api.organizations import OrganizationService
+
+    try:
+        access = _service().schedule_access(actor=request.user, schedule_id=schedule_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    groups = OrganizationService().groups(actor=request.user, page_size=100).items
+    names = {group.sysid: group.name for group in groups}
+    form = refused or scheduling_forms.ScheduleAccessForm(
+        groups=groups,
+        initial={
+            "writer_groups": [str(group) for group in access.writer_group_ids],
+            "reader_groups": [str(group) for group in access.reader_group_ids],
+        },
+    )
+    return {
+        "access": access,
+        "access_form": form,
+        "writer_names": sorted(names.get(group, gettext("Grupo removido")) for group in access.writer_group_ids),
+        "reader_names": sorted(names.get(group, gettext("Grupo removido")) for group in access.reader_group_ids),
+    }
+
+
+@practice_page
+def schedule_access_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
+    """Who books in a schedule and who only reads it (#195); only who manages access opens or posts it.
+
+    ``set_schedule_access`` changes the schedule and its calendar together, with the schedule's
+    revision as CAS; the people granted by name keep their access.
+    """
+    from skeleton.service_api.organizations import OrganizationService
+
+    if not _manages_access(request):
+        raise Http404
+    if request.method != "POST":
+        return _schedule_page(request, organization_id, schedule_id, "access")
+    here = _schedule_tab_url("access", organization_id, schedule_id)
+    groups = OrganizationService().groups(actor=request.user, page_size=100).items
+    form = scheduling_forms.ScheduleAccessForm(request.POST, groups=groups)
+    if not form.is_valid():
+        return _schedule_page(request, organization_id, schedule_id, "access", access_form=form)
+    values = form.cleaned_data
+    try:
+        with transaction.atomic():
+            current = _service().schedule_access(actor=request.user, schedule_id=schedule_id)
+            _service().set_schedule_access(
+                actor=request.user,
+                schedule_id=schedule_id,
+                writer_group_ids=tuple(UUID(value) for value in values["writer_groups"]),
+                reader_group_ids=tuple(UUID(value) for value in values["reader_groups"]),
+                writer_user_ids=current.writer_user_ids,
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        scheduling_forms.apply_service_errors(form, error)
+        return _schedule_page(request, organization_id, schedule_id, "access", access_form=form)
+    except Conflict as error:
+        if error.code != "stale_revision":
+            form.add_error(None, conflict_text(error))
+            return _schedule_page(request, organization_id, schedule_id, "access", access_form=form)
+        # On purpose: the page reopens with the access as it is now, so nobody saves over what they did not see.
+        messages.error(request, _schedule_changed())
+    else:
+        messages.success(request, gettext("Acesso da agenda salvo. O calendário dela mudou junto."))
+    return redirect(here)
+
+
 def _schedule_page(
-    request: HttpRequest, organization_id: UUID, schedule_id: UUID, tab: str, *, online_form: Any = None
+    request: HttpRequest,
+    organization_id: UUID,
+    schedule_id: UUID,
+    tab: str,
+    *,
+    online_form: Any = None,
+    access_form: Any = None,
 ) -> HttpResponse:
-    """A sub-tab of the page of a schedule (#138): Grade, Dias e bloqueios, Tipos, Marcação online.
+    """A sub-tab of the page of a schedule (#138): Grade, Dias e bloqueios, Tipos, Marcação online, Acesso.
 
     Each sub-tab reads only what it shows. A form posted to any of them is the form of its own
     sub-tab (``FORM_TABS``): with an error the page is that sub-tab, and after saving it goes back there.
-    ``online_form`` is the refused form of the online booking, which ``schedule_online`` handles (#158).
+    ``online_form`` and ``access_form`` are the refused forms of the online booking and of the access,
+    which ``schedule_online`` and ``schedule_access_view`` handle (#158).
     """
     practice = _practice_or_none(request)
     schedule, rules = _grid_or_404(request, schedule_id)
@@ -2400,8 +2493,9 @@ def _schedule_page(
         "types": types_form_class(initial=types_initial, prefix="types", kinds=kinds),
         "block": scheduling_forms.BlockForm(prefix="block", initial={"day": _block_day(request, today)}),
     }
-    status = 200 if online_form is None else 400
-    if request.method == "POST" and online_form is None:
+    refused = online_form is not None or access_form is not None
+    status = 400 if refused else 200
+    if request.method == "POST" and not refused:
         if not schedule.writable:
             raise Http404
         kind = request.POST.get("form", "")
@@ -2468,7 +2562,7 @@ def _schedule_page(
     context: dict[str, Any] = {
         "schedule": schedule,
         "tab": tab,
-        "schedule_tabs": _schedule_tabs(organization_id, schedule_id, tab),
+        "schedule_tabs": _schedule_tabs(organization_id, schedule_id, tab, manager=_manages_access(request)),
         "block_url": "{}#block-heading".format(_schedule_tab_url("days", organization_id, schedule_id))
         if schedule.writable
         else "",
@@ -2502,6 +2596,8 @@ def _schedule_page(
         )
     elif tab == "types":
         context.update(taken=taken, every_kind=not configured, types_form=page_forms["types"])
+    elif tab == "access":
+        context.update(_access_context(request, schedule_id, access_form))
     else:
         context.update(
             online_form=online_form
@@ -2913,23 +3009,25 @@ def block_remove(request: HttpRequest, organization_id: UUID, schedule_id: UUID,
     return redirect(_schedule_tab_url("days", organization_id, schedule_id))
 
 
-def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
-    """The groups of the suite's access profiles a setup form comes with, checked (#181).
+def _profile_groups(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
+    """The groups of the suite's access profiles of each field of ``form_class`` (``profile_defaults``, #181).
 
     The organization keeps one group per profile once the profile's app is active; a profile
-    without its group yet (its app was never active here) checks nothing. A posted form keeps
-    what was posted.
+    without its group yet (its app was never active here) gives nothing.
     """
     from skeleton.service_api.access import AccessService
 
-    if request.method == "POST":
-        return {}
     access = AccessService()
-    initial = {}
+    found = {}
     for field, profile_ids in form_class.profile_defaults.items():
         groups = (access.profile_group(actor=request.user, profile_id=profile_id) for profile_id in profile_ids)
-        initial[field] = [str(group.sysid) for group in groups if group is not None]
-    return initial
+        found[field] = [str(group.sysid) for group in groups if group is not None]
+    return found
+
+
+def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
+    """The groups of the suite's access profiles a form comes with, checked; a posted form keeps what was posted."""
+    return {} if request.method == "POST" else _profile_groups(request, form_class)
 
 
 @practice_page

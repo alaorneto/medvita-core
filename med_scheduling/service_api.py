@@ -84,6 +84,7 @@ __all__ = [
     "QueueEntry",
     "QueueSession",
     "RoomInfo",
+    "ScheduleAccess",
     "ScheduleInfo",
     "ScheduleTypeInfo",
     "ScheduleTypeInput",
@@ -275,6 +276,22 @@ def schedule_info(row: Schedule, *, writable: bool = False) -> ScheduleInfo:
         row.online_min_notice_hours,
         row.online_horizon_days,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleAccess:
+    """Who writes and who only reads a schedule and its calendar, as ``set_schedule_access`` left them.
+
+    ``writer_user_ids`` are the people granted writing by name; the owner of the schedule (the
+    professional's person) always writes and is not listed. ``revision`` is the schedule's, the CAS
+    of ``set_schedule_access``.
+    """
+
+    schedule_id: UUID
+    writer_group_ids: tuple[UUID, ...]
+    reader_group_ids: tuple[UUID, ...]
+    writer_user_ids: tuple[UUID, ...]
+    revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -2686,6 +2703,24 @@ class SchedulingService(ServiceAPI):
             },
         )
         return schedule_info(schedule, writable=True)
+
+    @service_method(read_only=True, since="0.5.0")
+    def schedule_access(self, *, actor: Any, schedule_id: UUID) -> ScheduleAccess:
+        """Who writes and who only reads a schedule (and its calendar), for the page that changes it.
+
+        Autorização: a capacidade ``access.manage`` e leitura da agenda.
+        Erros: Forbidden sem a capacidade; NotFound para agenda inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        common.require_access_manager(actor)
+        row = _schedule(actor, schedule_id)
+        return ScheduleAccess(
+            row.pk,
+            tuple(UUID(str(group)) for group in row.writer_groups),
+            tuple(UUID(str(group)) for group in row.reader_groups),
+            tuple(UUID(str(user)) for user in row.writer_users),
+            row.revision,
+        )
 
     @service_method(read_only=False, since="0.1.0")
     def set_schedule_access(

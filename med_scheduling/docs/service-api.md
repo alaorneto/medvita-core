@@ -352,6 +352,14 @@ One schedule.
 - **Erros:** NotFound para agenda inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `schedule_access(*, actor, schedule_id) -> ScheduleAccess`
+
+Who writes and who only reads a schedule (and its calendar), for the page that changes it.
+
+- **Autorização:** a capacidade ``access.manage`` e leitura da agenda.
+- **Erros:** Forbidden sem a capacidade; NotFound para agenda inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `schedule_types(*, actor, schedule_id) -> tuple[ScheduleTypeInfo, ...]`
 
 The kinds of appointment a schedule takes, by name, each with the duration it has there.
@@ -841,6 +849,18 @@ A walk-in session: a schedule and one of its walk-in periods on a day.
 | `name` | `str` |
 | `kind` | `str` |
 | `is_active` | `bool` |
+| `revision` | `int` |
+
+### `ScheduleAccess`
+
+Who writes and who only reads a schedule and its calendar, as ``set_schedule_access`` left them.
+
+| Campo | Tipo |
+|---|---|
+| `schedule_id` | `UUID` |
+| `writer_group_ids` | `tuple[UUID, ...]` |
+| `reader_group_ids` | `tuple[UUID, ...]` |
+| `writer_user_ids` | `tuple[UUID, ...]` |
 | `revision` | `int` |
 
 ### `ScheduleInfo`

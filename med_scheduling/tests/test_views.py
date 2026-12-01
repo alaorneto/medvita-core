@@ -75,6 +75,7 @@ def test_every_page_renders_safe_html(ready, subtests):
         "schedule-days": url(ready, "schedule-days", ready.schedule.sysid),
         "schedule-types": url(ready, "schedule-types", ready.schedule.sysid),
         "schedule-online": url(ready, "schedule-online", ready.schedule.sysid),
+        "schedule-access": url(ready, "schedule-access", ready.schedule.sysid),
         "period-edit": url(ready, "period-edit", ready.schedule.sysid, grid(ready)[0].sysid),
         "day-exception": url(ready, "day-exception", ready.schedule.sysid) + f"?date={ready.monday:%Y-%m-%d}",
         "setup": url(ready, "setup"),
@@ -1084,9 +1085,26 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
         created = _schedules(ready)["Dr. Bruno"]
         assert response.status_code == 302 and response["Location"] == url(ready, "schedule", created.sysid)
         assert created.professional_id == _professionals(ready)["Dr. Bruno"].sysid
-        # The professional's person owns the schedule: it is theirs to change, with no group granted.
+        # The professional's person owns the schedule: it is theirs to change.
         assert _schedules(ready, ready.a.finance)["Dr. Bruno"].writable
-        assert "Dr. Bruno" not in _schedules(ready, ready.a.reception)
+    with subtests.test("born with the groups the form Nova agenda comes with (#195)"):
+        schedule = _schedules(ready)["Dr. Bruno"]
+        with ready.as_user(ready.a.admin) as actor:
+            access = SchedulingService().schedule_access(actor=actor, schedule_id=schedule.sysid)
+        suggested = assert_safe(admin.get(url(ready, "schedules")))
+        checked = set(re.findall(r'<input[^>]*name="(\w+_groups)"[^>]*value="([^"]+)"[^>]*checked', suggested))
+        assert checked == {
+            *(("writer_groups", str(group)) for group in access.writer_group_ids),
+            *(("reader_groups", str(group)) for group in access.reader_group_ids),
+        }
+        groups = ready.a.groups
+        assert set(access.writer_group_ids) == {groups["reception"]}
+        assert set(access.reader_group_ids) == {
+            groups[name] for name in ("physicians", "professionals", "finance", "clinic_admins")
+        }
+        # The reception books there; the doctor (Médico, Profissional de saúde) reads it.
+        assert _schedules(ready, ready.a.reception)["Dr. Bruno"].writable
+        assert not _schedules(ready, ready.a.doctor)["Dr. Bruno"].writable
     with subtests.test("unticked, only the professional"):
         response = admin.post(settings, _professional("Dra. Carla"))
         assert response.status_code == 302 and response["Location"] == settings
@@ -1106,6 +1124,122 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
         response = admin.post(settings, _professional("Dra. Elisa", **{"professional-create_schedule": "on"}))
         assert response.status_code == 400 and "Agenda recusada no teste." in response.content.decode()
         assert "Dra. Elisa" not in _professionals(ready)
+
+
+def _access_data(ready, writers=(), readers=(), revision=None):
+    data = {
+        "writer_groups": [str(ready.a.groups[name]) for name in writers],
+        "reader_groups": [str(ready.a.groups[name]) for name in readers],
+    }
+    if revision is not None:
+        data["revision"] = revision
+    return data
+
+
+def _access(ready, schedule_id):
+    with ready.as_user(ready.a.admin) as actor:
+        return SchedulingService().schedule_access(actor=actor, schedule_id=schedule_id)
+
+
+def test_the_access_tab_changes_the_schedule_and_its_calendar(ready, subtests):
+    """#195: who manages access changes, on the page of the schedule, who books and who only reads."""
+    schedule = ready.schedule
+    tab = url(ready, "schedule-access", schedule.sysid)
+    admin = client_for(ready.a.admin)
+    with subtests.test("the tab shows the access as it is, to who manages access"):
+        html = assert_safe(admin.get(url(ready, "schedule", schedule.sysid)))
+        assert tab in html
+        page = assert_safe(admin.get(tab))
+        assert "Grupos que marcam" in page and "Salvar o acesso" in page
+        box = re.search(rf'<input[^>]*value="{ready.a.groups["reception"]}"[^>]*>', page).group(0)
+        assert 'name="writer_groups"' in box and "checked" in box
+    with subtests.test("the finance books, the reception only reads, and the calendar follows"):
+        current = _access(ready, schedule.sysid)
+        response = admin.post(tab, _access_data(ready, ("finance",), ("reception",), current.revision))
+        assert response.status_code == 302 and response["Location"] == tab
+        changed = _access(ready, schedule.sysid)
+        assert changed.writer_group_ids == (ready.a.groups["finance"],)
+        assert changed.reader_group_ids == (ready.a.groups["reception"],)
+        assert changed.writer_user_ids == current.writer_user_ids
+        assert not _schedules(ready, ready.a.reception)[schedule.name].writable
+        assert _schedules(ready, ready.a.finance)[schedule.name].writable
+        query = {
+            "patient": ready.patient.sysid,
+            "schedule": schedule.sysid,
+            "appointment_type": ready.kind.sysid,
+            "day": ready.monday.isoformat(),
+        }
+        offered = assert_safe(client_for(ready.a.reception).get(url(ready, "book"), query))
+        assert f'value="{schedule.sysid}"' not in offered  # The reception no longer books there.
+        with ready.as_user(ready.a.finance) as actor:
+            calendars = {item.calendar_id: item for item in SchedulingService().calendars(actor=actor)}
+        assert calendars[schedule.calendar_id].writable
+    with subtests.test("back to the reception, which books as before"):
+        current = _access(ready, schedule.sysid)
+        response = admin.post(tab, _access_data(ready, ("reception",), (), current.revision))
+        assert response.status_code == 302
+        reception = client_for(ready.a.reception)
+        html = assert_safe(reception.get(url(ready, "book"), query))
+        slot = next(value for value in re.findall(r'name="slot" value="([^"]+)"', html))
+        booking = {**query, "slot": slot, "payment_kind": "private", "idempotency_key": "back"}
+        booked = reception.post(url(ready, "book"), booking, follow=True)
+        assert "Consulta marcada." in booked.content.decode()
+        assert _schedules(ready, ready.a.finance).get(schedule.name) is None
+
+
+def test_the_access_tab_is_only_for_who_manages_access(ready, subtests):
+    schedule = ready.schedule
+    tab = url(ready, "schedule-access", schedule.sysid)
+    before = _access(ready, schedule.sysid)
+    for role in ("reception", "doctor", "finance"):
+        client = client_for(getattr(ready.a, role))
+        with subtests.test("no tab and no page", role=role):
+            if role != "finance":  # The finance does not read this schedule at all.
+                assert tab not in assert_safe(client.get(url(ready, "schedule", schedule.sysid)))
+            assert client.get(tab).status_code == 404
+        with subtests.test("the direct post is refused and changes nothing", role=role):
+            response = client.post(tab, _access_data(ready, (role if role != "doctor" else "physicians",), (), 1))
+            assert response.status_code == 404
+            assert _access(ready, schedule.sysid) == before
+
+
+def test_the_access_tab_refuses_a_stale_revision(ready):
+    schedule = ready.schedule
+    tab = url(ready, "schedule-access", schedule.sysid)
+    admin = client_for(ready.a.admin)
+    seen = _access(ready, schedule.sysid).revision
+    # Somebody else changes the schedule after the page opened.
+    with ready.as_user(ready.a.admin) as actor:
+        SchedulingService().set_schedule_access(
+            actor=actor,
+            schedule_id=schedule.sysid,
+            writer_group_ids=(ready.a.groups["reception"], ready.a.groups["physicians"]),
+            reader_group_ids=(),
+            expected_revision=seen,
+        )
+    other = _access(ready, schedule.sysid)
+    response = admin.post(tab, _access_data(ready, ("finance",), (), seen), follow=True)
+    assert response.redirect_chain[-1][0] == tab
+    assert "A agenda mudou desde que a página abriu" in response.content.decode()
+    assert _access(ready, schedule.sysid) == other
+
+
+def test_organization_b_neither_sees_nor_changes_the_access_of_a(ready, subtests):
+    schedule = ready.schedule
+    before = _access(ready, schedule.sysid)
+    tab = url(ready, "schedule-access", schedule.sysid, organization=ready.org_b)
+    admin_b = client_for(ready.b.admin)
+    with subtests.test("page"):
+        assert admin_b.get(tab).status_code == 404
+    with subtests.test("post"):
+        data = {"writer_groups": [str(ready.b.groups["reception"])], "revision": before.revision}
+        assert admin_b.post(tab, data).status_code == 404
+        assert _access(ready, schedule.sysid) == before
+    with subtests.test("service"), ready.as_user(ready.b.admin, ready.org_b) as actor:
+        from skeleton.service_api import NotFound
+
+        with pytest.raises(NotFound):
+            SchedulingService().schedule_access(actor=actor, schedule_id=schedule.sysid)
 
 
 def test_each_calendar_has_its_own_subscription_link(ready, subtests):

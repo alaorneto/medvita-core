@@ -142,10 +142,20 @@ def payload(html: str, button: str, typed: dict[str, Any] | None = None) -> tupl
             value = chosen[0] if chosen else (control.options[0][0] if control.options else "")
         else:
             value = control.value
-        if control.required and "formnovalidate" not in pressed.attrs and value in (None, ""):
+        # A required radio group asks for one of its radios, not for each of them.
+        answered = control.kind == "radio" and any(
+            other.name == control.name and "checked" in other.attrs for other in form.controls
+        )
+        if control.required and "formnovalidate" not in pressed.attrs and value in (None, "") and not answered:
             raise BlockedByTheBrowser(f"O navegador pede o campo {control.name!r} antes de enviar.")
-        if value is not None and control.name not in data:
+        if value is None:
+            continue
+        if control.name not in data:
             data[control.name] = value
+        elif control.kind == "checkbox" and control.name not in typed:
+            # Every ticked box of a group goes, as the browser sends them.
+            sent = data[control.name]
+            data[control.name] = [*(sent if isinstance(sent, list) else [sent]), value]
     if pressed.attrs.get("name"):
         data[pressed.attrs["name"]] = pressed.attrs.get("value", "")
     action = pressed.attrs.get("formaction") or form.attrs.get("action", "")

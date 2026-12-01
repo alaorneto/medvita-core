@@ -235,6 +235,35 @@ def test_set_schedule_access_mirrors_the_calendar(ready):
     assert schedule.calendar_id in calendar_ids(ready, ready.a.finance)
 
 
+def test_schedule_access_is_read_by_who_manages_access(ready, subtests):
+    """#195: the access page reads who writes and who only reads; only with ``access.manage``."""
+    schedule = ready.schedule
+    with subtests.test("as created"), as_admin(ready) as admin:
+        access = service().schedule_access(actor=admin, schedule_id=schedule.sysid)
+        assert access.writer_group_ids == (ready.a.groups["reception"],)
+        assert access.reader_group_ids == (ready.a.groups["professionals"],)
+        assert access.writer_user_ids == () and access.revision == schedule.revision
+    with subtests.test("as changed, with the revision of the change"), as_admin(ready) as admin:
+        changed = service().set_schedule_access(
+            actor=admin,
+            schedule_id=schedule.sysid,
+            writer_group_ids=(ready.a.groups["finance"],),
+            reader_group_ids=(ready.a.groups["finance"], ready.a.groups["reception"]),
+            expected_revision=schedule.revision,
+        )
+        access = service().schedule_access(actor=admin, schedule_id=schedule.sysid)
+        assert access.writer_group_ids == (ready.a.groups["finance"],)
+        assert access.reader_group_ids == (ready.a.groups["reception"],)
+        assert access.revision == changed.revision > schedule.revision
+    with subtests.test("who writes the schedule but does not manage access"):
+        for person in (ready.a.doctor, ready.a.finance):
+            with ready.as_user(person) as actor, pytest.raises(Forbidden):
+                service().schedule_access(actor=actor, schedule_id=schedule.sysid)
+    with subtests.test("organization B"), ready.as_user(ready.b.admin, ready.org_b) as actor:
+        with pytest.raises(NotFound):
+            service().schedule_access(actor=actor, schedule_id=schedule.sysid)
+
+
 def test_weekly_grid_replaces_with_cas(ready, subtests):
     schedule = ready.schedule
     with ready.as_user(ready.a.reception) as actor:

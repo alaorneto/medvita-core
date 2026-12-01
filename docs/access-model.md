@@ -32,7 +32,9 @@ A agenda anda com uma tabela de outra app e o acesso das duas tem de coincidir:
 |---|---|---|
 | `Schedule` | o calendário dele no `skeleton_calendar` | `SchedulingService.set_schedule_access` |
 
-Mudar o acesso de um lado só, pela tela genérica de acesso do núcleo, quebra a projeção (consultas que não aparecem no calendário). Use sempre o método da app.
+Mudar o acesso de um lado só, pela tela genérica de acesso do núcleo, quebra a projeção (consultas que não aparecem no calendário). Use sempre o método da app. Na tela, é a aba "Acesso" da página da agenda (#195), só para quem tem `access.manage`, que chama esse método com a revisão da agenda como CAS.
+
+A agenda nasce com os grupos dos perfis da suíte: o formulário "Nova agenda" os traz marcados (Recepção marca; Médico, Profissional de saúde, Financeiro e Administrador da clínica só consultam), e a agenda criada junto com o profissional, na Configuração da agenda, recebe os mesmos grupos, da mesma lista. O profissional dono sempre marca. As agendas criadas antes da 0.5.0 sem grupos continuam assim até alguém usar a aba "Acesso".
 
 O calendário de uma agenda é **gerenciado** pela agenda médica: o núcleo guarda a app de origem e o caminho da agenda, e as páginas do calendário dele não renomeiam, compartilham nem excluem esse calendário (409), só apontam para a agenda. `create_schedule` cria o calendário já marcado; as agendas criadas antes do marcador são marcadas por `SchedulingService.claim_schedule_calendars`, passo idempotente de quem tem `access.manage`. Os calendários comuns da clínica (os que não são de uma agenda) nascem na página de calendários compartilhados do núcleo, com o acesso decidido lá.
 

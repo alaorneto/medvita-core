@@ -330,8 +330,9 @@ class ProfessionalForm(forms.Form):
         required=False,
         initial=True,
         help_text=_(
-            "A agenda nasce com o nome do profissional e ele como dono. "
-            "A grade, os tipos e quem mais acessa são definidos na página dela."
+            "A agenda nasce com o nome do profissional e ele como dono, e com o acesso sugerido em Nova agenda: "
+            "a Recepção marca; Médico, Profissional de saúde, Financeiro e Administrador da clínica consultam. "
+            "A grade, os tipos e o acesso mudam na página dela."
         ),
     )
 
@@ -550,6 +551,19 @@ class ScheduleTypesForm(forms.Form):
         ]
 
 
+# The groups of the suite's access profiles a new schedule comes with (#195): the form "Nova agenda" comes
+# with them checked, and the schedule created with its professional gets them. One list for both.
+SCHEDULE_PROFILE_GROUPS = {
+    "writer_groups": ("med_patients.reception",),
+    "reader_groups": (
+        "med_patients.physician",
+        "med_patients.health_professional",
+        "med_finance.finance",
+        "med_patients.clinic_admin",
+    ),
+}
+
+
 class ScheduleForm(forms.Form):
     name = forms.CharField(label=_("Nome da agenda"), max_length=120)
     professional = forms.ChoiceField(label=_("Profissional"), required=False)
@@ -564,6 +578,8 @@ class ScheduleForm(forms.Form):
         (_("Acesso"), (("writer_groups", 12), ("reader_groups", 12))),
     )
 
+    profile_defaults = SCHEDULE_PROFILE_GROUPS
+
     def __init__(self, *args, professionals=(), rooms=(), groups=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["professional"].choices = [
@@ -574,6 +590,31 @@ class ScheduleForm(forms.Form):
         group_choices = [(str(group.sysid), group.name) for group in groups]
         self.fields["writer_groups"].choices = group_choices
         self.fields["reader_groups"].choices = group_choices
+
+
+class ScheduleAccessForm(forms.Form):
+    """Who books in a schedule and who only reads it; the schedule and its calendar change together (#195)."""
+
+    writer_groups = forms.MultipleChoiceField(
+        label=_("Grupos que marcam"),
+        required=False,
+        widget=Boxes,
+        help_text=_("Leem a agenda, marcam, remarcam e registram a chegada; também mudam a grade e os bloqueios."),
+    )
+    reader_groups = forms.MultipleChoiceField(
+        label=_("Grupos que só consultam"),
+        required=False,
+        widget=Boxes,
+        help_text=_("Veem as consultas e os horários, sem marcar. Um grupo que marca já consulta."),
+    )
+
+    sections = ((_("Acesso"), (("writer_groups", 12), ("reader_groups", 12))),)
+
+    def __init__(self, *args, groups=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = [(str(group.sysid), group.name) for group in groups]
+        self.fields["writer_groups"].choices = choices
+        self.fields["reader_groups"].choices = choices
 
 
 def clock(minutes: int) -> str:
