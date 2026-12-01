@@ -37,7 +37,7 @@ Record a supply or a withdrawal of cash in an open session and post it to the le
 Add an item to a price list (the default one when not informed).
 
 - **Autorização:** alteração na tabela de preços.
-- **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("integrity_conflict") para código repetido na tabela.
+- **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("duplicate_code") para código que a tabela já tem, ativo ou não, com a mensagem que diz o código.
 - **Efeitos:** grava o item. A mesma chave devolve o já gravado.
 
 #### `cancel_charge(*, actor, charge_id, reason, expected_revision) -> ChargeDetail`
@@ -47,6 +47,14 @@ Cancel a charge without registered payments (reverse them first); its title is c
 - **Autorização:** alteração no caixa.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"), Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
 - **Efeitos:** grava a situação e o motivo, cancela o título no livro e publica ``charge_cancelled``.
+
+#### `change_price(*, actor, item_id, amount, valid_from, idempotency_key) -> PriceItemInfo`
+
+Give a price item a new amount from a day on (#212); the price before it keeps its days.
+
+- **Autorização:** alteração na tabela de preços.
+- **Erros:** NotFound; Forbidden; InvalidInput para valor negativo ou acima do limite, ou para vigência que não é data ou que vem antes da última vigência do item.
+- **Efeitos:** grava a vigência no histórico do item. A mesma chave devolve o item sem gravar de novo.
 
 #### `charge(*, actor, charge_id) -> ChargeDetail`
 
@@ -178,15 +186,31 @@ The payments of a charge, oldest first.
 
 #### `price_for(*, actor, code, price_list_id=None) -> PriceItemInfo | None`
 
-The active item of a code (the appointment type's billing code), or ``None``.
+The active item of a code (the appointment type's billing code) with its amount today, or ``None``.
 
 - **Autorização:** leitura da tabela de preços.
 - **Erros:** NotFound para tabela ilegível ou sem tabela padrão.
 - **Efeitos:** nenhum.
 
+#### `price_history(*, actor, item_id) -> tuple[PriceChangeInfo, ...]`
+
+The prices of an item, newest first, down to the amount it was created with (#212).
+
+- **Autorização:** leitura da tabela de preços.
+- **Erros:** NotFound para item inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `price_item(*, actor, item_id) -> PriceItemInfo`
+
+One item of a price list, active or not, with the amount in force today and the next change.
+
+- **Autorização:** leitura da tabela de preços.
+- **Erros:** NotFound para item inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `price_items(*, actor, price_list_id=None, query='', active_only=True) -> tuple[PriceItemInfo, ...]`
 
-Items of a price list (the default one when not informed), by code.
+Items of a price list (the default one when not informed), by code, with the amount in force today.
 
 - **Autorização:** leitura da tabela de preços.
 - **Erros:** NotFound para tabela ilegível ou sem tabela padrão; InvalidInput para busca longa demais.
@@ -290,11 +314,11 @@ Create the default price list and cash desk, and prepare the ledger book for the
 
 #### `update_price_item(*, actor, item_id, changes, expected_revision) -> PriceItemInfo`
 
-Change the description, amount or activity of a price item, with CAS (the code never changes).
+Change the description or activity of a price item, with CAS (the code never changes).
 
 - **Autorização:** alteração na tabela de preços.
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("stale_revision").
-- **Efeitos:** grava só os campos que mudaram; contas já confirmadas não mudam.
+- **Efeitos:** grava só os campos que mudaram; contas já criadas não mudam.
 
 #### `verify_receipt(*, actor, receipt_id) -> bool`
 
@@ -510,7 +534,23 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `ledger_settlement_id` | `UUID | None` |
 | `revision` | `int` |
 
+### `PriceChangeInfo`
+
+One price of an item in its history (#212); ``valid_from`` ``None`` is the amount it was created with.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `item_id` | `UUID` |
+| `amount` | `int` |
+| `valid_from` | `date | None` |
+| `changed_by_id` | `UUID | None` |
+| `recorded_at` | `datetime` |
+| `in_force` | `bool` |
+
 ### `PriceItemInfo`
+
+An item of a price list with the amount in force today (#212).
 
 | Campo | Tipo |
 |---|---|
@@ -521,6 +561,9 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `amount` | `int` |
 | `is_active` | `bool` |
 | `revision` | `int` |
+| `valid_from` | `date | None` |
+| `next_amount` | `int | None` |
+| `next_valid_from` | `date | None` |
 
 ### `PriceListInfo`
 
@@ -659,3 +702,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.2.0 | Painéis de outras apps na conta e no recibo (`register_charge_panel`, `register_receipt_panel`, `charge_panels`, `receipt_panels`, `PanelInfo`); dados fiscais do pagamento (`fiscal_data`, `PaymentFiscalData`) e emitente fiscal do caixa (`set_fiscal_issuer`, `fiscal_issuer` no fim de `DeskInfo`, com padrão) |
 | 0.4.0 | Encaixes da conta e do recibo (#177): `med_finance.charge_panels` e `med_finance.receipt_panels`, desenhados junto com os painéis de `register_charge_panel` e `register_receipt_panel`; "Receber" passa a ser a contribuição `med_finance.collect` ao encaixe `med_scheduling.appointment_actions` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_charge_panel` (use `med_finance.charge_panels`) e `register_receipt_panel` (use `med_finance.receipt_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `charge_panels` e `receipt_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
+| 0.5.0 | Preço com vigência (#212): `change_price`, `price_item`, `price_history` e `PriceChangeInfo`; `valid_from`, `next_amount` e `next_valid_from` no fim de `PriceItemInfo`, com padrão, e `amount` passa a ser o valor que vale hoje; um `amount` em `update_price_item` vira vigência a partir de hoje; código repetido em `add_price_item` é `Conflict("duplicate_code")` (era `integrity_conflict`) com a mensagem que diz o código |

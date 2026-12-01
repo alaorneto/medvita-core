@@ -74,7 +74,13 @@ def conflict_text(error: Conflict) -> str:
         "ledger_rejected": gettext("O livro contábil recusou o lançamento (período travado ou conta não vinculada)."),
         "already_set_up": gettext("O financeiro já foi configurado nesta organização."),
     }
+    if error.code in DETAILED_CONFLICTS:
+        return str(error.detail)
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
+
+
+# Conflicts whose message the service writes with what the page cannot know (the code repeated, #212).
+DETAILED_CONFLICTS = ("duplicate_code",)
 
 
 def _errors(error: InvalidInput) -> str:
@@ -959,7 +965,8 @@ def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except InvalidInput as error:
                 finance_forms.apply_service_errors(form, error)
             except Conflict as error:
-                form.add_error(None, conflict_text(error))
+                # The repeated code is told on its field, with the code (#212).
+                form.add_error("code" if error.code == "duplicate_code" else None, conflict_text(error))
             else:
                 messages.success(request, gettext("Item incluído."))
                 return redirect("med_finance:prices", organization_id)
@@ -971,23 +978,83 @@ def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
+def _price_item(request: HttpRequest, item_id: UUID, *, write: bool = False) -> Any:
+    """The item and whether the actor changes its price list; 404 when unreadable, or not writable with ``write``."""
+    try:
+        item = _service().price_item(actor=request.user, item_id=item_id)
+        lists = _service().price_lists(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    writable = any(row.writable for row in lists if row.sysid == item.price_list_id)
+    if write and not writable:
+        raise Http404
+    return item, writable
+
+
+@clinic_page()
+def price_view(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+    """One item of the price list: its prices over time and, for who changes the list, "Alterar preço" (#212)."""
+    from django.utils import timezone
+
+    from .templatetags.med_finance_format import brl
+
+    item, writable = _price_item(request, item_id, write=request.method == "POST")
+    form = finance_forms.PriceChangeForm(request.POST or None, initial={"valid_from": timezone.localdate()})
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid() and _form_run(
+            form,
+            lambda: _service().change_price(
+                actor=request.user,
+                item_id=item_id,
+                amount=form.cleaned_data["amount"],
+                valid_from=form.cleaned_data["valid_from"],
+                idempotency_key=_key(request),
+            ),
+        ):
+            day = form.cleaned_data["valid_from"]
+            values = {"amount": brl(form.cleaned_data["amount"]), "day": day.strftime("%d/%m/%Y")}
+            if day > timezone.localdate():
+                messages.success(request, gettext("Preço de %(amount)s agendado a partir de %(day)s.") % values)
+            else:
+                messages.success(request, gettext("Preço alterado para %(amount)s a partir de %(day)s.") % values)
+            return redirect("med_finance:price", organization_id, item_id)
+    try:
+        history = _service().price_history(actor=request.user, item_id=item_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render(
+        request,
+        "med_finance/price.html",
+        _context(
+            organization_id,
+            item=item,
+            history=history,
+            writable=writable,
+            form=form,
+            today=timezone.localdate(),
+            idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
 def _describe_price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl
 
-    try:
-        lists = _service().price_lists(actor=request.user)
-        items = _service().price_items(actor=request.user, active_only=True)
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    item = next((row for row in items if row.sysid == item_id), None)
-    if item is None or not (lists and lists[0].writable):
+    item, _writable = _price_item(request, item_id, write=True)
+    if not item.is_active:
         raise Http404
     return Confirmation(
         title=gettext("Desativar o item"),
         subject=f"{item.code} · {item.description} · {brl(item.amount)}",
-        message=gettext("O item deixa de entrar em contas novas. As contas que já o têm não mudam."),
+        message=gettext(
+            "O item deixa de entrar em contas novas. As contas que já o têm não mudam. "
+            "O código continua do item: para voltar a cobrá-lo, reative-o."
+        ),
         submit_label=gettext("Desativar o item"),
         cancel_url=reverse("med_finance:prices", args=(organization_id,)),
         hidden={"revision": item.revision},
@@ -1005,6 +1072,43 @@ def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID)
             actor=request.user, item_id=item_id, changes=(("is_active", False),), expected_revision=_revision(request)
         ),
         gettext("Item desativado."),
+    )
+    return redirect("med_finance:prices", organization_id)
+
+
+def _describe_price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    from .templatetags.med_finance_format import brl
+
+    item, _writable = _price_item(request, item_id, write=True)
+    if item.is_active:
+        raise Http404
+    return Confirmation(
+        title=gettext("Reativar o item"),
+        subject=f"{item.code} · {item.description} · {brl(item.amount)}",
+        message=gettext(
+            "O item volta a entrar em contas novas, com o preço que vale hoje. Para mudar o valor, use "
+            "“Alterar preço” depois."
+        ),
+        submit_label=gettext("Reativar o item"),
+        cancel_url=reverse("med_finance:prices", args=(organization_id,)),
+        hidden={"revision": item.revision},
+    )
+
+
+@clinic_page()
+@confirmation_step(_describe_price_reactivate)
+@require_POST
+def price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+    """Bring a deactivated item back to new charges (#212): its code was never freed."""
+    _describe_price_reactivate(request, organization_id, item_id)
+    _run(
+        request,
+        lambda: _service().update_price_item(
+            actor=request.user, item_id=item_id, changes=(("is_active", True),), expected_revision=_revision(request)
+        ),
+        gettext("Item reativado."),
     )
     return redirect("med_finance:prices", organization_id)
 

@@ -46,6 +46,7 @@ from .models import (
     Charge,
     ChargeItem,
     Payment,
+    PriceChange,
     PriceItem,
     PriceList,
     Receipt,
@@ -85,6 +86,7 @@ __all__ = [
     "APP_ID",
     "DeskInfo",
     "FinanceService",
+    "PriceChangeInfo",
     "PriceItemInfo",
     "PriceListInfo",
 ]
@@ -127,6 +129,12 @@ def price_list_info(row: PriceList, *, writable: bool = False) -> PriceListInfo:
 
 @dataclass(frozen=True, slots=True)
 class PriceItemInfo:
+    """An item of a price list with the amount in force today (#212).
+
+    ``valid_from`` is the day that amount took effect (``None``: the amount the item was created
+    with); ``next_amount`` and ``next_valid_from`` are the nearest change already scheduled.
+    """
+
     sysid: UUID
     price_list_id: UUID
     code: str
@@ -134,10 +142,70 @@ class PriceItemInfo:
     amount: int
     is_active: bool
     revision: int
+    valid_from: date | None = None
+    next_amount: int | None = None
+    next_valid_from: date | None = None
 
 
-def price_item_info(row: PriceItem) -> PriceItemInfo:
-    return PriceItemInfo(row.pk, row.price_list_id, row.code, row.description, row.amount, row.is_active, row.revision)
+@dataclass(frozen=True, slots=True)
+class PriceChangeInfo:
+    """One price of an item in its history (#212); ``valid_from`` ``None`` is the amount it was created with."""
+
+    sysid: UUID
+    item_id: UUID
+    amount: int
+    valid_from: date | None
+    changed_by_id: UUID | None
+    recorded_at: datetime
+    in_force: bool = False
+
+
+def _price_changes(items: Any) -> dict[UUID, list[PriceChange]]:
+    """The price changes of the items, oldest first by date and then by record (the newest of a day wins)."""
+    found: dict[UUID, list[PriceChange]] = {}
+    ids = [row.pk for row in items]
+    if ids:
+        for change in PriceChange.objects.filter(item_id__in=ids).order_by("valid_from", "created_at", "sysid"):
+            found.setdefault(change.item_id, []).append(change)
+    return found
+
+
+def _price_on(item: PriceItem, changes: list[PriceChange], day: date) -> tuple[int, date | None, PriceChange | None]:
+    """The amount of the item on the day, the day it took effect and the nearest change after the day."""
+    amount, since, upcoming = item.amount, None, None
+    for change in changes:
+        if change.valid_from <= day:
+            amount, since = change.amount, change.valid_from
+        elif upcoming is None or change.valid_from == upcoming.valid_from:
+            upcoming = change
+    return amount, since, upcoming
+
+
+def price_item_info(
+    row: PriceItem, changes: list[PriceChange] | None = None, *, day: date | None = None
+) -> PriceItemInfo:
+    if changes is None:
+        changes = _price_changes((row,)).get(row.pk, [])
+    amount, since, upcoming = _price_on(row, changes, day or timezone.localdate())
+    return PriceItemInfo(
+        row.pk,
+        row.price_list_id,
+        row.code,
+        row.description,
+        amount,
+        row.is_active,
+        row.revision,
+        since,
+        upcoming.amount if upcoming else None,
+        upcoming.valid_from if upcoming else None,
+    )
+
+
+def _price_item_infos(rows: Any) -> tuple[PriceItemInfo, ...]:
+    rows = list(rows)
+    changes = _price_changes(rows)
+    day = timezone.localdate()
+    return tuple(price_item_info(row, changes.get(row.pk, []), day=day) for row in rows)
 
 
 @dataclass(frozen=True, slots=True)
@@ -651,7 +719,9 @@ def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object) -> Charg
         )
         if price is None and item.unit_amount is None:
             raise InvalidInput({"code": [gettext("Código sem preço ativo na tabela do caixa.")]})
-    unit = _amount(item.unit_amount if item.unit_amount is not None else price.amount, "unit_amount")
+    # The amount in force on the charge's day (#212); the line keeps it, whatever the list says later.
+    listed = price_item_info(price).amount if price is not None else None
+    unit = _amount(item.unit_amount if item.unit_amount is not None else listed, "unit_amount")
     discount = _amount(item.discount_amount, "discount_amount")
     if discount > unit * item.quantity:
         raise InvalidInput({"discount_amount": [gettext("O desconto passa o valor do item.")]})
@@ -899,6 +969,36 @@ def _clean_price(values: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
+def _add_price_change(actor: Any, item: PriceItem, amount: int, valid_from: date, *, sysid: UUID | None = None) -> None:
+    """Record a new price of the item from a day on; never before the latest one it has (#212)."""
+    from skeleton.access.policies import require_parent_action
+
+    latest = PriceChange.objects.filter(item=item).order_by("-valid_from", "-created_at").first()
+    if latest is not None and valid_from < latest.valid_from:
+        raise InvalidInput(
+            {
+                "valid_from": [
+                    gettext("Use uma data igual ou depois da última vigência, de %(day)s.")
+                    % {"day": latest.valid_from.strftime("%d/%m/%Y")}
+                ]
+            }
+        )
+    require_parent_action(PriceChange, item.price_list, user=actor, action="create")
+    change = PriceChange(
+        organization_id=item.organization_id,
+        price_list_id=item.price_list_id,
+        item=item,
+        amount=amount,
+        valid_from=valid_from,
+        changed_by_id=actor.pk,
+    )
+    if sysid is not None:
+        change.sysid = sysid
+    change.save()
+    # The item's revision moves with its price: a page opened before the change does not save over it.
+    item.save(update_fields={"updated_at"})
+
+
 def _grant(actor: Any, table: str, record_id: UUID, groups: tuple[UUID, ...], actions: tuple[str, ...]) -> None:
     from skeleton.service_api.access import AccessService
 
@@ -1065,7 +1165,7 @@ class FinanceService(ServiceAPI):
     def price_items(
         self, *, actor: Any, price_list_id: UUID | None = None, query: str = "", active_only: bool = True
     ) -> tuple[PriceItemInfo, ...]:
-        """Items of a price list (the default one when not informed), by code.
+        """Items of a price list (the default one when not informed), by code, with the amount in force today.
 
         Autorização: leitura da tabela de preços.
         Erros: NotFound para tabela ilegível ou sem tabela padrão; InvalidInput para busca longa demais.
@@ -1083,11 +1183,61 @@ class FinanceService(ServiceAPI):
             rows = rows.filter(is_active=True)
         if query.strip():
             rows = rows.filter(Q(code__icontains=query.strip()) | Q(description__icontains=query.strip()))
-        return tuple(price_item_info(row) for row in rows.order_by("code", "sysid")[:500])
+        return _price_item_infos(rows.order_by("code", "sysid")[:500])
+
+    @service_method(read_only=True, since="0.5.0")
+    def price_item(self, *, actor: Any, item_id: UUID) -> PriceItemInfo:
+        """One item of a price list, active or not, with the amount in force today and the next change.
+
+        Autorização: leitura da tabela de preços.
+        Erros: NotFound para item inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        return price_item_info(common.row(actor, PriceItem, item_id, field="item_id", write=False))
+
+    @service_method(read_only=True, since="0.5.0")
+    def price_history(self, *, actor: Any, item_id: UUID) -> tuple[PriceChangeInfo, ...]:
+        """The prices of an item, newest first, down to the amount it was created with (#212).
+
+        ``in_force`` marks the one that holds today; a change dated after today is scheduled.
+        Autorização: leitura da tabela de preços.
+        Erros: NotFound para item inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        item = common.row(actor, PriceItem, item_id, field="item_id", write=False)
+        changes = list(
+            authorized_queryset(PriceChange, user=actor, action="read")
+            .filter(item=item)
+            .order_by("valid_from", "created_at", "sysid")
+        )
+        current = item.pk
+        for change in changes:
+            if change.valid_from <= timezone.localdate():
+                current = change.pk
+        rows = [
+            PriceChangeInfo(
+                item.pk, item.pk, item.amount, None, item.created_by, as_utc(item.created_at), current == item.pk
+            )
+        ]
+        rows += [
+            PriceChangeInfo(
+                row.pk,
+                item.pk,
+                row.amount,
+                row.valid_from,
+                row.changed_by_id,
+                as_utc(row.created_at),
+                row.pk == current,
+            )
+            for row in changes
+        ]
+        return tuple(reversed(rows))
 
     @service_method(read_only=True, since="0.1.0")
     def price_for(self, *, actor: Any, code: str, price_list_id: UUID | None = None) -> PriceItemInfo | None:
-        """The active item of a code (the appointment type's billing code), or ``None``.
+        """The active item of a code (the appointment type's billing code) with its amount today, or ``None``.
 
         Autorização: leitura da tabela de preços.
         Erros: NotFound para tabela ilegível ou sem tabela padrão.
@@ -1116,9 +1266,10 @@ class FinanceService(ServiceAPI):
     ) -> PriceItemInfo:
         """Add an item to a price list (the default one when not informed).
 
+        An item is never removed: one deactivated keeps its code, and reactivating it brings it back.
         Autorização: alteração na tabela de preços.
-        Erros: NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("integrity_conflict")
-        para código repetido na tabela.
+        Erros: NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("duplicate_code") para
+        código que a tabela já tem, ativo ou não, com a mensagem que diz o código.
         Efeitos: grava o item. A mesma chave devolve o já gravado.
         """
         from skeleton.access.policies import require_parent_action
@@ -1131,26 +1282,59 @@ class FinanceService(ServiceAPI):
             return price_item_info(existing)
         prices = _default(actor, PriceList, price_list_id, field="price_list_id", write=True)
         require_parent_action(PriceItem, prices, user=actor, action="create")
+        if PriceItem.objects.filter(price_list=prices, code=values["code"]).exists():
+            raise Conflict(
+                "duplicate_code", gettext("Já existe um item com o código %(code)s.") % {"code": values["code"]}
+            )
         row = PriceItem(sysid=sysid, organization_id=prices.organization_id, price_list=prices, **values)
         row.save()
-        return price_item_info(row)
+        return price_item_info(row, [])
 
     @service_method(read_only=False, since="0.1.0")
     def update_price_item(
         self, *, actor: Any, item_id: UUID, changes: tuple[tuple[str, Any], ...], expected_revision: int
     ) -> PriceItemInfo:
-        """Change the description, amount or activity of a price item, with CAS (the code never changes).
+        """Change the description or activity of a price item, with CAS (the code never changes).
 
+        ``is_active`` false deactivates the item (it leaves new charges) and true reactivates it.
+        An ``amount`` is a new price from today on, as ``change_price`` (#212).
         Autorização: alteração na tabela de preços.
         Erros: NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("stale_revision").
-        Efeitos: grava só os campos que mudaram; contas já confirmadas não mudam.
+        Efeitos: grava só os campos que mudaram; contas já criadas não mudam.
         """
         values = common.changes_dict(changes)
         common.refuse_unknown(values, ("description", "amount", "is_active"))
         clean = _clean_price(values)
         row = common.row(actor, PriceItem, item_id, field="item_id", write=True, lock=True)
         common.check_revision(row, expected_revision)
+        amount = clean.pop("amount", None)
+        if amount is not None and amount != price_item_info(row).amount:
+            _add_price_change(actor, row, amount, timezone.localdate())
         common.apply_changes(row, clean)
+        return price_item_info(row)
+
+    @service_method(read_only=False, since="0.5.0")
+    def change_price(
+        self, *, actor: Any, item_id: UUID, amount: int, valid_from: date, idempotency_key: str
+    ) -> PriceItemInfo:
+        """Give a price item a new amount from a day on (#212); the price before it keeps its days.
+
+        A charge takes the amount in force on the day it is created and keeps it: charges already
+        created never change. A day in the future schedules the change. Several changes on the same
+        day: the last one recorded holds.
+        Autorização: alteração na tabela de preços.
+        Erros: NotFound; Forbidden; InvalidInput para valor negativo ou acima do limite, ou para
+        vigência que não é data ou que vem antes da última vigência do item.
+        Efeitos: grava a vigência no histórico do item. A mesma chave devolve o item sem gravar de novo.
+        """
+        key = common.key(idempotency_key)
+        value = _amount(amount)
+        if not isinstance(valid_from, date) or isinstance(valid_from, datetime):
+            raise InvalidInput({"valid_from": [gettext("Informe a data a partir da qual o preço vale.")]})
+        row = common.row(actor, PriceItem, item_id, field="item_id", write=True, lock=True)
+        sysid = common.deterministic_id("price-change", actor, key)
+        if not PriceChange.objects.filter(pk=sysid).exists():
+            _add_price_change(actor, row, value, valid_from, sysid=sysid)
         return price_item_info(row)
 
     # ------------------------------------------------------------------ cash sessions

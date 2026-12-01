@@ -25,7 +25,9 @@ Valores sempre em inteiros de centavos.
 
 **`PriceList`** (contêiner): `name`, `currency` (`BRL`, imutável), `is_default`.
 
-**`PriceItem`** (derivada da tabela de preços): `code` (único por tabela entre os vivos; é o `billing_code` dos tipos de atendimento), `description`, `amount`, `is_active`.
+**`PriceItem`** (derivada da tabela de preços): `code` (único por tabela entre os vivos, ativos ou não; é o `billing_code` dos tipos de atendimento), `description`, `amount` (o valor com que o item foi incluído), `is_active`.
+
+**`PriceChange`** (derivada da tabela de preços, imutável; #212): o histórico de preços de um item: `item`, `amount`, `valid_from` (a data a partir da qual vale), `changed_by`. Nada é apagado: um preço novo é uma linha nova.
 
 **`CashDesk`** (contêiner): `name`, `book` (o livro, imutável), `price_list` (a tabela padrão do caixa), `payment_accounts`, `is_default`, `fiscal_issuer` (`practice`, o padrão, ou `professional`: quem emite o documento fiscal dos pagamentos do caixa).
 
@@ -45,7 +47,9 @@ Valores sempre em inteiros de centavos.
 
 ### Preços
 
-`price_items` lista os itens (da tabela padrão, sem `price_list_id`); `price_for(code)` devolve o item ativo do código ou `None`. `add_price_item` exige alteração na tabela; código repetido é `Conflict`. `update_price_item` muda descrição, valor ou atividade, com CAS; o código nunca muda.
+`price_items` lista os itens (da tabela padrão, sem `price_list_id`) com o valor que vale hoje; `price_for(code)` devolve o item ativo do código, com o valor de hoje, ou `None`. `add_price_item` exige alteração na tabela; código que a tabela já tem, ativo ou não, é `Conflict("duplicate_code")` com a mensagem que diz o código ("Já existe um item com o código consulta."), e a página a mostra no campo do código. `update_price_item` muda descrição ou atividade, com CAS (`is_active` falso desativa e verdadeiro reativa: o código nunca é liberado); o código nunca muda.
+
+**Vigência (#212).** `change_price(item_id, amount, valid_from)` grava um preço novo a partir de uma data, sem apagar o anterior; uma data futura agenda o reajuste. O valor de um item num dia é o da última vigência com `valid_from` naquele dia ou antes (no mesmo dia, vale a registrada por último); sem vigência, o valor de inclusão (`PriceItem.amount`). Uma conta usa o preço que vale no dia em que é criada e o guarda na linha (`ChargeItem.unit_amount`): contas já criadas nunca mudam. Valor negativo e vigência anterior à última do item são `InvalidInput`. Um `amount` em `update_price_item` vira vigência a partir de hoje. `price_item` e `price_history` leem o item e o histórico (o mais novo primeiro, `in_force` no que vale hoje); `PriceItemInfo` traz `valid_from` do valor de hoje e o próximo reajuste agendado (`next_amount`, `next_valid_from`). Os itens anteriores à 0.5.0 não ganham linha no histórico: o valor de inclusão é a primeira vigência.
 
 ### Caixa
 
@@ -57,7 +61,7 @@ Valores sempre em inteiros de centavos.
 
 ### Contas
 
-- `create_charge` (alteração no caixa e leitura do paciente) grava a conta com os itens; um item com `code` e sem valor usa o preço ativo da tabela do caixa. Com `confirm=True` (padrão) a conta é confirmada na hora.
+- `create_charge` (alteração no caixa e leitura do paciente) grava a conta com os itens; um item com `code` e sem valor usa o preço que vale hoje no item ativo da tabela do caixa (#212). Com `confirm=True` (padrão) a conta é confirmada na hora.
 - Confirmar congela os itens, cria o título a receber no livro (categoria `med_finance.service_revenue`, origem a própria conta, contraparte só por `party_ref` = o `sysid` do paciente, nunca nome nem documento) e publica `charge_confirmed`. Total zero não confirma: cortesia é da agenda (`payment_kind="courtesy"`), não uma conta zerada.
 - `origin_app` (uma origem registrada por `register_charge_origin`) e `origin_key` fazem a mesma origem devolver a mesma conta.
 - `cancel_charge` exige motivo e nenhum pagamento ativo (estorne antes); cancela o título e publica `charge_cancelled`.
@@ -100,7 +104,7 @@ O financeiro não emite documento fiscal: as apps de Receita Saúde (Medvita Pro
 
 ### Páginas
 
-Cancelar a conta, estornar um pagamento e anular um recibo pedem o motivo numa página de confirmação; desativar um item de preço também confirma (#119). "Estornar" só aparece depois de anulado o recibo do pagamento, e "Cancelar a conta" só numa conta sem pagamento. Fechar o caixa tem dois passos: o primeiro mostra o esperado em dinheiro, o contado e a diferença; o segundo fecha. Pagamento, movimento e fechamento recusados voltam com o que foi digitado e o erro no formulário (#120). O recibo impresso tem título, endereço da clínica e a linha de assinatura de quem recebeu (#118).
+Cancelar a conta, estornar um pagamento e anular um recibo pedem o motivo numa página de confirmação; desativar e reativar um item de preço também confirmam (#119, #212). "Estornar" só aparece depois de anulado o recibo do pagamento, e "Cancelar a conta" só numa conta sem pagamento. Fechar o caixa tem dois passos: o primeiro mostra o esperado em dinheiro, o contado e a diferença; o segundo fecha. Pagamento, movimento e fechamento recusados voltam com o que foi digitado e o erro no formulário (#120). O recibo impresso tem título, endereço da clínica e a linha de assinatura de quem recebeu (#118).
 
 **Hora da clínica (#217).** Toda página do financeiro roda no relógio da clínica (`clinic_page` do `med_patients`: o fuso do consultório, senão o padrão da organização, senão o da instância), qualquer que seja o fuso da instância ou o de quem lê: "Caixa aberto desde", a abertura e o fechamento da sessão, a hora de cada pagamento, a data do recibo, o dia do resumo diário e o "hoje" dos filtros. Os instantes gravados e os DTOs da API continuam em UTC.
 
@@ -120,7 +124,9 @@ Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e esc
 | `charges`, `charge_new`, `charge` | Contas com filtro de situação (e "A receber") e vencimento; nova conta (busca de paciente por POST, sem o termo na URL, #147; item da tabela ou descrição livre, vários itens, pagador); a conta com itens, pagamentos, recibos, receber, estornar, confirmar e cancelar. Com o caixa da conta fechado, a conta não mostra o formulário de recebimento: diz "O caixa está fechado." e, para quem escreve no caixa, oferece "Abrir o caixa" com o dinheiro na gaveta, que abre o caixa da conta e volta a ela (#148; o retorno é só o `sysid` da conta, lido pelo serviço) |
 | `collect` | Entrada pela consulta ("Receber", só POST): a conta da consulta |
 | `receipt`, `receipt_print` | Recibo com o valor por extenso, o resumo do selo, o aviso fiscal e "ANULADO" quando for o caso; imprimir (a ação principal); anular |
-| `prices` | Tabela de preços: itens, incluir, desativar |
+| `prices` | Tabela de preços: itens com o valor de hoje e o reajuste agendado, incluir (o exemplo do código é o de cobrança, `consulta`), "Alterar preço", desativar e reativar; as ações só para quem altera a tabela |
+| `price` | Um item (#212): o histórico de preços (vale hoje, agendado, anterior) e, para quem altera a tabela, "Alterar preço" com o valor novo e "Vale a partir de" (hoje, por padrão); o item inativo oferece "Reativar". Quem só lê a tabela lê o histórico, sem as ações, e recebe 404 no envio |
+| `price_deactivate`, `price_reactivate` | Desativar e reativar um item, com confirmação; quem só lê a tabela recebe 404 |
 | `daily`, `receivables` | Resumo do dia (dia anterior e seguinte, imprimível) e contas a receber por atraso (cada faixa leva às contas dela) |
 | `patient_section` | Aba "Financeiro" do paciente: contas e saldo |
 | `setup` | Configuração inicial (administradores) |
@@ -149,6 +155,8 @@ Campo fora da lista é 400; conta ou recibo sem acesso ou de outra organização
 
 - O `setup` prepara o livro com as chaves do financeiro vinculadas, é idempotente pela chave e só o administrador o faz; com o livro desativado, nada é criado.
 - A recepção consulta preços e não os altera; a organização B não vê os preços da A.
+- A Consulta passa de R$ 350,00 para R$ 380,00 a partir de hoje: a conta criada ontem continua R$ 350,00 e a nova sai R$ 380,00; um reajuste futuro só vale a partir da data; vigência anterior à última é recusada.
+- Um item desativado é reativado e volta a entrar em contas novas; incluir o código de outro item diz "Já existe um item com o código consulta." e não grava.
 - Valor negativo, fracionário ou em texto é recusado.
 - Abrir, suprir, sangrar e fechar conferem o esperado e a diferença; cada movimento tem um lançamento no livro.
 - O título da conta confirmada não leva nome nem documento do pagador; a mesma origem devolve a mesma conta.

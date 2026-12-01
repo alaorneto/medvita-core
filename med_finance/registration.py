@@ -18,7 +18,7 @@ def register_price_and_desk_tables() -> None:
     from skeleton.system.record_operations import RecordOperations, register_record_operations
     from skeleton.system.registry import TableSpec, register
 
-    from .models import CashDesk, PriceItem, PriceList
+    from .models import CashDesk, PriceChange, PriceItem, PriceList
 
     register(
         TableSpec(
@@ -40,6 +40,19 @@ def register_price_and_desk_tables() -> None:
             label=_("Itens de preço"),
             scope="organization",
             read_fields=("price_list", "code", "description", "amount", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="price_list",
+        )
+    )
+    register(
+        TableSpec(
+            model=PriceChange,
+            description=_("Histórico de preços de um item: o valor e a data a partir da qual vale."),
+            label=_("Vigências de preço"),
+            scope="organization",
+            read_fields=("price_list", "item", "amount", "valid_from", "changed_by"),
             write_fields=(),
             sensitive_fields=(),
             expose_api=False,

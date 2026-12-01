@@ -320,10 +320,27 @@ class PriceForm(forms.Form):
     code = forms.CharField(
         label=_("Código"),
         max_length=40,
-        help_text=_("O código da cobrança, como no tipo de atendimento da agenda."),
-        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "CONS-01"}),
+        help_text=_(
+            "O código de cobrança do tipo de atendimento da agenda, como consulta. Não muda depois e não se repete "
+            "na tabela."
+        ),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none", "placeholder": "consulta"}),
     )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))
 
     sections = ((None, (("code", 3), ("description", 6), ("amount", 3))),)
+
+
+class PriceChangeForm(forms.Form):
+    """A new price of an item from a day on (#212); the charges already created keep theirs."""
+
+    amount = MoneyField(label=_("Novo valor"))
+    valid_from = forms.DateField(
+        label=_("Vale a partir de"),
+        help_text=_("As contas criadas antes desta data ficam com o preço que tinham."),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+
+    sections = ((None, (("amount", 6), ("valid_from", 6))),)

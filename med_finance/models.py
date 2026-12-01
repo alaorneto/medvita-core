@@ -57,6 +57,28 @@ class PriceItem(OrganizationRecord):
         ordering = ("code", "sysid")
 
 
+class PriceChange(OrganizationRecord):
+    """The amount of a price item from a date on (#212): the history of its prices, never changed.
+
+    The amount of an item on a day is the one of the latest change whose ``valid_from`` is that day
+    or before (the newest recorded wins on the same day). ``PriceItem.amount`` keeps the amount the
+    item was created with; a charge takes the amount in force on its day and keeps it.
+    """
+
+    price_list = models.ForeignKey(PriceList, on_delete=models.PROTECT, related_name="+")
+    item = models.ForeignKey(PriceItem, on_delete=models.PROTECT, related_name="+")
+    amount = models.PositiveBigIntegerField()
+    valid_from = models.DateField()
+    changed_by = models.ForeignKey(
+        "sk_accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    immutable_fields = ("price_list_id", "item_id", "amount", "valid_from", "changed_by_id")
+
+    class Meta(OrganizationRecord.Meta):
+        indexes = [models.Index(fields=("item", "valid_from"), name="med_finance_price_change_item")]
+        ordering = ("valid_from", "created_at", "sysid")
+
+
 class CashDesk(SecuredRecord):
     """A point of payment; it posts to one ledger book and keeps the book accounts of each method.
 
