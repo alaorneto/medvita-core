@@ -44,7 +44,8 @@ def without_icons(html):
 def ready(clinic):
     a = set_up(clinic, clinic.a)
     set_up(clinic, clinic.b)
-    born = timezone.localdate().replace(year=timezone.localdate().year - 10, day=1)
+    # Two months past the tenth birthday: "10 anos" whatever the timezone a page uses (UTC or the clinic's).
+    born = timezone.localdate().replace(year=timezone.localdate().year - 10, day=1) - timedelta(days=60)
     patient = new_patient(clinic, clinic.a, full_name="Paciente do Resumo", birth_date=born, sex="female")
     with clinic.as_user(clinic.a.reception) as actor:
         appointment = SchedulingService().book(
@@ -160,6 +161,7 @@ def test_tabs_go_by_use(ready):
         "summary",
         "med_scheduling.appointments",
         "med_records.chart",
+        "med_records.labs",
         "med_finance.account",
         "registration",
         "timeline",
@@ -183,7 +185,7 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
             )
             main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Cadastro"]
-            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 7
+            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 8
             sub = re.search(r'<nav class="link-tabs patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
             assert re.findall(r">([^<>]+)</a>", sub) == list(names.values())

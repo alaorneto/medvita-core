@@ -6,7 +6,18 @@
 
 from django import template
 
-from ..models import AccessLog, Allergy, Encounter, EntryTemplate, Medication
+from ..models import (
+    AccessLog,
+    Allergy,
+    Encounter,
+    EntryTemplate,
+    LabCategory,
+    LabPregnancy,
+    LabResult,
+    LabResultSet,
+    LabSex,
+    Medication,
+)
 
 register = template.Library()
 
@@ -18,6 +29,12 @@ CHOICES = {
     "access_action": AccessLog.Action,
     "template_kind": EntryTemplate.Kind,
     "encounter_kind": Encounter.Kind,
+    "lab_category": LabCategory,
+    "lab_sex": LabSex,
+    "lab_pregnancy": LabPregnancy,
+    "lab_flag": LabResult.Flag,
+    "result_sex": LabResultSet.Sex,
+    "result_pregnancy": LabResultSet.Pregnancy,
 }
 
 # The core's status_badge and marker read fixed maps (#121): a state or marker of this app is shown with a core code
@@ -44,6 +61,21 @@ TONES = {
     ("medication_status", "active"): "brand",
     ("medication_status", "suspended"): "warning",
     ("medication_status", "ended"): "neutral",
+    # An item of the archive's own lab catalog (#186): active or deactivated.
+    ("lab_item", "True"): "success",
+    ("lab_item", "False"): "neutral",
+    # A lab order (#187): a draft, or issued as an exam request document.
+    ("lab_order", "draft"): "neutral",
+    ("lab_order", "issued"): "success",
+    # A lab result set (#188): a draft, confirmed, or corrected by a newer confirmed set.
+    ("lab_results", "draft"): "neutral",
+    ("lab_results", "confirmed"): "success",
+    ("lab_results", "superseded"): "neutral",
+    # A result against its photographed range: out of it asks attention, no comparison is neutral.
+    ("lab_flag", "low"): "warning",
+    ("lab_flag", "high"): "warning",
+    ("lab_flag", "normal"): "success",
+    ("lab_flag", "unknown"): "neutral",
 }
 
 

@@ -10,10 +10,11 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import NON_FIELD_ERRORS
+from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from .models import Allergy, Archive, Encounter, Medication
+from .models import Allergy, Archive, Encounter, LabCategory, LabPregnancy, LabSex, Medication
 
 
 def _date():
@@ -402,6 +403,191 @@ class TemplateForm(PrivateForm):
     def __init__(self, *args, kinds=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["document_kind"].choices = [(item.code, str(item.label)) for item in kinds]
+
+
+# The keys of the lab catalog services whose field has another name on the catalog page (#186).
+LAB_ALIASES = {
+    "marker_ref": "marker",
+    "marker_refs": "markers",
+    "age_min_months": "age_min_years",
+    "age_max_months": "age_max_years",
+}
+
+
+class LabRangeForm(PrivateForm):
+    """A reference range of the clinic's laboratory: ages in whole years, limits with a comma or a point."""
+
+    marker = forms.ChoiceField(label=_("Marcador"))
+    lab_name = forms.CharField(label=_("Laboratório"), max_length=120)
+    sex = forms.ChoiceField(label=_("Sexo"), choices=LabSex.choices, initial=LabSex.ANY)
+    pregnancy = forms.ChoiceField(label=_("Gestação"), choices=LabPregnancy.choices, initial=LabPregnancy.ANY)
+    age_min_years = forms.IntegerField(label=_("A partir de (anos)"), min_value=0, max_value=150, required=False)
+    age_max_years = forms.IntegerField(
+        label=_("Até antes de (anos)"),
+        min_value=1,
+        max_value=150,
+        required=False,
+        help_text=_("Vazio: sem limite. A faixa vale até o dia anterior a essa idade."),
+    )
+    low = forms.CharField(label=_("Limite inferior"), max_length=20, required=False)
+    high = forms.CharField(label=_("Limite superior"), max_length=20, required=False)
+    label = forms.CharField(
+        label=_("Rótulo"), max_length=120, required=False, help_text=_("Por exemplo, Mulher adulta.")
+    )
+
+    sections = (
+        (
+            _("Faixa do laboratório"),
+            (
+                ("marker", 6),
+                ("lab_name", 6),
+                ("sex", 4),
+                ("pregnancy", 4),
+                ("age_min_years", 2),
+                ("age_max_years", 2),
+                ("low", 3),
+                ("high", 3),
+                ("label", 6),
+            ),
+        ),
+    )
+
+    def __init__(self, *args: Any, markers: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["marker"].choices = [(item.ref, f"{item.name} ({item.unit})") for item in markers]
+        for name in ("low", "high"):
+            self.fields[name].widget.attrs["inputmode"] = "decimal"
+
+
+class LabMarkerForm(PrivateForm):
+    code = forms.CharField(
+        label=_("Código"),
+        max_length=40,
+        help_text=_("Letras minúsculas sem acento, números e _, como omega3_index."),
+    )
+    name = forms.CharField(label=_("Nome"), max_length=120)
+    unit = forms.CharField(label=_("Unidade"), max_length=20)
+    category = forms.ChoiceField(label=_("Categoria"), choices=LabCategory.choices, initial=LabCategory.OTHER)
+    decimals = forms.TypedChoiceField(
+        label=_("Casas decimais"), choices=[(str(value), str(value)) for value in range(5)], coerce=int, initial="0"
+    )
+    loinc = forms.CharField(
+        label=_("Código LOINC"), max_length=10, required=False, help_text=_("Deixe vazio se não tiver certeza.")
+    )
+
+    sections = (
+        (
+            _("Marcador"),
+            (("code", 4), ("name", 8), ("unit", 3), ("decimals", 3), ("category", 6), ("loinc", 4)),
+        ),
+    )
+
+
+class LabPanelForm(PrivateForm):
+    code = forms.CharField(label=_("Código"), max_length=40, help_text=_("Letras minúsculas sem acento, números e _."))
+    name = forms.CharField(label=_("Nome"), max_length=120)
+    markers = forms.MultipleChoiceField(
+        label=_("Marcadores"), widget=Boxes, help_text=_("O painel lista os marcadores na ordem desta lista.")
+    )
+    personal = forms.BooleanField(label=_("Só para mim"), required=False)
+
+    sections = ((_("Painel"), (("code", 4), ("name", 8), ("markers", 12), ("personal", 12))),)
+
+    def __init__(self, *args: Any, markers: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["markers"].choices = [(item.ref, f"{item.name} ({item.unit})") for item in markers]
+
+
+class LabOrderForm(PrivateForm):
+    """The lab order draft (#187): the clinical indication and the search of loose markers.
+
+    The checked markers of the search and the panel of each button are read by the view from the
+    POST and checked by the service; the search term goes only by POST, never to the URL.
+    """
+
+    clinical_indication = forms.CharField(
+        label=_("Indicação clínica"),
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=_("Sai no pedido impresso, depois dos exames."),
+    )
+    query = forms.CharField(
+        label=_("Buscar marcador (nome, código ou LOINC)"),
+        max_length=100,
+        required=False,
+        widget=forms.SearchInput(attrs={"spellcheck": "false", "aria-describedby": "query-hint"}),
+    )
+
+
+# The keys of the lab results service whose field has another name on the pages (#188).
+LAB_RESULTS_ALIASES = {"order_id": "order", "attachment_id": "attachment"}
+
+
+class NewLabResultsForm(PrivateForm):
+    """A new set of lab results (#188): the collection, the laboratory, the order, the report and the pregnancy.
+
+    The pregnancy is asked only when no app informs it and the patient is not of the male sex; the
+    view removes the field otherwise. Orders and attachments are those of the chart, by ``sysid``.
+    """
+
+    collected_on = forms.DateField(label=_("Data da coleta"), widget=_date())
+    lab_name = forms.CharField(
+        label=_("Laboratório"),
+        max_length=120,
+        required=False,
+        help_text=_("Com o nome, valem as faixas desse laboratório cadastradas no catálogo de exames."),
+    )
+    order = forms.ChoiceField(label=_("Pedido de exames"), required=False)
+    attachment = forms.ChoiceField(label=_("Laudo anexado ao prontuário"), required=False)
+    pregnancy = forms.ChoiceField(
+        label=_("Gestação na data da coleta"),
+        choices=(
+            ("none", _("Fora da gestação")),
+            ("t1", _("1º trimestre")),
+            ("t2", _("2º trimestre")),
+            ("t3", _("3º trimestre")),
+        ),
+        initial="none",
+        widget=Radios,
+        help_text=_("Escolhe as faixas de referência de gestante."),
+    )
+
+    sections = (
+        (
+            _("Coleta"),
+            (("collected_on", 4), ("lab_name", 8), ("order", 6), ("attachment", 6), ("pregnancy", 12)),
+        ),
+    )
+
+    def __init__(
+        self, *args: Any, orders: Any = (), attachments: Any = (), ask_pregnancy: bool = True, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["order"].choices = [
+            ("", _("Lançamento avulso")),
+            *((str(item.sysid), item.code) for item in orders),
+        ]
+        self.fields["attachment"].choices = [
+            ("", _("Sem laudo anexado")),
+            *(
+                (str(item.sysid), f"{item.filename} · {timezone.localtime(item.created_at):%d/%m/%Y}")
+                for item in attachments
+            ),
+        ]
+        if not ask_pregnancy:
+            del self.fields["pregnancy"]
+
+
+class LabResultsForm(PrivateForm):
+    """The search of loose markers in the results editor (#188); the values of each row are read by the view."""
+
+    query = forms.CharField(
+        label=_("Buscar marcador (nome, código ou LOINC)"),
+        max_length=100,
+        required=False,
+        widget=forms.SearchInput(attrs={"spellcheck": "false", "aria-describedby": "query-hint"}),
+    )
 
 
 ARCHIVE_KINDS = Archive.Kind

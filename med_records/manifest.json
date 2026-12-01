@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0020_record_infrastructure"
+      "0026_record_infrastructure"
     ]
   },
   "name": "Prontuário",
@@ -73,6 +73,16 @@
           "scope": "organization",
           "section_id": "settings",
           "url_name": "med_records:screen_archives"
+        },
+        {
+          "id": "labs",
+          "kind": "custom",
+          "label": "Catálogo de exames",
+          "order": 20,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_records:screen_lab_catalog"
         }
       ],
       "sections": [

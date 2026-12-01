@@ -48,6 +48,14 @@ Record an item consumed in the actor's draft: one an active provider offers the 
 - **Erros:** NotFound; Forbidden para quem não é o autor; InvalidInput para provedor ou item não oferecido, quantidade fora de 0 a 99999 com até três casas ou lote acima de 40 caracteres; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** grava o item e sobe a revisão do atendimento.
 
+#### `add_lab_order_items(*, actor, order_id, panel_code=None, marker_refs=(), expected_revision) -> LabOrderInfo`
+
+Add to the actor's lab order draft the markers of a panel, loose markers, or both.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para painel ou marcador fora do escopo (nada é gravado); InvalidInput sem painel nem marcador, para painel desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado e mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
+- **Efeitos:** grava os itens novos no fim do pedido e sobe a revisão do pedido.
+
 #### `add_medication(*, actor, chart_id, name, dose='', route='', frequency='', started_on=None, note='', idempotency_key) -> MedicationInfo`
 
 Record a medication in use on the chart.
@@ -128,6 +136,14 @@ The charts of a patient in the archives the actor reads.
 - **Erros:** InvalidInput para identificador inválido.
 - **Efeitos:** nenhum.
 
+#### `confirm_lab_results(*, actor, result_set_id, expected_revision) -> LabResultSetInfo`
+
+Confirm the actor's draft: the set is sealed with its results and the ranges photographed in them.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("empty") sem resultado; Conflict("superseded") para a correção de um conjunto que outra correção confirmada já substituiu; Conflict("confirmed") ou Conflict("stale_revision").
+- **Efeitos:** grava ``confirmed`` e a hora, sela o conjunto com os resultados e publica ``lab_results_confirmed`` com ``code``, ``chart``, ``patient``, ``status``, ``supersedes`` e ``seal_digest`` (nunca marcador, valor nem faixa).
+
 #### `consumable_items(*, actor, encounter_id) -> tuple[ConsumableOption, ...]`
 
 The items the providers of active apps offer the actor to record in the encounter.
@@ -143,6 +159,30 @@ Create one more clinical archive, written by the groups and people informed.
 - **Autorização:** a capacidade ``access.manage`` e ``create`` em med_records.archive.
 - **Erros:** Forbidden; InvalidInput para nome ou tipo inválidos, dono que não é membro ativo ou listas longas demais.
 - **Efeitos:** cria o arquivo privado (dono ``owner_user_id`` ou o ator) e concede leitura e alteração aos grupos e pessoas. A mesma chave devolve o já criado.
+
+#### `create_lab_marker(*, actor, archive_id, code, name, unit, category='other', decimals=0, loinc='', idempotency_key) -> LabMarkerInfo`
+
+Create a marker of the archive's own catalog (one the reference catalog does not have).
+
+- **Autorização:** alteração no arquivo.
+- **Erros:** NotFound para arquivo ilegível; Forbidden sem alteração; InvalidInput para código, nome, unidade, categoria, casas decimais ou LOINC inválidos, e para código já usado no arquivo ou no catálogo de referência.
+- **Efeitos:** grava o marcador ativo. A mesma chave devolve o já criado.
+
+#### `create_lab_panel(*, actor, archive_id, code, name, marker_refs, personal=False, idempotency_key) -> LabPanelInfo`
+
+Create a panel of the archive's own catalog, shared in the archive or personal, with ordered markers.
+
+- **Autorização:** alteração no arquivo; os marcadores são do catálogo ou do mesmo arquivo.
+- **Erros:** NotFound para arquivo ilegível; Forbidden sem alteração; InvalidInput para código ou nome inválidos, código repetido entre os painéis que o ator vê no arquivo, nenhum ou mais de 60 marcadores, marcador desconhecido, desativado ou repetido.
+- **Efeitos:** grava o painel ativo; pessoal, só o autor o vê e altera. A mesma chave devolve o já criado.
+
+#### `create_lab_range(*, actor, archive_id, marker_ref, lab_name, sex='any', age_min_months=None, age_max_months=None, pregnancy='any', low=None, high=None, label='', idempotency_key) -> LabRangeInfo`
+
+Record a reference range of the clinic's laboratory for a catalog or own marker; active, it wins over the catalog's.
+
+- **Autorização:** alteração no arquivo; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para arquivo ou marcador ilegíveis; Forbidden sem alteração; InvalidInput para laboratório vazio, sexo, gestação, idades, limites ou rótulo inválidos, nenhum limite, limite inferior acima do superior, gestação no sexo masculino e faixa ativa repetida do mesmo laboratório para o mesmo público.
+- **Efeitos:** grava a faixa ativa. A mesma chave devolve a já criada.
 
 #### `create_template(*, actor, name, kind, archive_id=None, specialty='', sections=(), document_kind='', body='', personal=False, idempotency_key) -> TemplateInfo`
 
@@ -192,6 +232,22 @@ Start a draft document written by the actor, from the kind's default text or a t
 - **Erros:** NotFound; Forbidden; InvalidInput para tipo desconhecido, modelo de outro tipo, atendimento de outro prontuário ou texto longo demais.
 - **Efeitos:** cria o rascunho com o código da sequência e atualiza o último registro do prontuário. A mesma chave devolve o mesmo rascunho.
 
+#### `draft_lab_order(*, actor, chart_id, clinical_indication='', encounter_id=None, idempotency_key) -> LabOrderInfo`
+
+Start a lab order draft written by the actor, from the chart or from one of its encounters.
+
+- **Autorização:** alteração no arquivo do prontuário; com ``encounter_id``, leitura do atendimento.
+- **Erros:** NotFound para prontuário ou atendimento ilegíveis; Forbidden sem alteração no arquivo; InvalidInput para indicação clínica acima de 2.000 caracteres ou atendimento de outro prontuário.
+- **Efeitos:** cria o rascunho com o código da sequência ``med_records.lab_order`` e atualiza o último registro do prontuário. A mesma chave devolve o mesmo rascunho.
+
+#### `draft_lab_results(*, actor, chart_id, collected_on, lab_name='', order_id=None, attachment_id=None, pregnancy=None, idempotency_key) -> LabResultSetInfo`
+
+Start a draft of lab results of one collection, written by the actor, loose or from an issued lab order.
+
+- **Autorização:** alteração no arquivo do prontuário; leitura do cadastro do paciente; o anexo é do prontuário.
+- **Erros:** NotFound para prontuário ou paciente ilegíveis; Forbidden sem alteração no arquivo; InvalidInput para data de coleta ausente, futura ou antes do nascimento, laboratório acima de 120 caracteres, gestação fora das opções (ou um trimestre no sexo masculino), pedido desconhecido, de outro prontuário ou em rascunho e anexo que não é do prontuário.
+- **Efeitos:** cria o rascunho com o código da sequência ``med_records.lab_results`` e atualiza o último registro do prontuário. A mesma chave devolve o mesmo rascunho.
+
 #### `encounter(*, actor, encounter_id) -> EncounterInfo`
 
 One encounter with its sections and signed addenda; the read is recorded in the trail.
@@ -231,6 +287,110 @@ Issue the actor's draft document: photograph the author, seal it and publish ``d
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
 - **Efeitos:** grava data de emissão, nome e conselho, sela e publica o evento (sem título nem texto).
+
+#### `issue_lab_order(*, actor, order_id, expected_revision) -> LabOrderInfo`
+
+Issue the actor's lab order: the canonical text becomes an exam request document, issued and sealed.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para item fora do escopo; Conflict("empty") sem exame; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
+- **Efeitos:** cria e emite o documento (publica ``document_issued``), grava a emissão no pedido, sela o pedido com os itens e publica ``lab_order_issued`` (sem indicação nem marcadores).
+
+#### `lab_evolution(*, actor, chart_id, marker_ref) -> LabEvolution`
+
+The history of one marker (``lab_marker_history``) with its code, name and unit, for the chart page (#189).
+
+- **Autorização:** leitura do arquivo do prontuário; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+
+#### `lab_latest_summary(*, actor, chart_id) -> LabSetSummary | None`
+
+How many results of the newest confirmed set in use are out of their range (#189), without naming any.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para prontuário ilegível.
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o conjunto).
+
+#### `lab_marker_history(*, actor, chart_id, marker_ref) -> tuple[LabPoint, ...]`
+
+The results of one marker in the chart's confirmed sets, oldest collection first.
+
+- **Autorização:** leitura do arquivo do prontuário; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+
+#### `lab_markers(*, actor, archive_id, query='', category=None, own_only=False, include_inactive=False) -> tuple[LabMarkerInfo, ...]`
+
+Lab markers usable in the archive: the reference catalog's (current version) and the archive's own.
+
+- **Autorização:** leitura do arquivo.
+- **Erros:** NotFound para arquivo ilegível; InvalidInput para busca acima de 100 caracteres ou categoria desconhecida.
+- **Efeitos:** nenhum.
+
+#### `lab_order(*, actor, order_id, printing=False) -> LabOrderInfo`
+
+One lab order with its indication, items and, once issued, the document's text.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para pedido inexistente, de outra organização ou ilegível.
+- **Efeitos:** registra a leitura ou a impressão na trilha do prontuário.
+
+#### `lab_orders(*, actor, chart_id) -> tuple[LabOrderHeader, ...]`
+
+Headers of the chart's lab orders, newest first, without indication nor items.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para prontuário ilegível.
+- **Efeitos:** nenhum.
+
+#### `lab_panels(*, actor, archive_id, own_only=False, include_inactive=False) -> tuple[LabPanelInfo, ...]`
+
+Lab panels usable in the archive: the catalog's (current version), the shared own ones and the actor's personal ones.
+
+- **Autorização:** leitura do arquivo; painéis pessoais de outra pessoa nunca aparecem.
+- **Erros:** NotFound para arquivo ilegível.
+- **Efeitos:** nenhum.
+
+#### `lab_ranges(*, actor, archive_id, marker_ref=None, own_only=False, include_inactive=False) -> tuple[LabRangeInfo, ...]`
+
+Reference ranges of the archive's laboratory first, then the catalog's, of one marker or of all.
+
+- **Autorização:** leitura do arquivo; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para arquivo ou marcador ilegíveis; InvalidInput para referência malformada.
+- **Efeitos:** nenhum.
+
+#### `lab_reference_range(*, actor, archive_id, marker_ref, sex, age_months, pregnancy='none', lab_name='') -> LabRangeInfo | None`
+
+The reference range of the marker for one person: the most specific that applies, or None.
+
+- **Autorização:** leitura do arquivo; um marcador próprio só do mesmo arquivo.
+- **Erros:** NotFound para arquivo ou marcador ilegíveis; InvalidInput para referência malformada, sexo fora de female, male, intersex e unknown, idade fora de 0 a 1800 meses, gestação fora de none, t1, t2 e t3 (ou de um trimestre no sexo masculino) e laboratório acima de 120 caracteres.
+- **Efeitos:** nenhum.
+
+#### `lab_result_set(*, actor, result_set_id) -> LabResultSetInfo`
+
+One lab result set with its photographs, results and, in a draft from an order, the pending markers.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para conjunto inexistente, de outra organização ou ilegível.
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``).
+
+#### `lab_results(*, actor, chart_id) -> tuple[LabResultSetHeader, ...]`
+
+Headers of the chart's lab result sets, newest collection first, without results nor photographs.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para prontuário ilegível.
+- **Efeitos:** nenhum.
+
+#### `lab_table(*, actor, chart_id, columns=8) -> LabTable`
+
+The chart's results as markers by collection, for the "Exames" tab (#189).
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
 #### `medications(*, actor, chart_id) -> tuple[MedicationInfo, ...]`
 
@@ -272,6 +432,14 @@ Remove an item recorded in the actor's draft.
 - **Erros:** NotFound; Forbidden; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** exclusão lógica do item e nova revisão do atendimento.
 
+#### `remove_lab_order_item(*, actor, order_id, item_id, expected_revision) -> LabOrderInfo`
+
+Remove one marker of the actor's lab order draft.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound (inclusive item de outro pedido); Forbidden; Conflict("issued") ou Conflict("stale_revision").
+- **Efeitos:** exclusão lógica do item e nova revisão do pedido.
+
 #### `remove_section(*, actor, encounter_id, section_id, expected_revision) -> EncounterInfo`
 
 Remove one section of the actor's draft.
@@ -304,6 +472,14 @@ ICD-10 codes by code prefix (``J45``) or by the words of the description (``asma
 - **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
 - **Efeitos:** nenhum.
 
+#### `set_lab_result(*, actor, result_set_id, marker_ref, value=None, value_text='', range_choice=None, expected_revision) -> LabResultSetInfo`
+
+Write (or rewrite) the result of one marker in the actor's draft, photographing the reference range.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden para quem não é o autor; InvalidInput para valor que não é número com até quatro casas, texto acima de 200 caracteres, marcador desconhecido, malformado ou desativado, faixa que não é do marcador e mais de 100 resultados (a mensagem nunca repete o valor); Conflict("confirmed") ou Conflict("stale_revision").
+- **Efeitos:** grava o resultado (ou a exclusão lógica dele) e sobe a revisão do conjunto.
+
 #### `setup(*, actor, mode='shared', name='', member_group_ids=(), idempotency_key) -> tuple[ArchiveInfo, ...]`
 
 Create the first clinical archives of the organization.
@@ -328,6 +504,14 @@ Start a draft encounter written by the actor; with an arrived appointment, start
 - **Erros:** NotFound para prontuário ou consulta ilegíveis; Forbidden sem alteração no arquivo; InvalidInput para tipo desconhecido (o adendo nasce por ``add_addendum``), data futura, consulta de outro paciente ou modelo que não é de atendimento.
 - **Efeitos:** cria o rascunho com o código da sequência (e as seções do modelo) e atualiza o último registro do prontuário; com a consulta em "chegou", tenta iniciá-la na agenda (recusa da agenda não impede o rascunho). A mesma chave devolve o mesmo rascunho.
 
+#### `supersede_lab_results(*, actor, result_set_id, idempotency_key) -> LabResultSetInfo`
+
+Start a draft that corrects a confirmed set: the same collection, photographs and results, to change.
+
+- **Autorização:** alteração no arquivo do conjunto.
+- **Erros:** NotFound; Forbidden sem alteração no arquivo; Conflict("not_confirmed") para conjunto em rascunho; Conflict("superseded") para conjunto já corrigido (corrija o mais recente).
+- **Efeitos:** cria o rascunho com um código novo. A mesma chave devolve o mesmo rascunho.
+
 #### `templates(*, actor, archive_id=None, kind=None, active_only=True) -> tuple[TemplateInfo, ...]`
 
 Templates of the archives the actor reads: the shared ones and the actor's personal ones.
@@ -351,6 +535,38 @@ Change the title and text of the actor's draft document, with CAS.
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision").
 - **Efeitos:** grava o que mudou.
+
+#### `update_lab_marker(*, actor, marker_id, changes, expected_revision) -> LabMarkerInfo`
+
+Change an own marker (name, unit, category, decimals, LOINC) or deactivate it (``is_active``), with CAS.
+
+- **Autorização:** alteração no arquivo do marcador.
+- **Erros:** NotFound (inclusive marcador do catálogo); Forbidden; InvalidInput para campo desconhecido ou valor inválido; Conflict("stale_revision").
+- **Efeitos:** grava só o que mudou.
+
+#### `update_lab_order(*, actor, order_id, clinical_indication, expected_revision) -> LabOrderInfo`
+
+Change the clinical indication of the actor's lab order draft, with CAS.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden; InvalidInput para indicação acima de 2.000 caracteres; Conflict("issued") ou Conflict("stale_revision").
+- **Efeitos:** grava o que mudou.
+
+#### `update_lab_panel(*, actor, panel_id, changes, expected_revision) -> LabPanelInfo`
+
+Change an own panel (name, ``marker_refs`` in order) or deactivate it (``is_active``), with CAS.
+
+- **Autorização:** alteração no arquivo; painel pessoal, só o autor.
+- **Erros:** NotFound (inclusive painel do catálogo e painel pessoal de outra pessoa); Forbidden; InvalidInput para campo desconhecido ou valor inválido; Conflict("stale_revision").
+- **Efeitos:** grava só o que mudou.
+
+#### `update_lab_range(*, actor, range_id, changes, expected_revision) -> LabRangeInfo`
+
+Change a range of the clinic's laboratory or deactivate it (``is_active``), with CAS.
+
+- **Autorização:** alteração no arquivo da faixa.
+- **Erros:** NotFound (inclusive faixa do catálogo); Forbidden; InvalidInput como em ``create_lab_range`` e para campo desconhecido; Conflict("stale_revision").
+- **Efeitos:** grava só o que mudou.
 
 #### `update_medication(*, actor, medication_id, changes, expected_revision) -> MedicationInfo`
 
@@ -640,6 +856,267 @@ A panel on the page of a signed encounter, after the records app's own content.
 | `description` | `str` |
 | `is_category` | `bool` |
 
+### `LabCell`
+
+One result in the table of the chart's exams (#189): the value, the qualitative text and the mark.
+
+| Campo | Tipo |
+|---|---|
+| `result_set_id` | `UUID` |
+| `value` | `str` |
+| `value_text` | `str` |
+| `unit` | `str` |
+| `flag` | `str` |
+
+### `LabEvolution`
+
+The history of one marker with its name and unit (the current version of a catalog marker).
+
+| Campo | Tipo |
+|---|---|
+| `chart_id` | `UUID` |
+| `marker_ref` | `str` |
+| `marker_code` | `str` |
+| `marker_name` | `str` |
+| `unit` | `str` |
+| `points` | `tuple[LabPoint, ...]` |
+
+### `LabMarkerInfo`
+
+A lab marker: ``ref`` is ``g:<sysid>`` in the reference catalog, ``a:<sysid>`` in the archive's own.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `code` | `str` |
+| `name` | `str` |
+| `unit` | `str` |
+| `loinc` | `str` |
+| `category` | `str` |
+| `decimals` | `int` |
+| `origin` | `str` |
+| `catalog_version` | `str` |
+| `archive_id` | `UUID | None` |
+| `is_active` | `bool` |
+| `revision` | `int` |
+
+### `LabOrderHeader`
+
+A lab order without its indication nor its items (#187): what lists show.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `chart_id` | `UUID` |
+| `patient_id` | `UUID` |
+| `code` | `str` |
+| `status` | `str` |
+| `requested_at` | `datetime` |
+| `author_id` | `UUID` |
+| `encounter_id` | `UUID | None` |
+| `document_id` | `UUID | None` |
+| `item_count` | `int` |
+| `seal_digest` | `str` |
+| `revision` | `int` |
+
+### `LabOrderInfo`
+
+A lab order with its indication and items (clinical content: the read is recorded in the trail).
+
+| Campo | Tipo |
+|---|---|
+| `header` | `LabOrderHeader` |
+| `clinical_indication` | `str` |
+| `items` | `tuple[LabOrderItemInfo, ...]` |
+| `writable` | `bool` |
+| `document` | `DocumentHeader | None` |
+| `text` | `str` |
+
+### `LabOrderItemInfo`
+
+One marker of a lab order: the photograph taken when it was added and the panel that brought it.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `marker_ref` | `str` |
+| `marker_code` | `str` |
+| `marker_name` | `str` |
+| `panel_code` | `str` |
+| `panel_name` | `str` |
+| `position` | `int` |
+
+### `LabPanelInfo`
+
+A lab panel and its ordered ``marker_refs``; an own panel with ``personal`` is only its author's.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `code` | `str` |
+| `name` | `str` |
+| `marker_refs` | `tuple[str, ...]` |
+| `origin` | `str` |
+| `catalog_version` | `str` |
+| `archive_id` | `UUID | None` |
+| `personal` | `bool` |
+| `is_active` | `bool` |
+| `revision` | `int` |
+
+### `LabPoint`
+
+One point of the history of a marker: a result of a confirmed set that no correction replaced.
+
+| Campo | Tipo |
+|---|---|
+| `result_set_id` | `UUID` |
+| `code` | `str` |
+| `collected_on` | `date` |
+| `value` | `str` |
+| `value_text` | `str` |
+| `unit` | `str` |
+| `flag` | `str` |
+| `range_low` | `str` |
+| `range_high` | `str` |
+| `range_label` | `str` |
+
+### `LabRangeInfo`
+
+A reference range: ``low`` and ``high`` are decimals in canonical text (point), ``""`` when open.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `marker_ref` | `str` |
+| `sex` | `str` |
+| `age_min_months` | `int | None` |
+| `age_max_months` | `int | None` |
+| `pregnancy` | `str` |
+| `low` | `str` |
+| `high` | `str` |
+| `label` | `str` |
+| `source` | `str` |
+| `lab_name` | `str` |
+| `origin` | `str` |
+| `catalog_version` | `str` |
+| `archive_id` | `UUID | None` |
+| `is_active` | `bool` |
+| `revision` | `int` |
+
+### `LabResultInfo`
+
+One result with the range photographed when it was entered (clinical content).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `marker_ref` | `str` |
+| `marker_code` | `str` |
+| `marker_name` | `str` |
+| `unit` | `str` |
+| `value` | `str` |
+| `value_text` | `str` |
+| `range_ref` | `str` |
+| `range_low` | `str` |
+| `range_high` | `str` |
+| `range_label` | `str` |
+| `range_source` | `str` |
+| `flag` | `str` |
+| `position` | `int` |
+
+### `LabResultSetHeader`
+
+A lab result set without its results nor the photographs (#188): what lists show.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `chart_id` | `UUID` |
+| `patient_id` | `UUID` |
+| `code` | `str` |
+| `status` | `str` |
+| `collected_on` | `date` |
+| `author_id` | `UUID` |
+| `order_id` | `UUID | None` |
+| `supersedes_id` | `UUID | None` |
+| `superseded_by_code` | `str` |
+| `result_count` | `int` |
+| `confirmed_at` | `datetime | None` |
+| `seal_digest` | `str` |
+| `revision` | `int` |
+
+### `LabResultSetInfo`
+
+A lab result set with its photographs and results (clinical content: the read goes to the trail).
+
+| Campo | Tipo |
+|---|---|
+| `header` | `LabResultSetHeader` |
+| `lab_name` | `str` |
+| `attachment_id` | `UUID | None` |
+| `sex` | `str` |
+| `age_months` | `int | None` |
+| `pregnancy` | `str` |
+| `results` | `tuple[LabResultInfo, ...]` |
+| `pending` | `tuple[LabMarkerInfo, ...]` |
+| `writable` | `bool` |
+
+### `LabScope`
+
+What one rule lets the actor order (#187): marker and panel codes, ``None`` meaning everything.
+
+| Campo | Tipo |
+|---|---|
+| `markers` | `frozenset[str] | None` |
+| `panels` | `frozenset[str] | None` |
+
+### `LabSetSummary`
+
+The newest confirmed set in use, counted: how many results and how many out of their range.
+
+| Campo | Tipo |
+|---|---|
+| `result_set_id` | `UUID` |
+| `code` | `str` |
+| `collected_on` | `date` |
+| `result_count` | `int` |
+| `out_of_range` | `int` |
+
+### `LabTable`
+
+The chart's results as markers by collection (clinical content: the read goes to the trail).
+
+| Campo | Tipo |
+|---|---|
+| `chart_id` | `UUID` |
+| `columns` | `tuple[LabTableColumn, ...]` |
+| `rows` | `tuple[LabTableRow, ...]` |
+| `set_count` | `int` |
+
+### `LabTableColumn`
+
+One collection of the table: a confirmed set that no correction replaced.
+
+| Campo | Tipo |
+|---|---|
+| `result_set_id` | `UUID` |
+| `code` | `str` |
+| `collected_on` | `date` |
+
+### `LabTableRow`
+
+One marker of the table: a cell per column (``None`` without a result in that set).
+
+| Campo | Tipo |
+|---|---|
+| `marker_ref` | `str` |
+| `marker_code` | `str` |
+| `marker_name` | `str` |
+| `unit` | `str` |
+| `cells` | `tuple[LabCell | None, ...]` |
+| `trend` | `str` |
+| `latest_flag` | `str` |
+
 ### `MedicationInfo`
 
 | Campo | Tipo |
@@ -756,8 +1233,10 @@ One section of an encounter template: ``data`` are ``(field, value)`` pairs.
 | `med_records.encounter_signed` | `sign_encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `issue_document` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
 | `med_records.items_consumed` | `sign_encounter`, um por item consumido | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
+| `med_records.lab_order_issued` | `issue_lab_order` (depois do `document_issued` do pedido de exame) | `code`, `chart`, `patient`, `document`, `seal_digest` |
+| `med_records.lab_results_confirmed` | `confirm_lab_results` | `code`, `chart`, `patient`, `status`, `supersedes` (o `sysid` do conjunto corrigido, vazio no primeiro), `seal_digest` |
 
-Nunca conteúdo clínico, título de documento nem nome do paciente. O `kind` de `document_issued` é o código registrado do tipo de documento (`<app_label>.<nome>`): `med_records.certificate`, `med_records.simple_prescription` e os outros básicos, ou o de outra app, que assim sabe o que foi emitido sem ler o prontuário.
+Nunca conteúdo clínico, título de documento, indicação clínica, marcador pedido, resultado, faixa nem nome do paciente. O `kind` de `document_issued` é o código registrado do tipo de documento (`<app_label>.<nome>`): `med_records.certificate`, `med_records.simple_prescription` e os outros básicos, ou o de outra app, que assim sabe o que foi emitido sem ler o prontuário.
 
 ## Pontos de extensão
 
@@ -766,6 +1245,18 @@ Nunca conteúdo clínico, título de documento nem nome do paciente. O `kind` de
 `register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-do-prontuário) `med_records.encounter_panels` e `med_records.document_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_encounter` ou `<code>_document` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., encounter_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. Um painel de link (`url_name`) vira um painel desenhado por `med_records/templates/med_records/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
 
 `record_read(actor=..., chart_id=..., target_app=..., target_table=..., target_id=..., action="read", via="")` (#183) grava na trilha de leitura do prontuário a leitura de conteúdo clínico da própria app (uma avaliação nutricional, um plano alimentar, o que uma contribuição de encaixe mostra), com a mesma origem e a mesma janela de 5 minutos das leituras do prontuário. A app autoriza a própria leitura e chama em seguida; o método autoriza pela leitura do prontuário (`NotFound` para prontuário ilegível, sem gravar), não devolve conteúdo e não lê nada da app. `target_app` é conferida pela pilha de chamadas, como nos registries: uma app não grava em nome de outra nem do prontuário (`Forbidden("foreign_app")`) e precisa estar ativa (`Unavailable`). `target_table` é uma tabela da própria app com `TableSpec` que autoriza as linhas; `action` é `read`, `print` ou `export`; `via` é um código interno curto (`slot:med_patients.header_highlights`), letras minúsculas, `_`, `:` e `.`, sem dado pessoal. Como as leituras deste serviço, grava mesmo com a organização só para leitura. A trilha mostra o nome da app e o rótulo da tabela (o `verbose_name` do modelo).
+
+**Catálogo de exames (#186).** `lab_markers`, `lab_panels` e `lab_ranges` dão o catálogo de referência (versão corrente) e o do arquivo clínico, autorizados pela leitura do arquivo; `lab_reference_range` escolhe a faixa de uma pessoa (gestação vence idade, que vence sexo; a faixa ativa do laboratório da clínica vence a do catálogo; regra completa em `docs/spec.md`, seção "Catálogo de exames"). O pedido e o resultado de exames (#187, #188) guardam o `marker_ref` e fotografam nome, unidade e faixa; um add-on que pede ou interpreta exames lê o catálogo por esses métodos, nunca pelas tabelas.
+
+**Pedido de exames (#187).** `draft_lab_order` abre o rascunho do autor (do prontuário ou de um atendimento dele), `update_lab_order` muda a indicação clínica, `add_lab_order_items` acrescenta os marcadores de um painel (`panel_code`) e/ou marcadores avulsos (`marker_refs`), `remove_lab_order_item` tira um, e `issue_lab_order` emite: o texto canônico de `labs.lab_order_text` (itens agrupados por painel, na ordem em que entraram, e a indicação no fim; o mesmo pedido dá o mesmo texto) vira um documento `med_records.exam_request` por `draft_document` e `issue_document`, que publica `document_issued`, aparece entre os documentos e pode ser substituído e assinado como qualquer outro; o pedido grava a referência ao documento, é selado com os itens e publica `lab_order_issued`. `lab_orders` lista os cabeçalhos (sem indicação nem itens) e `lab_order` devolve o pedido, gravando a leitura ou a impressão na trilha (`view_lab_order`, `print_lab_order`).
+
+**Resultados de exames (#188).** `draft_lab_results` abre o rascunho do autor para uma coleta (`collected_on`), avulso ou de um pedido emitido do mesmo prontuário (`order_id`: os marcadores do pedido aparecem em `pending` até receberem valor), com o laboratório (`lab_name`) e, opcionalmente, o laudo já anexado ao prontuário (`attachment_id`). O conjunto fotografa o sexo e a idade em meses na data da coleta, lidos de `PatientService().header` (sem data de nascimento, a idade fica vazia e só faixas sem idade se aplicam), e a gestação. `set_lab_result` grava o resultado de um marcador: `value` decimal (texto com vírgula ou ponto, `Decimal` ou inteiro, nunca `float`, até quatro casas), gravado em texto canônico com ponto, e/ou `value_text` (qualitativo ou observação); sem os dois, o resultado sai do conjunto. A faixa sugerida é a de `lab_reference_range` para as fotografias e o laboratório do conjunto, ou a escolhida em `range_choice` (outra faixa do marcador, `g:`/`a:`, ou `"none"`); os limites, o rótulo e a fonte são **copiados** no resultado, e a marcação (`low`, `normal`, `high`, `unknown`) compara o valor com essa cópia, então uma versão nova do catálogo ou uma faixa nova do laboratório nunca muda um resultado gravado. `confirm_lab_results` recusa o conjunto vazio (`Conflict("empty")`), sela o conjunto com os resultados e publica `lab_results_confirmed`. Confirmado, nada muda por serviço, modelo ou SQL; a correção é `supersede_lab_results`, um rascunho novo com `supersedes` que copia a coleta, as fotografias e os resultados; confirmado, o antigo traz `superseded_by_code` e sai de `lab_marker_history`. `lab_results` dá os cabeçalhos (sem valores, sem trilha); `lab_result_set` e `lab_marker_history` gravam `view_lab_results` na trilha.
+
+**Exames na página do paciente (#189).** `lab_table` dá os resultados do prontuário como marcadores por coleta para a aba "Exames": as `columns` (1 a 24) coletas mais recentes entre os conjuntos confirmados que nenhuma correção substituiu, da mais antiga para a mais recente, e uma linha por marcador (um do catálogo junta o mesmo código em todas as versões), por nome, com a célula de cada coluna (`LabCell` ou `None`), a tendência entre os dois últimos valores numéricos de todos os conjuntos (`up`, `down`, `stable` ou vazia) e a marcação do mais recente; `set_count` conta todos os conjuntos em uso. `lab_evolution` é `lab_marker_history` com o código, o nome e a unidade do marcador (a versão corrente de um do catálogo), para a página do gráfico. `lab_latest_summary` conta os resultados do conjunto confirmado mais recente e quantos estão fora da faixa (`low` ou `high`), sem nomear nenhum (`None` sem conjunto confirmado): é o destaque "Fora da faixa" da faixa clínica. Os três autorizam pela leitura do arquivo (`NotFound` para quem não lê) e gravam `view_lab_results` na trilha.
+
+`register_pregnancy_status_provider(code, provider)` informa a gestação ativa: `provider(*, actor, patient_id, on)` autoriza pelo serviço da app que registra e devolve o trimestre na data `on` (`"t1"`, `"t2"`, `"t3"`) ou `None` (sem gestação ativa, ou o ator não lê). Em `draft_lab_results`, a resposta de um provedor de app ativa vence o `pregnancy` informado (o primeiro trimestre pela ordem dos códigos; todos `None` dá `none`); um provedor que falha ou devolve outra coisa é ignorado (no log, o código e o tipo do erro), e sem resposta vale o `pregnancy` informado. No sexo masculino a gestação é sempre `none`. Sem provedor ativo, a página pergunta o trimestre.
+
+`register_lab_scope(code, scope)` limita o que um ator pode pedir: `scope(*, actor)` decide pelo serviço da app que registra e devolve `LabScope(markers, panels)`, conjuntos (`frozenset`) de códigos de marcador (do catálogo ou do arquivo) e de painel, `None` para "tudo". Vale em `add_lab_order_items` (o painel e cada marcador) e de novo em `issue_lab_order` (cada item e o painel que o trouxe); fora do escopo, `Forbidden("lab_scope")`, sem gravar nada e sem nomear o exame. Com mais de uma regra de apps ativas, vale a interseção: uma regra só restringe. Uma regra que falha ou devolve outra coisa não deixa pedir nada (falha fechada, no log só o código e o tipo do erro). Sem regra, a única restrição é a do conselho na emissão.
 
 `encounter_panels` e `document_panels` autorizam pela leitura do arquivo (quem não lê recebe `NotFound`, e a página, 404) e listam as contribuições aos encaixes `med_records.encounter_panels` e `med_records.document_panels` com o filtro do núcleo (apps ativas na organização, porta e `visible`), cada uma com os pares que o `context` dela devolve, rodado sem a requisição; um `visible` ou `context` que falha, ou um `context` sem nada a mostrar, deixa só aquele painel de fora e vai para o log pelo código e pelo tipo do erro. Um painel de link de `register_document_panel` sai com `url_name` e `template` vazio, como antes. As páginas não usam esses métodos: rodam os encaixes pelo núcleo.
 
@@ -790,7 +1281,7 @@ As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interfa
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, a aba `med_records.chart` e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_records.records` de `med_patients`, e a ação `med_records.attend` ("Atender", 10) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`.
+Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, as abas `med_records.chart` (30) e `med_records.labs` ("Exames", 34, #189) e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`; o da aba Exames também lê o paciente pelo `PatientService`), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), e a ação `med_records.attend` ("Atender", 10) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`.
 
 ## API REST
 
@@ -803,4 +1294,8 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.2.0 | Painéis de outras apps no atendimento assinado e no documento emitido (`register_encounter_panel`, `register_document_panel`, `encounter_panels`, `document_panels`, `PanelInfo`); itens consumidos no atendimento (`register_consumable_provider`, `ConsumableItem`, `consumable_items`, `add_consumption`, `remove_consumption`, `ConsumptionInput`, `ConsumptionInfo`, `ConsumableOption`, `consumption` no fim de `EncounterInfo`, com padrão, e o evento `items_consumed`); entrada e histórico do prontuário (#133): `my_drafts` e `DraftInfo` (os rascunhos do ator), `encounter_history` e `EncounterLine` (tipos de seção e queixa principal de cada atendimento, com a leitura na trilha) |
 | 0.4.0 | Leitura de conteúdo clínico de outra app na trilha do prontuário (#183): `record_read`; `target_app`, `via`, `target_app_name` e `target_table_label` no fim de `AccessLogEntry`, com padrão |
 | 0.4.0 | Encaixes do prontuário (#176): `med_records.clinical_highlights`, `med_records.chart_overview`, `med_records.encounter_draft_actions`, `med_records.encounter_panels` e `med_records.document_panels`; as páginas do atendimento assinado e do documento emitido desenham os painéis dos encaixes junto com os de `register_encounter_panel` e `register_document_panel` |
+| 0.4.0 | Catálogo de exames (#186): `lab_markers`, `lab_panels`, `lab_ranges`, `lab_reference_range`, `create_lab_marker`, `update_lab_marker`, `create_lab_range`, `update_lab_range`, `create_lab_panel`, `update_lab_panel` e os DTOs `LabMarkerInfo`, `LabRangeInfo` e `LabPanelInfo`; marcadores por `marker_ref` opaco (`g:<sysid>` do catálogo de referência, `a:<sysid>` do arquivo) |
+| 0.4.0 | Pedido de exames (#187): `draft_lab_order`, `update_lab_order`, `add_lab_order_items`, `remove_lab_order_item`, `issue_lab_order`, `lab_orders`, `lab_order`, os DTOs `LabOrderHeader`, `LabOrderItemInfo`, `LabOrderInfo` e `LabScope`, o registry `register_lab_scope` e o evento `lab_order_issued` |
+| 0.4.0 | Resultados de exames (#188): `draft_lab_results`, `set_lab_result`, `confirm_lab_results`, `supersede_lab_results`, `lab_results`, `lab_result_set`, `lab_marker_history`, os DTOs `LabResultSetHeader`, `LabResultInfo`, `LabResultSetInfo` e `LabPoint`, o registry `register_pregnancy_status_provider` e o evento `lab_results_confirmed` |
+| 0.4.0 | Exames na página do paciente (#189): `lab_table`, `lab_evolution`, `lab_latest_summary` e os DTOs `LabCell`, `LabTableColumn`, `LabTableRow`, `LabTable`, `LabEvolution` e `LabSetSummary`; a aba `med_records.labs` e o destaque `med_records.labs_out_of_range` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

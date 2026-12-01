@@ -7,6 +7,7 @@ an app's own tests may only use the other apps' service APIs.
 
 from datetime import UTC, datetime, timedelta
 from itertools import count
+from uuid import uuid4
 
 import pytest
 
@@ -95,6 +96,10 @@ def test_appointment_follows_the_schedule(skeleton_db):
         "entrytemplate",
         "clinicaldocument",
         "accesslog",
+        "laborder",
+        "laborderitem",
+        "labresultset",
+        "labresult",
     ],
 )
 def test_records_tables_follow_the_archive(skeleton_db, table):
@@ -106,6 +111,10 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         Encounter,
         EncounterSection,
         EntryTemplate,
+        LabOrder,
+        LabOrderItem,
+        LabResult,
+        LabResultSet,
         Medication,
         PatientChart,
     )
@@ -121,6 +130,10 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         "entrytemplate": EntryTemplate,
         "clinicaldocument": ClinicalDocument,
         "accesslog": AccessLog,
+        "laborder": LabOrder,
+        "laborderitem": LabOrderItem,
+        "labresultset": LabResultSet,
+        "labresult": LabResult,
     }
     scenario = build_service_scenario(models[table], slug=f"derived-{table}")
 
@@ -202,6 +215,60 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         row.save()
         return row
 
+    def make_lab_order(archive):
+        chart = make_chart(archive)
+        row = LabOrder(
+            organization=archive.organization,
+            chart=chart,
+            patient=chart.patient,
+            code=f"X{next(NUMBERS):08d}",
+            requested_at=datetime(2026, 1, 4, tzinfo=UTC),
+            author=archive.owner,
+            clinical_indication="Rastreio",
+        )
+        row.save()
+        return row
+
+    def make_lab_order_item(archive):
+        row = LabOrderItem(
+            organization=archive.organization,
+            order=make_lab_order(archive),
+            marker_ref=f"g:{uuid4()}",
+            marker_code="tsh",
+            marker_name="TSH",
+        )
+        row.save()
+        return row
+
+    def make_lab_result_set(archive):
+        chart = make_chart(archive)
+        row = LabResultSet(
+            organization=archive.organization,
+            chart=chart,
+            patient=chart.patient,
+            code=f"R{next(NUMBERS):08d}",
+            author=archive.owner,
+            collected_on=datetime(2026, 1, 5, tzinfo=UTC).date(),
+            sex="female",
+            age_months=360,
+        )
+        row.save()
+        return row
+
+    def make_lab_result(archive):
+        row = LabResult(
+            organization=archive.organization,
+            result_set=make_lab_result_set(archive),
+            marker_ref=f"g:{uuid4()}",
+            marker_code="ferritin",
+            marker_name="Ferritina",
+            unit="ng/mL",
+            value="10",
+            flag="low",
+        )
+        row.save()
+        return row
+
     makers = {
         "patientchart": make_chart,
         "encounter": make_encounter,
@@ -211,6 +278,10 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         "entrytemplate": make_template,
         "clinicaldocument": make_document,
         "accesslog": make_log,
+        "laborder": make_lab_order,
+        "laborderitem": make_lab_order_item,
+        "labresultset": make_lab_result_set,
+        "labresult": make_lab_result,
     }
     assert_derived_access_contract(
         child_model=models[table], make_anchor=make_archive, make_child=makers[table], scenario=scenario

@@ -39,23 +39,39 @@ from .extension import (
     DocumentKind,
     DocumentPanel,
     EncounterPanel,
+    LabScope,
     SectionField,
     SectionType,
     _caller_label,
     register_consumable_provider,
     register_document_kind,
+    register_lab_scope,
+    register_pregnancy_status_provider,
     register_section_type,
 )
 from .models import (
     AccessLog,
     Allergy,
     Archive,
+    ArchiveLabMarker,
+    ArchiveLabPanel,
+    ArchiveLabRange,
     ClinicalDocument,
     Encounter,
     EncounterConsumption,
     EncounterSection,
     EntryTemplate,
     Icd10Code,
+    LabCategory,
+    LabMarker,
+    LabOrder,
+    LabOrderItem,
+    LabPanel,
+    LabPregnancy,
+    LabReferenceRange,
+    LabResult,
+    LabResultSet,
+    LabSex,
     Medication,
     PatientChart,
 )
@@ -101,6 +117,25 @@ __all__ = [
     "register_consumable_provider",
     "DraftInfo",
     "EncounterLine",
+    "LabMarkerInfo",
+    "LabRangeInfo",
+    "LabPanelInfo",
+    "LabOrderHeader",
+    "LabOrderItemInfo",
+    "LabOrderInfo",
+    "LabScope",
+    "register_lab_scope",
+    "LabResultSetHeader",
+    "LabResultInfo",
+    "LabResultSetInfo",
+    "LabPoint",
+    "LabCell",
+    "LabTableColumn",
+    "LabTableRow",
+    "LabTable",
+    "LabEvolution",
+    "LabSetSummary",
+    "register_pregnancy_status_provider",
 ]
 
 
@@ -468,6 +503,150 @@ class Icd10Info:
 
 
 @dataclass(frozen=True, slots=True)
+class LabMarkerInfo:
+    """A lab marker: ``ref`` is ``g:<sysid>`` in the reference catalog, ``a:<sysid>`` in the archive's own.
+
+    ``origin`` is ``catalog`` or ``archive``; ``catalog_version`` is empty for an own marker and
+    ``archive_id`` is empty for a catalog one. ``decimals`` is how many places a result shows.
+    """
+
+    ref: str
+    code: str
+    name: str
+    unit: str
+    loinc: str
+    category: str
+    decimals: int
+    origin: str
+    catalog_version: str
+    archive_id: UUID | None
+    is_active: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class LabRangeInfo:
+    """A reference range: ``low`` and ``high`` are decimals in canonical text (point), ``""`` when open.
+
+    Ages are months in ``[age_min_months, age_max_months)``, ``None`` when open. ``source`` is where
+    the catalog took the values from, or the clinic's laboratory (``lab_name``) for an own range.
+    """
+
+    ref: str
+    marker_ref: str
+    sex: str
+    age_min_months: int | None
+    age_max_months: int | None
+    pregnancy: str
+    low: str
+    high: str
+    label: str
+    source: str
+    lab_name: str
+    origin: str
+    catalog_version: str
+    archive_id: UUID | None
+    is_active: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class LabPanelInfo:
+    """A lab panel and its ordered ``marker_refs``; an own panel with ``personal`` is only its author's."""
+
+    ref: str
+    code: str
+    name: str
+    marker_refs: tuple[str, ...]
+    origin: str
+    catalog_version: str
+    archive_id: UUID | None
+    personal: bool
+    is_active: bool
+    revision: int
+
+
+def _global_marker_info(row: LabMarker) -> LabMarkerInfo:
+    return LabMarkerInfo(
+        f"g:{row.pk}",
+        row.code,
+        row.name,
+        row.unit,
+        row.loinc,
+        row.category,
+        row.decimals,
+        "catalog",
+        row.catalog_version,
+        None,
+        True,
+        row.revision,
+    )
+
+
+def _archive_marker_info(row: ArchiveLabMarker) -> LabMarkerInfo:
+    return LabMarkerInfo(
+        f"a:{row.pk}",
+        row.code,
+        row.name,
+        row.unit,
+        row.loinc,
+        row.category,
+        row.decimals,
+        "archive",
+        "",
+        row.archive_id,
+        row.is_active,
+        row.revision,
+    )
+
+
+def _global_range_info(row: LabReferenceRange, marker_ref: str) -> LabRangeInfo:
+    from .labs import decimal_text
+
+    return LabRangeInfo(
+        f"g:{row.pk}",
+        marker_ref,
+        row.sex,
+        row.age_min_months,
+        row.age_max_months,
+        row.pregnancy,
+        decimal_text(row.low),
+        decimal_text(row.high),
+        row.label,
+        row.source,
+        "",
+        "catalog",
+        row.catalog_version,
+        None,
+        True,
+        row.revision,
+    )
+
+
+def _archive_range_info(row: ArchiveLabRange, marker_ref: str) -> LabRangeInfo:
+    from .labs import decimal_text
+
+    return LabRangeInfo(
+        f"a:{row.pk}",
+        marker_ref,
+        row.sex,
+        row.age_min_months,
+        row.age_max_months,
+        row.pregnancy,
+        decimal_text(row.low),
+        decimal_text(row.high),
+        row.label,
+        row.lab_name,
+        row.lab_name,
+        "archive",
+        "",
+        row.archive_id,
+        row.is_active,
+        row.revision,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class TemplateSectionInput:
     """One section of an encounter template: ``data`` are ``(field, value)`` pairs."""
 
@@ -572,6 +751,338 @@ def document_extra(document: ClinicalDocument) -> dict[str, Any]:
             "encounter": document.encounter_id,
             "replaces": document.replaces_id,
         }
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class LabOrderHeader:
+    """A lab order without its indication nor its items (#187): what lists show.
+
+    ``status`` is ``draft`` or ``issued``; ``document_id`` is the exam request document the issue
+    created; ``requested_at`` is the creation of the draft and, once issued, the issue.
+    """
+
+    sysid: UUID
+    chart_id: UUID
+    patient_id: UUID
+    code: str
+    status: str
+    requested_at: datetime
+    author_id: UUID
+    encounter_id: UUID | None
+    document_id: UUID | None
+    item_count: int
+    seal_digest: str
+    revision: int
+
+
+def lab_order_header(row: LabOrder, *, item_count: int) -> LabOrderHeader:
+    return LabOrderHeader(
+        row.pk,
+        row.chart_id,
+        row.patient_id,
+        row.code,
+        row.status,
+        as_utc(row.requested_at),
+        row.author_id,
+        row.encounter_id,
+        row.document_id,
+        item_count,
+        row.seal_digest,
+        row.revision,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabOrderItemInfo:
+    """One marker of a lab order: the photograph taken when it was added and the panel that brought it."""
+
+    sysid: UUID
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    panel_code: str
+    panel_name: str
+    position: int
+
+
+def lab_order_item_info(row: LabOrderItem) -> LabOrderItemInfo:
+    return LabOrderItemInfo(
+        row.pk, row.marker_ref, row.marker_code, row.marker_name, row.panel_code, row.panel_name, row.position
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabOrderInfo:
+    """A lab order with its indication and items (clinical content: the read is recorded in the trail).
+
+    Once issued, ``document`` is the header of the exam request document and ``text`` its sealed
+    text (the canonical text with the patient's name); in a draft both are empty.
+    """
+
+    header: LabOrderHeader
+    clinical_indication: str
+    items: tuple[LabOrderItemInfo, ...]
+    writable: bool
+    document: DocumentHeader | None
+    text: str
+
+
+def lab_order_extra(order: LabOrder) -> dict[str, Any]:
+    """What the seal digest of a lab order covers besides the frozen columns: the references and the items."""
+    rows = LabOrderItem.objects.filter(order_id=order.pk).order_by("sysid")
+    return {
+        "references": {
+            "chart": order.chart_id,
+            "patient": order.patient_id,
+            "author": order.author_id,
+            "encounter": order.encounter_id,
+        },
+        "items": [
+            {
+                "sysid": row.pk,
+                "marker_ref": row.marker_ref,
+                "marker_code": row.marker_code,
+                "marker_name": row.marker_name,
+                "panel_code": row.panel_code,
+                "panel_name": row.panel_name,
+                "position": row.position,
+            }
+            for row in rows
+        ],
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class LabResultSetHeader:
+    """A lab result set without its results nor the photographs (#188): what lists show.
+
+    ``status`` is ``draft`` or ``confirmed``; ``supersedes_id`` is the confirmed set this one corrects
+    and ``superseded_by_code`` the code of the confirmed set that corrected this one (empty while
+    none did). ``order_id`` is the issued lab order the results answer, when any.
+    """
+
+    sysid: UUID
+    chart_id: UUID
+    patient_id: UUID
+    code: str
+    status: str
+    collected_on: date
+    author_id: UUID
+    order_id: UUID | None
+    supersedes_id: UUID | None
+    superseded_by_code: str
+    result_count: int
+    confirmed_at: datetime | None
+    seal_digest: str
+    revision: int
+
+
+def lab_result_set_header(row: LabResultSet, *, result_count: int, superseded_by_code: str = "") -> LabResultSetHeader:
+    return LabResultSetHeader(
+        row.pk,
+        row.chart_id,
+        row.patient_id,
+        row.code,
+        row.status,
+        row.collected_on,
+        row.author_id,
+        row.order_id,
+        row.supersedes_id,
+        superseded_by_code,
+        result_count,
+        as_utc(row.confirmed_at) if row.confirmed_at is not None else None,
+        row.seal_digest,
+        row.revision,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabResultInfo:
+    """One result with the range photographed when it was entered (clinical content).
+
+    ``value`` is the decimal in canonical text (point; empty for a qualitative result) and
+    ``value_text`` the qualitative result or a note. ``range_low`` and ``range_high`` are canonical
+    decimals, empty when open; ``range_ref`` is the range used (``g:``/``a:``), empty without one.
+    ``flag`` is ``low``, ``normal``, ``high`` or ``unknown`` (no value or no range to compare with).
+    """
+
+    sysid: UUID
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    unit: str
+    value: str
+    value_text: str
+    range_ref: str
+    range_low: str
+    range_high: str
+    range_label: str
+    range_source: str
+    flag: str
+    position: int
+
+
+def lab_result_info(row: LabResult) -> LabResultInfo:
+    return LabResultInfo(
+        row.pk,
+        row.marker_ref,
+        row.marker_code,
+        row.marker_name,
+        row.unit,
+        row.value,
+        row.value_text,
+        row.range_ref,
+        row.range_low,
+        row.range_high,
+        row.range_label,
+        row.range_source,
+        row.flag,
+        row.position,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabResultSetInfo:
+    """A lab result set with its photographs and results (clinical content: the read goes to the trail).
+
+    ``sex``, ``age_months`` (``None`` without birth date) and ``pregnancy`` were photographed when the
+    set was created; ``attachment_id`` is the chart attachment with the laboratory's report. In a
+    draft from a lab order, ``pending`` are the ordered markers that have no result yet.
+    """
+
+    header: LabResultSetHeader
+    lab_name: str
+    attachment_id: UUID | None
+    sex: str
+    age_months: int | None
+    pregnancy: str
+    results: tuple[LabResultInfo, ...]
+    pending: tuple[LabMarkerInfo, ...]
+    writable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LabPoint:
+    """One point of the history of a marker: a result of a confirmed set that no correction replaced."""
+
+    result_set_id: UUID
+    code: str
+    collected_on: date
+    value: str
+    value_text: str
+    unit: str
+    flag: str
+    range_low: str
+    range_high: str
+    range_label: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabCell:
+    """One result in the table of the chart's exams (#189): the value, the qualitative text and the mark."""
+
+    result_set_id: UUID
+    value: str
+    value_text: str
+    unit: str
+    flag: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabTableColumn:
+    """One collection of the table: a confirmed set that no correction replaced."""
+
+    result_set_id: UUID
+    code: str
+    collected_on: date
+
+
+@dataclass(frozen=True, slots=True)
+class LabTableRow:
+    """One marker of the table: a cell per column (``None`` without a result in that set).
+
+    ``marker_ref`` is the reference of the newest result (for ``lab_evolution``); ``trend`` goes from
+    the next to last numeric value to the last one in every set (``up``, ``down``, ``stable``; empty
+    with fewer than two); ``latest_flag`` is the mark of the newest result.
+    """
+
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    unit: str
+    cells: tuple[LabCell | None, ...]
+    trend: str
+    latest_flag: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabTable:
+    """The chart's results as markers by collection (clinical content: the read goes to the trail).
+
+    ``columns`` are the newest collections asked for, oldest first; ``set_count`` counts every
+    confirmed set in use, shown or not.
+    """
+
+    chart_id: UUID
+    columns: tuple[LabTableColumn, ...]
+    rows: tuple[LabTableRow, ...]
+    set_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class LabEvolution:
+    """The history of one marker with its name and unit (the current version of a catalog marker)."""
+
+    chart_id: UUID
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    unit: str
+    points: tuple[LabPoint, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LabSetSummary:
+    """The newest confirmed set in use, counted: how many results and how many out of their range."""
+
+    result_set_id: UUID
+    code: str
+    collected_on: date
+    result_count: int
+    out_of_range: int
+
+
+def lab_results_extra(result_set: LabResultSet) -> dict[str, Any]:
+    """What the seal digest of a result set covers besides the frozen columns: the references and the results."""
+    rows = LabResult.objects.filter(result_set_id=result_set.pk).order_by("sysid")
+    return {
+        "references": {
+            "chart": result_set.chart_id,
+            "patient": result_set.patient_id,
+            "author": result_set.author_id,
+            "order": result_set.order_id,
+            "supersedes": result_set.supersedes_id,
+        },
+        "results": [
+            {
+                "sysid": row.pk,
+                "marker_ref": row.marker_ref,
+                "marker_code": row.marker_code,
+                "marker_name": row.marker_name,
+                "unit": row.unit,
+                "value": row.value,
+                "value_text": row.value_text,
+                "range_ref": row.range_ref,
+                "range_low": row.range_low,
+                "range_high": row.range_high,
+                "range_label": row.range_label,
+                "range_source": row.range_source,
+                "flag": row.flag,
+                "position": row.position,
+            }
+            for row in rows
+        ],
     }
 
 
@@ -1094,6 +1605,757 @@ def _attachment_target(actor: Any, chart_id: object, encounter_id: object) -> tu
 
 
 # ------------------------------------------------------------------------------------ service
+
+
+# -------------------------------------------------------------------------- lab catalog (#186)
+
+_LAB_REF = re.compile(r"^([ga]):([0-9a-fA-F-]{32,36})$")
+LAB_SEXES = ("female", "male", "intersex", "unknown")
+LAB_PREGNANCIES = ("none", "t1", "t2", "t3")
+LAB_MARKER_FIELDS = ("name", "unit", "category", "decimals", "loinc", "is_active")
+LAB_RANGE_FIELDS = (
+    "lab_name",
+    "sex",
+    "age_min_months",
+    "age_max_months",
+    "pregnancy",
+    "low",
+    "high",
+    "label",
+    "is_active",
+)
+LAB_PANEL_FIELDS = ("name", "marker_refs", "is_active")
+LAB_LIMIT = 500
+# The English problems of ``labs.check_range_values`` as the field and the message of the service.
+_RANGE_PROBLEMS = {
+    "a pregnancy range cannot be for the male sex.": ("pregnancy", "male_pregnancy"),
+    "age_min_months must be below age_max_months.": ("age_max_months", "ages"),
+    "a range needs low, high or both.": ("low", "no_limit"),
+    "low is above high.": ("high", "low_above_high"),
+}
+
+
+def _range_problem_text(code: str) -> str:
+    texts = {
+        "male_pregnancy": gettext("Faixa de gestação não é do sexo masculino."),
+        "ages": gettext("A idade final deve ser maior que a inicial."),
+        "no_limit": gettext("Informe o limite inferior, o superior ou os dois."),
+        "low_above_high": gettext("O limite superior não pode ser menor que o inferior."),
+    }
+    return texts.get(code, gettext("Escolha uma das opções."))
+
+
+def _lab_ref(value: object, field: str) -> tuple[str, UUID]:
+    """``("g" | "a", sysid)`` of an opaque reference, or InvalidInput."""
+    match = _LAB_REF.fullmatch(value) if isinstance(value, str) else None
+    if match is None:
+        raise InvalidInput({field: [gettext("Referência inválida.")]})
+    return match.group(1), as_uuid(match.group(2), field=field)
+
+
+def _catalog_version() -> str | None:
+    """The current catalog version: the one loaded last (``None`` before the first load)."""
+    return LabMarker.objects.order_by("-created_at", "-sysid").values_list("catalog_version", flat=True).first()
+
+
+def _current_markers(codes: Any = None) -> dict[str, LabMarker]:
+    """The markers of the current catalog version, by code (only ``codes`` when given)."""
+    version = _catalog_version()
+    if version is None:
+        return {}
+    rows = LabMarker.objects.filter(catalog_version=version)
+    if codes is not None:
+        rows = rows.filter(code__in=list(codes))
+    return {row.code: row for row in rows}
+
+
+def _current_global(row: LabMarker) -> LabMarker:
+    """The same marker in the current catalog version, or the row itself when that version dropped it."""
+    return _current_markers((row.code,)).get(row.code, row)
+
+
+def _readable_own_markers(actor: Any, archive: Archive) -> Any:
+    from skeleton.access.policies import authorized_queryset
+
+    return authorized_queryset(ArchiveLabMarker, user=actor, action="read").filter(archive=archive)
+
+
+def _lab_marker(actor: Any, archive: Archive, marker_ref: object, *, field: str = "marker_ref") -> Any:
+    """The marker of a reference: a catalog marker (in its current version) or an own marker of the archive."""
+    kind, pk = _lab_ref(marker_ref, field)
+    if kind == "g":
+        row = LabMarker.objects.filter(pk=pk).first()
+        if row is None:
+            raise NotFound()
+        return _current_global(row)
+    own = _readable_own_markers(actor, archive).filter(pk=pk).first()
+    if own is None:
+        raise NotFound()
+    return own
+
+
+def _marker_ref(row: Any) -> str:
+    return f"{'g' if isinstance(row, LabMarker) else 'a'}:{row.pk}"
+
+
+def _visible_lab_panels(actor: Any, archive: Archive) -> Any:
+    """The own panels of the archive the actor sees: the shared ones and the actor's personal ones."""
+    from django.db.models import Q
+
+    from skeleton.access.policies import authorized_queryset
+
+    return authorized_queryset(ArchiveLabPanel, user=actor, action="read").filter(
+        Q(author__isnull=True) | Q(author_id=actor.pk), archive=archive
+    )
+
+
+def _own_ranges(actor: Any, archive: Archive, marker: Any = None) -> Any:
+    """The own ranges of the archive; with a catalog marker, those of its code in any catalog version."""
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(ArchiveLabRange, user=actor, action="read").filter(archive=archive)
+    if isinstance(marker, LabMarker):
+        rows = rows.filter(marker__code=marker.code)
+    elif marker is not None:
+        rows = rows.filter(archive_marker=marker)
+    return rows.select_related("marker")
+
+
+def _own_range_infos(rows: list[ArchiveLabRange]) -> list[LabRangeInfo]:
+    """Own ranges, each with its marker reference: a catalog marker in its current version, or the own marker."""
+    currents = _current_markers({row.marker.code for row in rows if row.marker_id is not None})
+    result = []
+    for row in rows:
+        if row.marker_id is None:
+            ref = f"a:{row.archive_marker_id}"
+        else:
+            ref = _marker_ref(currents.get(row.marker.code, row.marker))
+        result.append(_archive_range_info(row, ref))
+    return result
+
+
+def _range_candidate(row: Any) -> Any:
+    from .labs import RangeCandidate, decimal_text
+
+    return RangeCandidate(
+        key=row,
+        sex=row.sex,
+        age_min_months=row.age_min_months,
+        age_max_months=row.age_max_months,
+        pregnancy=row.pregnancy,
+        tiebreak=(row.label, decimal_text(row.low), decimal_text(row.high), str(row.pk)),
+    )
+
+
+def _lab_text(errors: dict, values: dict, name: str, limit: int, *, required: bool) -> None:
+    if name not in values:
+        return
+    value = values[name]
+    if not isinstance(value, str) or len(value.strip()) > limit:
+        errors[name] = [gettext("Use um texto de até %(limit)s caracteres.") % {"limit": limit}]
+        return
+    values[name] = value.strip()
+    if required and not values[name]:
+        errors[name] = [gettext("Campo obrigatório.")]
+
+
+def _lab_code(errors: dict, values: dict) -> None:
+    from .labs import MARKER_CODE
+
+    if "code" in values and (not isinstance(values["code"], str) or not MARKER_CODE.fullmatch(values["code"])):
+        errors["code"] = [gettext("Use letras minúsculas sem acento, números e _, até 40, começando por letra.")]
+
+
+def _active(errors: dict, values: dict) -> None:
+    if "is_active" in values and not isinstance(values["is_active"], bool):
+        errors["is_active"] = [gettext("Use verdadeiro ou falso.")]
+
+
+def _clean_lab_marker(values: dict[str, Any]) -> dict[str, Any]:
+    from .labs import LOINC, MAX_DECIMALS
+
+    values = dict(values)
+    errors: dict[str, list[str]] = {}
+    _lab_code(errors, values)
+    _lab_text(errors, values, "name", 120, required=True)
+    _lab_text(errors, values, "unit", 20, required=True)
+    _lab_text(errors, values, "loinc", 10, required=False)
+    if "loinc" not in errors and values.get("loinc") and not LOINC.fullmatch(values["loinc"]):
+        errors["loinc"] = [gettext("Código LOINC inválido; deixe vazio se não tiver certeza.")]
+    if "category" in values and values["category"] not in LabCategory.values:
+        errors["category"] = [gettext("Escolha uma das opções.")]
+    if "decimals" in values and (type(values["decimals"]) is not int or not 0 <= values["decimals"] <= MAX_DECIMALS):
+        errors["decimals"] = [gettext("Use de 0 a 4 casas decimais.")]
+    _active(errors, values)
+    if errors:
+        raise InvalidInput(errors)
+    return values
+
+
+def _search_text(code: str, name: str, loinc: str) -> str:
+    from .services import fold
+
+    return fold(f"{code.replace('_', ' ')} {name} {loinc}")[:320]
+
+
+def _clean_lab_range(values: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The range values, checked one by one and then together (with the stored ones on an update)."""
+    from .labs import MAX_AGE_MONTHS, check_range_values, parse_decimal
+
+    values = dict(values)
+    errors: dict[str, list[str]] = {}
+    _lab_text(errors, values, "lab_name", 120, required=True)
+    _lab_text(errors, values, "label", 120, required=False)
+    if "sex" in values and values["sex"] not in LabSex.values:
+        errors["sex"] = [gettext("Escolha uma das opções.")]
+    if "pregnancy" in values and values["pregnancy"] not in LabPregnancy.values:
+        errors["pregnancy"] = [gettext("Escolha uma das opções.")]
+    for name in ("age_min_months", "age_max_months"):
+        value = values.get(name)
+        if name in values and value is not None and (type(value) is not int or not 0 <= value <= MAX_AGE_MONTHS):
+            errors[name] = [gettext("Use meses inteiros de 0 a %(limit)s.") % {"limit": MAX_AGE_MONTHS}]
+    for name in ("low", "high"):
+        if name in values:
+            try:
+                values[name] = parse_decimal(values[name])
+            except ValueError:
+                errors[name] = [gettext("Use um número com até quatro casas decimais.")]
+    _active(errors, values)
+    if errors:
+        raise InvalidInput(errors)
+    merged = {**(current or {}), **values}
+    problem = check_range_values(
+        sex=merged.get("sex", "any"),
+        age_min_months=merged.get("age_min_months"),
+        age_max_months=merged.get("age_max_months"),
+        pregnancy=merged.get("pregnancy", "any"),
+        low=merged.get("low"),
+        high=merged.get("high"),
+    )
+    if problem is not None:
+        field, code = _RANGE_PROBLEMS.get(problem, ("sex", ""))
+        raise InvalidInput({field: [_range_problem_text(code)]})
+    return values
+
+
+def _refuse_repeated_range(
+    archive: Archive, marker: Any, values: dict[str, Any], *, exclude: UUID | None = None
+) -> None:
+    """An active range of the same laboratory, marker, sex, ages and pregnancy already exists: InvalidInput."""
+    rows = ArchiveLabRange.objects.filter(
+        archive=archive,
+        is_active=True,
+        lab_name__iexact=values["lab_name"],
+        sex=values["sex"],
+        age_min_months=values["age_min_months"],
+        age_max_months=values["age_max_months"],
+        pregnancy=values["pregnancy"],
+    )
+    rows = (
+        rows.filter(marker__code=marker.code) if isinstance(marker, LabMarker) else rows.filter(archive_marker=marker)
+    )
+    if exclude is not None:
+        rows = rows.exclude(pk=exclude)
+    if rows.exists():
+        raise InvalidInput(
+            {"lab_name": [gettext("Este laboratório já tem uma faixa ativa deste marcador para o mesmo público.")]}
+        )
+
+
+def _clean_panel_markers(actor: Any, archive: Archive, value: object) -> list[str]:
+    """The ordered references of a panel: 1 to 60, no repeat, each readable in the archive and active."""
+    if not isinstance(value, tuple) or not 1 <= len(value) <= 60:
+        raise InvalidInput({"marker_refs": [gettext("Escolha de 1 a 60 marcadores.")]})
+    refs: list[str] = []
+    for item in value:
+        try:
+            marker = _lab_marker(actor, archive, item, field="marker_refs")
+        except NotFound:
+            raise InvalidInput({"marker_refs": [gettext("Marcador desconhecido.")]}) from None
+        if isinstance(marker, ArchiveLabMarker) and not marker.is_active:
+            raise InvalidInput({"marker_refs": [gettext("Marcador desativado.")]})
+        refs.append(_marker_ref(marker))
+    if len(set(refs)) != len(refs):
+        raise InvalidInput({"marker_refs": [gettext("Marcador repetido no painel.")]})
+    return refs
+
+
+def _own_panel_info(actor: Any, archive: Archive, row: ArchiveLabPanel) -> LabPanelInfo:
+    """An own panel, with each catalog marker in its current version."""
+    refs = []
+    for ref in row.markers:
+        try:
+            refs.append(_marker_ref(_lab_marker(actor, archive, ref)))
+        except (NotFound, InvalidInput):
+            continue  # A marker no longer readable is left out of the panel.
+    return LabPanelInfo(
+        f"a:{row.pk}",
+        row.code,
+        row.name,
+        tuple(refs),
+        "archive",
+        "",
+        row.archive_id,
+        row.author_id is not None,
+        row.is_active,
+        row.revision,
+    )
+
+
+def _global_panel_infos() -> list[LabPanelInfo]:
+    version = _catalog_version()
+    if version is None:
+        return []
+    markers = {row.code: row for row in LabMarker.objects.filter(catalog_version=version)}
+    return [
+        LabPanelInfo(
+            f"g:{row.pk}",
+            row.code,
+            row.name,
+            tuple(_marker_ref(markers[code]) for code in row.markers if code in markers),
+            "catalog",
+            row.catalog_version,
+            None,
+            False,
+            True,
+            row.revision,
+        )
+        for row in LabPanel.objects.filter(catalog_version=version)
+    ]
+
+
+def _lab_marker_row(actor: Any, marker_id: object) -> ArchiveLabMarker:
+    return common.row(actor, ArchiveLabMarker, marker_id, field="marker_id", write=True, lock=True)
+
+
+def _lab_range_row(actor: Any, range_id: object) -> ArchiveLabRange:
+    return common.row(actor, ArchiveLabRange, range_id, field="range_id", write=True, lock=True)
+
+
+def _lab_panel_row(actor: Any, panel_id: object) -> ArchiveLabPanel:
+    """An own panel to change: a personal panel of another person is NotFound, even to who writes the archive."""
+    readable = common.row(actor, ArchiveLabPanel, panel_id, field="panel_id", write=False)
+    if readable.author_id is not None and readable.author_id != actor.pk:
+        raise NotFound()
+    return common.row(actor, ArchiveLabPanel, panel_id, field="panel_id", write=True, lock=True)
+
+
+# --------------------------------------------------------------------------- lab orders (#187)
+
+LAB_ORDER_ITEMS = 100
+INDICATION_LENGTH = 2000
+EXAM_REQUEST = "med_records.exam_request"
+
+
+def _lab_order(actor: Any, order_id: object, *, write: bool = False, lock: bool = False) -> LabOrder:
+    return common.row(actor, LabOrder, order_id, field="order_id", write=write, lock=lock)
+
+
+def _own_lab_order_draft(actor: Any, order_id: object, expected_revision: object) -> LabOrder:
+    """A lab order draft the actor wrote, locked, at the expected revision."""
+    order = _lab_order(actor, order_id, write=True, lock=True)
+    if order.sealed_at is not None:
+        raise Conflict("issued", gettext("O pedido já foi emitido e não muda."))
+    if order.author_id != actor.pk:
+        raise Forbidden(gettext("Só o autor altera o rascunho."))
+    common.check_revision(order, expected_revision)
+    return order
+
+
+def _indication(value: object) -> str:
+    if not isinstance(value, str) or len(value.strip()) > INDICATION_LENGTH:
+        raise InvalidInput(
+            {"clinical_indication": [gettext("Use até %(limit)s caracteres.") % {"limit": INDICATION_LENGTH}]}
+        )
+    return value.strip()
+
+
+def _order_items(actor: Any, order: LabOrder) -> list[LabOrderItem]:
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order=order)
+    return list(rows.order_by("position", "sysid"))
+
+
+def _lab_order_info(actor: Any, order: LabOrder) -> LabOrderInfo:
+    from skeleton.access.policies import authorized_queryset
+
+    items = _order_items(actor, order)
+    writable = (
+        order.sealed_at is None
+        and order.author_id == actor.pk
+        and order.chart.archive_id in _writable_ids(actor, Archive)
+    )
+    document, text = None, ""
+    if order.document_id is not None:
+        row = authorized_queryset(ClinicalDocument, user=actor, action="read").filter(pk=order.document_id).first()
+        if row is not None:
+            document, text = document_header(row, replaced_by_code=_replaced_by(actor, row)), row.body
+    return LabOrderInfo(
+        lab_order_header(order, item_count=len(items)),
+        order.clinical_indication,
+        tuple(lab_order_item_info(row) for row in items),
+        writable,
+        document,
+        text,
+    )
+
+
+def _touch_order(order: LabOrder) -> None:
+    """Bump the order's revision (the CAS of its items) and the chart's last entry."""
+    order.save(update_fields={"updated_at"})
+    _mark_entry(PatientChart.objects.get(pk=order.chart_id))
+
+
+def _usable_marker(actor: Any, archive: Archive, ref: object) -> Any:
+    """A marker an order may use: of the catalog (current version) or an active own marker of the archive."""
+    try:
+        marker = _lab_marker(actor, archive, ref, field="marker_refs")
+    except NotFound:
+        raise InvalidInput({"marker_refs": [gettext("Marcador desconhecido.")]}) from None
+    if isinstance(marker, ArchiveLabMarker) and not marker.is_active:
+        raise InvalidInput({"marker_refs": [gettext("Marcador desativado.")]})
+    return marker
+
+
+def _order_panel(actor: Any, archive: Archive, code: object) -> tuple[str, str, list[Any]]:
+    """``(code, name, markers)`` of a panel the actor sees in the archive, by code.
+
+    An active own panel (the actor's personal one before a shared one) wins over the catalog's of
+    the same code; the markers no longer usable are left out.
+    """
+    from django.db.models import F
+
+    from .labs import MARKER_CODE
+
+    if not isinstance(code, str) or not MARKER_CODE.fullmatch(code):
+        raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
+    own = (
+        _visible_lab_panels(actor, archive)
+        .filter(code=code, is_active=True)
+        .order_by(F("author_id").asc(nulls_last=True), "sysid")
+        .first()
+    )
+    markers: list[Any] = []
+    if own is not None:
+        name = own.name
+        for ref in own.markers:
+            try:
+                markers.append(_usable_marker(actor, archive, ref))
+            except InvalidInput:
+                continue  # A marker gone from the archive or deactivated leaves the panel.
+    else:
+        version = _catalog_version()
+        row = LabPanel.objects.filter(catalog_version=version or "", code=code).first()
+        if row is None:
+            raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
+        name = row.name
+        current = _current_markers(row.markers)
+        markers = [current[item] for item in row.markers if item in current]
+    if not markers:
+        raise InvalidInput({"panel_code": [gettext("O painel não tem nenhum marcador disponível.")]})
+    return code, name, markers
+
+
+def _refuse_outside_scope(actor: Any, items: Any) -> None:
+    """``Forbidden("lab_scope")`` when a rule of an active app does not let the actor order an item.
+
+    ``items`` are ``(marker_code, panel_code)`` pairs. The message names no exam: it is health data.
+    """
+    from .extension import active_lab_scope
+
+    scope = active_lab_scope(actor)
+    if not all(scope.allows(marker_code=marker, panel_code=panel) for marker, panel in items):
+        raise Forbidden(gettext("O pedido tem exame que uma regra da clínica não deixa você pedir."), code="lab_scope")
+
+
+def _suggested_range(
+    actor: Any, archive: Archive, marker: Any, *, sex: str, age_months: int | None, pregnancy: str, lab_name: str
+) -> Any:
+    """The range row for one person: an active range of the clinic's laboratory first, then the catalog's.
+
+    With ``lab_name``, only the ranges of that laboratory compete among the clinic's; an own marker
+    has no catalog range. ``None`` when nothing applies.
+    """
+    from .labs import choose_range
+
+    person = {"sex": sex, "age_months": age_months, "pregnancy": pregnancy}
+    own = _own_ranges(actor, archive, marker).filter(is_active=True)
+    if lab_name.strip():
+        own = own.filter(lab_name__iexact=lab_name.strip())
+    chosen = choose_range((_range_candidate(row) for row in own), **person)
+    if chosen is None and isinstance(marker, LabMarker):
+        chosen = choose_range(
+            (_range_candidate(row) for row in LabReferenceRange.objects.filter(marker=marker)), **person
+        )
+    return None if chosen is None else chosen.key
+
+
+# -------------------------------------------------------------------------- lab results (#188)
+
+LAB_RESULTS_LIMIT = 100
+VALUE_TEXT_LENGTH = 200
+# The most collections the table of the "Exames" tab shows at once (#189).
+LAB_TABLE_COLUMNS = 24
+NO_RANGE = "none"
+_NO_PHOTO = {"range_ref": "", "range_low": "", "range_high": "", "range_label": "", "range_source": ""}
+
+
+def _lab_result_set(actor: Any, result_set_id: object, *, write: bool = False, lock: bool = False) -> LabResultSet:
+    return common.row(actor, LabResultSet, result_set_id, field="result_set_id", write=write, lock=lock)
+
+
+def _own_lab_results_draft(actor: Any, result_set_id: object, expected_revision: object) -> LabResultSet:
+    """A result set draft the actor wrote, locked, at the expected revision."""
+    result_set = _lab_result_set(actor, result_set_id, write=True, lock=True)
+    if result_set.sealed_at is not None:
+        raise Conflict("confirmed", gettext("Os resultados já foram confirmados e não mudam."))
+    if result_set.author_id != actor.pk:
+        raise Forbidden(gettext("Só o autor altera o rascunho."))
+    common.check_revision(result_set, expected_revision)
+    return result_set
+
+
+def _result_rows(actor: Any, result_set: LabResultSet) -> list[LabResult]:
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set=result_set)
+    return list(rows.order_by("position", "sysid"))
+
+
+def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
+    """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did)."""
+    from skeleton.access.policies import authorized_queryset
+
+    rows = (
+        authorized_queryset(LabResultSet, user=actor, action="read")
+        .filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
+        .order_by("-confirmed_at")
+        .values_list("supersedes_id", "code")
+    )
+    return dict(rows)
+
+
+def _live_sets(actor: Any, chart: PatientChart) -> dict[UUID, LabResultSet]:
+    """The chart's confirmed result sets that no confirmed correction replaced, by ``sysid``."""
+    from skeleton.access.policies import authorized_queryset
+
+    confirmed = {
+        row.pk: row
+        for row in authorized_queryset(LabResultSet, user=actor, action="read").filter(
+            chart=chart, status=LabResultSet.Status.CONFIRMED
+        )
+    }
+    replaced = {row.supersedes_id for row in confirmed.values() if row.supersedes_id is not None}
+    return {pk: row for pk, row in confirmed.items() if pk not in replaced}
+
+
+def _set_order(row: LabResultSet) -> tuple:
+    """Oldest collection first; on the same day, the one confirmed first."""
+    return (row.collected_on, row.confirmed_at, str(row.pk))
+
+
+def _marker_points(actor: Any, marker: Any, live: dict[UUID, LabResultSet]) -> tuple[LabPoint, ...]:
+    """The results of ``marker`` in the sets ``live``, oldest first; a catalog marker joins its code in every version."""
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live))
+    if isinstance(marker, LabMarker):
+        rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
+    else:
+        rows = rows.filter(marker_ref=_marker_ref(marker))
+    points = [
+        LabPoint(
+            row.result_set_id,
+            live[row.result_set_id].code,
+            live[row.result_set_id].collected_on,
+            row.value,
+            row.value_text,
+            row.unit,
+            row.flag,
+            row.range_low,
+            row.range_high,
+            row.range_label,
+        )
+        for row in rows
+    ]
+    return tuple(sorted(points, key=lambda item: _set_order(live[item.result_set_id])))
+
+
+def _pending_markers(actor: Any, result_set: LabResultSet, results: list[LabResult]) -> tuple[LabMarkerInfo, ...]:
+    """The markers of the set's lab order that have no result yet (only in a draft)."""
+    from skeleton.access.policies import authorized_queryset
+
+    if result_set.order_id is None or result_set.sealed_at is not None:
+        return ()
+    archive = result_set.chart.archive
+    present = {
+        (row.marker_ref[:1], row.marker_code if row.marker_ref.startswith("g:") else row.marker_ref) for row in results
+    }
+    pending: list[LabMarkerInfo] = []
+    items = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order_id=result_set.order_id)
+    for item in items.order_by("position", "sysid"):
+        try:
+            marker = _lab_marker(actor, archive, item.marker_ref)
+        except (NotFound, InvalidInput):
+            continue  # A marker gone from the archive is no longer pending.
+        if isinstance(marker, LabMarker):
+            key, info = ("g", marker.code), _global_marker_info(marker)
+        elif marker.is_active:
+            key, info = ("a", _marker_ref(marker)), _archive_marker_info(marker)
+        else:
+            continue
+        if key not in present:
+            present.add(key)
+            pending.append(info)
+    return tuple(pending)
+
+
+def _lab_results_info(actor: Any, result_set: LabResultSet) -> LabResultSetInfo:
+    results = _result_rows(actor, result_set)
+    writable = (
+        result_set.sealed_at is None
+        and result_set.author_id == actor.pk
+        and result_set.chart.archive_id in _writable_ids(actor, Archive)
+    )
+    corrected = _correction_codes(actor, [result_set.pk]).get(result_set.pk, "")
+    return LabResultSetInfo(
+        lab_result_set_header(result_set, result_count=len(results), superseded_by_code=corrected),
+        result_set.lab_name,
+        result_set.attachment,
+        result_set.sex,
+        result_set.age_months,
+        result_set.pregnancy,
+        tuple(lab_result_info(row) for row in results),
+        _pending_markers(actor, result_set, results),
+        writable,
+    )
+
+
+def _touch_results(result_set: LabResultSet) -> None:
+    """Bump the set's revision (the CAS of its results) and the chart's last entry."""
+    result_set.save(update_fields={"updated_at"})
+    _mark_entry(PatientChart.objects.get(pk=result_set.chart_id))
+
+
+def _collected_on(value: object) -> date:
+    if type(value) is not date:
+        raise InvalidInput({"collected_on": [gettext("Informe a data da coleta.")]})
+    if value > timezone.localdate():
+        raise InvalidInput({"collected_on": [gettext("A data da coleta não pode ser futura.")]})
+    return value
+
+
+def _lab_name(value: object) -> str:
+    if not isinstance(value, str) or len(value.strip()) > 120:
+        raise InvalidInput({"lab_name": [gettext("Use um texto de até %(limit)s caracteres.") % {"limit": 120}]})
+    return " ".join(value.split())
+
+
+def _patient_photo(actor: Any, chart: PatientChart, collected_on: date) -> tuple[str, int | None]:
+    """``(sex, age in months on the collection day)`` from the patient's registration, by its public service."""
+    from applications.med_patients.service_api import PatientService
+
+    from .labs import age_in_months
+
+    patient = PatientService().header(actor=actor, patient_id=chart.patient_id)
+    sex = patient.sex if patient.sex in LAB_SEXES else "unknown"
+    if patient.birth_date is None:
+        return sex, None
+    try:
+        return sex, age_in_months(patient.birth_date, collected_on)
+    except ValueError:
+        raise InvalidInput({"collected_on": [gettext("A data da coleta não pode ser antes do nascimento.")]}) from None
+
+
+def _pregnancy_photo(actor: Any, chart: PatientChart, sex: str, on: date, informed: object) -> str:
+    """The pregnancy of the set: an active provider's answer wins; without one, what the professional informed."""
+    from .extension import active_pregnancy_status
+
+    if informed is not None and informed not in LAB_PREGNANCIES:
+        raise InvalidInput({"pregnancy": [gettext("Escolha uma das opções.")]})
+    if sex == "male":
+        if informed not in (None, "none"):
+            raise InvalidInput({"pregnancy": [gettext("Escolha uma das opções.")]})
+        return "none"
+    provided = active_pregnancy_status(actor, patient_id=chart.patient_id, on=on)
+    if provided is not None:
+        return provided
+    return str(informed or "none")
+
+
+def _order_for_results(actor: Any, chart: PatientChart, order_id: object) -> LabOrder | None:
+    if order_id is None:
+        return None
+    try:
+        order = _lab_order(actor, order_id)
+    except NotFound:
+        raise InvalidInput({"order_id": [gettext("Pedido de exames desconhecido.")]}) from None
+    if order.chart_id != chart.pk:
+        raise InvalidInput({"order_id": [gettext("O pedido de exames é de outro prontuário.")]})
+    if order.status != LabOrder.Status.ISSUED:
+        raise InvalidInput({"order_id": [gettext("Só um pedido emitido recebe resultados.")]})
+    return order
+
+
+def _chart_attachment(actor: Any, chart: PatientChart, attachment_id: object) -> UUID | None:
+    from skeleton.service_api.files import FileService
+
+    if attachment_id is None:
+        return None
+    pk = as_uuid(attachment_id, field="attachment_id")
+    items = FileService().list(actor=actor, table_key="med_records.patientchart", record_id=chart.pk, page_size=100)
+    if pk not in {item.sysid for item in items.items}:
+        raise InvalidInput({"attachment_id": [gettext("Anexo desconhecido no prontuário.")]})
+    return pk
+
+
+def _result_marker(actor: Any, archive: Archive, ref: object) -> Any:
+    try:
+        return _lab_marker(actor, archive, ref)
+    except NotFound:
+        raise InvalidInput({"marker_ref": [gettext("Marcador desconhecido.")]}) from None
+
+
+def _existing_result(result_set: LabResultSet, marker: Any) -> LabResult | None:
+    """The live result of the marker in the set; a catalog marker matches its code in any catalog version."""
+    rows = LabResult.objects.filter(result_set=result_set)
+    if isinstance(marker, LabMarker):
+        rows = rows.filter(marker_ref__startswith="g:", marker_code=marker.code)
+    else:
+        rows = rows.filter(marker_ref=_marker_ref(marker))
+    return rows.first()
+
+
+def _chosen_range(actor: Any, archive: Archive, marker: Any, choice: str) -> Any:
+    """The range the professional chose instead of the suggested one: a range of the marker, or none."""
+    if choice == NO_RANGE:
+        return None
+    kind, pk = _lab_ref(choice, "range_choice")
+    row = None
+    if kind == "g" and isinstance(marker, LabMarker):
+        row = LabReferenceRange.objects.filter(pk=pk, marker__code=marker.code).first()
+    elif kind == "a":
+        row = _own_ranges(actor, archive, marker).filter(pk=pk, is_active=True).first()
+    if row is None:
+        raise InvalidInput({"range_choice": [gettext("Faixa de referência desconhecida para este marcador.")]})
+    return row
+
+
+def _range_photo(row: Any) -> dict[str, str]:
+    """The copy of a range kept in the result: its reference, limits, label and source."""
+    from .labs import decimal_text
+
+    if row is None:
+        return dict(_NO_PHOTO)
+    own = isinstance(row, ArchiveLabRange)
+    return {
+        "range_ref": f"{'a' if own else 'g'}:{row.pk}",
+        "range_low": decimal_text(row.low),
+        "range_high": decimal_text(row.high),
+        "range_label": row.label,
+        "range_source": (row.lab_name if own else row.source)[:200],
+    }
 
 
 class RecordsService(ServiceAPI):
@@ -1993,6 +3255,380 @@ class RecordsService(ServiceAPI):
                 rows = rows.filter(search_text__contains=word)
         return tuple(Icd10Info(row.code, row.description, row.is_category) for row in rows.order_by("code")[:limit])
 
+    # ------------------------------------------------------------------ lab catalog (#186)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_markers(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        query: str = "",
+        category: str | None = None,
+        own_only: bool = False,
+        include_inactive: bool = False,
+    ) -> tuple[LabMarkerInfo, ...]:
+        """Lab markers usable in the archive: the reference catalog's (current version) and the archive's own.
+
+        ``query`` searches the code, the name and the LOINC without accents; ``own_only`` leaves only
+        the archive's own markers and ``include_inactive`` adds the deactivated ones (the catalog page).
+        Autorização: leitura do arquivo.
+        Erros: NotFound para arquivo ilegível; InvalidInput para busca acima de 100 caracteres ou categoria desconhecida.
+        Efeitos: nenhum.
+        """
+        from .services import fold
+
+        archive = _archive(actor, archive_id)
+        if not isinstance(query, str) or len(query) > 100:
+            raise InvalidInput({"query": [gettext("Use até 100 caracteres.")]})
+        if category is not None and category not in LabCategory.values:
+            raise InvalidInput({"category": [gettext("Categoria desconhecida.")]})
+        words = fold(query).split()[:5]
+        own = _readable_own_markers(actor, archive)
+        if not include_inactive:
+            own = own.filter(is_active=True)
+        rows: list[Any] = []
+        version = None if own_only else _catalog_version()
+        sources = [own] if version is None else [own, LabMarker.objects.filter(catalog_version=version)]
+        for source in sources:
+            for word in words:
+                source = source.filter(search_text__contains=word)
+            if category is not None:
+                source = source.filter(category=category)
+            rows += list(source[:LAB_LIMIT])
+        infos = [_global_marker_info(row) if isinstance(row, LabMarker) else _archive_marker_info(row) for row in rows]
+        return tuple(sorted(infos, key=lambda item: (fold(item.name), item.code, item.origin))[:LAB_LIMIT])
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_panels(
+        self, *, actor: Any, archive_id: UUID, own_only: bool = False, include_inactive: bool = False
+    ) -> tuple[LabPanelInfo, ...]:
+        """Lab panels usable in the archive: the catalog's (current version), the shared own ones and the actor's personal ones.
+
+        Autorização: leitura do arquivo; painéis pessoais de outra pessoa nunca aparecem.
+        Erros: NotFound para arquivo ilegível.
+        Efeitos: nenhum.
+        """
+        from .services import fold
+
+        archive = _archive(actor, archive_id)
+        own = _visible_lab_panels(actor, archive)
+        if not include_inactive:
+            own = own.filter(is_active=True)
+        infos = [_own_panel_info(actor, archive, row) for row in own[:LAB_LIMIT]]
+        if not own_only:
+            infos += _global_panel_infos()
+        return tuple(sorted(infos, key=lambda item: (fold(item.name), item.code, item.origin)))
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_ranges(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        marker_ref: str | None = None,
+        own_only: bool = False,
+        include_inactive: bool = False,
+    ) -> tuple[LabRangeInfo, ...]:
+        """Reference ranges of the archive's laboratory first, then the catalog's, of one marker or of all.
+
+        Autorização: leitura do arquivo; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para arquivo ou marcador ilegíveis; InvalidInput para referência malformada.
+        Efeitos: nenhum.
+        """
+        archive = _archive(actor, archive_id)
+        marker = _lab_marker(actor, archive, marker_ref) if marker_ref is not None else None
+        own = _own_ranges(actor, archive, marker)
+        if not include_inactive:
+            own = own.filter(is_active=True)
+        infos = _own_range_infos(list(own.order_by("lab_name", "sysid")[:LAB_LIMIT]))
+        if own_only or isinstance(marker, ArchiveLabMarker):
+            return tuple(infos)
+        if marker is not None:
+            catalog = LabReferenceRange.objects.filter(marker=marker)
+        else:
+            catalog = LabReferenceRange.objects.filter(catalog_version=_catalog_version() or "")
+        for row in catalog.select_related("marker")[:LAB_LIMIT]:
+            infos.append(_global_range_info(row, f"g:{row.marker_id}"))
+        return tuple(infos)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_reference_range(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        marker_ref: str,
+        sex: str,
+        age_months: int,
+        pregnancy: str = "none",
+        lab_name: str = "",
+    ) -> LabRangeInfo | None:
+        """The reference range of the marker for one person: the most specific that applies, or None.
+
+        Gestação vence idade, que vence sexo: um trimestre vence ``none``, que vence ``any``; a faixa de
+        idade mais estreita vence a mais larga; um sexo vence ``any``. Uma faixa ativa do laboratório da
+        clínica (do arquivo) que se aplica vence a do catálogo; com ``lab_name``, só as daquele
+        laboratório concorrem. ``intersex`` e ``unknown`` só recebem faixas de qualquer sexo.
+        Autorização: leitura do arquivo; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para arquivo ou marcador ilegíveis; InvalidInput para referência malformada,
+        sexo fora de female, male, intersex e unknown, idade fora de 0 a 1800 meses, gestação fora de
+        none, t1, t2 e t3 (ou de um trimestre no sexo masculino) e laboratório acima de 120 caracteres.
+        Efeitos: nenhum.
+        """
+        from .labs import MAX_AGE_MONTHS
+
+        errors: dict[str, list[str]] = {}
+        if sex not in LAB_SEXES:
+            errors["sex"] = [gettext("Escolha uma das opções.")]
+        if type(age_months) is not int or not 0 <= age_months <= MAX_AGE_MONTHS:
+            errors["age_months"] = [gettext("Use meses inteiros de 0 a %(limit)s.") % {"limit": MAX_AGE_MONTHS}]
+        if pregnancy not in LAB_PREGNANCIES or (pregnancy != "none" and sex == "male"):
+            errors["pregnancy"] = [gettext("Escolha uma das opções.")]
+        if not isinstance(lab_name, str) or len(lab_name) > 120:
+            errors["lab_name"] = [gettext("Use um texto de até %(limit)s caracteres.") % {"limit": 120}]
+        if errors:
+            raise InvalidInput(errors)
+        archive = _archive(actor, archive_id)
+        marker = _lab_marker(actor, archive, marker_ref)
+        row = _suggested_range(
+            actor, archive, marker, sex=sex, age_months=age_months, pregnancy=pregnancy, lab_name=lab_name
+        )
+        if isinstance(row, ArchiveLabRange):
+            return _own_range_infos([row])[0]
+        return None if row is None else _global_range_info(row, _marker_ref(marker))
+
+    @service_method(read_only=False, since="0.4.0")
+    def create_lab_marker(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        code: str,
+        name: str,
+        unit: str,
+        category: str = "other",
+        decimals: int = 0,
+        loinc: str = "",
+        idempotency_key: str,
+    ) -> LabMarkerInfo:
+        """Create a marker of the archive's own catalog (one the reference catalog does not have).
+
+        Autorização: alteração no arquivo.
+        Erros: NotFound para arquivo ilegível; Forbidden sem alteração; InvalidInput para código, nome,
+        unidade, categoria, casas decimais ou LOINC inválidos, e para código já usado no arquivo ou no
+        catálogo de referência.
+        Efeitos: grava o marcador ativo. A mesma chave devolve o já criado.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        key = common.key(idempotency_key)
+        values = _clean_lab_marker(
+            {"code": code, "name": name, "unit": unit, "category": category, "decimals": decimals, "loinc": loinc}
+        )
+        archive = _archive(actor, archive_id, write=True)
+        sysid = common.deterministic_id("lab_marker", actor, key)
+        existing = _readable_own_markers(actor, archive).filter(pk=sysid).first()
+        if existing is not None:
+            return _archive_marker_info(existing)
+        if values["code"] in _current_markers((values["code"],)):
+            raise InvalidInput({"code": [gettext("O catálogo de referência já tem este código; use o dele.")]})
+        if ArchiveLabMarker.objects.filter(archive=archive, code=values["code"]).exists():
+            raise InvalidInput({"code": [gettext("Já existe um marcador com este código no arquivo.")]})
+        require_parent_action(ArchiveLabMarker, archive, user=actor, action="create")
+        row = ArchiveLabMarker(
+            sysid=sysid,
+            organization_id=archive.organization_id,
+            archive=archive,
+            search_text=_search_text(values["code"], values["name"], values["loinc"]),
+            **values,
+        )
+        row.save()
+        return _archive_marker_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def update_lab_marker(
+        self, *, actor: Any, marker_id: UUID, changes: tuple[tuple[str, Any], ...], expected_revision: int
+    ) -> LabMarkerInfo:
+        """Change an own marker (name, unit, category, decimals, LOINC) or deactivate it (``is_active``), with CAS.
+
+        O marcador do catálogo de referência não muda pelo serviço: só uma versão nova do catálogo.
+        Autorização: alteração no arquivo do marcador.
+        Erros: NotFound (inclusive marcador do catálogo); Forbidden; InvalidInput para campo
+        desconhecido ou valor inválido; Conflict("stale_revision").
+        Efeitos: grava só o que mudou.
+        """
+        values = common.changes_dict(changes)
+        common.refuse_unknown(values, LAB_MARKER_FIELDS)
+        row = _lab_marker_row(actor, marker_id)
+        common.check_revision(row, expected_revision)
+        values = _clean_lab_marker(values)
+        if {"name", "loinc"} & set(values):
+            values["search_text"] = _search_text(row.code, values.get("name", row.name), values.get("loinc", row.loinc))
+        common.apply_changes(row, values)
+        return _archive_marker_info(row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def create_lab_range(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        marker_ref: str,
+        lab_name: str,
+        sex: str = "any",
+        age_min_months: int | None = None,
+        age_max_months: int | None = None,
+        pregnancy: str = "any",
+        low: str | Decimal | None = None,
+        high: str | Decimal | None = None,
+        label: str = "",
+        idempotency_key: str,
+    ) -> LabRangeInfo:
+        """Record a reference range of the clinic's laboratory for a catalog or own marker; active, it wins over the catalog's.
+
+        ``low`` e ``high`` são decimais em texto (ponto ou vírgula) ou ``Decimal``, nunca ``float``;
+        vazio é limite aberto.
+        Autorização: alteração no arquivo; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para arquivo ou marcador ilegíveis; Forbidden sem alteração; InvalidInput para
+        laboratório vazio, sexo, gestação, idades, limites ou rótulo inválidos, nenhum limite, limite
+        inferior acima do superior, gestação no sexo masculino e faixa ativa repetida do mesmo
+        laboratório para o mesmo público.
+        Efeitos: grava a faixa ativa. A mesma chave devolve a já criada.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        key = common.key(idempotency_key)
+        values = _clean_lab_range(
+            {
+                "lab_name": lab_name,
+                "sex": sex,
+                "age_min_months": age_min_months,
+                "age_max_months": age_max_months,
+                "pregnancy": pregnancy,
+                "low": low,
+                "high": high,
+                "label": label,
+            }
+        )
+        archive = _archive(actor, archive_id, write=True)
+        sysid = common.deterministic_id("lab_range", actor, key)
+        existing = _own_ranges(actor, archive).filter(pk=sysid).first()
+        if existing is not None:
+            return _own_range_infos([existing])[0]
+        marker = _lab_marker(actor, archive, marker_ref)
+        _refuse_repeated_range(archive, marker, values)
+        require_parent_action(ArchiveLabRange, archive, user=actor, action="create")
+        row = ArchiveLabRange(
+            sysid=sysid,
+            organization_id=archive.organization_id,
+            archive=archive,
+            marker=marker if isinstance(marker, LabMarker) else None,
+            archive_marker=marker if isinstance(marker, ArchiveLabMarker) else None,
+            **values,
+        )
+        row.save()
+        return _own_range_infos([row])[0]
+
+    @service_method(read_only=False, since="0.4.0")
+    def update_lab_range(
+        self, *, actor: Any, range_id: UUID, changes: tuple[tuple[str, Any], ...], expected_revision: int
+    ) -> LabRangeInfo:
+        """Change a range of the clinic's laboratory or deactivate it (``is_active``), with CAS.
+
+        Autorização: alteração no arquivo da faixa.
+        Erros: NotFound (inclusive faixa do catálogo); Forbidden; InvalidInput como em
+        ``create_lab_range`` e para campo desconhecido; Conflict("stale_revision").
+        Efeitos: grava só o que mudou.
+        """
+        values = common.changes_dict(changes)
+        common.refuse_unknown(values, LAB_RANGE_FIELDS)
+        row = _lab_range_row(actor, range_id)
+        common.check_revision(row, expected_revision)
+        stored = {name: getattr(row, name) for name in LAB_RANGE_FIELDS}
+        values = _clean_lab_range(values, stored)
+        merged = {**stored, **values}
+        if merged["is_active"]:
+            marker = row.marker if row.marker_id is not None else row.archive_marker
+            _refuse_repeated_range(row.archive, marker, merged, exclude=row.pk)
+        common.apply_changes(row, values)
+        return _own_range_infos([row])[0]
+
+    @service_method(read_only=False, since="0.4.0")
+    def create_lab_panel(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        code: str,
+        name: str,
+        marker_refs: tuple[str, ...],
+        personal: bool = False,
+        idempotency_key: str,
+    ) -> LabPanelInfo:
+        """Create a panel of the archive's own catalog, shared in the archive or personal, with ordered markers.
+
+        Autorização: alteração no arquivo; os marcadores são do catálogo ou do mesmo arquivo.
+        Erros: NotFound para arquivo ilegível; Forbidden sem alteração; InvalidInput para código ou nome
+        inválidos, código repetido entre os painéis que o ator vê no arquivo, nenhum ou mais de 60
+        marcadores, marcador desconhecido, desativado ou repetido.
+        Efeitos: grava o painel ativo; pessoal, só o autor o vê e altera. A mesma chave devolve o já criado.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        key = common.key(idempotency_key)
+        values: dict[str, Any] = {"code": code, "name": name}
+        errors: dict[str, list[str]] = {}
+        _lab_code(errors, values)
+        _lab_text(errors, values, "name", 120, required=True)
+        if errors:
+            raise InvalidInput(errors)
+        archive = _archive(actor, archive_id, write=True)
+        sysid = common.deterministic_id("lab_panel", actor, key)
+        existing = _visible_lab_panels(actor, archive).filter(pk=sysid).first()
+        if existing is not None:
+            return _own_panel_info(actor, archive, existing)
+        markers = _clean_panel_markers(actor, archive, marker_refs)
+        if _visible_lab_panels(actor, archive).filter(code=values["code"]).exists():
+            raise InvalidInput({"code": [gettext("Já existe um painel com este código no arquivo.")]})
+        require_parent_action(ArchiveLabPanel, archive, user=actor, action="create")
+        row = ArchiveLabPanel(
+            sysid=sysid,
+            organization_id=archive.organization_id,
+            archive=archive,
+            code=values["code"],
+            name=values["name"],
+            markers=markers,
+            author_id=actor.pk if personal else None,
+        )
+        row.save()
+        return _own_panel_info(actor, archive, row)
+
+    @service_method(read_only=False, since="0.4.0")
+    def update_lab_panel(
+        self, *, actor: Any, panel_id: UUID, changes: tuple[tuple[str, Any], ...], expected_revision: int
+    ) -> LabPanelInfo:
+        """Change an own panel (name, ``marker_refs`` in order) or deactivate it (``is_active``), with CAS.
+
+        Autorização: alteração no arquivo; painel pessoal, só o autor.
+        Erros: NotFound (inclusive painel do catálogo e painel pessoal de outra pessoa); Forbidden;
+        InvalidInput para campo desconhecido ou valor inválido; Conflict("stale_revision").
+        Efeitos: grava só o que mudou.
+        """
+        values = common.changes_dict(changes)
+        common.refuse_unknown(values, LAB_PANEL_FIELDS)
+        row = _lab_panel_row(actor, panel_id)
+        common.check_revision(row, expected_revision)
+        errors: dict[str, list[str]] = {}
+        _lab_text(errors, values, "name", 120, required=True)
+        _active(errors, values)
+        if errors:
+            raise InvalidInput(errors)
+        if "marker_refs" in values:
+            values["markers"] = _clean_panel_markers(actor, row.archive, values.pop("marker_refs"))
+        common.apply_changes(row, values)
+        return _own_panel_info(actor, row.archive, row)
+
     # ------------------------------------------------------------------ templates
 
     @service_method(read_only=True, since="0.1.0")
@@ -2386,6 +4022,718 @@ class RecordsService(ServiceAPI):
             document.seal_digest,
             as_utc(document.sealed_at) if document.sealed_at else None,
         )
+
+    # ------------------------------------------------------------------ lab orders (#187)
+
+    @service_method(read_only=False, since="0.4.0")
+    def draft_lab_order(
+        self,
+        *,
+        actor: Any,
+        chart_id: UUID,
+        clinical_indication: str = "",
+        encounter_id: UUID | None = None,
+        idempotency_key: str,
+    ) -> LabOrderInfo:
+        """Start a lab order draft written by the actor, from the chart or from one of its encounters.
+
+        Autorização: alteração no arquivo do prontuário; com ``encounter_id``, leitura do atendimento.
+        Erros: NotFound para prontuário ou atendimento ilegíveis; Forbidden sem alteração no arquivo;
+        InvalidInput para indicação clínica acima de 2.000 caracteres ou atendimento de outro prontuário.
+        Efeitos: cria o rascunho com o código da sequência ``med_records.lab_order`` e atualiza o último
+        registro do prontuário. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.access.policies import require_parent_action
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import LAB_ORDER_SEQUENCE
+
+        key = common.key(idempotency_key)
+        indication = _indication(clinical_indication)
+        sysid = common.deterministic_id("lab_order", actor, key)
+        existing = LabOrder.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _lab_order_info(actor, existing)
+        chart = _chart(actor, chart_id, write=True)
+        encounter = None
+        if encounter_id is not None:
+            encounter = _encounter(actor, encounter_id)
+            if encounter.chart_id != chart.pk:
+                raise InvalidInput({"encounter_id": [gettext("O atendimento é de outro prontuário.")]})
+        require_parent_action(LabOrder, chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=LAB_ORDER_SEQUENCE)
+        order = LabOrder(
+            sysid=sysid,
+            organization_id=chart.organization_id,
+            chart=chart,
+            patient_id=chart.patient_id,
+            code=number.formatted,
+            requested_at=timezone.now(),
+            author_id=actor.pk,
+            clinical_indication=indication,
+            encounter=encounter,
+        )
+        order.save()
+        _mark_entry(chart)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def update_lab_order(
+        self, *, actor: Any, order_id: UUID, clinical_indication: str, expected_revision: int
+    ) -> LabOrderInfo:
+        """Change the clinical indication of the actor's lab order draft, with CAS.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden; InvalidInput para indicação acima de 2.000 caracteres;
+        Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: grava o que mudou.
+        """
+        indication = _indication(clinical_indication)
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        if common.apply_changes(order, {"clinical_indication": indication}):
+            _mark_entry(order.chart)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def add_lab_order_items(
+        self,
+        *,
+        actor: Any,
+        order_id: UUID,
+        panel_code: str | None = None,
+        marker_refs: tuple[str, ...] = (),
+        expected_revision: int,
+    ) -> LabOrderInfo:
+        """Add to the actor's lab order draft the markers of a panel, loose markers, or both.
+
+        O painel é procurado pelo código entre os que o ator vê no arquivo (o próprio ativo, pessoal
+        antes do compartilhado, vence o do catálogo); cada item fotografa a referência, o código e o
+        nome do marcador e, quando veio de um painel, o código e o nome dele. Um marcador que o pedido
+        já tem não se repete. Com ``register_lab_scope`` de apps ativas, o painel e cada marcador
+        precisam estar na interseção das regras.
+        Autorização: alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
+        Erros: NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para painel ou
+        marcador fora do escopo (nada é gravado); InvalidInput sem painel nem marcador, para painel
+        desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado e
+        mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: grava os itens novos no fim do pedido e sobe a revisão do pedido.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        if panel_code is not None and not isinstance(panel_code, str):
+            raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
+        if not isinstance(marker_refs, tuple) or len(marker_refs) > LAB_ORDER_ITEMS:
+            raise InvalidInput({"marker_refs": [gettext("Escolha até 100 marcadores.")]})
+        if not panel_code and not marker_refs:
+            raise InvalidInput({"marker_refs": [gettext("Escolha um painel ou ao menos um marcador.")]})
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        archive = order.chart.archive
+        wanted: list[tuple[Any, str, str]] = []
+        if panel_code:
+            code, name, markers = _order_panel(actor, archive, panel_code)
+            wanted += [(marker, code, name) for marker in markers]
+        wanted += [(_usable_marker(actor, archive, ref), "", "") for ref in marker_refs]
+        _refuse_outside_scope(actor, [(marker.code, code) for marker, code, _name in wanted])
+        rows = LabOrderItem.objects.filter(order=order)
+        present = set(rows.values_list("marker_ref", flat=True))
+        position = max(rows.values_list("position", flat=True), default=-1) + 1
+        added = 0
+        for marker, code, name in wanted:
+            ref = _marker_ref(marker)
+            if ref in present:
+                continue
+            if len(present) >= LAB_ORDER_ITEMS:
+                raise InvalidInput({"marker_refs": [gettext("Use até 100 exames por pedido.")]})
+            require_parent_action(LabOrderItem, order, user=actor, action="create")
+            LabOrderItem(
+                organization_id=order.organization_id,
+                order=order,
+                marker_ref=ref,
+                marker_code=marker.code,
+                marker_name=marker.name,
+                panel_code=code,
+                panel_name=name,
+                position=position,
+            ).save()
+            present.add(ref)
+            position += 1
+            added += 1
+        if added:
+            _touch_order(order)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def remove_lab_order_item(
+        self, *, actor: Any, order_id: UUID, item_id: UUID, expected_revision: int
+    ) -> LabOrderInfo:
+        """Remove one marker of the actor's lab order draft.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound (inclusive item de outro pedido); Forbidden; Conflict("issued") ou
+        Conflict("stale_revision").
+        Efeitos: exclusão lógica do item e nova revisão do pedido.
+        """
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        row = LabOrderItem.objects.filter(order=order, pk=as_uuid(item_id, field="item_id")).first()
+        if row is None:
+            raise NotFound()
+        row.delete()
+        _touch_order(order)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def issue_lab_order(self, *, actor: Any, order_id: UUID, expected_revision: int) -> LabOrderInfo:
+        """Issue the actor's lab order: the canonical text becomes an exam request document, issued and sealed.
+
+        O texto é o de ``labs.lab_order_text`` (itens agrupados por painel, depois a indicação clínica),
+        o mesmo para o mesmo pedido; o documento nasce por ``draft_document`` e é emitido por
+        ``issue_document``, então aparece entre os documentos do prontuário e pode ser substituído.
+        As regras de ``register_lab_scope`` são conferidas de novo.
+        Autorização: alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
+        Erros: NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para item fora do
+        escopo; Conflict("empty") sem exame; Conflict("professional_required") sem ficha de
+        profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: cria e emite o documento (publica ``document_issued``), grava a emissão no pedido, sela o
+        pedido com os itens e publica ``lab_order_issued`` (sem indicação nem marcadores).
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.records.sealing import seal_record
+        from skeleton.service_api.events import EventService
+
+        from .labs import OrderLine, lab_order_text
+
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        items = list(LabOrderItem.objects.filter(order=order).order_by("position", "sysid"))
+        if not items:
+            raise Conflict("empty", gettext("O pedido não tem nenhum exame."))
+        professional = SchedulingService().my_professional(actor=actor)
+        if professional is None or not professional.council_label:
+            raise Conflict("professional_required", gettext("Só um profissional com conselho cadastrado emite."))
+        _refuse_outside_scope(actor, [(item.marker_code, item.panel_code) for item in items])
+        text = lab_order_text(
+            [OrderLine(item.marker_name, item.panel_code, item.panel_name) for item in items],
+            indication=order.clinical_indication,
+        )
+        draft = self.draft_document(
+            actor=actor,
+            chart_id=order.chart_id,
+            kind=EXAM_REQUEST,
+            body=text,
+            encounter_id=order.encounter_id,
+            idempotency_key=f"lab-order:{order.pk}",
+        )
+        document = self.issue_document(
+            actor=actor, document_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+        order.status = LabOrder.Status.ISSUED
+        order.document_id = document.header.sysid
+        order.requested_at = document.header.issued_at or timezone.now()
+        order.save(update_fields={"status", "document", "requested_at"})
+        current = LabOrder.objects.get(pk=order.pk)
+        sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=lab_order_extra(current))
+        EventService().publish(
+            actor=actor,
+            event_type="med_records.lab_order_issued",
+            record_id=sealed.pk,
+            data=(
+                ("code", sealed.code),
+                ("chart", str(sealed.chart_id)),
+                ("patient", str(sealed.patient_id)),
+                ("document", str(sealed.document_id)),
+                ("seal_digest", sealed.seal_digest),
+            ),
+        )
+        return _lab_order_info(actor, sealed)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_orders(self, *, actor: Any, chart_id: UUID) -> tuple[LabOrderHeader, ...]:
+        """Headers of the chart's lab orders, newest first, without indication nor items.
+
+        Rascunhos aparecem a todos os leitores do arquivo, marcados como rascunho.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count
+
+        from skeleton.access.policies import authorized_queryset
+
+        chart = _chart(actor, chart_id)
+        rows = list(
+            authorized_queryset(LabOrder, user=actor, action="read")
+            .filter(chart=chart)
+            .order_by("-requested_at", "-sysid")[:200]
+        )
+        counts = dict(
+            authorized_queryset(LabOrderItem, user=actor, action="read")
+            .filter(order_id__in=[row.pk for row in rows])
+            .values("order_id")
+            .annotate(total=Count("sysid"))
+            .values_list("order_id", "total")
+        )
+        return tuple(lab_order_header(row, item_count=counts.get(row.pk, 0)) for row in rows)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_order(self, *, actor: Any, order_id: UUID, printing: bool = False) -> LabOrderInfo:
+        """One lab order with its indication, items and, once issued, the document's text.
+
+        A leitura (ou a impressão, com ``printing``) vai para a trilha do prontuário.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para pedido inexistente, de outra organização ou ilegível.
+        Efeitos: registra a leitura ou a impressão na trilha do prontuário.
+        """
+        from .trail import record_access
+
+        order = _lab_order(actor, order_id)
+        record_access(actor, order.chart, "print_lab_order" if printing else "view_lab_order", order)
+        return _lab_order_info(actor, order)
+
+    # ------------------------------------------------------------------ lab results (#188)
+
+    @service_method(read_only=False, since="0.4.0")
+    def draft_lab_results(
+        self,
+        *,
+        actor: Any,
+        chart_id: UUID,
+        collected_on: date,
+        lab_name: str = "",
+        order_id: UUID | None = None,
+        attachment_id: UUID | None = None,
+        pregnancy: str | None = None,
+        idempotency_key: str,
+    ) -> LabResultSetInfo:
+        """Start a draft of lab results of one collection, written by the actor, loose or from an issued lab order.
+
+        O conjunto fotografa o sexo e a idade em meses no dia da coleta, lidos do cadastro pelo
+        ``PatientService`` (sem data de nascimento, a idade fica vazia e só faixas sem idade se
+        aplicam), e a gestação: a resposta de um provedor ``register_pregnancy_status_provider``
+        ativo vence; sem provedor que responda, vale ``pregnancy`` (``none``, ``t1``, ``t2``, ``t3``;
+        vazio é ``none``), e no sexo masculino é sempre ``none``. Com ``order_id``, os marcadores do
+        pedido aparecem como pendentes até receberem resultado.
+        Autorização: alteração no arquivo do prontuário; leitura do cadastro do paciente; o anexo é do prontuário.
+        Erros: NotFound para prontuário ou paciente ilegíveis; Forbidden sem alteração no arquivo;
+        InvalidInput para data de coleta ausente, futura ou antes do nascimento, laboratório acima de
+        120 caracteres, gestação fora das opções (ou um trimestre no sexo masculino), pedido
+        desconhecido, de outro prontuário ou em rascunho e anexo que não é do prontuário.
+        Efeitos: cria o rascunho com o código da sequência ``med_records.lab_results`` e atualiza o
+        último registro do prontuário. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.access.policies import require_parent_action
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import LAB_RESULTS_SEQUENCE
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("lab_results", actor, key)
+        existing = LabResultSet.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _lab_results_info(actor, existing)
+        collected = _collected_on(collected_on)
+        name = _lab_name(lab_name)
+        chart = _chart(actor, chart_id, write=True)
+        order = _order_for_results(actor, chart, order_id)
+        attachment = _chart_attachment(actor, chart, attachment_id)
+        sex, age_months = _patient_photo(actor, chart, collected)
+        situation = _pregnancy_photo(actor, chart, sex, collected, pregnancy)
+        require_parent_action(LabResultSet, chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=LAB_RESULTS_SEQUENCE)
+        result_set = LabResultSet(
+            sysid=sysid,
+            organization_id=chart.organization_id,
+            chart=chart,
+            patient_id=chart.patient_id,
+            code=number.formatted,
+            author_id=actor.pk,
+            collected_on=collected,
+            lab_name=name,
+            order=order,
+            attachment=attachment,
+            sex=sex,
+            age_months=age_months,
+            pregnancy=situation,
+        )
+        result_set.save()
+        _mark_entry(chart)
+        return _lab_results_info(actor, result_set)
+
+    @service_method(read_only=False, since="0.4.0")
+    def set_lab_result(
+        self,
+        *,
+        actor: Any,
+        result_set_id: UUID,
+        marker_ref: str,
+        value: str | Decimal | int | None = None,
+        value_text: str = "",
+        range_choice: str | None = None,
+        expected_revision: int,
+    ) -> LabResultSetInfo:
+        """Write (or rewrite) the result of one marker in the actor's draft, photographing the reference range.
+
+        ``value`` é um decimal (texto com vírgula ou ponto, ``Decimal`` ou inteiro; nunca ``float``),
+        gravado em texto canônico com ponto; ``value_text`` é o resultado qualitativo ou uma nota do
+        laudo (até 200 caracteres). Sem ``value`` nem ``value_text``, o resultado do marcador sai do
+        conjunto. A faixa é a sugerida para as fotografias do conjunto e o laboratório dele (a do
+        laboratório da clínica vence a do catálogo), ou ``range_choice``: a referência de outra faixa
+        do marcador (``g:``/``a:``, de ``lab_ranges``) ou ``"none"`` (sem faixa). Os limites, o rótulo
+        e a fonte da faixa são copiados no resultado, e a marcação (``low``, ``normal``, ``high``,
+        ``unknown``) compara o valor com essa cópia, limites inclusive.
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden para quem não é o autor; InvalidInput para valor que não é número
+        com até quatro casas, texto acima de 200 caracteres, marcador desconhecido, malformado ou
+        desativado, faixa que não é do marcador e mais de 100 resultados (a mensagem nunca repete o
+        valor); Conflict("confirmed") ou Conflict("stale_revision").
+        Efeitos: grava o resultado (ou a exclusão lógica dele) e sobe a revisão do conjunto.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        from .labs import decimal_text, parse_decimal, result_flag
+
+        errors: dict[str, list[str]] = {}
+        number = None
+        try:
+            number = parse_decimal(value)
+        except ValueError:
+            errors["value"] = [gettext("Use um número com até quatro casas decimais, com vírgula ou ponto.")]
+        if not isinstance(value_text, str) or len(value_text.strip()) > VALUE_TEXT_LENGTH:
+            errors["value_text"] = [gettext("Use até %(limit)s caracteres.") % {"limit": VALUE_TEXT_LENGTH}]
+        if range_choice is not None and not isinstance(range_choice, str):
+            errors["range_choice"] = [gettext("Faixa de referência desconhecida para este marcador.")]
+        if errors:
+            raise InvalidInput(errors)
+        text = " ".join(value_text.split())
+        result_set = _own_lab_results_draft(actor, result_set_id, expected_revision)
+        archive = result_set.chart.archive
+        marker = _result_marker(actor, archive, marker_ref)
+        current = _existing_result(result_set, marker)
+        if number is None and not text:
+            if current is not None:
+                current.delete()
+                _touch_results(result_set)
+            return _lab_results_info(actor, result_set)
+        if isinstance(marker, ArchiveLabMarker) and not marker.is_active:
+            raise InvalidInput({"marker_ref": [gettext("Marcador desativado.")]})
+        if range_choice is None:
+            row = _suggested_range(
+                actor,
+                archive,
+                marker,
+                sex=result_set.sex,
+                age_months=result_set.age_months,
+                pregnancy=result_set.pregnancy,
+                lab_name=result_set.lab_name,
+            )
+        else:
+            row = _chosen_range(actor, archive, marker, range_choice)
+        photo = _range_photo(row)
+        values = {
+            "value": decimal_text(number),
+            "value_text": text,
+            **photo,
+            "flag": result_flag(number, parse_decimal(photo["range_low"]), parse_decimal(photo["range_high"])),
+        }
+        if current is None:
+            rows = LabResult.objects.filter(result_set=result_set)
+            if rows.count() >= LAB_RESULTS_LIMIT:
+                raise InvalidInput({"marker_ref": [gettext("Use até 100 resultados por conjunto.")]})
+            require_parent_action(LabResult, result_set, user=actor, action="create")
+            LabResult(
+                organization_id=result_set.organization_id,
+                result_set=result_set,
+                marker_ref=_marker_ref(marker),
+                marker_code=marker.code,
+                marker_name=marker.name,
+                unit=marker.unit,
+                position=max(rows.values_list("position", flat=True), default=-1) + 1,
+                **values,
+            ).save()
+            _touch_results(result_set)
+        elif common.apply_changes(current, values):
+            _touch_results(result_set)
+        return _lab_results_info(actor, result_set)
+
+    @service_method(read_only=False, since="0.4.0")
+    def confirm_lab_results(self, *, actor: Any, result_set_id: UUID, expected_revision: int) -> LabResultSetInfo:
+        """Confirm the actor's draft: the set is sealed with its results and the ranges photographed in them.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden para quem não é o autor; Conflict("empty") sem resultado;
+        Conflict("superseded") para a correção de um conjunto que outra correção confirmada já
+        substituiu; Conflict("confirmed") ou Conflict("stale_revision").
+        Efeitos: grava ``confirmed`` e a hora, sela o conjunto com os resultados e publica
+        ``lab_results_confirmed`` com ``code``, ``chart``, ``patient``, ``status``, ``supersedes`` e
+        ``seal_digest`` (nunca marcador, valor nem faixa).
+        """
+        from skeleton.records.sealing import seal_record
+        from skeleton.service_api.events import EventService
+
+        result_set = _own_lab_results_draft(actor, result_set_id, expected_revision)
+        if not LabResult.objects.filter(result_set=result_set).exists():
+            raise Conflict("empty", gettext("O conjunto não tem nenhum resultado."))
+        if (
+            result_set.supersedes_id is not None
+            and LabResultSet.objects.filter(
+                supersedes_id=result_set.supersedes_id, status=LabResultSet.Status.CONFIRMED
+            ).exists()
+        ):
+            raise Conflict("superseded", gettext("Esses resultados já foram corrigidos por outro conjunto."))
+        result_set.status = LabResultSet.Status.CONFIRMED
+        result_set.confirmed_at = timezone.now()
+        result_set.save(update_fields={"status", "confirmed_at"})
+        current = LabResultSet.objects.get(pk=result_set.pk)
+        sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=lab_results_extra(current))
+        EventService().publish(
+            actor=actor,
+            event_type="med_records.lab_results_confirmed",
+            record_id=sealed.pk,
+            data=(
+                ("code", sealed.code),
+                ("chart", str(sealed.chart_id)),
+                ("patient", str(sealed.patient_id)),
+                ("status", sealed.status),
+                ("supersedes", str(sealed.supersedes_id) if sealed.supersedes_id is not None else None),
+                ("seal_digest", sealed.seal_digest),
+            ),
+        )
+        _mark_entry(PatientChart.objects.get(pk=sealed.chart_id))
+        return _lab_results_info(actor, sealed)
+
+    @service_method(read_only=False, since="0.4.0")
+    def supersede_lab_results(self, *, actor: Any, result_set_id: UUID, idempotency_key: str) -> LabResultSetInfo:
+        """Start a draft that corrects a confirmed set: the same collection, photographs and results, to change.
+
+        O conjunto confirmado não muda; o rascunho novo (``supersedes``) copia a data, o laboratório,
+        o pedido, o anexo, as fotografias e os resultados com as faixas fotografadas, e cada
+        resultado regravado tem a faixa sugerida de novo. Confirmada a correção, o conjunto antigo
+        aparece como corrigido e sai da evolução do marcador.
+        Autorização: alteração no arquivo do conjunto.
+        Erros: NotFound; Forbidden sem alteração no arquivo; Conflict("not_confirmed") para conjunto
+        em rascunho; Conflict("superseded") para conjunto já corrigido (corrija o mais recente).
+        Efeitos: cria o rascunho com um código novo. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.access.policies import require_parent_action
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import LAB_RESULTS_SEQUENCE
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("lab_results_correction", actor, key)
+        existing = LabResultSet.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _lab_results_info(actor, existing)
+        original = _lab_result_set(actor, result_set_id, write=True)
+        if original.sealed_at is None:
+            raise Conflict("not_confirmed", gettext("Só um conjunto confirmado é corrigido."))
+        if _correction_codes(actor, [original.pk]):
+            raise Conflict(
+                "superseded", gettext("Esses resultados já foram corrigidos; corrija o conjunto mais recente.")
+            )
+        require_parent_action(LabResultSet, original.chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=LAB_RESULTS_SEQUENCE)
+        correction = LabResultSet(
+            sysid=sysid,
+            organization_id=original.organization_id,
+            chart_id=original.chart_id,
+            patient_id=original.patient_id,
+            code=number.formatted,
+            author_id=actor.pk,
+            collected_on=original.collected_on,
+            lab_name=original.lab_name,
+            order_id=original.order_id,
+            attachment=original.attachment,
+            sex=original.sex,
+            age_months=original.age_months,
+            pregnancy=original.pregnancy,
+            source=original.source,
+            supersedes=original,
+        )
+        correction.save()
+        copied = ("marker_ref", "marker_code", "marker_name", "unit", "value", "value_text", "flag", "position")
+        for row in LabResult.objects.filter(result_set=original).order_by("position", "sysid"):
+            require_parent_action(LabResult, correction, user=actor, action="create")
+            LabResult(
+                organization_id=correction.organization_id,
+                result_set=correction,
+                **{name: getattr(row, name) for name in copied},
+                **{name: getattr(row, name) for name in _NO_PHOTO},
+            ).save()
+        _mark_entry(PatientChart.objects.get(pk=original.chart_id))
+        return _lab_results_info(actor, correction)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_results(self, *, actor: Any, chart_id: UUID) -> tuple[LabResultSetHeader, ...]:
+        """Headers of the chart's lab result sets, newest collection first, without results nor photographs.
+
+        Rascunhos aparecem a todos os leitores do arquivo, marcados como rascunho; um conjunto
+        corrigido traz o código da correção confirmada.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count
+
+        from skeleton.access.policies import authorized_queryset
+
+        chart = _chart(actor, chart_id)
+        rows = list(
+            authorized_queryset(LabResultSet, user=actor, action="read")
+            .filter(chart=chart)
+            .order_by("-collected_on", "-created_at", "-sysid")[:200]
+        )
+        ids = [row.pk for row in rows]
+        counts = dict(
+            authorized_queryset(LabResult, user=actor, action="read")
+            .filter(result_set_id__in=ids)
+            .values("result_set_id")
+            .annotate(total=Count("sysid"))
+            .values_list("result_set_id", "total")
+        )
+        corrections = _correction_codes(actor, ids)
+        return tuple(
+            lab_result_set_header(
+                row, result_count=counts.get(row.pk, 0), superseded_by_code=corrections.get(row.pk, "")
+            )
+            for row in rows
+        )
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_result_set(self, *, actor: Any, result_set_id: UUID) -> LabResultSetInfo:
+        """One lab result set with its photographs, results and, in a draft from an order, the pending markers.
+
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para conjunto inexistente, de outra organização ou ilegível.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``).
+        """
+        from .trail import record_access
+
+        result_set = _lab_result_set(actor, result_set_id)
+        record_access(actor, result_set.chart, "view_lab_results", result_set)
+        return _lab_results_info(actor, result_set)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_marker_history(self, *, actor: Any, chart_id: UUID, marker_ref: str) -> tuple[LabPoint, ...]:
+        """The results of one marker in the chart's confirmed sets, oldest collection first.
+
+        Um conjunto corrigido por outro confirmado sai da evolução (vale a correção); rascunhos não
+        entram. Um marcador do catálogo junta os resultados do mesmo código em qualquer versão.
+        Autorização: leitura do arquivo do prontuário; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+        """
+        from .trail import record_access
+
+        chart = _chart(actor, chart_id)
+        marker = _lab_marker(actor, chart.archive, marker_ref)
+        points = _marker_points(actor, marker, _live_sets(actor, chart))
+        record_access(actor, chart, "view_lab_results", chart)
+        return points
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_evolution(self, *, actor: Any, chart_id: UUID, marker_ref: str) -> LabEvolution:
+        """The history of one marker (``lab_marker_history``) with its code, name and unit, for the chart page (#189).
+
+        Um marcador do catálogo traz o nome e a unidade da versão corrente e a referência dela; os
+        pontos guardam a unidade de cada resultado.
+        Autorização: leitura do arquivo do prontuário; um marcador próprio só do mesmo arquivo.
+        Erros: NotFound para prontuário ou marcador ilegíveis; InvalidInput para referência malformada.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+        """
+        from .trail import record_access
+
+        chart = _chart(actor, chart_id)
+        marker = _lab_marker(actor, chart.archive, marker_ref)
+        points = _marker_points(actor, marker, _live_sets(actor, chart))
+        record_access(actor, chart, "view_lab_results", chart)
+        return LabEvolution(chart.pk, _marker_ref(marker), marker.code, marker.name, marker.unit, points)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_table(self, *, actor: Any, chart_id: UUID, columns: int = 8) -> LabTable:
+        """The chart's results as markers by collection, for the "Exames" tab (#189).
+
+        As colunas são as ``columns`` coletas mais recentes entre os conjuntos confirmados que
+        nenhuma correção confirmada substituiu (os da evolução), da mais antiga para a mais recente.
+        Cada linha é um marcador que tem resultado em algum desses conjuntos (um do catálogo junta o
+        mesmo código em todas as versões), por nome, com o resultado de cada coluna, a tendência
+        entre os dois últimos valores numéricos e a marcação do resultado mais recente; rascunhos
+        não entram.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .labs import parse_decimal, trend
+        from .trail import record_access
+
+        if type(columns) is not int or not 1 <= columns <= LAB_TABLE_COLUMNS:
+            raise InvalidInput({"columns": [gettext("Use de 1 a 24 colunas.")]})
+        chart = _chart(actor, chart_id)
+        live = _live_sets(actor, chart)
+        ordered = sorted(live.values(), key=_set_order)
+        shown = ordered[-columns:]
+        position = {row.pk: index for index, row in enumerate(shown)}
+        groups: dict[tuple[str, str], list[LabResult]] = {}
+        for row in authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
+            key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
+            groups.setdefault(key, []).append(row)
+        record_access(actor, chart, "view_lab_results", chart)
+        rows = []
+        for results in groups.values():
+            results.sort(key=lambda item: (_set_order(live[item.result_set_id]), item.position))
+            cells: list[LabCell | None] = [None] * len(shown)
+            for item in results:
+                if item.result_set_id in position:
+                    cells[position[item.result_set_id]] = LabCell(
+                        item.result_set_id, item.value, item.value_text, item.unit, item.flag
+                    )
+            latest = results[-1]
+            rows.append(
+                LabTableRow(
+                    latest.marker_ref,
+                    latest.marker_code,
+                    latest.marker_name,
+                    latest.unit,
+                    tuple(cells),
+                    trend([parse_decimal(item.value) for item in results]),
+                    latest.flag,
+                )
+            )
+        rows.sort(key=lambda row: (row.marker_name.casefold(), row.marker_code, row.marker_ref))
+        return LabTable(
+            chart.pk,
+            tuple(LabTableColumn(row.pk, row.code, row.collected_on) for row in shown),
+            tuple(rows),
+            len(ordered),
+        )
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_latest_summary(self, *, actor: Any, chart_id: UUID) -> LabSetSummary | None:
+        """How many results of the newest confirmed set in use are out of their range (#189), without naming any.
+
+        O conjunto é o da coleta mais recente entre os confirmados que nenhuma correção substituiu;
+        fora da faixa é ``low`` ou ``high``. ``None`` sem conjunto confirmado.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o conjunto).
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .trail import record_access
+
+        chart = _chart(actor, chart_id)
+        live = _live_sets(actor, chart)
+        if not live:
+            return None
+        latest = max(live.values(), key=_set_order)
+        flags = list(
+            authorized_queryset(LabResult, user=actor, action="read")
+            .filter(result_set=latest)
+            .values_list("flag", flat=True)
+        )
+        record_access(actor, chart, "view_lab_results", latest)
+        out = sum(1 for flag in flags if flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
+        return LabSetSummary(latest.pk, latest.code, latest.collected_on, len(flags), out)
 
     # ------------------------------------------------------------------ read trail and attachments
 

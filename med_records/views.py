@@ -17,7 +17,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
@@ -348,7 +348,214 @@ def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse
     return redirect("med_records:setup", organization_id)
 
 
+@require_GET
+def lab_catalog_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The lab catalog of the archives: the entry of its card in Configurações → Apps (#186), like ``archives_screen``."""
+    return redirect("med_records:lab_catalog", organization_id)
+
+
+# ------------------------------------------------------------------------------------ lab catalog
+
+LAB_FORMS = {
+    "range": record_forms.LabRangeForm,
+    "marker": record_forms.LabMarkerForm,
+    "panel": record_forms.LabPanelForm,
+}
+
+
+def _lab_saved(kind: str) -> str:
+    return {
+        "range": gettext("Faixa do laboratório salva."),
+        "marker": gettext("Marcador salvo."),
+        "panel": gettext("Painel salvo."),
+    }[kind]
+
+
+def _years(value: int | None) -> int | None:
+    return None if value is None else value * 12
+
+
+def _create_lab_item(request: HttpRequest, kind: str, archive_id: UUID, form: Any) -> None:
+    values = form.cleaned_data
+    service, key = _service(), _key(request)
+    if kind == "range":
+        service.create_lab_range(
+            actor=request.user,
+            archive_id=archive_id,
+            marker_ref=values["marker"],
+            lab_name=values["lab_name"],
+            sex=values["sex"],
+            pregnancy=values["pregnancy"],
+            age_min_months=_years(values["age_min_years"]),
+            age_max_months=_years(values["age_max_years"]),
+            low=values["low"],
+            high=values["high"],
+            label=values["label"],
+            idempotency_key=key,
+        )
+    elif kind == "marker":
+        service.create_lab_marker(actor=request.user, archive_id=archive_id, idempotency_key=key, **values)
+    else:
+        chosen = set(values["markers"])
+        # The panel keeps the order of the list on the page, not the order the browser posted.
+        refs = tuple(ref for ref, _label in form.fields["markers"].choices if ref in chosen)
+        service.create_lab_panel(
+            actor=request.user,
+            archive_id=archive_id,
+            code=values["code"],
+            name=values["name"],
+            marker_refs=refs,
+            personal=values["personal"],
+            idempotency_key=key,
+        )
+
+
+def _limits_text(item: Any) -> str:
+    low, high = item.low.replace(".", ","), item.high.replace(".", ",")
+    if low and high:
+        return f"{low} – {high}"
+    return f"≥ {low}" if low else f"≤ {high}"
+
+
+def _age_text(months: int) -> str:
+    if months % 12 == 0:
+        return gettext("%(years)s anos") % {"years": months // 12}
+    return gettext("%(months)s meses") % {"months": months}
+
+
+def _ages_text(item: Any) -> str:
+    low, high = item.age_min_months, item.age_max_months
+    if low is None and high is None:
+        return gettext("Qualquer idade")
+    if high is None:
+        return gettext("A partir de %(age)s") % {"age": _age_text(low)}
+    if low is None:
+        return gettext("Antes de %(age)s") % {"age": _age_text(high)}
+    return gettext("De %(low)s até antes de %(high)s") % {"low": _age_text(low), "high": _age_text(high)}
+
+
+@never_cache
+@tenant_page()
+def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The archive's own lab catalog (#186): the clinic's laboratory ranges, own markers and panels.
+
+    Who reads the archive sees it; who writes it adds items. The reference catalog is loaded by the
+    operator (``load_lab_catalog``) and never changes here. ``?archive=`` picks the archive by sysid.
+    """
+    from django.urls import reverse
+
+    archives = _service().archives(actor=request.user)
+    if not archives:
+        raise Http404
+    chosen = request.POST.get("archive") or request.GET.get("archive") or ""
+    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
+    markers = _service().lab_markers(actor=request.user, archive_id=archive.sysid)
+
+    def build(kind: str, data: Any = None) -> Any:
+        extra = {"markers": markers} if kind in ("range", "panel") else {}
+        return LAB_FORMS[kind](data, prefix=kind, **extra)
+
+    page_forms = {kind: build(kind) for kind in LAB_FORMS}
+    status = 200
+    if request.method == "POST":
+        kind = request.POST.get("form", "")
+        if kind not in LAB_FORMS or not archive.writable:
+            raise Http404
+        status = 400
+        form = page_forms[kind] = build(kind, request.POST)
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    _create_lab_item(request, kind, archive.sysid, form)
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error, record_forms.LAB_ALIASES)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, _lab_saved(kind))
+                url = reverse("med_records:lab_catalog", args=(organization_id,))
+                return redirect(f"{url}?archive={archive.sysid}")
+    names = {
+        item.ref: item
+        for item in _service().lab_markers(actor=request.user, archive_id=archive.sysid, include_inactive=True)
+    }
+    ranges = [
+        {"item": item, "marker": names.get(item.marker_ref), "limits": _limits_text(item), "ages": _ages_text(item)}
+        for item in _service().lab_ranges(
+            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+        )
+    ]
+    panels = [
+        {"item": item, "markers": ", ".join(names[ref].name for ref in item.marker_refs if ref in names)}
+        for item in _service().lab_panels(
+            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+        )
+    ]
+    own_markers = _service().lab_markers(
+        actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+    )
+    return render(
+        request,
+        "med_records/lab_catalog.html",
+        _context(
+            organization_id,
+            archive=archive,
+            archives=archives,
+            ranges=ranges,
+            own_markers=own_markers,
+            panels=panels,
+            catalog_size=sum(1 for item in markers if item.origin == "catalog"),
+            range_form=page_forms["range"],
+            marker_form=page_forms["marker"],
+            panel_form=page_forms["panel"],
+            idempotency_key=uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
 # ------------------------------------------------------------------------------------ patient tab
+
+
+def _patient_tab_context(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, current: str, archive_id: str | None = None
+) -> dict[str, Any]:
+    """What the two tabs of this app on the patient page share: the patient header, the row of tabs and the archive.
+
+    Who reads no clinical archive (the reception, the finance) or not the patient gets 404. The
+    archive is ``archive_id`` or ``?archive=<sysid>``, else the first one the actor reads; ``chart``
+    is the patient's chart in it, or ``None``.
+    """
+    from django.urls import NoReverseMatch, reverse
+
+    patient = _patient(request, patient_id)
+    archives = _service().archives(actor=request.user)
+    if patient is None or not archives:
+        raise Http404
+    tabs = []
+    for tab in PatientService().page_tabs(actor=request.user, patient_id=patient_id):
+        try:
+            url = reverse(tab.url_name, args=(organization_id, patient_id))
+        except NoReverseMatch:
+            continue
+        tabs.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == current})
+    chosen = archive_id or request.GET.get("archive")
+    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
+    charts = {
+        chart.archive_id: chart for chart in _service().charts_for_patient(actor=request.user, patient_id=patient_id)
+    }
+    return _context(
+        organization_id,
+        patient=patient,
+        patient_header=patient,
+        header_actions=[],
+        tabs=tabs,
+        archives=archives,
+        archive=archive,
+        chart=charts.get(archive.sysid),
+    )
 
 
 @never_cache
@@ -368,35 +575,12 @@ def _patient_section_page(
     status: int = 200,
 ) -> HttpResponse:
     """The chart tab; a refused attachment comes back with the error on the file (#158)."""
-    from django.urls import NoReverseMatch, reverse
+    from django.urls import reverse
 
-    patient = _patient(request, patient_id)
-    archives = _service().archives(actor=request.user)
-    if patient is None or not archives:
-        raise Http404
-    tabs = []
-    for tab in PatientService().page_tabs(actor=request.user, patient_id=patient_id):
-        try:
-            url = reverse(tab.url_name, args=(organization_id, patient_id))
-        except NoReverseMatch:
-            continue
-        tabs.append({"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == "med_records.chart"})
-    chosen = str(archive_id) if archive_id else request.GET.get("archive")
-    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
-    charts = {
-        chart.archive_id: chart for chart in _service().charts_for_patient(actor=request.user, patient_id=patient_id)
-    }
-    chart = charts.get(archive.sysid)
-    context = _context(
-        organization_id,
-        patient=patient,
-        patient_header=patient,
-        header_actions=[],
-        tabs=tabs,
-        archives=archives,
-        archive=archive,
-        chart=chart,
+    context = _patient_tab_context(
+        request, organization_id, patient_id, "med_records.chart", str(archive_id) if archive_id else None
     )
+    archive, chart = context["archive"], context["chart"]
     if chart is not None:
         try:
             history = _service().encounter_history(
@@ -439,6 +623,8 @@ def _patient_section_page(
             paged=bool(request.GET.get("cursor")),
             resume_url=resume_url,
             documents=_service().documents(actor=request.user, chart_id=chart.sysid),
+            lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
+            lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
             encounter_form=record_forms.NewEncounterForm(
                 prefix="encounter",
@@ -453,6 +639,161 @@ def _patient_section_page(
             idempotency_key=uuid.uuid4().hex,
         )
     return render(request, "med_records/patient_section.html", context, status=status)
+
+
+# ---------------------------------------------------------------------- the "Exames" tab and the chart (#189)
+
+# The collections the table of the tab shows at once; the chart of each exam has all of them.
+LAB_TABLE_COLUMNS = 8
+OUT_OF_RANGE = ("low", "high")
+TRENDS = {
+    "up": ("↑", gettext_lazy("Subiu")),
+    "down": ("↓", gettext_lazy("Caiu")),
+    "stable": ("→", gettext_lazy("Estável")),
+}
+
+
+def _out_mark(flag: str) -> str:
+    """The word written next to a value out of its range, so the mark is not colour alone."""
+    return {"low": gettext("baixo"), "high": gettext("alto")}.get(flag, "")
+
+
+def _lab_grid(table: Any) -> list[dict[str, Any]]:
+    """The rows of the table of markers by collection, as the tab draws them."""
+    rows = []
+    for row in table.rows:
+        cells = []
+        for cell in row.cells:
+            if cell is None:
+                cells.append(None)
+                continue
+            cells.append(
+                {
+                    "value": _decimal_shown(cell.value),
+                    "text": cell.value_text,
+                    "out": cell.flag in OUT_OF_RANGE,
+                    "mark": _out_mark(cell.flag),
+                }
+            )
+        arrow, label = TRENDS.get(row.trend, ("", ""))
+        rows.append(
+            {
+                "name": row.marker_name,
+                "unit": row.unit,
+                "marker_id": row.marker_ref.split(":", 1)[1],
+                "cells": cells,
+                "trend": row.trend,
+                "trend_arrow": arrow,
+                "trend_label": label,
+            }
+        )
+    return rows
+
+
+@never_cache
+@tenant_page()
+def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The "Exames" tab of the patient page (#189): the markers by collection, the lab orders and the result sets.
+
+    The same header, tabs and archive choice as the "Prontuário" tab; reading the table goes to the
+    chart's trail. Who reads no clinical archive gets 404.
+    """
+    context = _patient_tab_context(request, organization_id, patient_id, "med_records.labs")
+    chart = context["chart"]
+    if chart is not None:
+        table = _service().lab_table(actor=request.user, chart_id=chart.sysid, columns=LAB_TABLE_COLUMNS)
+        context.update(
+            table=table,
+            grid=_lab_grid(table),
+            hidden_sets=table.set_count - len(table.columns),
+            lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
+            lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
+            idempotency_key=uuid.uuid4().hex,
+        )
+    return render(request, "med_records/patient_labs.html", context)
+
+
+def _evolution(request: HttpRequest, chart_id: UUID, marker_id: UUID) -> Any:
+    """The evolution of a marker of the catalog or of the archive: the route carries only its ``sysid``."""
+    for kind in ("g", "a"):
+        try:
+            return _service().lab_evolution(actor=request.user, chart_id=chart_id, marker_ref=f"{kind}:{marker_id}")
+        except NotFound:
+            continue
+        except (Forbidden, InvalidInput):
+            break
+    raise Http404
+
+
+def _chart_description(points: list[Any]) -> str:
+    """What the chart shows, for who does not see it: how many points, when, how many out of the range."""
+    from django.utils import formats
+
+    if not points:
+        return ""
+    first = formats.date_format(points[0].at, "SHORT_DATE_FORMAT")
+    last = formats.date_format(points[-1].at, "SHORT_DATE_FORMAT")
+    total, out = len(points), sum(1 for point in points if point.out)
+    count = ngettext("%(count)s resultado numérico", "%(count)s resultados numéricos", total) % {"count": total}
+    when = (
+        gettext("em %(date)s") % {"date": first}
+        if first == last
+        else gettext("de %(first)s a %(last)s") % {"first": first, "last": last}
+    )
+    outside = ngettext("%(count)s fora da faixa de referência", "%(count)s fora da faixa de referência", out) % {
+        "count": out
+    }
+    legend = gettext("A faixa de referência aparece sombreada; um ponto quadrado está fora dela.")
+    return f"{count} {when}; {outside}. {legend}"
+
+
+@never_cache
+@tenant_page()
+def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID, marker_id: UUID) -> HttpResponse:
+    """The evolution of one marker in the chart (#189): an SVG drawn on the server and a table with the same values.
+
+    Only the confirmed sets in use (a corrected set gives way to its correction); a qualitative
+    result is in the table, not in the chart. The read goes to the chart's trail.
+    """
+    from django.utils import formats
+
+    from .charts import ChartPoint, line_chart
+    from .labs import parse_decimal
+    from .templatetags.med_records_labels import records_label
+
+    evolution = _evolution(request, chart_id, marker_id)
+    chart = _service().chart(actor=request.user, chart_id=chart_id)
+    rows, points = [], []
+    for point in evolution.points:
+        out = point.flag in OUT_OF_RANGE
+        date_label = formats.date_format(point.collected_on, "SHORT_DATE_FORMAT")
+        value_label = f"{_decimal_shown(point.value)} {point.unit}".strip() if point.value else ""
+        flag_label = records_label(point.flag, "lab_flag")
+        rows.append({"point": point, "value": value_label, "range": _photo_text(point), "flag_label": flag_label})
+        value = parse_decimal(point.value)
+        if value is not None:
+            points.append(
+                ChartPoint(
+                    at=point.collected_on,
+                    value=value,
+                    date_label=date_label,
+                    value_label=f"{value_label} ({flag_label})" if out else value_label,
+                    low=parse_decimal(point.range_low),
+                    high=parse_decimal(point.range_high),
+                    out=out,
+                )
+            )
+    context = _context(
+        organization_id,
+        evolution=evolution,
+        chart=chart,
+        patient=_patient(request, chart.patient_id),
+        rows=rows,
+        line=line_chart(points) if points else None,
+        chart_title=gettext("Evolução de %(marker)s") % {"marker": evolution.marker_name},
+        chart_description=_chart_description(points),
+    )
+    return render(request, "med_records/lab_marker_chart.html", context)
 
 
 @require_POST
@@ -1460,6 +1801,628 @@ def document_replace(request: HttpRequest, organization_id: UUID, document_id: U
         messages.error(request, conflict_text(error))
         return redirect("med_records:document", organization_id, document_id)
     return redirect("med_records:document_edit", organization_id, info.header.sysid)
+
+
+# ------------------------------------------------------------------------------------ lab orders (#187)
+
+SEARCH_RESULTS = 30
+
+
+def lab_scope_text() -> str:
+    return gettext("Um ou mais exames estão fora do que uma regra da clínica deixa você pedir.")
+
+
+@require_POST
+@tenant_page()
+def lab_order_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """Start a lab order draft from the chart tab or, with ``encounter`` in the POST, from the encounter."""
+    encounter = request.POST.get("encounter") or ""
+    try:
+        with transaction.atomic():
+            info = _service().draft_lab_order(
+                actor=request.user,
+                chart_id=chart_id,
+                encounter_id=_uuid(encounter) if encounter else None,
+                idempotency_key=_key(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+        chart = _service().chart(actor=request.user, chart_id=chart_id)
+        return redirect("med_records:patient_section", organization_id, chart.patient_id)
+    return redirect("med_records:lab_order_edit", organization_id, info.header.sysid)
+
+
+def _item_groups(items: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """The items under the panel that brought them, in the order the panels first appear; loose ones last."""
+    groups: dict[str, dict[str, Any]] = {}
+    for item in items:
+        key = item.panel_code or ""
+        groups.setdefault(key, {"panel": item.panel_name or item.panel_code, "items": []})["items"].append(item)
+    loose = groups.pop("", None)
+    return [*groups.values(), *([loose] if loose else [])]
+
+
+def _lab_order_context(
+    request: HttpRequest, organization_id: UUID, order_id: UUID, *, printing: bool = False, strip: bool = False
+) -> dict[str, Any]:
+    try:
+        info = _service().lab_order(actor=request.user, order_id=order_id, printing=printing)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return _context(
+        organization_id,
+        info=info,
+        header=info.header,
+        groups=_item_groups(info.items),
+        patient=_patient(request, info.header.patient_id),
+        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else (),
+        idempotency_key=uuid.uuid4().hex,
+    )
+
+
+def _lab_options(request: HttpRequest, info: Any, query: str) -> dict[str, Any]:
+    """The panels and the markers found that the actor may still add, inside the scope of the active rules."""
+    from .extension import active_lab_scope
+
+    archive_id = _service().chart(actor=request.user, chart_id=info.header.chart_id).archive_id
+    scope = active_lab_scope(request.user)
+    names = {item.ref: item for item in _service().lab_markers(actor=request.user, archive_id=archive_id)}
+    panels, seen = [], set()
+    # The own panels come first: one of them shadows the catalog's of the same code (as the service does).
+    for panel in sorted(
+        _service().lab_panels(actor=request.user, archive_id=archive_id), key=lambda item: item.origin != "archive"
+    ):
+        markers = [names[ref] for ref in panel.marker_refs if ref in names]
+        if panel.code in seen or not markers:
+            continue
+        seen.add(panel.code)
+        if all(scope.allows(marker_code=item.code, panel_code=panel.code) for item in markers):
+            panels.append({"panel": panel, "markers": ", ".join(item.name for item in markers)})
+    found: list[Any] = []
+    if query:
+        present = {item.marker_ref for item in info.items}
+        try:
+            matches = _service().lab_markers(actor=request.user, archive_id=archive_id, query=query)
+        except InvalidInput:
+            matches = ()
+        found = [item for item in matches if item.ref not in present and scope.allows(marker_code=item.code)][
+            :SEARCH_RESULTS
+        ]
+    return {"panels": sorted(panels, key=lambda row: str(row["panel"].name).lower()), "found": found}
+
+
+def _lab_order_step(request: HttpRequest, order_id: UUID, action: str, revision: int) -> None:
+    """Run the action of a button of the draft; the service checks the panel, the markers and the scope."""
+    service = _service()
+    if action.startswith("panel:"):
+        service.add_lab_order_items(
+            actor=request.user, order_id=order_id, panel_code=action.removeprefix("panel:"), expected_revision=revision
+        )
+    elif action == "markers":
+        refs = tuple(dict.fromkeys(request.POST.getlist("markers")))[:100]
+        if not refs:
+            raise InvalidInput({"markers": [gettext("Marque ao menos um marcador da busca.")]})
+        service.add_lab_order_items(actor=request.user, order_id=order_id, marker_refs=refs, expected_revision=revision)
+    elif action.startswith("remove:"):
+        service.remove_lab_order_item(
+            actor=request.user,
+            order_id=order_id,
+            item_id=_uuid(action.removeprefix("remove:")),
+            expected_revision=revision,
+        )
+
+
+LAB_ORDER_DONE = {
+    "save": gettext_lazy("Rascunho salvo."),
+    "markers": gettext_lazy("Marcadores acrescentados."),
+}
+
+
+@never_cache
+@tenant_page()
+def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    """The author's lab order draft: one form, every button saves the indication first, then acts (#187).
+
+    Panels and the found markers are buttons and boxes of the same form; the search term goes by
+    POST and the page answers it in place. Works without JavaScript.
+    """
+    context = _lab_order_context(request, organization_id, order_id, strip=True)
+    info = context["info"]
+    if not info.writable:
+        return redirect("med_records:lab_order", organization_id, order_id)
+    form = record_forms.LabOrderForm(request.POST or None, initial={"clinical_indication": info.clinical_indication})
+    status, query = 200, ""
+    if request.method == "POST":
+        status = 400
+        action = request.POST.get("action") or "save"
+        if form.is_valid():
+            query = form.cleaned_data["query"].strip()
+            try:
+                with transaction.atomic():
+                    saved = _service().update_lab_order(
+                        actor=request.user,
+                        order_id=order_id,
+                        clinical_indication=form.cleaned_data["clinical_indication"],
+                        expected_revision=_revision(request),
+                    )
+                    _lab_order_step(request, order_id, action, saved.header.revision)
+            except NotFound:
+                raise Http404 from None
+            except Forbidden as error:
+                if error.code != "lab_scope":
+                    raise Http404 from None
+                form.add_error(None, lab_scope_text())
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, lab_order_conflict_text(error))
+            else:
+                if action == "issue":
+                    return redirect("med_records:lab_order_issue", organization_id, order_id)
+                if action != "search":
+                    if action in LAB_ORDER_DONE:
+                        messages.success(request, LAB_ORDER_DONE[action])
+                    return redirect("med_records:lab_order_edit", organization_id, order_id)
+                status = 200
+        # The page again, with what was typed, the current items and the answer of the search.
+        context = _lab_order_context(request, organization_id, order_id, strip=True)
+        info = context["info"]
+    context.update(form=form, query=query, **_lab_options(request, info, query))
+    return render(request, "med_records/lab_order_edit.html", context, status=status)
+
+
+@never_cache
+@tenant_page()
+def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    context = _lab_order_context(request, organization_id, order_id)
+    header = context["header"]
+    # #188: an issued order receives its results, from the chart's writers.
+    context["can_enter_results"] = (
+        header.status == "issued" and _service().chart(actor=request.user, chart_id=header.chart_id).writable
+    )
+    return render(request, "med_records/lab_order.html", context)
+
+
+@never_cache
+@tenant_page()
+def lab_order_print(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    from applications.med_scheduling.service_api import SchedulingService
+
+    context = _lab_order_context(request, organization_id, order_id, printing=True)
+    if context["header"].status != "issued" or context["info"].document is None:
+        raise Http404
+    try:
+        context["practice"] = SchedulingService().practice(actor=request.user)
+    except (NotFound, Forbidden):
+        context["practice"] = None
+    return render(request, "med_records/lab_order_print.html", context)
+
+
+def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_order_context(request, organization_id, order_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404
+    return Confirmation(
+        title=gettext("Emitir o pedido de exames"),
+        eyebrow=header.code,
+        subject=ngettext("%(count)s exame", "%(count)s exames", header.item_count) % {"count": header.item_count},
+        message=gettext(
+            "O pedido vira um documento “Pedido de exame” do prontuário, emitido e selado com o seu nome e conselho. "
+            "Emitido, não muda mais: uma correção é um pedido novo ou a substituição do documento."
+        ),
+        submit_label=gettext("Emitir o pedido"),
+        cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
+        hidden={"revision": header.revision},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_lab_order_issue)
+@require_POST
+def lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            _service().issue_lab_order(actor=request.user, order_id=order_id, expected_revision=_revision(request))
+    except NotFound:
+        raise Http404 from None
+    except (Forbidden, Conflict, InvalidInput) as error:
+        if isinstance(error, Forbidden) and error.code != "lab_scope":
+            raise Http404 from None
+        if isinstance(error, Forbidden):
+            text = lab_scope_text()
+        elif isinstance(error, Conflict):
+            text = lab_order_conflict_text(error)
+        else:
+            text = _errors(error)
+        return confirmation_page(
+            request, _describe_lab_order_issue(request, organization_id, order_id), error=text, status=409
+        )
+    messages.success(request, gettext("Pedido de exames emitido."))
+    return redirect("med_records:lab_order", organization_id, order_id)
+
+
+def lab_order_conflict_text(error: Conflict) -> str:
+    texts = {
+        "empty": gettext("Acrescente ao menos um exame antes de emitir."),
+        "issued": gettext("O pedido já foi emitido e não muda."),
+        "professional_required": gettext("Só um profissional com conselho cadastrado na agenda emite o pedido."),
+    }
+    return texts.get(error.code) or conflict_text(error)
+
+
+# ------------------------------------------------------------------------------------ lab results (#188)
+
+LAB_RESULT_ROWS = 100
+
+
+def lab_results_conflict_text(error: Conflict) -> str:
+    texts = {
+        "empty": gettext("Lance ao menos um resultado antes de confirmar."),
+        "confirmed": gettext("Os resultados já foram confirmados e não mudam; corrija-os com um conjunto novo."),
+        "not_confirmed": gettext("Só resultados confirmados são corrigidos."),
+        "superseded": gettext("Esses resultados já foram corrigidos; corrija o conjunto mais recente."),
+    }
+    return texts.get(error.code) or conflict_text(error)
+
+
+def _age_months_text(months: int | None) -> str:
+    """``30 anos e 5 meses``, ``1 ano``, ``8 meses``; ``Não informada`` without a birth date."""
+    if months is None:
+        return gettext("Não informada")
+    years, rest = divmod(months, 12)
+    parts = []
+    if years:
+        parts.append(ngettext("%(count)s ano", "%(count)s anos", years) % {"count": years})
+    if rest or not years:
+        parts.append(ngettext("%(count)s mês", "%(count)s meses", rest) % {"count": rest})
+    return gettext(" e ").join(parts)
+
+
+def _decimal_shown(value: str) -> str:
+    """A canonical decimal as the page shows it: comma for the decimal point."""
+    return value.replace(".", ",")
+
+
+def _photo_text(item: Any) -> str:
+    """The photographed range of a result, as the page shows it; empty without a range."""
+    low, high = _decimal_shown(item.range_low), _decimal_shown(item.range_high)
+    if low and high:
+        limits = f"{low} – {high}"
+    elif low or high:
+        limits = f"≥ {low}" if low else f"≤ {high}"
+    else:
+        return ""
+    return f"{limits} {item.unit}".strip()
+
+
+def _same_result(stored: Any, value: str, text: str) -> bool:
+    """Whether what was typed is what the result already has (nothing to write)."""
+    from .labs import decimal_text, parse_decimal
+
+    try:
+        typed = decimal_text(parse_decimal(value))
+    except ValueError:
+        return False
+    return typed == stored.value and " ".join(text.split()) == stored.value_text
+
+
+def _result_rows(
+    info: Any, *, found: tuple[Any, ...] = (), posted: Any = None, errors: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    """The rows of the editor: the results, then the ordered markers still pending, then the markers found."""
+    rows: list[dict[str, Any]] = []
+    present: set[tuple[str, str]] = set()
+
+    def key(ref: str, code: str) -> tuple[str, str]:
+        return ("g", code) if ref.startswith("g:") else ("a", ref)
+
+    for item in info.results:
+        present.add(key(item.marker_ref, item.marker_code))
+        rows.append(
+            {
+                "ref": item.marker_ref,
+                "name": item.marker_name,
+                "unit": item.unit,
+                "value": _decimal_shown(item.value),
+                "value_text": item.value_text,
+                "result": item,
+                "range": _photo_text(item),
+            }
+        )
+    for marker in (*info.pending, *found):
+        if key(marker.ref, marker.code) in present:
+            continue
+        present.add(key(marker.ref, marker.code))
+        rows.append({"ref": marker.ref, "name": marker.name, "unit": marker.unit, "value": "", "value_text": ""})
+    for number, row in enumerate(rows[:LAB_RESULT_ROWS]):
+        row["index"] = number
+        if posted is not None:
+            row["value"] = (posted.get(f"value-{row['ref']}") or "")[:30]
+            row["value_text"] = (posted.get(f"text-{row['ref']}") or "")[:200]
+        row["error"] = (errors or {}).get(row["ref"], "")
+    return rows[:LAB_RESULT_ROWS]
+
+
+def _save_results(request: HttpRequest, info: Any) -> tuple[Any, dict[str, str]]:
+    """Write every row that changed, with the revision of the page first; the errors by marker reference.
+
+    A row left empty without a result is skipped; an empty row of a result removes it. The caller
+    runs this in a transaction and rolls it back when a row is refused, so nothing is half saved.
+    """
+    stored = {item.marker_ref: item for item in info.results}
+    revision = _revision(request)
+    errors: dict[str, str] = {}
+    current = info
+    for ref in list(dict.fromkeys(request.POST.getlist("refs")))[:LAB_RESULT_ROWS]:
+        value = (request.POST.get(f"value-{ref}") or "").strip()
+        text = (request.POST.get(f"text-{ref}") or "").strip()
+        before = stored.get(ref)
+        if (before is None and not value and not text) or (before is not None and _same_result(before, value, text)):
+            continue
+        try:
+            current = _service().set_lab_result(
+                actor=request.user,
+                result_set_id=info.header.sysid,
+                marker_ref=ref,
+                value=value or None,
+                value_text=text,
+                expected_revision=revision,
+            )
+        except InvalidInput as error:
+            errors[ref] = _errors(error)
+            continue
+        revision = current.header.revision
+    return current, errors
+
+
+def _usable_markers(request: HttpRequest, info: Any, query: str = "") -> tuple[Any, ...]:
+    """The active markers of the set's archive (the catalog's current version and the own ones), found by ``query``."""
+    archive_id = _service().chart(actor=request.user, chart_id=info.header.chart_id).archive_id
+    try:
+        return _service().lab_markers(actor=request.user, archive_id=archive_id, query=query)
+    except InvalidInput:
+        return ()
+
+
+def _lab_results_context(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> dict[str, Any]:
+    try:
+        info = _service().lab_result_set(actor=request.user, result_set_id=result_set_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    header = info.header
+    return _context(
+        organization_id,
+        info=info,
+        header=header,
+        patient=_patient(request, header.patient_id),
+        age_text=_age_months_text(info.age_months),
+        idempotency_key=uuid.uuid4().hex,
+    )
+
+
+@never_cache
+@tenant_page()
+def lab_results_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """A new set of lab results of the chart (#188): the collection, then the editor of the values.
+
+    ``?order=<sysid>`` starts from an issued lab order of the chart. The pregnancy is asked only
+    when no active app informs it and the patient is not of the male sex.
+    """
+    from django.utils import timezone
+
+    from .extension import has_pregnancy_provider
+
+    try:
+        chart = _service().chart(actor=request.user, chart_id=chart_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    patient = _patient(request, chart.patient_id)
+    if not chart.writable or patient is None:
+        raise Http404
+    orders = [item for item in _service().lab_orders(actor=request.user, chart_id=chart_id) if item.status == "issued"]
+    provider = has_pregnancy_provider(request.user)
+    ask = patient.sex != "male" and not provider
+    initial = {"collected_on": timezone.localdate(), "order": request.GET.get("order") or ""}
+    form = record_forms.NewLabResultsForm(
+        request.POST or None,
+        initial=initial,
+        orders=orders,
+        attachments=_service().attachments(actor=request.user, chart_id=chart_id),
+        ask_pregnancy=ask,
+    )
+    form.fields["collected_on"].widget.attrs["max"] = timezone.localdate().isoformat()
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    info = _service().draft_lab_results(
+                        actor=request.user,
+                        chart_id=chart_id,
+                        collected_on=values["collected_on"],
+                        lab_name=values["lab_name"],
+                        order_id=_uuid(values["order"]) if values["order"] else None,
+                        attachment_id=_uuid(values["attachment"]) if values["attachment"] else None,
+                        pregnancy=values.get("pregnancy") or None,
+                        idempotency_key=_key(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error, record_forms.LAB_RESULTS_ALIASES)
+            else:
+                return redirect("med_records:lab_results_edit", organization_id, info.header.sysid)
+    context = _context(
+        organization_id,
+        chart=chart,
+        patient=patient,
+        form=form,
+        provider=provider and patient.sex != "male",
+        idempotency_key=request.POST.get("idempotency_key") or uuid.uuid4().hex,
+    )
+    return render(request, "med_records/lab_results_new.html", context, status=status)
+
+
+@never_cache
+@tenant_page()
+def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    """The author's draft of results: one row per marker, the search of loose markers, then the confirmation.
+
+    Every button saves the typed values first, all or nothing: a refused value comes back on its
+    row, with the message of the service (which never repeats it), and nothing is written. The
+    search term goes by POST, never to the URL. Works without JavaScript.
+    """
+    context = _lab_results_context(request, organization_id, result_set_id)
+    info = context["info"]
+    if not info.writable:
+        return redirect("med_records:lab_results", organization_id, result_set_id)
+    form = record_forms.LabResultsForm(request.POST or None)
+    status, found, posted, errors = 200, (), None, {}
+    if request.method == "POST":
+        action = request.POST.get("action") or "save"
+        query = ""
+        if form.is_valid():
+            query = form.cleaned_data["query"].strip()
+        try:
+            with transaction.atomic():
+                info, errors = _save_results(request, info)
+                if errors:
+                    transaction.set_rollback(True)
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except Conflict as error:
+            form.add_error(None, lab_results_conflict_text(error))
+        if errors:
+            form.add_error(None, gettext("Confira os valores marcados: nenhum resultado foi gravado."))
+        if form.errors:
+            # The page again with what was typed, the rows of markers found before included.
+            status, posted = 400, request.POST
+            context = _lab_results_context(request, organization_id, result_set_id)
+            refs = request.POST.getlist("refs")[:LAB_RESULT_ROWS]
+            found = tuple(item for item in _usable_markers(request, info) if item.ref in refs)
+        elif action == "confirm":
+            return redirect("med_records:lab_results_confirm", organization_id, result_set_id)
+        elif action == "search" and query:
+            context = _lab_results_context(request, organization_id, result_set_id)
+            found = _usable_markers(request, info, query)[:SEARCH_RESULTS]
+            context["searched"] = True
+        else:
+            messages.success(request, gettext("Resultados salvos."))
+            return redirect("med_records:lab_results_edit", organization_id, result_set_id)
+    context.update(
+        form=form,
+        rows=_result_rows(context["info"], found=found, posted=posted, errors=errors),
+        strip_allergies=_strip_allergies(request, context["header"].chart_id),
+    )
+    return render(request, "med_records/lab_results_edit.html", context, status=status)
+
+
+@never_cache
+@tenant_page()
+def lab_results_view(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    context = _lab_results_context(request, organization_id, result_set_id)
+    info = context["info"]
+    header = info.header
+    chart = _service().chart(actor=request.user, chart_id=header.chart_id)
+    context.update(
+        rows=_result_rows(info),
+        can_correct=chart.writable and header.status == "confirmed" and not header.superseded_by_code,
+        chart=chart,
+    )
+    return render(request, "med_records/lab_results.html", context)
+
+
+def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_results_context(request, organization_id, result_set_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404
+    count = header.result_count
+    return Confirmation(
+        title=gettext("Confirmar os resultados"),
+        eyebrow=header.code,
+        subject=ngettext("%(count)s resultado", "%(count)s resultados", count) % {"count": count},
+        message=gettext(
+            "Confirmados, os resultados e as faixas de referência usadas ficam selados e não mudam mais: "
+            "uma correção é um conjunto novo, que substitui este."
+        ),
+        submit_label=gettext("Confirmar os resultados"),
+        cancel_url=reverse("med_records:lab_results_edit", args=(organization_id, result_set_id)),
+        hidden={"revision": header.revision},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_lab_results_confirm)
+@require_POST
+def lab_results_confirm(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            _service().confirm_lab_results(
+                actor=request.user, result_set_id=result_set_id, expected_revision=_revision(request)
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        return confirmation_page(
+            request,
+            _describe_lab_results_confirm(request, organization_id, result_set_id),
+            error=lab_results_conflict_text(error),
+            status=409,
+        )
+    messages.success(request, gettext("Resultados confirmados."))
+    return redirect("med_records:lab_results", organization_id, result_set_id)
+
+
+def _describe_lab_results_supersede(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_results_context(request, organization_id, result_set_id)
+    header = context["header"]
+    if header.status != "confirmed" or header.superseded_by_code:
+        raise Http404
+    return Confirmation(
+        title=gettext("Corrigir os resultados"),
+        eyebrow=header.code,
+        subject=ngettext("%(count)s resultado", "%(count)s resultados", header.result_count)
+        % {"count": header.result_count},
+        message=gettext(
+            "Um rascunho novo nasce com a mesma coleta e os mesmos resultados, para você corrigir. Quando ele for "
+            "confirmado, este conjunto passa a constar como corrigido e sai da evolução; o original continua guardado."
+        ),
+        submit_label=gettext("Criar o rascunho da correção"),
+        cancel_url=reverse("med_records:lab_results", args=(organization_id, result_set_id)),
+        hidden={"idempotency_key": uuid.uuid4().hex},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_lab_results_supersede)
+@require_POST
+def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            info = _service().supersede_lab_results(
+                actor=request.user, result_set_id=result_set_id, idempotency_key=_key(request)
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, lab_results_conflict_text(error))
+        return redirect("med_records:lab_results", organization_id, result_set_id)
+    return redirect("med_records:lab_results_edit", organization_id, info.header.sysid)
 
 
 # ------------------------------------------------------------------------------------ templates and trail

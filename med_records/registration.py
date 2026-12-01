@@ -233,6 +233,90 @@ def register_icd10() -> None:
     )
 
 
+def register_lab_catalog() -> None:
+    """The reference lab catalog (global, loaded by ``load_lab_catalog``) and the archive's own catalog (#186)."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import ArchiveLabMarker, ArchiveLabPanel, ArchiveLabRange, LabMarker, LabPanel, LabReferenceRange
+
+    range_fields = ("sex", "age_min_months", "age_max_months", "pregnancy", "low", "high", "label")
+    register(
+        TableSpec(
+            model=LabMarker,
+            description=_("Marcadores do catálogo de exames de referência, global, carregado com load_lab_catalog."),
+            label=_("Marcadores de exames (referência)"),
+            scope="global",
+            read_fields=("code", "name", "unit", "loinc", "category", "decimals", "catalog_version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+    register(
+        TableSpec(
+            model=LabReferenceRange,
+            description=_("Faixas de referência do catálogo de exames, por sexo, idade e gestação, com a fonte."),
+            label=_("Faixas de referência (catálogo)"),
+            scope="global",
+            read_fields=("marker", *range_fields, "source", "catalog_version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+    register(
+        TableSpec(
+            model=LabPanel,
+            description=_("Painéis de exames do catálogo de referência, com os marcadores em ordem."),
+            label=_("Painéis de exames (referência)"),
+            scope="global",
+            read_fields=("code", "name", "markers", "catalog_version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+    register(
+        TableSpec(
+            model=ArchiveLabMarker,
+            description=_("Marcadores de exames próprios do arquivo clínico."),
+            label=_("Marcadores de exames próprios"),
+            scope="organization",
+            read_fields=("archive", "code", "name", "unit", "loinc", "category", "decimals", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+    register(
+        TableSpec(
+            model=ArchiveLabRange,
+            description=_("Faixas de referência do laboratório da clínica; vencem as do catálogo."),
+            label=_("Faixas de referência do laboratório"),
+            scope="organization",
+            read_fields=("archive", "marker", "archive_marker", "lab_name", *range_fields, "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+    register(
+        TableSpec(
+            model=ArchiveLabPanel,
+            description=_("Painéis de exames próprios do arquivo clínico; com autor, são pessoais."),
+            label=_("Painéis de exames próprios"),
+            scope="organization",
+            read_fields=("archive", "code", "name", "markers", "author", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+
+
 DOCUMENT_SEQUENCE = "med_records.document"
 
 
@@ -301,6 +385,172 @@ def register_documents() -> None:
             code="med_records.document_issued",
             table_key="med_records.clinicaldocument",
             payload_fields=("code", "chart", "patient", "kind", "seal_digest"),
+            owner_app=APP_LABEL,
+        )
+    )
+
+
+LAB_ORDER_SEQUENCE = "med_records.lab_order"
+
+
+def register_lab_orders() -> None:
+    """The lab order and its items (#187): derived from the chart, sealed when issued."""
+    from skeleton.events.registry import EventType, register_event_type
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.registry import SealPolicy, TableSpec, register
+
+    from .models import LabOrder, LabOrderItem
+
+    register(
+        TableSpec(
+            model=LabOrder,
+            description=_(
+                "Pedidos de exames do prontuário: rascunho do autor até a emissão, que gera o documento e sela o "
+                "pedido; a indicação clínica é dado de saúde."
+            ),
+            label=_("Pedidos de exames"),
+            scope="organization",
+            read_fields=(
+                "chart",
+                "patient",
+                "code",
+                "requested_at",
+                "author",
+                "clinical_indication",
+                "encounter",
+                "status",
+                "document",
+                "seal_digest",
+            ),
+            write_fields=(),
+            sensitive_fields=("clinical_indication",),
+            expose_api=False,
+            access_parent="chart",
+            seal=SealPolicy(attachments="frozen", comments="frozen"),
+        )
+    )
+    register(
+        TableSpec(
+            model=LabOrderItem,
+            description=_("Marcadores de cada pedido de exames, fotografados do catálogo; são dado de saúde."),
+            label=_("Itens de pedido de exames"),
+            scope="organization",
+            read_fields=("order", "marker_ref", "marker_code", "marker_name", "panel_code", "panel_name", "position"),
+            write_fields=(),
+            sensitive_fields=("marker_code", "marker_name", "panel_code", "panel_name"),
+            expose_api=False,
+            access_parent="order",
+        )
+    )
+    register_sequence(
+        SequenceSpec(key=LAB_ORDER_SEQUENCE, period="none", template="X{number:08d}", owner_app=APP_LABEL)
+    )
+    register_event_type(
+        EventType(
+            code="med_records.lab_order_issued",
+            table_key="med_records.laborder",
+            payload_fields=("code", "chart", "patient", "document", "seal_digest"),
+            owner_app=APP_LABEL,
+        )
+    )
+
+
+LAB_RESULTS_SEQUENCE = "med_records.lab_results"
+
+
+def register_lab_results() -> None:
+    """The lab result sets and their results (#188): derived from the chart, sealed when confirmed."""
+    from skeleton.events.registry import EventType, register_event_type
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.registry import SealPolicy, TableSpec, register
+
+    from .models import LabResult, LabResultSet
+
+    register(
+        TableSpec(
+            model=LabResultSet,
+            description=_(
+                "Conjuntos de resultados de exames do prontuário: rascunho do autor até a confirmação, que sela o "
+                "conjunto com as faixas de referência usadas; correção é um conjunto novo que substitui o anterior."
+            ),
+            label=_("Resultados de exames"),
+            scope="organization",
+            read_fields=(
+                "chart",
+                "patient",
+                "code",
+                "author",
+                "collected_on",
+                "lab_name",
+                "order",
+                "attachment",
+                "sex",
+                "age_months",
+                "pregnancy",
+                "status",
+                "source",
+                "supersedes",
+                "confirmed_at",
+                "seal_digest",
+            ),
+            write_fields=(),
+            # The photographs of the patient: sex and age are personal data, pregnancy is health data.
+            sensitive_fields=("lab_name", "pregnancy"),
+            personal_fields=("sex", "age_months"),
+            expose_api=False,
+            access_parent="chart",
+            seal=SealPolicy(attachments="frozen", comments="frozen"),
+        )
+    )
+    register(
+        TableSpec(
+            model=LabResult,
+            description=_(
+                "Cada resultado de um conjunto, com o valor e a faixa de referência fotografada no lançamento; "
+                "são dado de saúde."
+            ),
+            label=_("Resultados de exame"),
+            scope="organization",
+            read_fields=(
+                "result_set",
+                "marker_ref",
+                "marker_code",
+                "marker_name",
+                "unit",
+                "value",
+                "value_text",
+                "range_ref",
+                "range_low",
+                "range_high",
+                "range_label",
+                "range_source",
+                "flag",
+                "position",
+            ),
+            write_fields=(),
+            sensitive_fields=(
+                "marker_code",
+                "marker_name",
+                "value",
+                "value_text",
+                "range_low",
+                "range_high",
+                "range_label",
+                "range_source",
+                "flag",
+            ),
+            expose_api=False,
+            access_parent="result_set",
+        )
+    )
+    register_sequence(
+        SequenceSpec(key=LAB_RESULTS_SEQUENCE, period="none", template="R{number:08d}", owner_app=APP_LABEL)
+    )
+    register_event_type(
+        EventType(
+            code="med_records.lab_results_confirmed",
+            table_key="med_records.labresultset",
+            payload_fields=("code", "chart", "patient", "status", "supersedes", "seal_digest"),
             owner_app=APP_LABEL,
         )
     )

@@ -76,3 +76,38 @@
 .patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
 .patient-highlights .stat { padding: 0.5rem 0.75rem; }
 .patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
+
+/* #187: the lab order groups its exams under the panel that brought them; a list of names, one per line. */
+.lab-order-group { margin: 1rem 0 0.25rem; font-size: 0.9375rem; font-weight: 600; color: var(--color-heading); }
+.lab-order-group:first-of-type { margin-top: 0; }
+.lab-order-items { margin: 0 0 0.5rem; padding-left: 1.25rem; list-style: disc; }
+.lab-order-items li { overflow-wrap: anywhere; }
+
+/* #189: the "Exames" tab. Markers by collection in one table that scrolls sideways with the name of the exam
+   kept in view; a value out of its range is bold in the danger tokens and has its word ("alto", "baixo"), not colour alone. */
+.lab-grid th[scope="row"] { position: sticky; left: 0; z-index: 1; background: var(--color-canvas); min-width: 10rem; }
+.lab-grid th[scope="row"] .cell-secondary, .lab-grid-date .cell-secondary { display: block; }
+.lab-grid-date, .lab-grid-cell { white-space: nowrap; }
+.lab-grid-cell .cell-secondary { display: block; white-space: normal; max-width: 12rem; overflow-wrap: anywhere; }
+.lab-grid-out { font-weight: 600; color: var(--color-fg-danger-strong); }
+.lab-out-mark { font-size: 0.8125rem; font-weight: 600; color: var(--color-fg-danger-strong); }
+.lab-trend { white-space: nowrap; }
+
+/* #189: the chart of one exam, drawn on the server as SVG. Every colour is a token of the core, so it follows the light
+   and dark themes; the band is the reference range, a square point is out of it (shape and title, not colour alone). */
+.line-chart-figure { margin: 0; }
+.line-chart { display: block; width: 100%; max-width: 48rem; height: auto; overflow: visible; }
+.line-chart text { fill: var(--color-body-subtle); font-size: 12px; }
+.line-chart-value { text-anchor: end; dominant-baseline: middle; }
+.line-chart-date { text-anchor: middle; }
+.line-chart-band rect { fill: var(--color-success-soft); stroke: var(--color-success-medium); stroke-width: 1; }
+.line-chart-grid line { stroke: var(--color-default-subtle); stroke-width: 1; }
+.line-chart-axis line { stroke: var(--color-default-strong); stroke-width: 1; }
+.line-chart-line { fill: none; stroke: var(--color-fg-brand); stroke-width: 2; stroke-linejoin: round; }
+.line-chart-point { fill: var(--color-fg-brand); stroke: var(--color-canvas); stroke-width: 2; }
+.line-chart-point-out { fill: var(--color-fg-danger-strong); }
+@media (forced-colors: active) {
+  .line-chart text, .line-chart-point { fill: CanvasText; }
+  .line-chart-line, .line-chart-axis line { stroke: CanvasText; }
+  .line-chart-band rect { fill: Canvas; stroke: CanvasText; stroke-dasharray: 4 3; }
+}

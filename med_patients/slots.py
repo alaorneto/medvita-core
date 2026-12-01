@@ -101,6 +101,7 @@ CODE_SUFFIXES = {TABS: "_tab", SUMMARY: "_panel"}
 CONTRIBUTION_ICONS = {
     "med_scheduling.appointments": "appointment",
     "med_records.chart": "chart",
+    "med_records.labs": "diagnosis",
     "med_records.allergies": "allergy",
     "med_finance.account": "charge",
     "med_finance.balance": "charge",
