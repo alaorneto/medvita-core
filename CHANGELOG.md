@@ -2,6 +2,39 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.4.0](https://github.com/alaorneto/medvita-core/compare/v0.3.0...v0.4.0) — 2026-12-01
+
+### ⚠ Mudanças incompatíveis
+
+- slots, profiles and settings screens for add-ons on core v0.15 (PR [#192](https://github.com/alaorneto/medvita-core/pull/192)) — A suíte passa a exigir o núcleo 0.15 (faixa >=0.15.0,<0.16.0); os registries de tela viram envelopes depreciados dos encaixes, e uma app de terceiros que contribui ação na consulta precisa de rota com organization_id e appointment_id, e um template de painel passa a receber o contexto do encaixe em vez de `panel`. O resto é capacidade nova: encaixes nas telas das quatro apps, perfis de acesso declarados, telas em Configurações › Apps e RecordsService.record_read.
+- **records:** lab exams in the chart, ordered by panel, with photographed ranges and trends (PR [#193](https://github.com/alaorneto/medvita-core/pull/193)) — label `breaking-change`
+
+### Funcionalidades
+
+- Declarar os encaixes da página do paciente e desenhá-los no cabeçalho e nas abas ([#175](https://github.com/alaorneto/medvita-core/issues/175)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Declarar os encaixes do prontuário: faixa clínica, visão do prontuário, ações do rascunho e painéis ([#176](https://github.com/alaorneto/medvita-core/issues/176)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Declarar os encaixes da agenda e do financeiro ([#177](https://github.com/alaorneto/medvita-core/issues/177)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Declarar os perfis da suíte e marcar os grupos deles por padrão no setup de cada app ([#181](https://github.com/alaorneto/medvita-core/issues/181)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Levar as configurações das quatro apps para as telas de administração do núcleo ([#182](https://github.com/alaorneto/medvita-core/issues/182)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Permitir que outra app grave leituras de conteúdo clínico na trilha do prontuário ([#183](https://github.com/alaorneto/medvita-core/issues/183)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Criar o catálogo de marcadores, faixas de referência e painéis de exames ([#186](https://github.com/alaorneto/medvita-core/issues/186)) — PR [#193](https://github.com/alaorneto/medvita-core/pull/193)
+- Pedir exames por painel e emitir o pedido como documento do prontuário ([#187](https://github.com/alaorneto/medvita-core/issues/187)) — PR [#193](https://github.com/alaorneto/medvita-core/pull/193)
+- Lançar resultados de exames com a faixa de referência fotografada ([#188](https://github.com/alaorneto/medvita-core/issues/188)) — PR [#193](https://github.com/alaorneto/medvita-core/pull/193)
+- Mostrar os exames na página do paciente com a evolução de cada marcador ([#189](https://github.com/alaorneto/medvita-core/issues/189)) — PR [#193](https://github.com/alaorneto/medvita-core/pull/193)
+
+### Documentação
+
+- Registrar a evidência da fonte GitHub da v0.3.0 ([#190](https://github.com/alaorneto/medvita-core/issues/190)) — PR [#191](https://github.com/alaorneto/medvita-core/pull/191)
+- Reescrever os pontos de extensão com os encaixes, os perfis e as telas de configuração ([#180](https://github.com/alaorneto/medvita-core/issues/180)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Decidir onde ficam os exames laboratoriais e registrar o ADR ([#185](https://github.com/alaorneto/medvita-core/issues/185)) — PR [#193](https://github.com/alaorneto/medvita-core/pull/193)
+
+### Manutenção
+
+- Publicar o índice que a fonte GitHub do núcleo lê, e renová-lo ([#171](https://github.com/alaorneto/medvita-core/issues/171)) — PR [#172](https://github.com/alaorneto/medvita-core/pull/172)
+- Subir o núcleo para a release com encaixes de interface e perfis de apps ([#174](https://github.com/alaorneto/medvita-core/issues/174)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Transformar os registries de tela em envelopes depreciados dos encaixes ([#178](https://github.com/alaorneto/medvita-core/issues/178)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+- Levar a app de referência med_example aos encaixes e provar cada um ([#179](https://github.com/alaorneto/medvita-core/issues/179)) — PR [#192](https://github.com/alaorneto/medvita-core/pull/192)
+
 ## [0.3.0](https://github.com/alaorneto/medvita-core/compare/v0.2.0...v0.3.0) — 2026-11-30
 
 ### ⚠ Mudanças incompatíveis
