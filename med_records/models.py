@@ -493,6 +493,72 @@ class ClinicalDocument(SealableMixin, OrganizationRecord):
         ordering = ("-created_at", "sysid")
 
 
+class LabOrder(SealableMixin, OrganizationRecord):
+    """A lab order of the chart (#187): a draft only its author changes, sealed when issued.
+
+    Issuing writes the canonical text into an exam request ``ClinicalDocument`` (``document``),
+    issued and sealed by the usual flow, and then seals the order with its items. The clinical
+    indication is health data; the event carries only the codes and the seal.
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", gettext_lazy("Rascunho")
+        ISSUED = "issued", gettext_lazy("Emitido")
+
+    chart = models.ForeignKey(PatientChart, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=20)
+    requested_at = models.DateTimeField()
+    author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    clinical_indication = models.TextField(blank=True)
+    encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.DRAFT)
+    document = models.ForeignKey(ClinicalDocument, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # The references are immutable from creation; the seal digest covers them through ``lab_order_extra``.
+    seal_fields = ("code", "requested_at", "clinical_indication", "status", "document")
+    immutable_fields = ("chart_id", "patient_id", "author_id", "encounter_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("organization", "code"), name="med_records_lab_order_code"),
+            models.CheckConstraint(
+                condition=Q(status="draft", document__isnull=True) | Q(status="issued", document__isnull=False),
+                name="med_records_lab_order_document",
+            ),
+        ]
+        indexes = [models.Index(fields=("chart", "requested_at"), name="med_records_lab_order_chart")]
+        ordering = ("-requested_at", "sysid")
+
+
+class LabOrderItem(OrganizationRecord):
+    """One marker of a lab order, as a photograph of the catalog (#187); frozen with the order's seal.
+
+    ``marker_ref`` is the opaque reference of the marker (``g:``/``a:``); code and name are what the
+    order showed when the item was added. ``panel_code`` and ``panel_name`` say which panel brought it.
+    """
+
+    order = models.ForeignKey(LabOrder, on_delete=models.PROTECT, related_name="+")
+    marker_ref = models.CharField(max_length=40)
+    marker_code = models.CharField(max_length=40)
+    marker_name = models.CharField(max_length=120)
+    panel_code = models.CharField(max_length=40, blank=True)
+    panel_name = models.CharField(max_length=120, blank=True)
+    position = models.PositiveSmallIntegerField(default=0)
+    seal_parent = "order"
+    immutable_fields = ("order_id", "marker_ref", "marker_code", "marker_name", "panel_code", "panel_name", "position")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("order", "marker_ref"),
+                condition=Q(deleted_at__isnull=True),
+                name="med_records_one_marker_per_order",
+                violation_error_code="unique",
+            ),
+        ]
+        ordering = ("position", "sysid")
+
+
 class AccessLog(OrganizationRecord):
     """One read of clinical content of a chart (the core audit covers writes only). Never changes."""
 
@@ -503,6 +569,9 @@ class AccessLog(OrganizationRecord):
         PRINT_DOCUMENT = "print_document", gettext_lazy("Impressão de documento")
         DOWNLOAD_ATTACHMENT = "download_attachment", gettext_lazy("Download de anexo")
         EXPORT = "export", gettext_lazy("Exportação")
+        # The lab order (#187): its indication and items are clinical content.
+        VIEW_LAB_ORDER = "view_lab_order", gettext_lazy("Leitura de pedido de exames")
+        PRINT_LAB_ORDER = "print_lab_order", gettext_lazy("Impressão de pedido de exames")
         # Reads of another app's clinical content, by ``RecordsService.record_read`` (#183), with ``export``.
         READ = "read", gettext_lazy("Leitura")
         PRINT = "print", gettext_lazy("Impressão")

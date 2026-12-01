@@ -76,3 +76,9 @@
 .patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
 .patient-highlights .stat { padding: 0.5rem 0.75rem; }
 .patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
+
+/* #187: the lab order groups its exams under the panel that brought them; a list of names, one per line. */
+.lab-order-group { margin: 1rem 0 0.25rem; font-size: 0.9375rem; font-weight: 600; color: var(--color-heading); }
+.lab-order-group:first-of-type { margin-top: 0; }
+.lab-order-items { margin: 0 0 0.5rem; padding-left: 1.25rem; list-style: disc; }
+.lab-order-items li { overflow-wrap: anywhere; }

@@ -50,6 +50,9 @@ TONES = {
     # An item of the archive's own lab catalog (#186): active or deactivated.
     ("lab_item", "True"): "success",
     ("lab_item", "False"): "neutral",
+    # A lab order (#187): a draft, or issued as an exam request document.
+    ("lab_order", "draft"): "neutral",
+    ("lab_order", "issued"): "success",
 }
 
 

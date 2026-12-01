@@ -1,0 +1,28 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{{ header.code }} · {% translate "Pedido de exames" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}"><script src="{% static 'med_records/med_records.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if patient %}<a href="{% url 'med_records:patient_section' organization_id header.patient_id %}" translate="no">{{ patient.code }}</a> · {% endif %}<span translate="no">{{ header.code }}</span>{% if header.encounter_id %} · <a href="{% url 'med_records:encounter_edit' organization_id header.encounter_id %}">{% translate "Do atendimento" %}</a>{% endif %}</p><h1>{% translate "Pedido de exames em rascunho" %}</h1><p class="page-description">{% translate "Só você altera até emitir. Emitido, o pedido vira um documento do prontuário e não muda mais. Todo botão desta página grava a indicação clínica." %}</p></div></div>
+{% include "med_records/_clinical_strip.html" with strip_patient_id=header.patient_id strip_chart_id=header.chart_id %}
+{% include "skeleton/web/components/form-errors.html" %}
+<form method="post" class="lab-order-editor" aria-label="{% translate "Pedido de exames em rascunho" %}" data-unsaved-warning>{% csrf_token %}<input type="hidden" name="revision" value="{{ header.revision }}">
+{# Enter in a field saves the draft: the first submit button of the form is the default. #}
+<button type="submit" name="action" value="save" class="sr-only" tabindex="-1" aria-hidden="true">{% translate "Salvar rascunho" %}</button>
+<section class="card mb-4" aria-labelledby="indication-heading"><h2 id="indication-heading" class="section-heading">{% translate "Indicação clínica" %}</h2>{% include "skeleton/web/components/form-field.html" with field=form.clinical_indication %}</section>
+<section class="card mb-4" aria-labelledby="items-heading"><h2 id="items-heading" class="section-heading">{% translate "Exames do pedido" %}</h2>
+{% for group in groups %}{% if group.panel %}<h3 class="lab-order-group">{{ group.panel }}</h3>{% elif groups|length > 1 %}<h3 class="lab-order-group">{% translate "Outros exames" %}</h3>{% endif %}
+<ul class="item-list mb-2">{% for item in group.items %}<li><span>{{ item.marker_name }}</span><button type="submit" name="action" value="remove:{{ item.sysid }}" class="btn btn-danger-outline btn-sm">{% med_action_icon "trash" "size-4" %}{% translate "Remover" %}<span class="sr-only"> {{ item.marker_name }}</span></button></li>{% endfor %}</ul>
+{% empty %}<p class="helptext">{% translate "Nenhum exame ainda. Acrescente um painel ou busque marcadores abaixo." %}</p>{% endfor %}
+</section>
+<section class="card mb-4" aria-labelledby="panels-heading"><h2 id="panels-heading" class="section-heading">{% translate "Painéis" %}</h2>
+{% if panels %}<ul class="item-list">{% for row in panels %}<li><span><span class="cell-primary">{{ row.panel.name }}</span><span class="cell-secondary">{{ row.markers }}</span></span><button type="submit" name="action" value="panel:{{ row.panel.code }}" class="btn btn-secondary btn-sm">{% med_action_icon "plus" "size-4" %}{% translate "Acrescentar painel" %}<span class="sr-only"> {{ row.panel.name }}</span></button></li>{% endfor %}</ul>
+{% else %}<p class="helptext">{% translate "Nenhum painel disponível. O catálogo de exames pode não estar carregado." %}</p>{% endif %}
+</section>
+<section class="card mb-4" aria-labelledby="markers-heading"><h2 id="markers-heading" class="section-heading">{% translate "Marcadores avulsos" %}</h2>
+<div class="filter-bar" data-enter-action><div class="field"><label for="{{ form.query.id_for_label }}">{{ form.query.label }}</label>{{ form.query }}<p class="helptext" id="query-hint" data-script-hides>{% translate "Use o botão Buscar: Enter salva o rascunho." %}</p>{{ form.query.errors }}</div><div class="filter-actions"><button type="submit" name="action" value="search" class="btn btn-secondary">{% med_action_icon "search" "size-4" %}{% translate "Buscar" %}</button></div></div>
+{% if query %}{% if found %}<fieldset class="form-field choice-group mt-3"><legend>{% translate "Marcadores encontrados" %}</legend><div class="choice-list">{% for item in found %}<div class="form-field-check"><input type="checkbox" name="markers" value="{{ item.ref }}" id="marker-{{ forloop.counter }}"><label for="marker-{{ forloop.counter }}">{{ item.name }} <span class="helptext">{{ item.unit }}</span></label></div>{% endfor %}</div></fieldset>
+<div class="form-actions"><button type="submit" name="action" value="markers" class="btn btn-secondary">{% med_action_icon "plus" "size-4" %}{% translate "Acrescentar marcadores" %}</button></div>
+{% else %}<p class="helptext mt-3">{% translate "Nenhum marcador encontrado que você possa acrescentar." %}</p>{% endif %}{% endif %}
+</section>
+<div class="form-actions editor-actions"><button type="submit" name="action" value="issue" class="btn btn-primary">{% med_icon "clinical_document" "size-4" %}{% translate "Revisar e emitir" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% translate "Salvar rascunho" %}</button></div>
+</form>
+{% endblock %}

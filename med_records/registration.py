@@ -390,6 +390,71 @@ def register_documents() -> None:
     )
 
 
+LAB_ORDER_SEQUENCE = "med_records.lab_order"
+
+
+def register_lab_orders() -> None:
+    """The lab order and its items (#187): derived from the chart, sealed when issued."""
+    from skeleton.events.registry import EventType, register_event_type
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.registry import SealPolicy, TableSpec, register
+
+    from .models import LabOrder, LabOrderItem
+
+    register(
+        TableSpec(
+            model=LabOrder,
+            description=_(
+                "Pedidos de exames do prontuário: rascunho do autor até a emissão, que gera o documento e sela o "
+                "pedido; a indicação clínica é dado de saúde."
+            ),
+            label=_("Pedidos de exames"),
+            scope="organization",
+            read_fields=(
+                "chart",
+                "patient",
+                "code",
+                "requested_at",
+                "author",
+                "clinical_indication",
+                "encounter",
+                "status",
+                "document",
+                "seal_digest",
+            ),
+            write_fields=(),
+            sensitive_fields=("clinical_indication",),
+            expose_api=False,
+            access_parent="chart",
+            seal=SealPolicy(attachments="frozen", comments="frozen"),
+        )
+    )
+    register(
+        TableSpec(
+            model=LabOrderItem,
+            description=_("Marcadores de cada pedido de exames, fotografados do catálogo; são dado de saúde."),
+            label=_("Itens de pedido de exames"),
+            scope="organization",
+            read_fields=("order", "marker_ref", "marker_code", "marker_name", "panel_code", "panel_name", "position"),
+            write_fields=(),
+            sensitive_fields=("marker_code", "marker_name", "panel_code", "panel_name"),
+            expose_api=False,
+            access_parent="order",
+        )
+    )
+    register_sequence(
+        SequenceSpec(key=LAB_ORDER_SEQUENCE, period="none", template="E{number:08d}", owner_app=APP_LABEL)
+    )
+    register_event_type(
+        EventType(
+            code="med_records.lab_order_issued",
+            table_key="med_records.laborder",
+            payload_fields=("code", "chart", "patient", "document", "seal_digest"),
+            owner_app=APP_LABEL,
+        )
+    )
+
+
 def register_access_log() -> None:
     from skeleton.system.registry import TableSpec, register
 

@@ -17,7 +17,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
@@ -607,6 +607,7 @@ def _patient_section_page(
             paged=bool(request.GET.get("cursor")),
             resume_url=resume_url,
             documents=_service().documents(actor=request.user, chart_id=chart.sysid),
+            lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
             encounter_form=record_forms.NewEncounterForm(
                 prefix="encounter",
@@ -1628,6 +1629,253 @@ def document_replace(request: HttpRequest, organization_id: UUID, document_id: U
         messages.error(request, conflict_text(error))
         return redirect("med_records:document", organization_id, document_id)
     return redirect("med_records:document_edit", organization_id, info.header.sysid)
+
+
+# ------------------------------------------------------------------------------------ lab orders (#187)
+
+SEARCH_RESULTS = 30
+
+
+def lab_scope_text() -> str:
+    return gettext("Um ou mais exames estão fora do que uma regra da clínica deixa você pedir.")
+
+
+@require_POST
+@tenant_page()
+def lab_order_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """Start a lab order draft from the chart tab or, with ``encounter`` in the POST, from the encounter."""
+    encounter = request.POST.get("encounter") or ""
+    try:
+        with transaction.atomic():
+            info = _service().draft_lab_order(
+                actor=request.user,
+                chart_id=chart_id,
+                encounter_id=_uuid(encounter) if encounter else None,
+                idempotency_key=_key(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+        chart = _service().chart(actor=request.user, chart_id=chart_id)
+        return redirect("med_records:patient_section", organization_id, chart.patient_id)
+    return redirect("med_records:lab_order_edit", organization_id, info.header.sysid)
+
+
+def _item_groups(items: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """The items under the panel that brought them, in the order the panels first appear; loose ones last."""
+    groups: dict[str, dict[str, Any]] = {}
+    for item in items:
+        key = item.panel_code or ""
+        groups.setdefault(key, {"panel": item.panel_name or item.panel_code, "items": []})["items"].append(item)
+    loose = groups.pop("", None)
+    return [*groups.values(), *([loose] if loose else [])]
+
+
+def _lab_order_context(
+    request: HttpRequest, organization_id: UUID, order_id: UUID, *, printing: bool = False, strip: bool = False
+) -> dict[str, Any]:
+    try:
+        info = _service().lab_order(actor=request.user, order_id=order_id, printing=printing)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return _context(
+        organization_id,
+        info=info,
+        header=info.header,
+        groups=_item_groups(info.items),
+        patient=_patient(request, info.header.patient_id),
+        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else (),
+        idempotency_key=uuid.uuid4().hex,
+    )
+
+
+def _lab_options(request: HttpRequest, info: Any, query: str) -> dict[str, Any]:
+    """The panels and the markers found that the actor may still add, inside the scope of the active rules."""
+    from .extension import active_lab_scope
+
+    archive_id = _service().chart(actor=request.user, chart_id=info.header.chart_id).archive_id
+    scope = active_lab_scope(request.user)
+    names = {item.ref: item for item in _service().lab_markers(actor=request.user, archive_id=archive_id)}
+    panels, seen = [], set()
+    # The own panels come first: one of them shadows the catalog's of the same code (as the service does).
+    for panel in sorted(
+        _service().lab_panels(actor=request.user, archive_id=archive_id), key=lambda item: item.origin != "archive"
+    ):
+        markers = [names[ref] for ref in panel.marker_refs if ref in names]
+        if panel.code in seen or not markers:
+            continue
+        seen.add(panel.code)
+        if all(scope.allows(marker_code=item.code, panel_code=panel.code) for item in markers):
+            panels.append({"panel": panel, "markers": ", ".join(item.name for item in markers)})
+    found: list[Any] = []
+    if query:
+        present = {item.marker_ref for item in info.items}
+        try:
+            matches = _service().lab_markers(actor=request.user, archive_id=archive_id, query=query)
+        except InvalidInput:
+            matches = ()
+        found = [item for item in matches if item.ref not in present and scope.allows(marker_code=item.code)][
+            :SEARCH_RESULTS
+        ]
+    return {"panels": sorted(panels, key=lambda row: str(row["panel"].name).lower()), "found": found}
+
+
+def _lab_order_step(request: HttpRequest, order_id: UUID, action: str, revision: int) -> None:
+    """Run the action of a button of the draft; the service checks the panel, the markers and the scope."""
+    service = _service()
+    if action.startswith("panel:"):
+        service.add_lab_order_items(
+            actor=request.user, order_id=order_id, panel_code=action.removeprefix("panel:"), expected_revision=revision
+        )
+    elif action == "markers":
+        refs = tuple(dict.fromkeys(request.POST.getlist("markers")))[:100]
+        if not refs:
+            raise InvalidInput({"markers": [gettext("Marque ao menos um marcador da busca.")]})
+        service.add_lab_order_items(actor=request.user, order_id=order_id, marker_refs=refs, expected_revision=revision)
+    elif action.startswith("remove:"):
+        service.remove_lab_order_item(
+            actor=request.user,
+            order_id=order_id,
+            item_id=_uuid(action.removeprefix("remove:")),
+            expected_revision=revision,
+        )
+
+
+LAB_ORDER_DONE = {
+    "save": gettext_lazy("Rascunho salvo."),
+    "markers": gettext_lazy("Marcadores acrescentados."),
+}
+
+
+@never_cache
+@tenant_page()
+def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    """The author's lab order draft: one form, every button saves the indication first, then acts (#187).
+
+    Panels and the found markers are buttons and boxes of the same form; the search term goes by
+    POST and the page answers it in place. Works without JavaScript.
+    """
+    context = _lab_order_context(request, organization_id, order_id, strip=True)
+    info = context["info"]
+    if not info.writable:
+        return redirect("med_records:lab_order", organization_id, order_id)
+    form = record_forms.LabOrderForm(request.POST or None, initial={"clinical_indication": info.clinical_indication})
+    status, query = 200, ""
+    if request.method == "POST":
+        status = 400
+        action = request.POST.get("action") or "save"
+        if form.is_valid():
+            query = form.cleaned_data["query"].strip()
+            try:
+                with transaction.atomic():
+                    saved = _service().update_lab_order(
+                        actor=request.user,
+                        order_id=order_id,
+                        clinical_indication=form.cleaned_data["clinical_indication"],
+                        expected_revision=_revision(request),
+                    )
+                    _lab_order_step(request, order_id, action, saved.header.revision)
+            except NotFound:
+                raise Http404 from None
+            except Forbidden as error:
+                if error.code != "lab_scope":
+                    raise Http404 from None
+                form.add_error(None, lab_scope_text())
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, lab_order_conflict_text(error))
+            else:
+                if action == "issue":
+                    return redirect("med_records:lab_order_issue", organization_id, order_id)
+                if action != "search":
+                    if action in LAB_ORDER_DONE:
+                        messages.success(request, LAB_ORDER_DONE[action])
+                    return redirect("med_records:lab_order_edit", organization_id, order_id)
+                status = 200
+        # The page again, with what was typed, the current items and the answer of the search.
+        context = _lab_order_context(request, organization_id, order_id, strip=True)
+        info = context["info"]
+    context.update(form=form, query=query, **_lab_options(request, info, query))
+    return render(request, "med_records/lab_order_edit.html", context, status=status)
+
+
+@never_cache
+@tenant_page()
+def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    return render(request, "med_records/lab_order.html", _lab_order_context(request, organization_id, order_id))
+
+
+@never_cache
+@tenant_page()
+def lab_order_print(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    from applications.med_scheduling.service_api import SchedulingService
+
+    context = _lab_order_context(request, organization_id, order_id, printing=True)
+    if context["header"].status != "issued" or context["info"].document is None:
+        raise Http404
+    try:
+        context["practice"] = SchedulingService().practice(actor=request.user)
+    except (NotFound, Forbidden):
+        context["practice"] = None
+    return render(request, "med_records/lab_order_print.html", context)
+
+
+def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_order_context(request, organization_id, order_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404
+    return Confirmation(
+        title=gettext("Emitir o pedido de exames"),
+        eyebrow=header.code,
+        subject=ngettext("%(count)s exame", "%(count)s exames", header.item_count) % {"count": header.item_count},
+        message=gettext(
+            "O pedido vira um documento “Pedido de exame” do prontuário, emitido e selado com o seu nome e conselho. "
+            "Emitido, não muda mais: uma correção é um pedido novo ou a substituição do documento."
+        ),
+        submit_label=gettext("Emitir o pedido"),
+        cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
+        hidden={"revision": header.revision},
+    )
+
+
+@never_cache
+@tenant_page()
+@confirmation_step(_describe_lab_order_issue)
+@require_POST
+def lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    try:
+        with transaction.atomic():
+            _service().issue_lab_order(actor=request.user, order_id=order_id, expected_revision=_revision(request))
+    except NotFound:
+        raise Http404 from None
+    except (Forbidden, Conflict, InvalidInput) as error:
+        if isinstance(error, Forbidden) and error.code != "lab_scope":
+            raise Http404 from None
+        if isinstance(error, Forbidden):
+            text = lab_scope_text()
+        elif isinstance(error, Conflict):
+            text = lab_order_conflict_text(error)
+        else:
+            text = _errors(error)
+        return confirmation_page(
+            request, _describe_lab_order_issue(request, organization_id, order_id), error=text, status=409
+        )
+    messages.success(request, gettext("Pedido de exames emitido."))
+    return redirect("med_records:lab_order", organization_id, order_id)
+
+
+def lab_order_conflict_text(error: Conflict) -> str:
+    texts = {
+        "empty": gettext("Acrescente ao menos um exame antes de emitir."),
+        "issued": gettext("O pedido já foi emitido e não muda."),
+        "professional_required": gettext("Só um profissional com conselho cadastrado na agenda emite o pedido."),
+    }
+    return texts.get(error.code) or conflict_text(error)
 
 
 # ------------------------------------------------------------------------------------ templates and trail

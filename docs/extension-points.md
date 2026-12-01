@@ -31,6 +31,7 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 | `med_records.encounter_signed` | `med_records.encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `med_records.clinicaldocument` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
 | `med_records.items_consumed` | `med_records.encounterconsumption` | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
+| `med_records.lab_order_issued` | `med_records.laborder` | `code`, `chart`, `patient`, `document`, `seal_digest` |
 | `med_finance.charge_confirmed`, `charge_paid`, `charge_cancelled` | `med_finance.charge` | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
 | `med_finance.payment_registered`, `payment_reversed` | `med_finance.payment` | `charge`, `method`, `amount`, `status` |
 | `med_finance.receipt_issued`, `receipt_voided` | `med_finance.receipt` | `number`, `charge`, `amount`, `seal_digest` |
@@ -151,6 +152,7 @@ Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` do ad
 | `med_records` | `register_section_type(SectionType(code, label, fields, version, has_text))` | Tipo de seção estruturada do atendimento; `fields` são `SectionField(name, label, kind, required, unit, min, max, choices)` com `kind` em `text`, `long_text`, `integer`, `decimal`, `boolean`, `choice`, `date`, `icd10_list`. Uma `version` nova convive com as antigas: o formulário usa a maior, a seção gravada guarda a dela |
 | `med_records` | `register_document_kind(DocumentKind(code, label, default_body, notice))` | Tipo de documento clínico; o texto padrão aceita só `{{patient_name}}`, `{{date}}` e `{{professional_name}}`, trocados literalmente. O código é o `kind` que `document_issued` publica |
 | `med_records` | `register_consumable_provider(code, provider)` | Itens que o atendimento registra como consumidos (estoque, vacinas): `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher; a assinatura publica `items_consumed` com a referência, sem a descrição nem o paciente |
+| `med_records` | `register_lab_scope(code, scope)` | Quem pode pedir quais exames (#187): `scope(*, actor)` decide pelo serviço do add-on (o conselho do ator, o que a clínica liberou) e devolve `LabScope(markers, panels)`, `frozenset` de códigos de marcador e de painel ou `None` (tudo). Vale ao acrescentar itens ao pedido e de novo na emissão, com `Forbidden("lab_scope")` fora dele; com mais de uma regra ativa vale a interseção, e uma regra que falha não deixa pedir nada. Sem regra, só o conselho na ficha restringe |
 | `med_finance` | `register_charge_origin(ChargeOrigin(app_label, label))` | App que cria contas por `FinanceService.create_charge(origin_app=..., origin_key=...)`; a mesma origem devolve a mesma conta |
 
 Um pacote de especialidade registra os próprios tipos de seção (por exemplo, `<app>.ophthalmic_exam` com acuidade visual e pressão intraocular) e de documento; o prontuário os valida e mostra como os básicos.

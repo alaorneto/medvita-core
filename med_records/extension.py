@@ -11,6 +11,8 @@ while its app is active in the current organization.
   kind is the ``kind`` that ``med_records.document_issued`` publishes.
 - ``register_consumable_provider``: an app that owns a catalog (stock, vaccines) offers the items
   the author of a draft may record as consumed in the encounter.
+- ``register_lab_scope``: a rule that limits the markers and panels an actor may order (#187);
+  with more than one active rule, the intersection applies.
 
 The panels of a signed encounter and of an issued document go through the core's slots
 (``slots.py``, #176). The DTOs ``EncounterPanel`` and ``DocumentPanel`` stay here for the deprecated
@@ -206,6 +208,48 @@ class DocumentPanel(_Panel):
     """
 
 
+@dataclass(frozen=True)
+class LabScope:
+    """What one rule lets the actor order (#187): marker and panel codes, ``None`` meaning everything.
+
+    ``markers`` are codes of markers (of the reference catalog or of the archive, ``tsh``,
+    ``omega3_index``); ``panels`` are codes of panels. A scope only restricts: an empty set allows
+    nothing of that kind.
+    """
+
+    markers: frozenset[str] | None = None
+    panels: frozenset[str] | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("markers", "panels"):
+            value = getattr(self, name)
+            if value is not None and (
+                not isinstance(value, frozenset) or not all(isinstance(item, str) for item in value)
+            ):
+                raise ValueError(f"LabScope.{name} is None or a frozenset of codes.")
+
+    def allows(self, *, marker_code: str, panel_code: str = "") -> bool:
+        """Whether the marker (and the panel that brought it, when any) is inside the scope."""
+        if self.markers is not None and marker_code not in self.markers:
+            return False
+        return not (panel_code and self.panels is not None and panel_code not in self.panels)
+
+
+NOTHING = LabScope(frozenset(), frozenset())
+
+
+def intersect_scopes(scopes: Any) -> LabScope:
+    """The scope every rule allows: the intersection of each kind (``None`` is everything; no rule, everything)."""
+    markers: frozenset[str] | None = None
+    panels: frozenset[str] | None = None
+    for scope in scopes:
+        if scope.markers is not None:
+            markers = scope.markers if markers is None else markers & scope.markers
+        if scope.panels is not None:
+            panels = scope.panels if panels is None else panels & scope.panels
+    return LabScope(markers, panels)
+
+
 class _VersionedRegistry:
     """Section types by code and version."""
 
@@ -266,7 +310,8 @@ class _Registry:
 SECTION_TYPES = _VersionedRegistry()
 DOCUMENT_KINDS = _Registry("register_document_kind")
 CONSUMABLE_PROVIDERS = _Registry("register_consumable_provider")
-REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS)
+LAB_SCOPES = _Registry("register_lab_scope")
+REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS, LAB_SCOPES)
 
 
 def register_section_type(section_type: SectionType) -> SectionType:
@@ -293,6 +338,36 @@ def register_consumable_provider(code: str, provider: Callable[..., Any]) -> Cal
         raise TypeError("register_consumable_provider takes a callable.")
     CONSUMABLE_PROVIDERS.add(code, _Provider(code, provider), caller=_caller_label())
     return provider
+
+
+def register_lab_scope(code: str, scope: Callable[..., LabScope]) -> Callable[..., LabScope]:
+    """Limit what an actor may put in a lab order (#187); call it in ``ready()``.
+
+    ``scope(*, actor)`` decides with the app's own service (the actor's council, what the clinic
+    allowed) and returns a ``LabScope``. With more than one active rule, the order takes the
+    intersection: a rule only restricts. A rule that fails or returns something else allows nothing.
+    """
+    if not callable(scope):
+        raise TypeError("register_lab_scope takes a callable.")
+    LAB_SCOPES.add(code, _Provider(code, scope), caller=_caller_label())
+    return scope
+
+
+def active_lab_scope(actor: Any) -> LabScope:
+    """The intersection of the lab scopes of the active apps for the actor; everything without a rule.
+
+    A failure counts as "nothing allowed" (fail closed): ordering an exam by mistake is worse than a
+    refusal the professional sees and reports. Failures are logged by code and error type only.
+    """
+    scopes = []
+    for entry in _active(actor, LAB_SCOPES.all()):
+        ok, value = call_safely(entry.code, entry.provider, actor=actor)
+        if not ok or not isinstance(value, LabScope):
+            if ok:
+                logger.warning("med_records.lab_scope_invalid", extra={"contribution": entry.code})
+            return NOTHING
+        scopes.append(value)
+    return intersect_scopes(scopes)
 
 
 def active_consumable_providers(actor: Any) -> tuple[_Provider, ...]:

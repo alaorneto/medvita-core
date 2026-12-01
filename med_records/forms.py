@@ -497,5 +497,27 @@ class LabPanelForm(PrivateForm):
         self.fields["markers"].choices = [(item.ref, f"{item.name} ({item.unit})") for item in markers]
 
 
+class LabOrderForm(PrivateForm):
+    """The lab order draft (#187): the clinical indication and the search of loose markers.
+
+    The checked markers of the search and the panel of each button are read by the view from the
+    POST and checked by the service; the search term goes only by POST, never to the URL.
+    """
+
+    clinical_indication = forms.CharField(
+        label=_("Indicação clínica"),
+        max_length=2000,
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=_("Sai no pedido impresso, depois dos exames."),
+    )
+    query = forms.CharField(
+        label=_("Buscar marcador (nome, código ou LOINC)"),
+        max_length=100,
+        required=False,
+        widget=forms.SearchInput(attrs={"spellcheck": "false", "aria-describedby": "query-hint"}),
+    )
+
+
 ARCHIVE_KINDS = Archive.Kind
 MEDICATION_STATUSES = Medication.Status

@@ -39,11 +39,13 @@ from .extension import (
     DocumentKind,
     DocumentPanel,
     EncounterPanel,
+    LabScope,
     SectionField,
     SectionType,
     _caller_label,
     register_consumable_provider,
     register_document_kind,
+    register_lab_scope,
     register_section_type,
 )
 from .models import (
@@ -61,6 +63,8 @@ from .models import (
     Icd10Code,
     LabCategory,
     LabMarker,
+    LabOrder,
+    LabOrderItem,
     LabPanel,
     LabPregnancy,
     LabReferenceRange,
@@ -113,6 +117,11 @@ __all__ = [
     "LabMarkerInfo",
     "LabRangeInfo",
     "LabPanelInfo",
+    "LabOrderHeader",
+    "LabOrderItemInfo",
+    "LabOrderInfo",
+    "LabScope",
+    "register_lab_scope",
 ]
 
 
@@ -728,6 +737,105 @@ def document_extra(document: ClinicalDocument) -> dict[str, Any]:
             "encounter": document.encounter_id,
             "replaces": document.replaces_id,
         }
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class LabOrderHeader:
+    """A lab order without its indication nor its items (#187): what lists show.
+
+    ``status`` is ``draft`` or ``issued``; ``document_id`` is the exam request document the issue
+    created; ``requested_at`` is the creation of the draft and, once issued, the issue.
+    """
+
+    sysid: UUID
+    chart_id: UUID
+    patient_id: UUID
+    code: str
+    status: str
+    requested_at: datetime
+    author_id: UUID
+    encounter_id: UUID | None
+    document_id: UUID | None
+    item_count: int
+    seal_digest: str
+    revision: int
+
+
+def lab_order_header(row: LabOrder, *, item_count: int) -> LabOrderHeader:
+    return LabOrderHeader(
+        row.pk,
+        row.chart_id,
+        row.patient_id,
+        row.code,
+        row.status,
+        as_utc(row.requested_at),
+        row.author_id,
+        row.encounter_id,
+        row.document_id,
+        item_count,
+        row.seal_digest,
+        row.revision,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabOrderItemInfo:
+    """One marker of a lab order: the photograph taken when it was added and the panel that brought it."""
+
+    sysid: UUID
+    marker_ref: str
+    marker_code: str
+    marker_name: str
+    panel_code: str
+    panel_name: str
+    position: int
+
+
+def lab_order_item_info(row: LabOrderItem) -> LabOrderItemInfo:
+    return LabOrderItemInfo(
+        row.pk, row.marker_ref, row.marker_code, row.marker_name, row.panel_code, row.panel_name, row.position
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class LabOrderInfo:
+    """A lab order with its indication and items (clinical content: the read is recorded in the trail).
+
+    Once issued, ``document`` is the header of the exam request document and ``text`` its sealed
+    text (the canonical text with the patient's name); in a draft both are empty.
+    """
+
+    header: LabOrderHeader
+    clinical_indication: str
+    items: tuple[LabOrderItemInfo, ...]
+    writable: bool
+    document: DocumentHeader | None
+    text: str
+
+
+def lab_order_extra(order: LabOrder) -> dict[str, Any]:
+    """What the seal digest of a lab order covers besides the frozen columns: the references and the items."""
+    rows = LabOrderItem.objects.filter(order_id=order.pk).order_by("sysid")
+    return {
+        "references": {
+            "chart": order.chart_id,
+            "patient": order.patient_id,
+            "author": order.author_id,
+            "encounter": order.encounter_id,
+        },
+        "items": [
+            {
+                "sysid": row.pk,
+                "marker_ref": row.marker_ref,
+                "marker_code": row.marker_code,
+                "marker_name": row.marker_name,
+                "panel_code": row.panel_code,
+                "panel_name": row.panel_name,
+                "position": row.position,
+            }
+            for row in rows
+        ],
     }
 
 
@@ -1583,6 +1691,135 @@ def _lab_panel_row(actor: Any, panel_id: object) -> ArchiveLabPanel:
     if readable.author_id is not None and readable.author_id != actor.pk:
         raise NotFound()
     return common.row(actor, ArchiveLabPanel, panel_id, field="panel_id", write=True, lock=True)
+
+
+# --------------------------------------------------------------------------- lab orders (#187)
+
+LAB_ORDER_ITEMS = 100
+INDICATION_LENGTH = 2000
+EXAM_REQUEST = "med_records.exam_request"
+
+
+def _lab_order(actor: Any, order_id: object, *, write: bool = False, lock: bool = False) -> LabOrder:
+    return common.row(actor, LabOrder, order_id, field="order_id", write=write, lock=lock)
+
+
+def _own_lab_order_draft(actor: Any, order_id: object, expected_revision: object) -> LabOrder:
+    """A lab order draft the actor wrote, locked, at the expected revision."""
+    order = _lab_order(actor, order_id, write=True, lock=True)
+    if order.sealed_at is not None:
+        raise Conflict("issued", gettext("O pedido já foi emitido e não muda."))
+    if order.author_id != actor.pk:
+        raise Forbidden(gettext("Só o autor altera o rascunho."))
+    common.check_revision(order, expected_revision)
+    return order
+
+
+def _indication(value: object) -> str:
+    if not isinstance(value, str) or len(value.strip()) > INDICATION_LENGTH:
+        raise InvalidInput(
+            {"clinical_indication": [gettext("Use até %(limit)s caracteres.") % {"limit": INDICATION_LENGTH}]}
+        )
+    return value.strip()
+
+
+def _order_items(actor: Any, order: LabOrder) -> list[LabOrderItem]:
+    from skeleton.access.policies import authorized_queryset
+
+    rows = authorized_queryset(LabOrderItem, user=actor, action="read").filter(order=order)
+    return list(rows.order_by("position", "sysid"))
+
+
+def _lab_order_info(actor: Any, order: LabOrder) -> LabOrderInfo:
+    from skeleton.access.policies import authorized_queryset
+
+    items = _order_items(actor, order)
+    writable = (
+        order.sealed_at is None
+        and order.author_id == actor.pk
+        and order.chart.archive_id in _writable_ids(actor, Archive)
+    )
+    document, text = None, ""
+    if order.document_id is not None:
+        row = authorized_queryset(ClinicalDocument, user=actor, action="read").filter(pk=order.document_id).first()
+        if row is not None:
+            document, text = document_header(row, replaced_by_code=_replaced_by(actor, row)), row.body
+    return LabOrderInfo(
+        lab_order_header(order, item_count=len(items)),
+        order.clinical_indication,
+        tuple(lab_order_item_info(row) for row in items),
+        writable,
+        document,
+        text,
+    )
+
+
+def _touch_order(order: LabOrder) -> None:
+    """Bump the order's revision (the CAS of its items) and the chart's last entry."""
+    order.save(update_fields={"updated_at"})
+    _mark_entry(PatientChart.objects.get(pk=order.chart_id))
+
+
+def _usable_marker(actor: Any, archive: Archive, ref: object) -> Any:
+    """A marker an order may use: of the catalog (current version) or an active own marker of the archive."""
+    try:
+        marker = _lab_marker(actor, archive, ref, field="marker_refs")
+    except NotFound:
+        raise InvalidInput({"marker_refs": [gettext("Marcador desconhecido.")]}) from None
+    if isinstance(marker, ArchiveLabMarker) and not marker.is_active:
+        raise InvalidInput({"marker_refs": [gettext("Marcador desativado.")]})
+    return marker
+
+
+def _order_panel(actor: Any, archive: Archive, code: object) -> tuple[str, str, list[Any]]:
+    """``(code, name, markers)`` of a panel the actor sees in the archive, by code.
+
+    An active own panel (the actor's personal one before a shared one) wins over the catalog's of
+    the same code; the markers no longer usable are left out.
+    """
+    from django.db.models import F
+
+    from .labs import MARKER_CODE
+
+    if not isinstance(code, str) or not MARKER_CODE.fullmatch(code):
+        raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
+    own = (
+        _visible_lab_panels(actor, archive)
+        .filter(code=code, is_active=True)
+        .order_by(F("author_id").asc(nulls_last=True), "sysid")
+        .first()
+    )
+    markers: list[Any] = []
+    if own is not None:
+        name = own.name
+        for ref in own.markers:
+            try:
+                markers.append(_usable_marker(actor, archive, ref))
+            except InvalidInput:
+                continue  # A marker gone from the archive or deactivated leaves the panel.
+    else:
+        version = _catalog_version()
+        row = LabPanel.objects.filter(catalog_version=version or "", code=code).first()
+        if row is None:
+            raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
+        name = row.name
+        current = _current_markers(row.markers)
+        markers = [current[item] for item in row.markers if item in current]
+    if not markers:
+        raise InvalidInput({"panel_code": [gettext("O painel não tem nenhum marcador disponível.")]})
+    return code, name, markers
+
+
+def _refuse_outside_scope(actor: Any, items: Any) -> None:
+    """``Forbidden("lab_scope")`` when a rule of an active app does not let the actor order an item.
+
+    ``items`` are ``(marker_code, panel_code)`` pairs. The message names no exam: it is health data.
+    """
+    from .extension import active_lab_scope
+
+    scope = active_lab_scope(actor)
+    if not all(scope.allows(marker_code=marker, panel_code=panel) for marker, panel in items):
+        raise Forbidden(gettext("O pedido tem exame que uma regra da clínica não deixa você pedir."), code="lab_scope")
 
 
 class RecordsService(ServiceAPI):
@@ -3256,6 +3493,271 @@ class RecordsService(ServiceAPI):
             document.seal_digest,
             as_utc(document.sealed_at) if document.sealed_at else None,
         )
+
+    # ------------------------------------------------------------------ lab orders (#187)
+
+    @service_method(read_only=False, since="0.4.0")
+    def draft_lab_order(
+        self,
+        *,
+        actor: Any,
+        chart_id: UUID,
+        clinical_indication: str = "",
+        encounter_id: UUID | None = None,
+        idempotency_key: str,
+    ) -> LabOrderInfo:
+        """Start a lab order draft written by the actor, from the chart or from one of its encounters.
+
+        Autorização: alteração no arquivo do prontuário; com ``encounter_id``, leitura do atendimento.
+        Erros: NotFound para prontuário ou atendimento ilegíveis; Forbidden sem alteração no arquivo;
+        InvalidInput para indicação clínica acima de 2.000 caracteres ou atendimento de outro prontuário.
+        Efeitos: cria o rascunho com o código da sequência ``med_records.lab_order`` e atualiza o último
+        registro do prontuário. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.access.policies import require_parent_action
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import LAB_ORDER_SEQUENCE
+
+        key = common.key(idempotency_key)
+        indication = _indication(clinical_indication)
+        sysid = common.deterministic_id("lab_order", actor, key)
+        existing = LabOrder.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _lab_order_info(actor, existing)
+        chart = _chart(actor, chart_id, write=True)
+        encounter = None
+        if encounter_id is not None:
+            encounter = _encounter(actor, encounter_id)
+            if encounter.chart_id != chart.pk:
+                raise InvalidInput({"encounter_id": [gettext("O atendimento é de outro prontuário.")]})
+        require_parent_action(LabOrder, chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=LAB_ORDER_SEQUENCE)
+        order = LabOrder(
+            sysid=sysid,
+            organization_id=chart.organization_id,
+            chart=chart,
+            patient_id=chart.patient_id,
+            code=number.formatted,
+            requested_at=timezone.now(),
+            author_id=actor.pk,
+            clinical_indication=indication,
+            encounter=encounter,
+        )
+        order.save()
+        _mark_entry(chart)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def update_lab_order(
+        self, *, actor: Any, order_id: UUID, clinical_indication: str, expected_revision: int
+    ) -> LabOrderInfo:
+        """Change the clinical indication of the actor's lab order draft, with CAS.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden; InvalidInput para indicação acima de 2.000 caracteres;
+        Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: grava o que mudou.
+        """
+        indication = _indication(clinical_indication)
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        if common.apply_changes(order, {"clinical_indication": indication}):
+            _mark_entry(order.chart)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def add_lab_order_items(
+        self,
+        *,
+        actor: Any,
+        order_id: UUID,
+        panel_code: str | None = None,
+        marker_refs: tuple[str, ...] = (),
+        expected_revision: int,
+    ) -> LabOrderInfo:
+        """Add to the actor's lab order draft the markers of a panel, loose markers, or both.
+
+        O painel é procurado pelo código entre os que o ator vê no arquivo (o próprio ativo, pessoal
+        antes do compartilhado, vence o do catálogo); cada item fotografa a referência, o código e o
+        nome do marcador e, quando veio de um painel, o código e o nome dele. Um marcador que o pedido
+        já tem não se repete. Com ``register_lab_scope`` de apps ativas, o painel e cada marcador
+        precisam estar na interseção das regras.
+        Autorização: alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
+        Erros: NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para painel ou
+        marcador fora do escopo (nada é gravado); InvalidInput sem painel nem marcador, para painel
+        desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado e
+        mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: grava os itens novos no fim do pedido e sobe a revisão do pedido.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        if panel_code is not None and not isinstance(panel_code, str):
+            raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
+        if not isinstance(marker_refs, tuple) or len(marker_refs) > LAB_ORDER_ITEMS:
+            raise InvalidInput({"marker_refs": [gettext("Escolha até 100 marcadores.")]})
+        if not panel_code and not marker_refs:
+            raise InvalidInput({"marker_refs": [gettext("Escolha um painel ou ao menos um marcador.")]})
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        archive = order.chart.archive
+        wanted: list[tuple[Any, str, str]] = []
+        if panel_code:
+            code, name, markers = _order_panel(actor, archive, panel_code)
+            wanted += [(marker, code, name) for marker in markers]
+        wanted += [(_usable_marker(actor, archive, ref), "", "") for ref in marker_refs]
+        _refuse_outside_scope(actor, [(marker.code, code) for marker, code, _name in wanted])
+        rows = LabOrderItem.objects.filter(order=order)
+        present = set(rows.values_list("marker_ref", flat=True))
+        position = max(rows.values_list("position", flat=True), default=-1) + 1
+        added = 0
+        for marker, code, name in wanted:
+            ref = _marker_ref(marker)
+            if ref in present:
+                continue
+            if len(present) >= LAB_ORDER_ITEMS:
+                raise InvalidInput({"marker_refs": [gettext("Use até 100 exames por pedido.")]})
+            require_parent_action(LabOrderItem, order, user=actor, action="create")
+            LabOrderItem(
+                organization_id=order.organization_id,
+                order=order,
+                marker_ref=ref,
+                marker_code=marker.code,
+                marker_name=marker.name,
+                panel_code=code,
+                panel_name=name,
+                position=position,
+            ).save()
+            present.add(ref)
+            position += 1
+            added += 1
+        if added:
+            _touch_order(order)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def remove_lab_order_item(
+        self, *, actor: Any, order_id: UUID, item_id: UUID, expected_revision: int
+    ) -> LabOrderInfo:
+        """Remove one marker of the actor's lab order draft.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound (inclusive item de outro pedido); Forbidden; Conflict("issued") ou
+        Conflict("stale_revision").
+        Efeitos: exclusão lógica do item e nova revisão do pedido.
+        """
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        row = LabOrderItem.objects.filter(order=order, pk=as_uuid(item_id, field="item_id")).first()
+        if row is None:
+            raise NotFound()
+        row.delete()
+        _touch_order(order)
+        return _lab_order_info(actor, order)
+
+    @service_method(read_only=False, since="0.4.0")
+    def issue_lab_order(self, *, actor: Any, order_id: UUID, expected_revision: int) -> LabOrderInfo:
+        """Issue the actor's lab order: the canonical text becomes an exam request document, issued and sealed.
+
+        O texto é o de ``labs.lab_order_text`` (itens agrupados por painel, depois a indicação clínica),
+        o mesmo para o mesmo pedido; o documento nasce por ``draft_document`` e é emitido por
+        ``issue_document``, então aparece entre os documentos do prontuário e pode ser substituído.
+        As regras de ``register_lab_scope`` são conferidas de novo.
+        Autorização: alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
+        Erros: NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para item fora do
+        escopo; Conflict("empty") sem exame; Conflict("professional_required") sem ficha de
+        profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
+        Efeitos: cria e emite o documento (publica ``document_issued``), grava a emissão no pedido, sela o
+        pedido com os itens e publica ``lab_order_issued`` (sem indicação nem marcadores).
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.records.sealing import seal_record
+        from skeleton.service_api.events import EventService
+
+        from .labs import OrderLine, lab_order_text
+
+        order = _own_lab_order_draft(actor, order_id, expected_revision)
+        items = list(LabOrderItem.objects.filter(order=order).order_by("position", "sysid"))
+        if not items:
+            raise Conflict("empty", gettext("O pedido não tem nenhum exame."))
+        professional = SchedulingService().my_professional(actor=actor)
+        if professional is None or not professional.council_label:
+            raise Conflict("professional_required", gettext("Só um profissional com conselho cadastrado emite."))
+        _refuse_outside_scope(actor, [(item.marker_code, item.panel_code) for item in items])
+        text = lab_order_text(
+            [OrderLine(item.marker_name, item.panel_code, item.panel_name) for item in items],
+            indication=order.clinical_indication,
+        )
+        draft = self.draft_document(
+            actor=actor,
+            chart_id=order.chart_id,
+            kind=EXAM_REQUEST,
+            body=text,
+            encounter_id=order.encounter_id,
+            idempotency_key=f"lab-order:{order.pk}",
+        )
+        document = self.issue_document(
+            actor=actor, document_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+        order.status = LabOrder.Status.ISSUED
+        order.document_id = document.header.sysid
+        order.requested_at = document.header.issued_at or timezone.now()
+        order.save(update_fields={"status", "document", "requested_at"})
+        current = LabOrder.objects.get(pk=order.pk)
+        sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=lab_order_extra(current))
+        EventService().publish(
+            actor=actor,
+            event_type="med_records.lab_order_issued",
+            record_id=sealed.pk,
+            data=(
+                ("code", sealed.code),
+                ("chart", str(sealed.chart_id)),
+                ("patient", str(sealed.patient_id)),
+                ("document", str(sealed.document_id)),
+                ("seal_digest", sealed.seal_digest),
+            ),
+        )
+        return _lab_order_info(actor, sealed)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_orders(self, *, actor: Any, chart_id: UUID) -> tuple[LabOrderHeader, ...]:
+        """Headers of the chart's lab orders, newest first, without indication nor items.
+
+        Rascunhos aparecem a todos os leitores do arquivo, marcados como rascunho.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count
+
+        from skeleton.access.policies import authorized_queryset
+
+        chart = _chart(actor, chart_id)
+        rows = list(
+            authorized_queryset(LabOrder, user=actor, action="read")
+            .filter(chart=chart)
+            .order_by("-requested_at", "-sysid")[:200]
+        )
+        counts = dict(
+            authorized_queryset(LabOrderItem, user=actor, action="read")
+            .filter(order_id__in=[row.pk for row in rows])
+            .values("order_id")
+            .annotate(total=Count("sysid"))
+            .values_list("order_id", "total")
+        )
+        return tuple(lab_order_header(row, item_count=counts.get(row.pk, 0)) for row in rows)
+
+    @service_method(read_only=True, since="0.4.0")
+    def lab_order(self, *, actor: Any, order_id: UUID, printing: bool = False) -> LabOrderInfo:
+        """One lab order with its indication, items and, once issued, the document's text.
+
+        A leitura (ou a impressão, com ``printing``) vai para a trilha do prontuário.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para pedido inexistente, de outra organização ou ilegível.
+        Efeitos: registra a leitura ou a impressão na trilha do prontuário.
+        """
+        from .trail import record_access
+
+        order = _lab_order(actor, order_id)
+        record_access(actor, order.chart, "print_lab_order" if printing else "view_lab_order", order)
+        return _lab_order_info(actor, order)
 
     # ------------------------------------------------------------------ read trail and attachments
 

@@ -387,3 +387,51 @@ def read_catalog(lines: Sequence[str]) -> Catalog:
         if unknown:
             raise CatalogError(panel.line, "panel with a marker that is not in the file.")
     return Catalog(tuple(markers.values()), tuple(ranges), tuple(panels.values()))
+
+
+# ------------------------------------------------------------------------------ lab order text
+
+
+@dataclass(frozen=True, slots=True)
+class OrderLine:
+    """One item of a lab order as its text sees it: the marker's name and the panel that brought it."""
+
+    marker_name: str
+    panel_code: str = ""
+    panel_name: str = ""
+
+
+def lab_order_text(lines: Sequence[OrderLine], *, indication: str = "") -> str:
+    """The canonical text of a lab order (#187): the same lines in the same order give the same text.
+
+    The lines are grouped under the name of their panel, the panels in the order they first appear
+    and the markers in their order; the lines without a panel come last, under "Outros exames" when
+    some panel came before (alone, they need no heading). A name repeated in a group is listed once.
+    The clinical indication, when given, closes the text. ``{{patient_name}}`` stays a placeholder:
+    ``draft_document`` replaces it, so this function never sees the patient.
+    """
+    from django.utils.translation import gettext
+
+    panels: dict[str, tuple[str, list[str]]] = {}
+    loose: list[str] = []
+    for line in lines:
+        name = " ".join(str(line.marker_name).split())
+        if not name:
+            continue
+        if line.panel_code:
+            title = " ".join(str(line.panel_name).split()) or line.panel_code
+            names = panels.setdefault(line.panel_code, (title, []))[1]
+        else:
+            names = loose
+        if name not in names:
+            names.append(name)
+    parts = [gettext("Paciente: {{patient_name}}"), "", gettext("Solicito:")]
+    for title, names in panels.values():
+        parts += ["", title, *(f"- {name}" for name in names)]
+    if loose:
+        parts += ["", gettext("Outros exames")] if panels else [""]
+        parts += [f"- {name}" for name in loose]
+    text = "\n".join(line.rstrip() for line in str(indication).strip().splitlines())
+    if text:
+        parts += ["", gettext("Indicação clínica:"), text]
+    return "\n".join(parts) + "\n"
