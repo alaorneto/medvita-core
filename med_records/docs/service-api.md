@@ -306,11 +306,11 @@ The history of one marker (``lab_marker_history``) with its code, name and unit,
 
 #### `lab_latest_summary(*, actor, chart_id) -> LabSetSummary | None`
 
-How many results of the newest confirmed set in use are out of their range (#189), without naming any.
+How many markers have their newest value out of range (#189, #197), without naming any.
 
 - **Autorização:** leitura do arquivo do prontuário.
 - **Erros:** NotFound para prontuário ilegível.
-- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o conjunto).
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
 #### `lab_marker_history(*, actor, chart_id, marker_ref) -> tuple[LabPoint, ...]`
 
@@ -1072,7 +1072,7 @@ What one rule lets the actor order (#187): marker and panel codes, ``None`` mean
 
 ### `LabSetSummary`
 
-The newest confirmed set in use, counted: how many results and how many out of their range.
+The newest confirmed value of each marker of the chart, counted (#197).
 
 | Campo | Tipo |
 |---|---|

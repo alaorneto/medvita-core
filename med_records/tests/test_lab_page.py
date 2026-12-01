@@ -357,11 +357,13 @@ def test_the_timeline_and_the_data_report_say_dates_codes_and_situation_only(rea
     assert not [entry for entry in timeline if entry.source == "med_records.records"]
 
 
-def test_the_highlight_counts_the_newest_set_out_of_range_for_who_reads_the_chart(ready, chart):
+def test_the_highlight_counts_the_newest_values_out_of_range_for_who_reads_the_chart(ready, chart):
     lists = reverse("med_records:lists", args=(ready.org_a.pk, chart.sysid))
     html = client_for(ready.a.doctor).get(lists).content.decode()
     strip = re.search(r'<div class="clinical-strip-highlights".*?</section>', html, re.S).group(0)
-    assert "Fora da faixa" in strip and ">2<" in strip and "exames" in strip and "No último conjunto" in strip
+    assert (
+        "Fora da faixa" in strip and ">2<" in strip and "exames" in strip and "No último valor de cada exame" in strip
+    )
     text = re.sub(r"<[^>]+>", " ", strip)
     assert f'href="{tab_url(ready, chart)}"' in strip and not any(term in text for term in CLINICAL)
     found = resolve_slot_for(
@@ -411,3 +413,125 @@ def test_the_contributions_keep_the_core_slot_contract(both, name, subject):
         denied_actor=both.clinic.a.reception,
     )
     assert steps == tuple(SLOT_CONTRACT_STEPS)
+
+
+# ------------------------------------------------------------------ #197: the newest value of each exam
+
+# The doctor's set of the usability test (D4): six exams out of range.
+D4 = {
+    "cholesterol_total": "238",
+    "ldl": "160",
+    "hdl": "38",
+    "triglycerides": "210",
+    "glucose_fasting": "118",
+    "hba1c": "6,4",
+}
+
+
+def summary_of(clinic, chart, user=None, organization=None):
+    with clinic.as_user(user or clinic.a.doctor, organization) as actor:
+        summary = service().lab_latest_summary(actor=actor, chart_id=chart.sysid)
+    return (summary.result_count, summary.out_of_range) if summary else None
+
+
+def highlight(clinic, chart):
+    lists = reverse("med_records:lists", args=(clinic.org_a.pk, chart.sysid))
+    html = client_for(clinic.a.doctor).get(lists).content.decode()
+    found = re.search(r'<div class="clinical-strip-highlights".*?</section>', html, re.S)
+    return found.group(0) if found and "Fora da faixa" in found.group(0) else ""
+
+
+def test_a_newer_set_does_not_hide_the_exams_out_of_range_of_another(ready):
+    chart = patient_chart(ready, name="Paciente Dois Conjuntos")
+    confirmed(ready, chart, 0, D4, key="doctor")
+    assert summary_of(ready, chart) == (6, 6)
+    # The nutritionist's set, the same collection day, confirmed after: one exam out of range.
+    confirmed(ready, chart, 0, {"ferritin": "35", "vitamin_b12": "420", "vitamin_d_25oh": "18"}, key="nutri")
+    assert summary_of(ready, chart) == (9, 7), "the six of the doctor's set stay"
+    strip = highlight(ready, chart)
+    assert ">7<" in strip and "No último valor de cada exame" in strip
+
+
+def test_an_exam_leaves_only_when_a_newer_value_is_back_in_range(ready):
+    chart = patient_chart(ready, name="Paciente Volta à Faixa")
+    confirmed(ready, chart, 30, D4, key="doctor")
+    confirmed(ready, chart, 10, {"glucose_fasting": "90", "hba1c": "5,2"}, key="newer")
+    assert summary_of(ready, chart) == (6, 4)
+    # The same collection day, confirmed later: the newer value of that day counts.
+    confirmed(ready, chart, 10, {"glucose_fasting": "130"}, key="same-day")
+    assert summary_of(ready, chart) == (6, 5)
+
+
+def test_an_older_collection_launched_later_changes_nothing_newer(ready):
+    chart = patient_chart(ready, name="Paciente Coleta Antiga")
+    confirmed(ready, chart, 5, {"glucose_fasting": "90", "ferritin": "40"}, key="newest")
+    assert summary_of(ready, chart) == (2, 0) and highlight(ready, chart) == ""
+    confirmed(ready, chart, 400, {"glucose_fasting": "150", "ferritin": "5"}, key="old")
+    assert summary_of(ready, chart) == (2, 0) and highlight(ready, chart) == ""
+    confirmed(ready, chart, 300, {"ldl": "190"}, key="old-ldl")  # An exam only the old collection has counts.
+    assert summary_of(ready, chart) == (3, 1)
+
+
+def test_a_draft_or_a_replaced_set_stays_out_of_the_highlight(ready):
+    chart = patient_chart(ready, name="Paciente Correção")
+    first = confirmed(ready, chart, 10, {"glucose_fasting": "118"}, key="first")
+    ferritin, glucose = marker_ref(ready, "ferritin"), marker_ref(ready, "glucose_fasting")
+    with ready.as_user(ready.a.doctor) as doctor:
+        draft = service().draft_lab_results(
+            actor=doctor, chart_id=chart.sysid, collected_on=ago(0), idempotency_key="draft"
+        )
+        draft = service().set_lab_result(
+            actor=doctor,
+            result_set_id=draft.header.sysid,
+            marker_ref=ferritin,
+            value="5",
+            expected_revision=draft.header.revision,
+        )
+    assert draft.header.status == "draft"
+    assert summary_of(ready, chart) == (1, 1), "the draft's ferritin does not count"
+    with ready.as_user(ready.a.doctor) as doctor:
+        correction = service().supersede_lab_results(
+            actor=doctor, result_set_id=first.header.sysid, idempotency_key="fix"
+        )
+        correction = service().set_lab_result(
+            actor=doctor,
+            result_set_id=correction.header.sysid,
+            marker_ref=glucose,
+            value="90",
+            expected_revision=correction.header.revision,
+        )
+        service().confirm_lab_results(
+            actor=doctor, result_set_id=correction.header.sysid, expected_revision=correction.header.revision
+        )
+    assert summary_of(ready, chart) == (1, 0), "the replaced set's glucose does not count"
+    assert highlight(ready, chart) == ""
+
+
+def test_who_does_not_read_the_archive_sees_no_highlight(ready):
+    chart = patient_chart(ready, name="Paciente Sigilo")
+    confirmed(ready, chart, 0, D4, key="doctor")
+    for user, organization in ((ready.a.reception, None), (ready.a.finance, None), (ready.b.doctor, ready.org_b)):
+        with pytest.raises(NotFound):
+            summary_of(ready, chart, user, organization)
+        found = resolve_slot_for(
+            "med_records.clinical_highlights",
+            actor=user,
+            organization=organization or ready.org_a,
+            patient_id=chart.patient_id,
+            chart_id=chart.sysid,
+        )
+        assert not [item for item in found if item.contribution.name == "med_records.labs_out_of_range"]
+    with ready.as_user(ready.a.admin) as admin:
+        other = service().create_archive(actor=admin, name="Arquivo restrito", idempotency_key="restrito")
+        hidden = service().open_chart(actor=admin, patient_id=chart.patient_id, archive_id=other.sysid)
+    with pytest.raises(NotFound):
+        summary_of(ready, hidden)  # The doctor does not read the other archive.
+    found = resolve_slot_for(
+        "med_records.clinical_highlights",
+        actor=ready.a.doctor,
+        organization=ready.org_a,
+        patient_id=chart.patient_id,
+        chart_id=hidden.sysid,
+    )
+    assert not [item for item in found if item.contribution.name == "med_records.labs_out_of_range"]
+    assert summary_of(ready, chart) == (6, 6)

@@ -7,8 +7,8 @@ data report lists dates, codes and professionals of the records the actor reads,
 codes and situation of the lab orders and results. "Atender" (the slot
 ``med_scheduling.appointment_actions``, #177) shows on an appointment that arrived or is in
 progress, read through the scheduling service. The highlight "Fora da faixa" (the slot
-``med_records.clinical_highlights``, #189) counts the results out of their range in the newest
-confirmed set, naming no marker and no value.
+``med_records.clinical_highlights``, #189) counts the exams whose newest confirmed value, from any
+set in use, is out of its range (#197), naming no marker and no value.
 """
 
 from __future__ import annotations
@@ -79,7 +79,7 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
 
 
 def labs_highlight(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID) -> Any:
-    """The highlight "Fora da faixa: N exames" in the clinical strip, from the newest confirmed set of the chart (#189).
+    """The highlight "Fora da faixa: N exames" in the clinical strip, from the newest value of each exam (#189, #197).
 
     Only who reads the chart sees it (``NotFound`` hides it); nothing to show without a confirmed
     set or with every result in range. No marker, value or range leaves the records service.
@@ -97,7 +97,7 @@ def labs_highlight(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID
         value=count,
         unit=ngettext("exame", "exames", count),
         tone="warning",
-        detail=gettext("No último conjunto de resultados"),
+        detail=gettext("No último valor de cada exame"),
         href_name="med_records:patient_labs",
         href_args=("patient_id",),
     )

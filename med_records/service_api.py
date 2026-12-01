@@ -1044,7 +1044,11 @@ class LabEvolution:
 
 @dataclass(frozen=True, slots=True)
 class LabSetSummary:
-    """The newest confirmed set in use, counted: how many results and how many out of their range."""
+    """The newest confirmed value of each marker of the chart, counted (#197).
+
+    ``result_count`` is how many markers have a value, ``out_of_range`` how many of those newest values
+    are out of their range; ``result_set_id``, ``code`` and ``collected_on`` name the newest set in use.
+    """
 
     result_set_id: UUID
     code: str
@@ -4709,13 +4713,18 @@ class RecordsService(ServiceAPI):
 
     @service_method(read_only=True, since="0.4.0")
     def lab_latest_summary(self, *, actor: Any, chart_id: UUID) -> LabSetSummary | None:
-        """How many results of the newest confirmed set in use are out of their range (#189), without naming any.
+        """How many markers have their newest value out of range (#189, #197), without naming any.
 
-        O conjunto é o da coleta mais recente entre os confirmados que nenhuma correção substituiu;
-        fora da faixa é ``low`` ou ``high``. ``None`` sem conjunto confirmado.
+        Conta o valor mais recente de cada marcador entre os conjuntos confirmados que nenhuma
+        correção substituiu (um do catálogo junta o mesmo código em todas as versões, como na
+        tabela): o da coleta mais recente e, na mesma coleta, o confirmado por último. Um conjunto
+        novo não esconde o marcador alterado de outro conjunto; o marcador só sai quando um valor
+        mais recente dele volta à faixa, e lançar uma coleta mais antiga não muda o valor mais
+        novo. Rascunhos não entram. Fora da faixa é ``low`` ou ``high``. ``None`` sem conjunto
+        confirmado.
         Autorização: leitura do arquivo do prontuário.
         Erros: NotFound para prontuário ilegível.
-        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o conjunto).
+        Efeitos: registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
         """
         from skeleton.access.policies import authorized_queryset
 
@@ -4725,15 +4734,16 @@ class RecordsService(ServiceAPI):
         live = _live_sets(actor, chart)
         if not live:
             return None
+        newest: dict[tuple[str, str], LabResult] = {}
+        for row in authorized_queryset(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
+            key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
+            current = newest.get(key)
+            if current is None or _set_order(live[row.result_set_id]) > _set_order(live[current.result_set_id]):
+                newest[key] = row
         latest = max(live.values(), key=_set_order)
-        flags = list(
-            authorized_queryset(LabResult, user=actor, action="read")
-            .filter(result_set=latest)
-            .values_list("flag", flat=True)
-        )
-        record_access(actor, chart, "view_lab_results", latest)
-        out = sum(1 for flag in flags if flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
-        return LabSetSummary(latest.pk, latest.code, latest.collected_on, len(flags), out)
+        record_access(actor, chart, "view_lab_results", chart)
+        out = sum(1 for row in newest.values() if row.flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
+        return LabSetSummary(latest.pk, latest.code, latest.collected_on, len(newest), out)
 
     # ------------------------------------------------------------------ read trail and attachments
 
