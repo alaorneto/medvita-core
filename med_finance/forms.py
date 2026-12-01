@@ -410,6 +410,37 @@ class ChargesFilterForm(forms.Form):
         return self.cleaned_data.get(name) if name not in self.errors else None
 
 
+class ReportPeriodForm(forms.Form):
+    """The period of the receipts report (#216), in the query string: two dates, nothing about a patient.
+
+    A wrong date, an end before the start or more than 366 days is told on the field, with status 400.
+    """
+
+    start = forms.DateField(
+        label=_("De"),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida."), "required": _("Informe o início do período.")},
+    )
+    end = forms.DateField(
+        label=_("Até"),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida."), "required": _("Informe o fim do período.")},
+    )
+
+    # The service's REPORT_MAX_DAYS.
+    MAX_DAYS = 366
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        first, last = data.get("start"), data.get("end")
+        if first and last:
+            if last < first:
+                self.add_error("end", _("Use uma data igual ou depois de “De”."))
+            elif (last - first).days + 1 > self.MAX_DAYS:
+                self.add_error("end", _("Use um período de até %(days)s dias.") % {"days": self.MAX_DAYS})
+        return data
+
+
 class ReceiptSearchForm(forms.Form):
     """The search of receipts (#215), sent by POST: the patient's name or CPF never lands in the URL."""
 

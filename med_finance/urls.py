@@ -30,6 +30,8 @@ urlpatterns = [
     path("prices/<uuid:item_id>/deactivate/", views.price_deactivate, name="price_deactivate"),
     path("prices/<uuid:item_id>/reactivate/", views.price_reactivate, name="price_reactivate"),
     path("reports/daily/", views.daily_view, name="daily"),
+    path("reports/receipts/", views.receipts_report_view, name="receipts_report"),
+    path("reports/receipts/csv/", views.receipts_report_csv, name="receipts_report_csv"),
     path("reports/receivables/", views.receivables_view, name="receivables"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
 ]

@@ -63,6 +63,9 @@ MAX_AMOUNT = 10**11  # R$ 1 bilhão em centavos: a sanity bound, not a business 
 
 __all__ = [
     "ReceivablesReport",
+    "ReceiptsReport",
+    "ReportLine",
+    "ReportTotal",
     "DailySummary",
     "AgingRow",
     "ReceiptInfo",
@@ -1072,6 +1075,13 @@ def _charge(actor: Any, charge_id: object, *, write: bool = False, lock: bool = 
 
 @dataclass(frozen=True, slots=True)
 class DailySummary:
+    """One local day: ``received`` is the net (payments not reversed), ``gross`` all the payments received
+    that day and ``reversed`` those of them reversed since (#216): gross − reversed = received.
+
+    ``charges_created`` and ``charged`` leave the cancelled charges out; ``cancelled`` and
+    ``cancelled_total`` are the charges issued that day and cancelled (#216).
+    """
+
     date: date
     by_method: tuple[MethodTotal, ...]
     received: int
@@ -1079,6 +1089,152 @@ class DailySummary:
     charges_created: int
     charged: int
     open_due: int
+    gross: int = 0
+    cancelled: int = 0
+    cancelled_total: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ReportTotal:
+    """One row of a breakdown of the receipts report (#216): the net received of a professional or a kind.
+
+    ``key`` is the professional's ``sysid`` or the price item's code; "" is "Sem atendimento" (a
+    charge with no appointment) or "Item fora da tabela" (a line typed by hand), and "hidden" is an
+    appointment of a schedule the actor does not read. ``count`` is the number of payments in it.
+    """
+
+    key: str
+    label: str
+    amount: int
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReportLine:
+    """One payment received in the period (#216), with no patient data: the charge's code only."""
+
+    payment_id: UUID
+    received_at: datetime
+    charge_id: UUID
+    charge_code: str
+    method: str
+    status: str
+    amount: int
+    professional: str
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptsReport:
+    """The payments received in a period of local days (#216), with the breakdowns of the net.
+
+    ``gross`` is every payment received in the period, ``reversed`` those of them reversed since and
+    ``net`` = gross − reversed; ``by_method``, ``by_professional`` and ``by_kind`` each add up to
+    ``net``. ``charges_issued`` and ``charged`` are the charges issued in the period that are not
+    cancelled; ``cancelled`` and ``cancelled_total``, those cancelled, apart. ``lines`` are the
+    payments, oldest first, at most ``REPORT_MAX_LINES`` (``truncated`` says there were more; the
+    totals count them all).
+    """
+
+    start: date
+    end: date
+    gross: int
+    reversed: int
+    net: int
+    by_method: tuple[MethodTotal, ...]
+    by_professional: tuple[ReportTotal, ...]
+    by_kind: tuple[ReportTotal, ...]
+    charges_issued: int
+    charged: int
+    cancelled: int
+    cancelled_total: int
+    lines: tuple[ReportLine, ...]
+    truncated: bool
+
+
+# The longest period of the receipts report, in days, and the most lines it lists (#216).
+REPORT_MAX_DAYS = 366
+REPORT_MAX_LINES = 5000
+
+
+def _report_period(start: object, end: object) -> tuple[datetime, datetime]:
+    """The instants of a period of local days, both included, in the current (the clinic's) time zone."""
+    from datetime import time, timedelta
+
+    for value, name in ((start, "start"), (end, "end")):
+        if not isinstance(value, date) or isinstance(value, datetime):
+            raise InvalidInput({name: [gettext("Informe uma data.")]})
+    if end < start:
+        raise InvalidInput({"end": [gettext("Use uma data igual ou depois do início do período.")]})
+    if (end - start).days + 1 > REPORT_MAX_DAYS:
+        raise InvalidInput({"end": [gettext("Use um período de até %(days)s dias.") % {"days": REPORT_MAX_DAYS}]})
+    zone = timezone.get_current_timezone()
+    return datetime.combine(start, time(0), tzinfo=zone), datetime.combine(
+        end + timedelta(days=1), time(0), tzinfo=zone
+    )
+
+
+def _allocate(amount: int, weights: list[int]) -> list[int]:
+    """Split an amount by the weights in whole centavos, the remainder to the largest fractions (they add up)."""
+    total = sum(weights)
+    if total <= 0:
+        return [amount] + [0] * (len(weights) - 1)
+    shares = [amount * weight // total for weight in weights]
+    rest = amount - sum(shares)
+    order = sorted(range(len(weights)), key=lambda index: (-(amount * weights[index] % total), index))
+    for index in order[:rest]:
+        shares[index] += 1
+    return shares
+
+
+def _charge_kinds(actor: Any, charge_ids: list[UUID]) -> dict[UUID, list[tuple[str, str, int]]]:
+    """The lines of each charge as ``(code, label, total)``: a line typed by hand has no code (#216).
+
+    The label of a code is its description; a line without code is "Item fora da tabela", never what
+    was typed (it may name someone).
+    """
+    from skeleton.access.policies import authorized_queryset
+
+    found: dict[UUID, list[tuple[str, str, int]]] = {}
+    rows = (
+        authorized_queryset(ChargeItem, user=actor, action="read")
+        .filter(charge_id__in=charge_ids)
+        .order_by("created_at", "sysid")
+        .values_list("charge_id", "code", "description", "total")
+    )
+    outside = gettext("Item fora da tabela")
+    for charge_id, code, description, total in rows:
+        found.setdefault(charge_id, []).append((code, description if code else outside, int(total)))
+    return found
+
+
+def _appointment_professionals(actor: Any, appointment_ids: set[UUID]) -> dict[UUID, tuple[str, str]]:
+    """The professional of each appointment as ``(key, name)``, read by the scheduling service as the actor reads it.
+
+    An appointment the actor does not read (or the agenda off) is ``("hidden", ...)``.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api import Unavailable
+
+    scheduling = SchedulingService()
+    hidden = ("hidden", gettext("Consulta de agenda que você não vê"))
+    try:
+        names = {item.sysid: item.display_name for item in scheduling.professionals(actor=actor, active_only=False)}
+    except (NotFound, Forbidden, Unavailable):
+        return dict.fromkeys(appointment_ids, hidden)
+    found: dict[UUID, tuple[str, str]] = {}
+    for appointment_id in appointment_ids:
+        try:
+            appointment = scheduling.appointment(actor=actor, appointment_id=appointment_id).appointment
+        except (NotFound, Forbidden, Unavailable):
+            found[appointment_id] = hidden
+            continue
+        if appointment.professional_id is None:
+            found[appointment_id] = ("", gettext("Sem profissional"))
+        else:
+            professional = appointment.professional_id
+            found[appointment_id] = (str(professional), names.get(professional, gettext("Profissional")))
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -2708,6 +2864,9 @@ class FinanceService(ServiceAPI):
     def daily_summary(self, *, actor: Any, date: date, desk_id: UUID | None = None) -> DailySummary:
         """One local day of the desks the actor reads: received by method, reversals, charges created and open.
 
+        ``received`` is the net of the day; ``gross`` adds back the payments of the day reversed since
+        (``reversed``), so gross − reversed = received (#216). The cancelled charges of the day are
+        apart (``cancelled``, ``cancelled_total``), out of ``charges_created`` and ``charged``.
         Consultas agregadas no banco: o número de consultas não cresce com o de contas.
         Autorização: leitura de cada caixa.
         Erros: InvalidInput para data inválida; NotFound para caixa ilegível.
@@ -2741,16 +2900,128 @@ class FinanceService(ServiceAPI):
         )
         reversed_total = payments.filter(status="reversed").aggregate(total=Sum("amount"))["total"] or 0
         created = charges.filter(created_at__gte=start, created_at__lt=end).exclude(status="draft")
+        # The cancelled charges go apart (#216): "Contas emitidas" counts only the ones that stand.
+        issued = created.exclude(status="cancelled")
+        cancelled = created.filter(status="cancelled")
         open_rows = charges.filter(due_date=date, status__in=("open", "partially_paid"))
         by_method = tuple(MethodTotal(row["method"], row["total"] or 0, row["count"]) for row in received)
+        net = sum(item.amount for item in by_method)
         return DailySummary(
             date,
             by_method,
-            sum(item.amount for item in by_method),
+            net,
             int(reversed_total),
-            created.count(),
-            int(created.aggregate(total=Sum("total"))["total"] or 0),
+            issued.count(),
+            int(issued.aggregate(total=Sum("total"))["total"] or 0),
             open_rows.count(),
+            net + int(reversed_total),
+            cancelled.count(),
+            int(cancelled.aggregate(total=Sum("total"))["total"] or 0),
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def receipts_report(self, *, actor: Any, start: date, end: date, desk_id: UUID | None = None) -> ReceiptsReport:
+        """The payments received in a period of local days, with gross, reversed and net and their breakdowns (#216).
+
+        The days are the clinic's (the current time zone), both included, up to 366 days. A payment
+        counts on the day it was received; one reversed since is in ``gross`` and ``reversed`` (as in
+        the daily summary, so a month adds up to its days). The net is broken down by method, by
+        professional and by kind of service: the professional comes from the appointment of the
+        charge, read by the scheduling service as the actor reads it ("Sem atendimento" without one);
+        the kind is the price list item of the charge's lines, a payment split by the lines' totals
+        in whole centavos ("Item fora da tabela" for a line typed by hand). No patient data: the
+        lines carry the charge's code.
+        Autorização: leitura de cada caixa (e da agenda, para o profissional).
+        Erros: NotFound para quem não lê caixa nenhum ou caixa ilegível; InvalidInput para data
+        inválida, fim antes do início ou período acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Sum
+
+        from skeleton.access.policies import authorized_queryset
+
+        low, high = _report_period(start, end)
+        if not authorized_queryset(CashDesk, user=actor, action="read").exists():
+            raise NotFound()
+        payments = authorized_queryset(Payment, user=actor, action="read").filter(
+            received_at__gte=low, received_at__lt=high
+        )
+        charges = authorized_queryset(Charge, user=actor, action="read")
+        if desk_id is not None:
+            desk = _container(actor, CashDesk, desk_id, field="desk_id")
+            payments = payments.filter(charge__desk=desk)
+            charges = charges.filter(desk=desk)
+        rows = list(
+            payments.order_by("received_at", "sysid").values_list(
+                "sysid", "received_at", "charge_id", "method", "status", "amount"
+            )
+        )
+        charge_ids = list(dict.fromkeys(row[2] for row in rows))
+        heads = {
+            pk: (code, appointment)
+            for pk, code, appointment in charges.filter(pk__in=charge_ids).values_list(
+                "sysid", "code", "appointment_id"
+            )
+        }
+        kinds = _charge_kinds(actor, charge_ids)
+        people = _appointment_professionals(actor, {item[1] for item in heads.values() if item[1] is not None})
+        nobody = ("", gettext("Sem atendimento"))
+        gross = reversed_total = 0
+        methods: dict[str, list[int]] = {}
+        professionals: dict[str, list[Any]] = {}
+        kinds_total: dict[str, list[Any]] = {}
+        lines = []
+        for sysid, received_at, charge_id, method, status, amount in rows:
+            code, appointment = heads.get(charge_id, ("", None))
+            key, name = people.get(appointment, nobody) if appointment is not None else nobody
+            parts = kinds.get(charge_id) or [("", gettext("Item fora da tabela"), 1)]
+            if len(lines) < REPORT_MAX_LINES:
+                labels = " + ".join(dict.fromkeys(label for _code, label, _total in parts))
+                lines.append(
+                    ReportLine(sysid, as_utc(received_at), charge_id, code, method, status, amount, name, labels)
+                )
+            gross += amount
+            if status != Payment.Status.REGISTERED:
+                reversed_total += amount
+                continue
+            by_method = methods.setdefault(method, [0, 0])
+            by_method[0] += amount
+            by_method[1] += 1
+            entry = professionals.setdefault(key, [name, 0, 0])
+            entry[1] += amount
+            entry[2] += 1
+            touched = set()
+            for (item_code, label, _total), share in zip(
+                parts, _allocate(amount, [total for _code, _label, total in parts]), strict=True
+            ):
+                entry = kinds_total.setdefault(item_code, [label, 0, 0])
+                entry[1] += share
+                if item_code not in touched:
+                    entry[2] += 1
+                    touched.add(item_code)
+        period_charges = charges.filter(created_at__gte=low, created_at__lt=high).exclude(status="draft")
+        issued = period_charges.exclude(status="cancelled")
+        cancelled = period_charges.filter(status="cancelled")
+
+        def totals(found: dict[str, list[Any]]) -> tuple[ReportTotal, ...]:
+            ordered = sorted(found.items(), key=lambda item: (-item[1][1], str(item[1][0]), item[0]))
+            return tuple(ReportTotal(key, str(label), amount, count) for key, (label, amount, count) in ordered)
+
+        return ReceiptsReport(
+            start,
+            end,
+            gross,
+            reversed_total,
+            gross - reversed_total,
+            tuple(MethodTotal(method, *methods[method]) for method in Payment.Method.values if method in methods),
+            totals(professionals),
+            totals(kinds_total),
+            issued.count(),
+            int(issued.aggregate(total=Sum("total"))["total"] or 0),
+            cancelled.count(),
+            int(cancelled.aggregate(total=Sum("total"))["total"] or 0),
+            tuple(lines),
+            len(rows) > REPORT_MAX_LINES,
         )
 
     @service_method(read_only=True, since="0.1.0")

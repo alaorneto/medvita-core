@@ -272,6 +272,14 @@ Receipts of the desks the actor reads, newest first, by charge, year, number, pa
 - **Erros:** InvalidInput para ano, número, pacientes, datas, cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
+#### `receipts_report(*, actor, start, end, desk_id=None) -> ReceiptsReport`
+
+The payments received in a period of local days, with gross, reversed and net and their breakdowns (#216).
+
+- **Autorização:** leitura de cada caixa (e da agenda, para o profissional).
+- **Erros:** NotFound para quem não lê caixa nenhum ou caixa ilegível; InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
+- **Efeitos:** nenhum.
+
 #### `receivables(*, actor, as_of=None) -> ReceivablesReport`
 
 Open balances of the charges by days overdue: to come, 1–30, 31–60, 61–90 and over 90.
@@ -503,6 +511,8 @@ What closing the session would record (#214), before closing it.
 
 ### `DailySummary`
 
+One local day: ``received`` is the net (payments not reversed), ``gross`` all the payments received that day and ``reversed`` those of them reversed since (#216): gross − reversed = received.
+
 | Campo | Tipo |
 |---|---|
 | `date` | `date` |
@@ -512,6 +522,9 @@ What closing the session would record (#214), before closing it.
 | `charges_created` | `int` |
 | `charged` | `int` |
 | `open_due` | `int` |
+| `gross` | `int` |
+| `cancelled` | `int` |
+| `cancelled_total` | `int` |
 
 ### `DeskInfo`
 
@@ -711,6 +724,27 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `visible` | `Callable[..., bool] | None` |
 | `context` | `Callable[..., Mapping[str, Any]] | None` |
 
+### `ReceiptsReport`
+
+The payments received in a period of local days (#216), with the breakdowns of the net.
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `gross` | `int` |
+| `reversed` | `int` |
+| `net` | `int` |
+| `by_method` | `tuple[MethodTotal, ...]` |
+| `by_professional` | `tuple[ReportTotal, ...]` |
+| `by_kind` | `tuple[ReportTotal, ...]` |
+| `charges_issued` | `int` |
+| `charged` | `int` |
+| `cancelled` | `int` |
+| `cancelled_total` | `int` |
+| `lines` | `tuple[ReportLine, ...]` |
+| `truncated` | `bool` |
+
 ### `ReceivablesReport`
 
 | Campo | Tipo |
@@ -718,6 +752,33 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `as_of` | `date` |
 | `buckets` | `tuple[AgingRow, ...]` |
 | `total` | `int` |
+
+### `ReportLine`
+
+One payment received in the period (#216), with no patient data: the charge's code only.
+
+| Campo | Tipo |
+|---|---|
+| `payment_id` | `UUID` |
+| `received_at` | `datetime` |
+| `charge_id` | `UUID` |
+| `charge_code` | `str` |
+| `method` | `str` |
+| `status` | `str` |
+| `amount` | `int` |
+| `professional` | `str` |
+| `kind` | `str` |
+
+### `ReportTotal`
+
+One row of a breakdown of the receipts report (#216): the net received of a professional or a kind.
+
+| Campo | Tipo |
+|---|---|
+| `key` | `str` |
+| `label` | `str` |
+| `amount` | `int` |
+| `count` | `int` |
 
 ### `SessionInfo`
 
@@ -817,3 +878,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Conta ligada à consulta (#213): `appointment_billing` (`AppointmentBilling`), `charge_appointment` (`ChargeAppointmentInfo`) e `unbilled_appointments` (`UnbilledAppointment`); `create_charge` recusa a segunda conta viva da consulta com `Conflict("appointment_charged")` e a consulta cancelada ou com falta; `charge_for_appointment` devolve a conta viva da consulta, feita por qualquer caminho, e cria outra, sem a origem, depois de cancelada a primeira |
 | 0.5.0 | Recibo completo e buscas (#215): `issuer_address`, `issuer_phone`, `charge_code`, `charge_total`, `balance`, `installments`, `appointment_code`, `service_at` e `patient_id` no fim de `ReceiptInfo`, com padrão (vazios num recibo anterior); o recibo do paciente pagador leva o CPF dele em `payer_document`; `charges(patient_ids=, code=)` e `receipts(number=, patient_ids=, start=, end=)`, com padrão |
 | 0.5.0 | Caixa conferido por forma e estorno num passo (#214): `close_session(counted_by_method=)` e `closing_check` (`ClosingCheck`), com `MethodCount` e `conference` no fim de `SessionInfo`; `register_payment(tendered_amount=)`, com `tendered_amount` e `change` no fim de `PaymentInfo`; `reverse_payment(void_receipt=)` anula o recibo vivo com o mesmo motivo na mesma transação; `cancelled_by_id` no fim de `ChargeInfo`. Tudo com padrão: quem chama como antes recebe o mesmo |
+| 0.5.0 | Relatório de recebimentos (#216): `receipts_report` (`ReceiptsReport`, `ReportTotal`, `ReportLine`); `gross`, `cancelled` e `cancelled_total` no fim de `DailySummary`, com padrão, e `charges_created` e `charged` deixam de contar as contas canceladas |
