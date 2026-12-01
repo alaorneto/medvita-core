@@ -231,7 +231,7 @@ def pages(clinic):
     from applications.med_records.service_api import RecordsService
     from applications.med_scheduling.service_api import SchedulingService
 
-    from .journey import new_patient, set_up
+    from .journey import monday_at, new_patient, set_up
 
     ready = set_up(clinic, clinic.a)
     catalog = ROOT / "med_records" / "refdata" / "lab_catalog_v1.csv"
@@ -270,6 +270,14 @@ def pages(clinic):
         (doctor, reverse("med_records:lab_results_edit", args=(org, results.header.sysid))),
         (doctor, reverse("med_records:patient_section", args=(org, patient.sysid))),
         (reception, reverse("med_scheduling:period-edit", args=(org, ready.schedule.sysid, rule.sysid))),
+        # The booking (#204, #205): the form of the schedule ("Ver horários", "Trocar agenda") and the
+        # one of the time, with the times of the day drawn.
+        (
+            reception,
+            reverse("med_scheduling:book", args=(org,))
+            + f"?patient={patient.sysid}&schedule={ready.schedule.sysid}&appointment_type={ready.kind.sysid}"
+            + f"&day={monday_at(9).date().isoformat()}",
+        ),
         (reception, reverse("med_finance:charge_new", args=(org,))),
     ]
 
