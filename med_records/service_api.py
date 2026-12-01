@@ -136,6 +136,7 @@ __all__ = [
     "LabEvolution",
     "LabSetSummary",
     "register_pregnancy_status_provider",
+    "AppointmentDrafts",
 ]
 
 
@@ -220,6 +221,19 @@ def encounter_header(row: Encounter) -> EncounterHeader:
         row.seal_digest,
         row.revision,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AppointmentDrafts:
+    """The drafts started from one appointment (#199), without clinical content.
+
+    ``count`` is how many encounters linked to the appointment are still drafts, by anyone;
+    ``own_id`` is the actor's own draft of it (the one "Continuar atendimento" opens), or ``None``.
+    """
+
+    appointment_id: UUID
+    count: int
+    own_id: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1468,6 +1482,33 @@ def _new_encounter(
     return encounter
 
 
+def _kind_of_appointment(actor: Any, appointment: Any) -> str:
+    """The kind of the encounter of an appointment, from its kind read by the agenda (#199)."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .services import encounter_kind_for
+
+    try:
+        kinds = SchedulingService().appointment_types(actor=actor, active_only=False)
+    except (Forbidden, NotFound):
+        return Encounter.Kind.CONSULTATION
+    found = next((item for item in kinds if item.sysid == appointment.appointment_type_id), None)
+    return encounter_kind_for(found.code, found.name) if found is not None else Encounter.Kind.CONSULTATION
+
+
+def _author_of_draft(actor: Any) -> dict[str, str]:
+    """The name and council of the actor's professional record, shown on a draft (#199); the signature photographs them again."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    try:
+        professional = SchedulingService().my_professional(actor=actor)
+    except (Forbidden, NotFound):
+        return {}
+    if professional is None:
+        return {}
+    return {"author_name": professional.display_name, "author_council": professional.council_label}
+
+
 def _visible_templates(actor: Any) -> Any:
     """Templates of the archives the actor reads: shared ones, and the actor's own personal ones."""
     from django.db.models import Q
@@ -2564,7 +2605,7 @@ class RecordsService(ServiceAPI):
         *,
         actor: Any,
         chart_id: UUID,
-        kind: str = "consultation",
+        kind: str | None = None,
         occurred_at: datetime | None = None,
         appointment_id: UUID | None = None,
         template_id: UUID | None = None,
@@ -2572,6 +2613,11 @@ class RecordsService(ServiceAPI):
     ) -> EncounterInfo:
         """Start a draft encounter written by the actor; with an arrived appointment, start the attendance.
 
+        ``kind`` ``None`` (#199) is the kind of the appointment's kind, by its code and name
+        ("Retorno" a return, "Avaliação nutricional" an assessment, "Procedimento" a procedure), and
+        a consultation without an appointment or with a kind no word names. The draft takes the
+        name and council of the actor's professional record (``my_professional`` of the agenda), as
+        lists show the author; the signature photographs them again.
         Autorização: alteração no arquivo do prontuário; com ``appointment_id``, leitura da consulta.
         Erros: NotFound para prontuário ou consulta ilegíveis; Forbidden sem alteração no arquivo;
         InvalidInput para tipo desconhecido (o adendo nasce por ``add_addendum``), data futura,
@@ -2581,7 +2627,7 @@ class RecordsService(ServiceAPI):
         impede o rascunho). A mesma chave devolve o mesmo rascunho.
         """
         key = common.key(idempotency_key)
-        if kind not in Encounter.Kind.values or kind == Encounter.Kind.ADDENDUM:
+        if kind is not None and (kind not in Encounter.Kind.values or kind == Encounter.Kind.ADDENDUM):
             raise InvalidInput({"kind": [gettext("Tipo de atendimento desconhecido.")]})
         when = _occurred(occurred_at)
         sysid = common.deterministic_id("encounter", actor, key)
@@ -2600,13 +2646,16 @@ class RecordsService(ServiceAPI):
             ).appointment
             if appointment.patient_id != chart.patient_id:
                 raise InvalidInput({"appointment_id": [gettext("A consulta é de outro paciente.")]})
+            if kind is None:
+                kind = _kind_of_appointment(actor, appointment)
         encounter = _new_encounter(
             actor,
             chart,
-            kind=kind,
+            kind=kind or Encounter.Kind.CONSULTATION,
             occurred_at=when,
             sysid=sysid,
             appointment_id=appointment.sysid if appointment else None,
+            **_author_of_draft(actor),
         )
         if template is not None:
             _apply_template(actor, encounter, template)
@@ -2616,6 +2665,33 @@ class RecordsService(ServiceAPI):
             except (Forbidden, Conflict):
                 pass
         return _encounter_info(actor, encounter)
+
+    @service_method(read_only=True, since="0.5.0")
+    def appointment_drafts(self, *, actor: Any, appointment_id: UUID) -> AppointmentDrafts:
+        """How many drafts the appointment has, and the actor's own, for the agenda's screens (#199).
+
+        The count is a state, never content: it is authorized by reading the appointment through the
+        agenda, so the reception, which reads no clinical archive, learns only that a draft is open
+        ("Concluir a consulta" warns about it). ``own_id`` is the actor's own draft, the one "Atender"
+        resumes. Nothing of the encounter is read, so nothing goes to the trail.
+        Autorização: leitura da consulta (pela agenda).
+        Erros: NotFound para consulta inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+
+        appointment = (
+            SchedulingService()
+            .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
+            .appointment
+        )
+        # The organization's manager, after the appointment was read: a count of drafts, no row leaves.
+        drafts = Encounter.objects.filter(appointment_id=appointment.sysid, sealed_at__isnull=True).exclude(
+            kind=Encounter.Kind.ADDENDUM
+        )
+        count = drafts.count()
+        own = drafts.filter(author_id=actor.pk).order_by("created_at", "sysid").values_list("pk", flat=True).first()
+        return AppointmentDrafts(appointment.sysid, count, own if count else None)
 
     @service_method(read_only=True, since="0.1.0")
     def encounter(self, *, actor: Any, encounter_id: UUID) -> EncounterInfo:

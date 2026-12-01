@@ -1,16 +1,18 @@
-"""What other apps hand to the deprecated ``register_appointment_action`` (docs/extension-points.md of the repository).
+"""What other apps hand to the scheduling app (docs/extension-points.md of the repository).
 
 The actions of an appointment go through the core's slot ``med_scheduling.appointment_actions``
 (``interface_slots.py``, #177). ``AppointmentAction`` stays here for ``register_appointment_action``
 of ``service_api``, deprecated since 0.4.0, which turns it into the equivalent slot contribution
-(#178). A code is ``<app_label>.<name>`` of the calling app; registering it again with something
-else is a ``ValueError``.
+(#178). ``register_completion_warning`` (#199) is a rule registry: what an app warns about before
+an appointment is concluded (an encounter still a draft). A code is ``<app_label>.<name>`` of the
+calling app; registering it again with something else is a ``ValueError``.
 """
 
 from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,3 +58,34 @@ def check_code(code: object, caller: str | None) -> str:
     if caller is not None and caller != owner:
         raise ValueError(f"appointment action: {caller} cannot register {code!r}.")
     return code
+
+
+@dataclass(frozen=True)
+class CompletionWarning:
+    """What an app warns about before an appointment is concluded (#199): a state, never clinical content.
+
+    ``message`` is one sentence; ``url_name`` is an optional route of the warning app that receives
+    ``organization_id`` and ``appointment_id`` (and reauthorizes), with ``link_label`` as its text.
+    """
+
+    message: Any
+    url_name: str = ""
+    link_label: Any = ""
+
+
+COMPLETION_WARNINGS: dict[str, Callable[..., CompletionWarning | None]] = {}
+
+
+def add_completion_warning(code: str, provider: Callable[..., Any], caller: str | None) -> Callable[..., Any]:
+    if not callable(provider):
+        raise TypeError("register_completion_warning takes a callable.")
+    if not isinstance(code, str) or not _CODE.fullmatch(code):
+        raise ValueError(f"completion warning: code must look like '<app_label>.<name>' (got {code!r}).")
+    owner = code.split(".", 1)[0]
+    if caller is not None and caller != owner:
+        raise ValueError(f"completion warning: {caller} cannot register {code!r}.")
+    existing = COMPLETION_WARNINGS.get(code)
+    if existing is not None and existing is not provider:
+        raise ValueError(f"completion warning: {code!r} is already registered.")
+    COMPLETION_WARNINGS[code] = provider
+    return provider

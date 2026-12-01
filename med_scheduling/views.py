@@ -1302,8 +1302,9 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-# The records app's action: where it is offered, the scheduling app's "Iniciar atendimento" is not (#131).
-ATTEND_ACTION = "med_records.attend"
+# The records app's actions: where one is offered, the scheduling app's "Iniciar atendimento" is not
+# (#131); "Continuar atendimento" is the same route once the draft exists (#199).
+ATTEND_ACTIONS = ("med_records.attend", "med_records.resume")
 
 
 def _drawn_actions(
@@ -1542,7 +1543,7 @@ def appointment_view(
     patient = _patient_names(request, [row.patient_id]).get(row.patient_id)
     zone = ZoneInfo(practice.timezone if practice else "UTC")
     registered = _drawn_actions(request, organization_id, row.sysid, actions)
-    attends = any(action["code"] == ATTEND_ACTION and action["enabled"] for action in registered)
+    attends = any(action["code"] in ATTEND_ACTIONS and action["enabled"] for action in registered)
     transitions = [
         {
             "name": name,
@@ -1811,6 +1812,12 @@ def _describe_transition(request: HttpRequest, organization_id: UUID, appointmen
     if name not in actions_from(row.status) or (name == "mark_no_show" and _too_early_for_no_show(row)):
         raise Http404
     title, message = FINAL_TRANSITIONS[name]
+    extra: dict[str, Any] = {}
+    if name == "complete":
+        extra = {
+            "template": "med_scheduling/confirm_complete.html",
+            "context": {"warnings": _completion_warnings(request, organization_id, appointment_id)},
+        }
     return Confirmation(
         title=title,
         eyebrow=row.code,
@@ -1819,7 +1826,28 @@ def _describe_transition(request: HttpRequest, organization_id: UUID, appointmen
         submit_label=title,
         cancel_url=reverse("med_scheduling:appointment", args=(organization_id, appointment_id)),
         hidden={"revision": row.revision, **_next_hidden(request)},
+        **extra,
     )
+
+
+def _completion_warnings(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> list[dict[str, Any]]:
+    """The warnings of other apps before concluding (#199), each with its link resolved like an action's."""
+    try:
+        found = _service().completion_warnings(actor=request.user, appointment_id=appointment_id)
+    except (NotFound, Forbidden):
+        return []
+    warnings = []
+    for item in found:
+        url = ""
+        if item.url_name:
+            try:
+                url = reverse(
+                    item.url_name, kwargs={"organization_id": organization_id, "appointment_id": appointment_id}
+                )
+            except NoReverseMatch:
+                url = ""
+        warnings.append({"code": item.code, "message": item.message, "url": url, "link_label": item.link_label})
+    return warnings
 
 
 @practice_page

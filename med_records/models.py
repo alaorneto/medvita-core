@@ -74,6 +74,8 @@ class Encounter(SealableMixin, OrganizationRecord):
         CONSULTATION = "consultation", gettext_lazy("Consulta")
         RETURN = "return", gettext_lazy("Retorno")
         PROCEDURE = "procedure", gettext_lazy("Procedimento")
+        # An assessment (nutritional, physiotherapy, psychological…) started from its appointment (#199).
+        ASSESSMENT = "assessment", gettext_lazy("Avaliação")
         REMOTE_CONTACT = "remote_contact", gettext_lazy("Contato a distância")
         NOTE = "note", gettext_lazy("Anotação")
         ADDENDUM = "addendum", gettext_lazy("Adendo")

@@ -27,12 +27,18 @@ def test_atender_and_receber_are_contributions_to_the_slot_with_their_place_of_b
     }
     assert {name: (str(item.label), item.order, item.url_name, item.method) for name, item in found.items()} == {
         "med_records.attend": ("Atender", 10, "med_records:attend", "post"),
+        # #199: the same route once the actor's draft of the appointment exists.
+        "med_records.resume": ("Continuar atendimento", 10, "med_records:attend", "post"),
         "med_finance.collect": ("Receber", 20, "med_finance:collect", "post"),
     }
     # The state filter is ``visible`` (it hides); no context, no gate: the same people as before.
     assert all(item.visible is not None and item.context is None for item in found.values())
     assert all(not item.table_key and not item.capability for item in found.values())
-    assert ACTION_ICONS == {"med_records.attend": "encounter", "med_finance.collect": "payment"}
+    assert ACTION_ICONS == {
+        "med_records.attend": "encounter",
+        "med_records.resume": "encounter",
+        "med_finance.collect": "payment",
+    }
 
 
 def test_a_deprecated_action_becomes_the_equivalent_contribution():

@@ -132,7 +132,7 @@ arrived ──undo_check_in──► scheduled ou confirmed   (a situação de a
 
 A marca de prioridade é dado sensível: sai só em `QueueEntry` (em `queue` e em `day`) e em `AppointmentDetail`, para quem lê a agenda; nunca em `AppointmentInfo`, em evento, na notificação da chegada ou no calendário, e fica `[REDACTED]` na auditoria. Pôr ou tirar a marca não publica evento.
 
-Outras apps põem botões na consulta pelo encaixe `med_scheduling.appointment_actions` (#177: tipo `action`, sujeito `appointment_id`) (o depreciado `register_appointment_action` contribui nele até a 0.5.0, #178). "Atender" (prontuário, 10, em "chegou" e "em atendimento") e "Receber" (financeiro, 20, de "chegou" a "realizada") são contribuições ao encaixe: a situação em que a ação cabe é o `visible` da contribuição, que a lê pelo `SchedulingService` (a agenda é dependência das duas apps); a ação aparece para quem lê a consulta, com as duas apps ativas. `appointment_actions` devolve, por `order` e código, as do encaixe que o ator vê (o mesmo filtro do núcleo, sem executar o `context`).
+Outras apps põem botões na consulta pelo encaixe `med_scheduling.appointment_actions` (#177: tipo `action`, sujeito `appointment_id`) (o depreciado `register_appointment_action` contribui nele até a 0.5.0, #178). "Atender" (prontuário, 10, em "chegou" e "em atendimento"; "Continuar atendimento" quando quem abre já tem o rascunho da consulta, #199) e "Receber" (financeiro, 20, de "chegou" a "realizada") são contribuições ao encaixe: a situação em que a ação cabe é o `visible` da contribuição, que a lê pelo `SchedulingService` (a agenda é dependência das duas apps); a ação aparece para quem lê a consulta, com as duas apps ativas. `appointment_actions` devolve, por `order` e código, as do encaixe que o ator vê (o mesmo filtro do núcleo, sem executar o `context`).
 
 ### Lista de espera
 
@@ -169,7 +169,7 @@ A agenda oferece ao portal do paciente do núcleo (a página é de outra app, Me
 
 ### Páginas
 
-Marcar falta, concluir, cancelar a consulta (o motivo é escolhido na própria confirmação) e remover um período ou um bloqueio da agenda passam por uma página de confirmação com o alvo e a consequência (#119). Confirmar, registrar chegada e iniciar continuam a um clique. A remarcação recusada volta com o que foi digitado e o erro no formulário (#120).
+Marcar falta, concluir (com os avisos de outras apps antes do botão, como o rascunho de atendimento aberto, #199), cancelar a consulta (o motivo é escolhido na própria confirmação) e remover um período ou um bloqueio da agenda passam por uma página de confirmação com o alvo e a consequência (#119). Confirmar, registrar chegada e iniciar continuam a um clique. A remarcação recusada volta com o que foi digitado e o erro no formulário (#120).
 
 Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura e escrita passa pelo `SchedulingService` e pelo `PatientService`. As horas e o dia corrente são os do relógio do consultório: toda página roda com o fuso do consultório ativo (`practice_page`, o `clinic_page` do `med_patients`), qualquer que seja a preferência de fuso de quem lê, e a hora digitada num formulário é lida no mesmo relógio. O mesmo fuso vale nas páginas das outras apps: a agenda o registra como relógio da clínica (`register_clinic_timezone`, #217). Os horários livres da marcação e da remarcação têm como nome acessível a hora local (`aria-label`), não o instante em UTC do valor.
 

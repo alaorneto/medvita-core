@@ -72,6 +72,14 @@ The allergies of the chart, active first, severe before the others.
 - **Erros:** NotFound para prontuário ilegível.
 - **Efeitos:** registra a leitura na trilha do prontuário.
 
+#### `appointment_drafts(*, actor, appointment_id) -> AppointmentDrafts`
+
+How many drafts the appointment has, and the actor's own, for the agenda's screens (#199).
+
+- **Autorização:** leitura da consulta (pela agenda).
+- **Erros:** NotFound para consulta inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `archives(*, actor) -> tuple[ArchiveInfo, ...]`
 
 The clinical archives the actor reads, the default first.
@@ -496,7 +504,7 @@ Sign the actor's draft: photograph the author, seal it and publish ``encounter_s
 - **Erros:** NotFound; Forbidden; Conflict("empty") sem seção com conteúdo; Conflict("professional_required") sem ficha de profissional com conselho na agenda; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** grava nome e conselho do autor, sela o atendimento com as seções e os itens consumidos, publica ``encounter_signed`` e um ``items_consumed`` por item.
 
-#### `start_encounter(*, actor, chart_id, kind='consultation', occurred_at=None, appointment_id=None, template_id=None, idempotency_key) -> EncounterInfo`
+#### `start_encounter(*, actor, chart_id, kind=None, occurred_at=None, appointment_id=None, template_id=None, idempotency_key) -> EncounterInfo`
 
 Start a draft encounter written by the actor; with an arrived appointment, start the attendance.
 
@@ -632,6 +640,16 @@ Recompute the seal of an encounter from the stored content and its sections.
 | `status` | `str` |
 | `noted_on` | `date | None` |
 | `revision` | `int` |
+
+### `AppointmentDrafts`
+
+The drafts started from one appointment (#199), without clinical content.
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `count` | `int` |
+| `own_id` | `UUID | None` |
 
 ### `ArchiveInfo`
 
@@ -1281,7 +1299,7 @@ As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interfa
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, as abas `med_records.chart` (30) e `med_records.labs` ("Exames", 34, #189) e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`; o da aba Exames também lê o paciente pelo `PatientService`), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), e a ação `med_records.attend` ("Atender", 10) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`.
+Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, as abas `med_records.chart` (30) e `med_records.labs` ("Exames", 34, #189) e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`; o da aba Exames também lê o paciente pelo `PatientService`), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), as ações `med_records.attend` ("Atender", 10) e `med_records.resume` ("Continuar atendimento", 10, #199) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`, e pelo rascunho do ator para a consulta (`appointment_drafts`: sem ele "Atender", com ele "Continuar atendimento", as duas para a rota `attend`), e o aviso `med_records.open_draft` em `register_completion_warning` da agenda (#199: a situação "há atendimento em rascunho", com o link `appointment_draft` só para o autor).
 
 ## API REST
 
@@ -1298,4 +1316,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.4.0 | Pedido de exames (#187): `draft_lab_order`, `update_lab_order`, `add_lab_order_items`, `remove_lab_order_item`, `issue_lab_order`, `lab_orders`, `lab_order`, os DTOs `LabOrderHeader`, `LabOrderItemInfo`, `LabOrderInfo` e `LabScope`, o registry `register_lab_scope` e o evento `lab_order_issued` |
 | 0.4.0 | Resultados de exames (#188): `draft_lab_results`, `set_lab_result`, `confirm_lab_results`, `supersede_lab_results`, `lab_results`, `lab_result_set`, `lab_marker_history`, os DTOs `LabResultSetHeader`, `LabResultInfo`, `LabResultSetInfo` e `LabPoint`, o registry `register_pregnancy_status_provider` e o evento `lab_results_confirmed` |
 | 0.4.0 | Exames na página do paciente (#189): `lab_table`, `lab_evolution`, `lab_latest_summary` e os DTOs `LabCell`, `LabTableColumn`, `LabTableRow`, `LabTable`, `LabEvolution` e `LabSetSummary`; a aba `med_records.labs` e o destaque `med_records.labs_out_of_range` |
+| 0.5.0 | Rascunho ligado à consulta (#199): `appointment_drafts` e `AppointmentDrafts`; `start_encounter(kind=None)` (o novo padrão) tira o tipo do tipo de atendimento da consulta, e o rascunho já leva `author_name` e `author_council` da ficha do autor; o tipo `assessment` ("Avaliação") em `Encounter.kind`, que `encounter_signed` também pode publicar |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

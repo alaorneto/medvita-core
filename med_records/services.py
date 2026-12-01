@@ -1,4 +1,4 @@
-"""Internal rules of the records app: cleaning of the clinical lists (never imported by other apps)."""
+"""Internal rules of the records app: cleaning of the clinical lists and the kind of an encounter (never imported by other apps)."""
 
 from __future__ import annotations
 
@@ -76,3 +76,33 @@ def fold(value: str) -> str:
     """Lower case without accents, for searching the ICD-10 descriptions."""
     decomposed = unicodedata.normalize("NFKD", str(value or ""))
     return " ".join("".join(char for char in decomposed if not unicodedata.combining(char)).lower().split())
+
+
+# The kind of the encounter "Atender" starts (#199), by a word of the appointment kind's code or name
+# (accents and case left out): the first word found wins, and a kind no word names is a consultation.
+APPOINTMENT_KIND_WORDS = (
+    ("retorno", "return"),
+    ("return", "return"),
+    ("avaliacao", "assessment"),
+    ("assessment", "assessment"),
+    ("procedimento", "procedure"),
+    ("procedure", "procedure"),
+)
+
+
+def _words(text: str) -> list[str]:
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
+    return "".join(letter if letter.isalnum() else " " for letter in plain).split()
+
+
+def encounter_kind_for(code: str, name: str) -> str:
+    """The kind of the encounter of an appointment of the kind ``code``/``name``: "consultation" by default.
+
+    "Retorno" is a return, "Avaliação nutricional" an assessment, "Procedimento estético" a
+    procedure; "Consulta", "Teleconsulta" or a kind no word names stay a consultation.
+    """
+    words = _words(f"{code} {name}")
+    for word, kind in APPOINTMENT_KIND_WORDS:
+        if word in words:
+            return kind
+    return "consultation"

@@ -208,6 +208,14 @@ Finish an appointment (arrived or in progress), with CAS.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision", "invalid_transition").
 - **Efeitos:** grava a situação e a hora e publica ``med_scheduling.appointment_completed``.
 
+#### `completion_warnings(*, actor, appointment_id) -> tuple[CompletionWarningInfo, ...]`
+
+What the other apps warn about before the appointment is concluded (#199), by code.
+
+- **Autorização:** leitura da consulta (cada provedor autoriza o próprio aviso).
+- **Erros:** NotFound para consulta ilegível.
+- **Efeitos:** nenhum.
+
 #### `confirm(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
 Confirm a scheduled appointment, with CAS.
@@ -692,6 +700,27 @@ Where the core shows a calendar: paths relative to the organization.
 | `calendar_path` | `str` |
 | `subscription_path` | `str` |
 
+### `CompletionWarning`
+
+What an app warns about before an appointment is concluded (#199): a state, never clinical content.
+
+| Campo | Tipo |
+|---|---|
+| `message` | `Any` |
+| `url_name` | `str` |
+| `link_label` | `Any` |
+
+### `CompletionWarningInfo`
+
+A warning of another app before the appointment is concluded (#199); ``code`` is the provider's.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `message` | `str` |
+| `url_name` | `str` |
+| `link_label` | `str` |
+
 ### `CoverageChoice`
 
 A health plan card of the patient the booking may be paid by (#207); never the card number.
@@ -1005,6 +1034,10 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 - **Desenho:** as telas desenham as ações na moldura delas, por `order` e depois pelo código: `method="post"` vira formulário com CSRF e `method="get"`, link; o ícone das ações da suíte vem de `ACTION_ICONS`, pelo código na tela (a contribuição do núcleo não tem ícone). A rota recebe `organization_id` e `appointment_id` e reautoriza.
 - **`appointment_actions`** devolve as contribuições que o ator vê (o mesmo filtro do núcleo: apps ativas, rota, porta e `visible`; sem executar o `context`), com `method` no fim de `AppointmentActionInfo`.
 
+## Avisos antes de concluir
+
+`register_completion_warning(code, provider)` (#199) é um registry de regra: uma app que depende da agenda diz o que a pessoa precisa saber antes de concluir uma consulta. `provider(*, actor, appointment_id)` autoriza pelo serviço da própria app e devolve `CompletionWarning(message, url_name="", link_label="")` ou `None`; `NotFound`, `Forbidden`, `PermissionDenied` e `Unavailable` são "nada a dizer", e outra exceção vai para o log só com o código. O código é `<app_label>.<nome>` da app que registra (`ValueError` fora disso ou para outro provedor com o mesmo código), e só os provedores das apps ativas na organização são consultados. `completion_warnings(appointment_id)` devolve os avisos (`CompletionWarningInfo`, pelo código), e a confirmação de "Concluir a consulta" os mostra antes do botão, que passa a dizer "Concluir mesmo assim": concluir continua possível. A rota de `url_name` recebe `organization_id` e `appointment_id`, como uma ação, e reautoriza. O aviso é uma situação, nunca conteúdo clínico: o prontuário registra `med_records.open_draft` ("há atendimento em rascunho", com o link do rascunho só para o autor).
+
 ## Notificações
 
 `med_scheduling.patient_arrived`: à pessoa ligada ao profissional da consulta, na chegada do paciente (`check_in`), uma vez por consulta (`dedupe_key` `arrived:<consulta>`); nada sai quando o profissional não tem pessoa ligada. Payload `code`, `starts_at` (UTC), `time` (a hora no relógio do consultório, `HH:MM`) e `status` (o rótulo da situação); nunca o paciente, a observação nem a prioridade. O texto de fábrica (#208) é "Paciente chegou: consulta {code} das {time}" e "A consulta {code}, das {time}, está com a situação “{status}”.", que a organização pode reescrever com os mesmos marcadores. O alvo é a consulta, tabela derivada sem página genérica no núcleo: `open_url` (`registration.arrival_link`) leva à página da consulta, só com a organização e o `sysid`, depois de o núcleo reautorizar a leitura.
@@ -1028,5 +1061,6 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |
 | 0.5.0 | Avisos (#205): `acknowledged` em `book`, `book_from_waitlist` e `check_in` (padrão `None`, sem avisos) liga os conflitos `past_time`, `fit_in_overlap` e `arrived_elsewhere` (`WARNINGS`), que passam com o código em `acknowledged`; `check_in` recusa a chegada fora do dia da consulta com `not_today`; `confirm` grava quem confirmou, `confirmed_by_id` no fim de `AppointmentDetail`, com padrão |
 | 0.5.0 | Remarcação com histórico e vaga oferecida (#206): `MoveInfo` e `moves` no fim de `AppointmentDetail`, com padrão vazio (uma linha por remarcação, levada à consulta nova de uma troca de agenda); `appointment_type_id` opcional em `waitlist_candidates`; a página usa `reschedule(schedule_id=...)` e `add_to_waitlist(schedule_id=...)`, que já existiam |
+| 0.5.0 | Avisos antes de concluir (#199): `register_completion_warning`, `CompletionWarning`, `completion_warnings` e `CompletionWarningInfo` |
 | 0.5.0 | Aviso de chegada (#208): `time` e `status` no payload de `med_scheduling.patient_arrived`, o texto com o código, a hora e a situação e o link para a consulta; as páginas do dia e da Recepção usam `my_professional` e `schedules` para "Minha agenda", sem método novo |
 | 0.5.0 | Convênio na marcação (#207): `booking_coverages` e `CoverageChoice` (os convênios do paciente válidos no dia, lidos de `PatientService.coverages`, sem o número da carteirinha); `coverage_id` em `book` e `book_from_waitlist` (recusado quando não é do paciente ou não vale no dia) e no fim de `AppointmentInfo`, com padrão `None`; a remarcação para outra agenda leva o convênio |

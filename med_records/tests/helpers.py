@@ -88,8 +88,13 @@ def monday_at(hour: int, minute: int = 0) -> Any:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=ZoneInfo("America/Sao_Paulo"))
 
 
-def book_arrived(clinic: Any, patient: Any, professional: Any, side: Any = None) -> Any:
-    """A Monday 09:00 appointment of the patient with the professional, checked in by the reception."""
+def book_arrived(
+    clinic: Any, patient: Any, professional: Any, side: Any = None, *, kind_code: str = "consulta", kind_name: str = ""
+) -> Any:
+    """A Monday 09:00 appointment of the patient with the professional, checked in by the reception.
+
+    ``kind_code`` and ``kind_name`` name the kind of the appointment ("consulta", "Consulta" by default).
+    """
     from datetime import date
 
     from applications.med_scheduling.service_api import AvailabilityRuleInput
@@ -98,7 +103,11 @@ def book_arrived(clinic: Any, patient: Any, professional: Any, side: Any = None)
     scheduling = SchedulingService()
     with clinic.as_user(side.admin, side.organization) as admin:
         kind = scheduling.add_appointment_type(
-            actor=admin, code="consulta", name="Consulta", duration_minutes=30, idempotency_key="kind"
+            actor=admin,
+            code=kind_code,
+            name=kind_name or kind_code.capitalize(),
+            duration_minutes=30,
+            idempotency_key=f"kind-{kind_code}",
         )
         schedule = scheduling.create_schedule(
             actor=admin,

@@ -30,7 +30,7 @@ from skeleton.service_api import (
 from skeleton.tenancy.context import current_context
 
 from . import common
-from .extension import AppointmentAction, _caller_label
+from .extension import AppointmentAction, CompletionWarning, _caller_label
 from .models import (
     Appointment,
     AppointmentMove,
@@ -97,6 +97,9 @@ __all__ = [
     "WARNINGS",
     "WaitlistInfo",
     "register_appointment_action",
+    "CompletionWarning",
+    "CompletionWarningInfo",
+    "register_completion_warning",
 ]
 
 
@@ -710,6 +713,16 @@ class AppointmentActionInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class CompletionWarningInfo:
+    """A warning of another app before the appointment is concluded (#199); ``code`` is the provider's."""
+
+    code: str
+    message: str
+    url_name: str = ""
+    link_label: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class WaitlistInfo:
     sysid: UUID
     patient_id: UUID
@@ -771,6 +784,20 @@ def register_appointment_action(action: AppointmentAction) -> AppointmentAction:
         raise TypeError("register_appointment_action takes an AppointmentAction.")
     contribute_legacy(action, caller=_caller_label())
     return action
+
+
+def register_completion_warning(code: str, provider: Any) -> Any:
+    """Warn before an appointment is concluded (#199); call it in ``ready()`` of the app that warns.
+
+    ``provider(*, actor, appointment_id)`` authorizes through its own service and returns a
+    ``CompletionWarning`` or ``None``; ``NotFound``, ``Forbidden`` and ``PermissionDenied`` mean
+    nothing to say. Only the providers of apps active in the organization are asked. The warning is
+    a state ("há atendimento em rascunho"), never clinical content: the page shows it to whoever
+    concludes the appointment.
+    """
+    from .extension import add_completion_warning
+
+    return add_completion_warning(code, provider, _caller_label())
 
 
 # ------------------------------------------------------------------------------------ helpers
@@ -4333,6 +4360,46 @@ class SchedulingService(ServiceAPI):
             for item in visible_actions(actor=actor, appointment_id=row.sysid)
         ]
         return tuple(sorted(found, key=lambda action: (action.order, action.code)))
+
+    @service_method(read_only=True, since="0.5.0")
+    def completion_warnings(self, *, actor: Any, appointment_id: UUID) -> tuple[CompletionWarningInfo, ...]:
+        """What the other apps warn about before the appointment is concluded (#199), by code.
+
+        The providers of ``register_completion_warning`` of the apps active in the organization, asked
+        with the actor; one that refuses (``NotFound``, ``Forbidden``, ``PermissionDenied``,
+        ``Unavailable``) or fails says nothing, and a failure goes to the log by its code only.
+        Concluding stays possible: the page shows the warnings before the confirmation.
+        Autorização: leitura da consulta (cada provedor autoriza o próprio aviso).
+        Erros: NotFound para consulta ilegível.
+        Efeitos: nenhum.
+        """
+        import logging
+
+        from django.core.exceptions import PermissionDenied
+
+        from skeleton.service_api import Unavailable
+        from skeleton.service_api.applications import ApplicationService
+
+        from .extension import COMPLETION_WARNINGS
+
+        row = _appointment(actor, appointment_id)
+        found = []
+        apps = ApplicationService()
+        for code, provider in sorted(COMPLETION_WARNINGS.items()):
+            if not apps.is_enabled(actor=actor, app_id=code.split(".", 1)[0]):
+                continue
+            try:
+                warning = provider(actor=actor, appointment_id=row.sysid)
+            except (NotFound, Forbidden, PermissionDenied, Unavailable):
+                continue
+            except Exception:  # noqa: BLE001 - a provider never breaks the conclusion.
+                logging.getLogger(__name__).warning("completion_warning.failed", extra={"code": code})
+                continue
+            if isinstance(warning, CompletionWarning):
+                found.append(
+                    CompletionWarningInfo(code, str(warning.message), warning.url_name, str(warning.link_label or ""))
+                )
+        return tuple(found)
 
     # ------------------------------------------------------------------ waitlist
 

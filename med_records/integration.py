@@ -6,7 +6,8 @@ reads some clinical archive; the timeline says only "Atendimento registrado", "D
 data report lists dates, codes and professionals of the records the actor reads, and only dates,
 codes and situation of the lab orders and results. "Atender" (the slot
 ``med_scheduling.appointment_actions``, #177) shows on an appointment that arrived or is in
-progress, read through the scheduling service. The highlight "Fora da faixa" (the slot
+progress, read through the scheduling service, and becomes "Continuar atendimento" when the actor
+already has the draft of the appointment (#199), whose conclusion warns about the open drafts. The highlight "Fora da faixa" (the slot
 ``med_records.clinical_highlights``, #189) counts the exams whose newest confirmed value, from any
 set in use, is out of its range (#197), naming no marker and no value.
 """
@@ -44,12 +45,58 @@ def reads_patient_labs(*, actor: Any, patient_id: UUID) -> bool:
 ATTEND_STATUSES = ("arrived", "in_progress")
 
 
-def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Atender": the appointment's state, read by the scheduling service (NotFound hides it)."""
+def _attending(actor: Any, appointment_id: UUID) -> tuple[bool, bool]:
+    """Whether "Atender" fits the appointment's state, and whether the actor already has its draft (#199).
+
+    The state is read by the scheduling service (NotFound hides the action); the draft by the records
+    service, which counts it by the appointment, so who reads no archive simply has none.
+    """
     from applications.med_scheduling.service_api import SchedulingService
 
+    from .service_api import RecordsService
+
     detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
-    return detail.appointment.status in ATTEND_STATUSES
+    if detail.appointment.status not in ATTEND_STATUSES:
+        return False, False
+    drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment_id)
+    return True, drafts.own_id is not None
+
+
+def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Atender": the patient is here and the actor has no draft of the appointment yet."""
+    fits, own = _attending(actor, appointment_id)
+    return fits and not own
+
+
+def resume_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Continuar atendimento" (#199): the actor's draft of the appointment is open."""
+    fits, own = _attending(actor, appointment_id)
+    return fits and own
+
+
+def draft_warning(*, actor: Any, appointment_id: UUID) -> Any:
+    """Before the appointment is concluded (#199): the drafts started from it, with a link to the actor's own.
+
+    Only a state: the reception, which reads no clinical archive, reads "there is a draft" and no
+    link; the author gets "Abrir o rascunho".
+    """
+    from applications.med_scheduling.service_api import CompletionWarning
+
+    from .service_api import RecordsService
+
+    drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment_id)
+    if not drafts.count:
+        return None
+    message = ngettext(
+        "Há um atendimento em rascunho, ainda não assinado, ligado a esta consulta.",
+        "Há %(count)d atendimentos em rascunho, ainda não assinados, ligados a esta consulta.",
+        drafts.count,
+    ) % {"count": drafts.count}
+    if drafts.own_id is None:
+        return CompletionWarning(message=message)
+    return CompletionWarning(
+        message=message, url_name="med_records:appointment_draft", link_label=gettext("Abrir o rascunho")
+    )
 
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
@@ -220,6 +267,7 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
 
 def register() -> None:
     from applications.med_patients.service_api import register_patient_data_provider, register_timeline_provider
+    from applications.med_scheduling.service_api import register_completion_warning
     from skeleton.system.slots import SlotContribution, contribute
 
     # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175), both only for
@@ -286,5 +334,19 @@ def register() -> None:
             context=labs_highlight,
         )
     )
+    # #199: the same route when the actor already has the draft of the appointment, under its own name.
+    contribute(
+        SlotContribution(
+            slot="med_scheduling.appointment_actions",
+            name="med_records.resume",
+            owner_app="med_records",
+            label=gettext_lazy("Continuar atendimento"),
+            order=10,
+            visible=resume_fits,
+            url_name="med_records:attend",
+            method="post",
+        )
+    )
+    register_completion_warning("med_records.open_draft", draft_warning)
     register_timeline_provider("med_records.records", timeline_provider)
     register_patient_data_provider("med_records.records", data_provider)

@@ -27,6 +27,7 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/lab-markers/<uuid:marker_id>/", views.lab_marker_chart, name="lab_marker_chart"),
     path("attachments/<uuid:attachment_id>/", views.attachment_download, name="attachment"),
     path("appointments/<uuid:appointment_id>/attend/", views.attend, name="attend"),
+    path("appointments/<uuid:appointment_id>/draft/", views.appointment_draft, name="appointment_draft"),
     path("encounters/<uuid:encounter_id>/", views.encounter_view, name="encounter"),
     path("encounters/<uuid:encounter_id>/edit/", views.encounter_edit, name="encounter_edit"),
     path("encounters/<uuid:encounter_id>/sign/", views.encounter_sign, name="encounter_sign"),

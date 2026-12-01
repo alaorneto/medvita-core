@@ -573,6 +573,25 @@ def _patient_tab_context(
     )
 
 
+def _appointments_of(request: HttpRequest, appointment_ids: list[UUID | None]) -> dict[UUID, Any]:
+    """The appointments the encounters came from (#199), read by the agenda: code and start, by id.
+
+    One read per appointment of the page; an appointment the actor does not read is left out (the
+    row then says nothing of it).
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found: dict[UUID, Any] = {}
+    for appointment_id in dict.fromkeys(item for item in appointment_ids if item is not None):
+        try:
+            found[appointment_id] = (
+                SchedulingService().appointment(actor=request.user, appointment_id=appointment_id).appointment
+            )
+        except (NotFound, Forbidden):
+            continue
+    return found
+
+
 @never_cache
 @clinic_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
@@ -624,6 +643,7 @@ def _patient_section_page(
                 "icon": "allergy",
             }
         )
+        origins = _appointments_of(request, [line.header.appointment_id for line in history.items])
         context.update(
             summary=_service().chart_summary(actor=request.user, chart_id=chart.sysid),
             encounters=[
@@ -631,6 +651,7 @@ def _patient_section_page(
                     "line": line,
                     "header": line.header,
                     "first_section": _section_label(line.section_types[0]) if line.section_types else "",
+                    "appointment": origins.get(line.header.appointment_id),
                 }
                 for line in history.items
             ],
@@ -926,6 +947,23 @@ def attend(request: HttpRequest, organization_id: UUID, appointment_id: UUID) ->
     if info.header.signed:
         return redirect("med_records:encounter", organization_id, info.header.sysid)
     return redirect("med_records:encounter_edit", organization_id, info.header.sysid)
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def appointment_draft(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """The actor's own draft of an appointment (#199), the link of the warning before concluding it.
+
+    Only the author's draft: who has none (the reception, another professional) gets 404.
+    """
+    try:
+        drafts = _service().appointment_drafts(actor=request.user, appointment_id=appointment_id)
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
+    if drafts.own_id is None:
+        raise Http404
+    return redirect("med_records:encounter_edit", organization_id, drafts.own_id)
 
 
 # ------------------------------------------------------------------------------------ encounters
