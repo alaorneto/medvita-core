@@ -96,6 +96,22 @@ def _key(request: HttpRequest) -> str:
     return (request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex
 
 
+# The extensions of the files the chart takes (AttachForm); the core checks the content against the extension.
+ATTACHMENT_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
+
+
+def _stored_name(base: str, upload: Any) -> str:
+    """The name kept for an uploaded file: ``base`` and the extension sent, never the name (#194).
+
+    The name sent may carry the patient's, so it is never kept; the extension is, because the core
+    accepts a file only when its content matches its extension (a name without one was always refused).
+    """
+    from pathlib import PurePath
+
+    extension = PurePath(upload.name or "").suffix.lower()
+    return base + extension if extension in ATTACHMENT_EXTENSIONS else base
+
+
 def _uuid(value: Any) -> UUID:
     try:
         return UUID(str(value))
@@ -827,7 +843,7 @@ def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
                 _service().attach_to_chart(
                     actor=request.user,
                     chart_id=chart_id,
-                    filename="exame",
+                    filename=_stored_name("exame", upload),
                     stream=upload,
                     content_type=upload.content_type,
                 )
@@ -1100,18 +1116,6 @@ def _encounter_action(
     elif kind == "consumption_remove":
         # What was typed is saved; the removal asks first, as a section's does (#160).
         return redirect("med_records:consumption_remove", organization_id, encounter_id, _uuid(target))
-    elif kind == "attach":
-        upload = request.FILES.get("file")
-        if upload is None:
-            raise InvalidInput({"file": [gettext("Escolha um arquivo.")]})
-        _service().attach_to_encounter(
-            actor=request.user,
-            encounter_id=encounter_id,
-            filename="anexo",
-            stream=upload,
-            content_type=upload.content_type,
-        )
-        messages.success(request, gettext("Anexo incluído."))
     elif kind == "template":
         current = _service().encounter(actor=request.user, encounter_id=encounter_id)
         _service().create_template(
@@ -1208,19 +1212,16 @@ def _editor_page(
 
 
 def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
-    """The forms beside the cards: the item used, the template's name and the file (#157).
+    """The forms beside the cards: the item used and the template's name (#157), and the file.
 
-    Bound to the POST, so what was typed comes back after an error; the file only on "Anexar"
-    (a browser never sends a file back).
+    The first two are bound to the POST, so what was typed comes back after an error. The file has a
+    ``<form>`` of its own, outside the editor's (#194): its required field stopped every button.
     """
     data = request.POST if request is not None else None
-    attach = request is not None and data.get("action") == "attach"
     return {
         "consumption": record_forms.ConsumptionForm(data, auto_id="%s"),
         "template": record_forms.TemplateNameForm(data, auto_id="%s"),
-        "attach": record_forms.AttachForm(data, request.FILES, auto_id="%s")
-        if attach
-        else record_forms.AttachForm(auto_id="%s"),
+        "attach": record_forms.AttachForm(auto_id="%s"),
     }
 
 
@@ -1228,7 +1229,6 @@ def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
 SIDE_ERRORS = {
     "consumption_add": ("consumption", {"item_ref": "item", "provider": "item"}),
     "template": ("template", {"name": "template_name"}),
-    "attach": ("attach", {}),
 }
 
 
@@ -1251,7 +1251,7 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
     if action.startswith("use_icd:") and not _use_icd(request, cards, action.partition(":")[2]):
         messages.error(request, gettext("Acrescente a seção de hipóteses diagnósticas para usar o código."))
     cards_valid = all([card["form"].is_valid() for card in cards])
-    if not cards_valid or (action == "attach" and not side["attach"].is_valid()):
+    if not cards_valid:
         general = (gettext("Nada foi salvo. Corrija os campos abaixo."),)
         return _editor_page(request, organization_id, encounter_id, context, types, **page, general=general, status=400)
     try:
@@ -1282,6 +1282,40 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
         return _editor_page(request, organization_id, encounter_id, context, types, pending=pending, query=query)
     # One transaction: nothing was saved. The page keeps what was typed, with the reason.
     return _editor_page(request, organization_id, encounter_id, context, types, **page, general=general, status=400)
+
+
+@require_POST
+@tenant_page()
+def encounter_attach(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """A file for the draft, from its own form (#194): the editor comes back with what was saved."""
+    context = _encounter_context(request, organization_id, encounter_id, strip=True)
+    if not context["info"].writable:
+        raise Http404  # Only the author of the draft attaches to it, as only the author edits it.
+    form = record_forms.AttachForm(request.POST, request.FILES, auto_id="%s")
+    general: tuple[str, ...] = ()
+    if form.is_valid():
+        upload = form.cleaned_data["file"]
+        try:
+            with transaction.atomic():
+                _service().attach_to_encounter(
+                    actor=request.user,
+                    encounter_id=encounter_id,
+                    filename=_stored_name("anexo", upload),
+                    stream=upload,
+                    content_type=upload.content_type,
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            record_forms.apply_service_errors(form, error)
+        except Conflict as error:
+            general = (conflict_text(error),)
+        else:
+            messages.success(request, gettext("Anexo incluído."))
+            return redirect("med_records:encounter_edit", organization_id, encounter_id)
+    types = {item.code: item for item in active_section_types(request.user)}
+    side = {**_side_forms(None), "attach": form}
+    return _editor_page(request, organization_id, encounter_id, context, types, side=side, general=general, status=400)
 
 
 def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> Confirmation:
