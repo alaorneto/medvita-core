@@ -1264,14 +1264,14 @@ class FinanceService(ServiceAPI):
     ) -> SessionInfo:
         """Close a session with the counted cash; the difference to the expected cash is recorded.
 
-        Autorização: alteração no caixa, e ser quem abriu a sessão ou ter a gestão de acesso do caixa.
-        Erros: NotFound; Forbidden; InvalidInput; Conflict("session_closed") ou Conflict("stale_revision").
-        Efeitos: grava valor contado, esperado e diferença; a sessão fechada não recebe pagamento nem movimento.
+        Who receives at the desk closes it, whoever opened the session (#196): the finance team
+        checks and closes the session the reception opened. ``closed_by`` is who closed it.
+        Autorização: alteração no caixa.
+        Erros: NotFound; Forbidden para quem só lê o caixa; InvalidInput; Conflict("session_closed") ou
+        Conflict("stale_revision").
+        Efeitos: grava quem fechou, quando, valor contado, esperado e diferença; a sessão fechada não recebe
+        pagamento nem movimento.
         """
-        from django.core.exceptions import PermissionDenied
-
-        from skeleton.access.policies import authorized_queryset
-
         counted = _amount(counted_amount, "counted_amount")
         if not isinstance(note, str) or len(note) > 300:
             raise InvalidInput({"note": [gettext("Use até 300 caracteres.")]})
@@ -1279,17 +1279,6 @@ class FinanceService(ServiceAPI):
         common.check_revision(session, expected_revision)
         if session.status != CashSession.Status.OPEN:
             raise Conflict("session_closed", gettext("A sessão do caixa já está fechada."))
-        if session.opened_by_id != actor.pk:
-            try:
-                manages = (
-                    authorized_queryset(CashDesk, user=actor, action="manage_access")
-                    .filter(pk=session.desk_id)
-                    .exists()
-                )
-            except PermissionDenied:
-                manages = False
-            if not manages:
-                raise Forbidden(gettext("Fecha o caixa quem o abriu ou quem gere o acesso dele."))
         expected = _expected_cash(session)
         common.apply_changes(
             session,

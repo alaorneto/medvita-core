@@ -92,9 +92,9 @@ The charge another app created for one of its records (an appointment, for examp
 
 Close a session with the counted cash; the difference to the expected cash is recorded.
 
-- **Autorização:** alteração no caixa, e ser quem abriu a sessão ou ter a gestão de acesso do caixa.
-- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("session_closed") ou Conflict("stale_revision").
-- **Efeitos:** grava valor contado, esperado e diferença; a sessão fechada não recebe pagamento nem movimento.
+- **Autorização:** alteração no caixa.
+- **Erros:** NotFound; Forbidden para quem só lê o caixa; InvalidInput; Conflict("session_closed") ou Conflict("stale_revision").
+- **Efeitos:** grava quem fechou, quando, valor contado, esperado e diferença; a sessão fechada não recebe pagamento nem movimento.
 
 #### `confirm_charge(*, actor, charge_id, expected_revision) -> ChargeDetail`
 

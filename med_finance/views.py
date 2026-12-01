@@ -305,15 +305,20 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
 
     from .templatetags.med_finance_format import brl
 
+    try:
+        report = _service().session_report(actor=request.user, session_id=session_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    # Who only reads the desk does not close it (#196): the page does not offer it, the address refuses it.
+    if not any(desk.writable for desk in _service().desks(actor=request.user) if desk.sysid == report.session.desk_id):
+        raise Http404
+    if report.session.status != "open":
+        return _session_closed(request, organization_id, session_id)
     form = finance_forms.CloseSessionForm(request.POST)
     if not form.is_valid():
         return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
     counted = form.cleaned_data["counted_amount"]
     if request.POST.get("confirmed") != "1":
-        try:
-            report = _service().session_report(actor=request.user, session_id=session_id)
-        except (NotFound, Forbidden):
-            raise Http404 from None
         difference = counted - report.expected_cash
         if difference == 0:
             outcome = gettext("O caixa fecha sem diferença.")
@@ -338,19 +343,33 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
             },
         )
         return confirmation_page(request, confirmation)
-    if _form_run(
-        form,
-        lambda: _service().close_session(
-            actor=request.user,
-            session_id=session_id,
-            counted_amount=counted,
-            note=form.cleaned_data["note"],
-            expected_revision=_revision(request),
-        ),
-    ):
+    try:
+        with transaction.atomic():
+            _service().close_session(
+                actor=request.user,
+                session_id=session_id,
+                counted_amount=counted,
+                note=form.cleaned_data["note"],
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        finance_forms.apply_service_errors(form, error)
+    except Conflict as error:
+        if error.code == "session_closed":
+            return _session_closed(request, organization_id, session_id)
+        form.add_error(None, conflict_text(error))
+    else:
         messages.success(request, gettext("Caixa fechado."))
         return redirect("med_finance:session", organization_id, session_id)
     return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
+
+
+def _session_closed(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
+    """A session closed meanwhile (another tab, another person): its page says who closed it and when."""
+    messages.error(request, gettext("Este caixa já foi fechado. Nada foi alterado."))
+    return redirect("med_finance:session", organization_id, session_id)
 
 
 @tenant_page()
@@ -359,10 +378,19 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
         report = _service().session_report(actor=request.user, session_id=session_id)
     except (NotFound, Forbidden):
         raise Http404 from None
+    from skeleton.service_api.identity import IdentityService
+
     from .templatetags.med_finance_format import brl
 
     session = report.session
     closing = {"counted_amount": brl(session.counted_amount), "note": session.note}
+    # Who opened and who closed (#196): they may differ; one lookup, a former member shows as unavailable.
+    try:
+        found = IdentityService().people(
+            actor=request.user, user_ids=tuple(item for item in (session.opened_by_id, session.closed_by_id) if item)
+        )
+    except (Forbidden, InvalidInput):
+        found = ()
     return render(
         request,
         "med_finance/session.html",
@@ -373,6 +401,7 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
             opening_values={"opening_amount": brl(session.opening_amount)},
             closing_reading=finance_forms.CloseSessionForm(),
             closing_values=closing,
+            people={str(person.sysid): person.display_name for person in found},
         ),
     )
 

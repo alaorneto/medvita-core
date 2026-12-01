@@ -110,12 +110,13 @@ def test_the_day_of_the_clinic(ready, caplog):
             assert finance.charge(actor=actor, charge_id=charge.sysid).charge.status == "paid"
             assert len(finance.receipts(actor=actor, charge_id=charge.sysid).items) == 2
         with clinic.as_user(a.finance) as actor:
+            # The finance team checks and closes the desk the reception opened (#196).
             current = finance.current_session(actor=actor)
-        with clinic.as_user(a.reception) as actor:
             closed = finance.close_session(
                 actor=actor, session_id=session.sysid, counted_amount=20000, expected_revision=current.revision
             )
-            assert closed.difference == 0
+            assert closed.difference == 0 and closed.closed_by_id == a.finance.pk
+        with clinic.as_user(a.reception) as actor:
             timeline = [item.title for item in PatientService().timeline(actor=actor, patient_id=patient.sysid).items]
         assert "Conta emitida" in timeline and "Consulta realizada" in timeline
     secrets = (NAME, CPF, PHONE, COMPLAINT, ALLERGY)

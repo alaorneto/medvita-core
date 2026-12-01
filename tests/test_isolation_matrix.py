@@ -127,11 +127,12 @@ def test_writes_follow_the_containers(ready):
     with ready.as_user(ready.a.reception) as actor:
         FinanceService().open_session(actor=actor, idempotency_key="open")
     with ready.as_user(ready.a.finance) as actor:
+        # Who changes the desk closes the session the reception opened (#196).
         session = FinanceService().current_session(actor=actor)
-        with pytest.raises(Forbidden):
-            FinanceService().close_session(
-                actor=actor, session_id=session.sysid, counted_amount=0, expected_revision=session.revision
-            )
+        closed = FinanceService().close_session(
+            actor=actor, session_id=session.sysid, counted_amount=0, expected_revision=session.revision
+        )
+        assert (closed.status, closed.closed_by_id) == ("closed", ready.a.finance.pk)
 
 
 def test_turning_apps_off(ready, subtests):

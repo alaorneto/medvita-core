@@ -4,6 +4,8 @@
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{{ desk.name }}</h1><p class="page-description">{% if session %}{% blocktranslate with when=session.opened_at|moment %}Caixa aberto desde {{ when }}.{% endblocktranslate %}{% else %}{% translate "Caixa fechado." %}{% endif %}</p></div>
 <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_finance:charge_new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Nova conta" %}</a></nav></div>
 {% with section="desk" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{# #196: who only reads the desk sees no form to open, move or close it, and reads who does. #}
+{% if not desk.writable %}<p class="helptext mb-6" id="desk-readonly">{% translate "Você só consulta este caixa. Abrir, registrar suprimento ou sangria e fechar o caixa é de quem recebe nele: a Recepção e o Financeiro, na configuração padrão do Financeiro." %}</p>{% endif %}
 {% if not session %}
 {% if desk.writable %}<form method="post" action="{% url 'med_finance:session_open' organization_id %}" class="card max-w-xl mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" with form=open_form %}{% include "med_finance/_fields.html" with form=open_form summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "cash_desk" "size-4" %}{% translate "Abrir o caixa" %}</button></div></form>{% endif %}
 {% else %}

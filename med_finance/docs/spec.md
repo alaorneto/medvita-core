@@ -51,7 +51,7 @@ Valores sempre em inteiros de centavos.
 
 - `open_session` abre uma sessão do caixa (alteração no caixa); outra aberta é `Conflict("session_already_open")`, também na corrida (restrição única).
 - `add_movement` grava suprimento ou sangria e lança no livro pela regra `med_finance.cash_supply` (débito em dinheiro, crédito em aportes e retiradas) ou `cash_withdrawal` (o inverso), autorizada pelo próprio movimento; sangria maior que o dinheiro esperado é `Conflict("insufficient_cash")`; sessão fechada não recebe movimento.
-- Dinheiro esperado = abertura + pagamentos em dinheiro não estornados + suprimentos − sangrias. `close_session` grava contado, esperado e diferença; a diferença não impede fechar. Fecha quem abriu ou quem gere o acesso do caixa.
+- Dinheiro esperado = abertura + pagamentos em dinheiro não estornados + suprimentos − sangrias. `close_session` grava quem fechou, quando, contado, esperado e diferença; a diferença não impede fechar. Fecha quem altera o caixa, tenha aberto a sessão ou não (#196, ADR-004): o Financeiro confere e fecha o caixa aberto pela Recepção. Quem só lê o caixa recebe `Forbidden`; a sessão já fechada, `Conflict("session_closed")`.
 - `session_report` soma por forma de pagamento, suprimentos, sangrias e o esperado.
 - O livro recusando (período travado, chave sem conta) vira `Conflict("ledger_rejected")` e nada fica pela metade.
 
@@ -111,8 +111,9 @@ Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e esc
 
 | Nome | Página |
 |---|---|
-| `desk` | Caixa do dia: abrir, totais por forma de pagamento, suprimento e sangria, fechar, contas em aberto até hoje |
-| `session` | Relatório da sessão (imprimível): abertura, formas de pagamento, movimentos, contado e diferença |
+| `desk` | Caixa do dia: abrir, totais por forma de pagamento, suprimento e sangria, fechar, contas em aberto até hoje. Os formulários de abrir, movimentar e fechar só aparecem para quem altera o caixa (`DeskInfo.writable`); quem só lê lê que isso é de quem recebe no caixa, a Recepção e o Financeiro na configuração padrão (#196) |
+| `session_close` | Só POST, em dois passos (#119): a conferência (esperado, contado e a diferença) e o fechamento. Quem só lê o caixa recebe 404 nos dois passos, e nada fecha; a sessão já fechada volta à página dela com "Este caixa já foi fechado. Nada foi alterado." |
+| `session` | Relatório da sessão (imprimível): abertura, quem abriu e quem fechou (#196), formas de pagamento, movimentos, contado e diferença |
 | `charges`, `charge_new`, `charge` | Contas com filtro de situação (e "A receber") e vencimento; nova conta (busca de paciente por POST, sem o termo na URL, #147; item da tabela ou descrição livre, vários itens, pagador); a conta com itens, pagamentos, recibos, receber, estornar, confirmar e cancelar. Com o caixa da conta fechado, a conta não mostra o formulário de recebimento: diz "O caixa está fechado." e, para quem escreve no caixa, oferece "Abrir o caixa" com o dinheiro na gaveta, que abre o caixa da conta e volta a ela (#148; o retorno é só o `sysid` da conta, lido pelo serviço) |
 | `collect` | Entrada pela consulta ("Receber", só POST): a conta da consulta |
 | `receipt`, `receipt_print` | Recibo com o valor por extenso, o resumo do selo, o aviso fiscal e "ANULADO" quando for o caso; imprimir (a ação principal); anular |

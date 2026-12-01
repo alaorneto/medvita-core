@@ -7,6 +7,8 @@
 <section class="form-section"><h2 class="form-section-title">{% translate "Abertura" %}</h2>{% include "skeleton/web/components/value-grid.html" with form=opening_reading values=opening_values %}</section>
 {% if report.session.status == "closed" %}<section class="form-section"><h2 class="form-section-title">{% translate "Fechamento" %}</h2>{% include "skeleton/web/components/value-grid.html" with form=closing_reading values=closing_values %}</section>{% endif %}
 <dl class="meta-list mb-6">
+<dt>{% translate "Aberto por" %}</dt><dd>{{ report.session.opened_by_id|person:people }}</dd>
+{% if report.session.status == "closed" %}<dt>{% translate "Fechado por" %}</dt><dd>{{ report.session.closed_by_id|person:people }}</dd>{% endif %}
 {% for item in report.by_method %}<dt>{{ item.method|finance_label:"method" }} ({{ item.count }})</dt><dd class="amount">{{ item.amount|brl }}</dd>{% endfor %}
 <dt>{% translate "Suprimentos" %}</dt><dd class="amount">{{ report.supplies|brl }}</dd><dt>{% translate "Sangrias" %}</dt><dd class="amount">{{ report.withdrawals|brl }}</dd>
 <dt>{% translate "Dinheiro esperado" %}</dt><dd class="amount">{{ report.expected_cash|brl }}</dd>
