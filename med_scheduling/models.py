@@ -502,6 +502,33 @@ class Appointment(OrganizationRecord):
         return self.code
 
 
+class AppointmentMove(OrganizationRecord):
+    """Where and when an appointment was before a reschedule (#206): a line per move, never edited.
+
+    Derived from the appointment (two hops from its schedule). A move in the same schedule is a line
+    of the appointment itself; a move to another schedule cancels the appointment and books a new
+    one (``rescheduled_from``), which gets the lines of the old one and the line of this move.
+    """
+
+    appointment = models.ForeignKey(Appointment, on_delete=models.PROTECT, related_name="+")
+    from_schedule = models.ForeignKey(Schedule, on_delete=models.PROTECT, related_name="+")
+    from_starts_at = models.DateTimeField()
+    from_ends_at = models.DateTimeField()
+    from_mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.BOOKED)
+    moved_at = models.DateTimeField()
+    immutable_fields = ("appointment_id", "from_schedule_id", "from_starts_at", "from_ends_at", "from_mode", "moved_at")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(from_starts_at__lt=models.F("from_ends_at")), name="med_scheduling_move_window"
+            ),
+            models.CheckConstraint(condition=Q(from_mode__in=("booked", "walk_in")), name="med_scheduling_move_mode"),
+        ]
+        indexes = [models.Index(fields=("appointment", "moved_at"), name="med_sched_move_appointment")]
+        ordering = ("moved_at", "sysid")
+
+
 class WaitlistEntry(OrganizationRecord):
     """A patient waiting for a slot; the reception books from here, nobody is booked automatically."""
 

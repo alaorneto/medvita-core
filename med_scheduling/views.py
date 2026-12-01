@@ -182,6 +182,13 @@ def _uuid_or_404(value: str) -> UUID:
         raise Http404 from None
 
 
+def _uuid_or_none(value: str) -> UUID | None:
+    try:
+        return UUID(value) if value else None
+    except ValueError:
+        return None
+
+
 def _practice_or_none(request: HttpRequest) -> Any:
     """The practice the actor reads, read once per request (every write to it ends in a redirect)."""
     if not hasattr(request, "_med_scheduling_practice"):
@@ -879,12 +886,48 @@ def _register_url(organization_id: UUID, carried: dict[str, str]) -> str:
     return f"{create}?{urlencode({'next': back})}"
 
 
-def _day_links(day: date, today: date, carried: dict[str, Any]) -> dict[str, str]:
-    """The query of the slot picker on the day before (never before today) and the day after."""
-    kept = {name: value for name, value in carried.items() if value not in ("", None)}
-    links = {"following": "?" + urlencode({**kept, "day": (day + timedelta(days=1)).isoformat()})}
+def _open_days(request: HttpRequest, schedule_id: UUID, day: date, today: date) -> set[date]:
+    """The days around ``day`` the schedule works (a period in the grid or in a changed day), #206.
+
+    Two months ahead and, back to today, two months behind: what "Próximo dia" and "Dia anterior" reach.
+    """
+    from .service_api import MAX_SLOT_DAYS
+
+    span = timedelta(days=MAX_SLOT_DAYS - 1)
+    ranges = [(day + timedelta(days=1), day + span)]
     if day > today:
-        links["previous"] = "?" + urlencode({**kept, "day": (day - timedelta(days=1)).isoformat()})
+        ranges.append((max(today, day - span), day - timedelta(days=1)))
+    found: set[date] = set()
+    for start, end in ranges:
+        try:
+            found |= {
+                period.day
+                for period in _service().day_plan(
+                    actor=request.user, schedule_id=schedule_id, start_date=start, end_date=end
+                )
+            }
+        except (InvalidInput, NotFound, Forbidden):
+            continue
+    return found
+
+
+def _day_links(day: date, today: date, carried: dict[str, Any], open_days: set[date] | None = None) -> dict[str, str]:
+    """The query of the slot picker on the day before (never before today) and the day after.
+
+    With ``open_days`` (#206) both skip the days the schedule does not work: "Próximo dia" goes to
+    the next one (or the day after, when none is near) and "Dia anterior" only to one from today on.
+    """
+    from .plan import nearest_open_day
+
+    kept = {name: value for name, value in carried.items() if value not in ("", None)}
+    following = day + timedelta(days=1)
+    previous = day - timedelta(days=1) if day > today else None
+    if open_days is not None:
+        following = nearest_open_day(open_days, day) or following
+        previous = nearest_open_day(open_days, day, forward=False, floor=today)
+    links = {"following": "?" + urlencode({**kept, "day": following.isoformat()})}
+    if previous is not None:
+        links["previous"] = "?" + urlencode({**kept, "day": previous.isoformat()})
     return links
 
 
@@ -1140,7 +1183,8 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         chosen["days"] = _day_links(
             values["day"],
             today,
-            {
+            open_days=_open_days(request, schedule_id, values["day"], today),
+            carried={
                 "patient": patient.sysid,
                 "entry": entry_id,
                 "revision": request.GET.get("revision") or request.POST.get("revision") or "",
@@ -1239,40 +1283,114 @@ def _drawn_actions(
 
 
 def _reschedule_day(request: HttpRequest, row: Any, zone: ZoneInfo) -> date:
-    """The day the reschedule picker shows: the one asked for, or the appointment's (never before today)."""
+    """The day the reschedule picker shows: the one asked for, or the appointment's (never before today).
+
+    The day is read as the booking reads it (#206): the date picker's ``2026-12-08`` and the
+    ``08/12/2026`` typed in the field are the same day.
+    """
+    from django import forms
+    from django.core.exceptions import ValidationError
+
     today = dj_timezone.localdate()
-    asked = request.POST.get("day") or request.GET.get("day") or ""
+    asked = (request.POST.get("day") or request.GET.get("day") or "").strip()
     try:
-        day = date.fromisoformat(asked) if asked else row.starts_at.astimezone(zone).date()
-    except ValueError:
-        day = row.starts_at.astimezone(zone).date()
-    return max(day, today)
+        day = forms.DateField().clean(asked) if asked else None
+    except ValidationError:
+        day = None
+    return max(day or row.starts_at.astimezone(zone).date(), today)
+
+
+def _reschedule_targets(request: HttpRequest, row: Any, kinds: tuple[Any, ...]) -> list[Any]:
+    """The schedules an appointment may move to (#206): the ones the actor writes that take its kind.
+
+    The appointment's own schedule comes first; the others by name.
+    """
+    writable = [item for item in _service().schedules(actor=request.user) if item.writable]
+    taking = _schedules_taking(request, writable, str(row.appointment_type_id), kinds)
+    return sorted(taking, key=lambda item: item.sysid != row.schedule_id)
+
+
+def _target_schedule(request: HttpRequest, row: Any, targets: list[Any]) -> UUID:
+    """The schedule the reschedule picker shows: the one asked for, when it is a target; or the appointment's."""
+    asked = request.POST.get("schedule") or request.GET.get("schedule") or ""
+    return next((item.sysid for item in targets if str(item.sysid) == asked), row.schedule_id)
 
 
 def _reschedule_plan(
-    request: HttpRequest, row: Any, day: date, zone: ZoneInfo, picked: str
+    request: HttpRequest, row: Any, day: date, zone: ZoneInfo, picked: str, schedule_id: UUID | None = None
 ) -> list[dict[str, Any]] | None:
-    """The free times and walk-in periods of ``day`` in the appointment's schedule, for its kind and duration.
+    """The free times and walk-in periods of ``day`` in a schedule, for the appointment's kind and duration.
 
-    ``None`` when the schedule no longer takes the kind (the appointment is moved by a new booking).
+    The schedule is the appointment's, or ``schedule_id`` (another one it may move to, #206).
+    ``None`` when the schedule does not take the kind (the appointment is moved by a new booking).
     """
-    offered = _kinds_of(request, row.schedule_id, _all_kinds(request))
+    target = schedule_id or row.schedule_id
+    offered = _kinds_of(request, target, _all_kinds(request))
     item = next((entry for entry in offered if entry["kind"].sysid == row.appointment_type_id), None)
     if item is None:
         return None
     try:
         found = _service().available_slots(
             actor=request.user,
-            schedule_id=row.schedule_id,
+            schedule_id=target,
             start_date=day,
             end_date=day,
             appointment_type_id=row.appointment_type_id,
             duration_minutes=row.duration_minutes or None,
         )
-        periods = _service().day_plan(actor=request.user, schedule_id=row.schedule_id, start_date=day, end_date=day)
+        periods = _service().day_plan(actor=request.user, schedule_id=target, start_date=day, end_date=day)
     except (InvalidInput, NotFound, Forbidden):
         return None
     return _booking_plan(periods, found, item, zone, picked, MOVE_LABELS)
+
+
+def _waitlist_offer(
+    request: HttpRequest, organization_id: UUID, row: Any, detail: Any, practice: Any, zone: ZoneInfo
+) -> list[dict[str, Any]]:
+    """Who waits for the time a cancellation opened (#206), each with "Marcar neste horário".
+
+    Only for a cancelled appointment still ahead (not one moved by a reschedule), and only for who
+    books from the waitlist: who manages the practice and writes the schedule. The entries are the
+    ones of the kind, of this schedule or of none, whose dates and period hold the time.
+    """
+    if (
+        row.status != "cancelled"
+        or detail.cancel_reason == "rescheduled"
+        or row.starts_at <= dj_timezone.now()
+        or not detail.writable
+        or practice is None
+        or not practice.writable
+    ):
+        return []
+    try:
+        found = _service().waitlist_candidates(
+            actor=request.user,
+            schedule_id=row.schedule_id,
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            appointment_type_id=row.appointment_type_id,
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        return []
+    names = _patient_names(request, [entry.patient_id for entry in found])
+    slot = scheduling_forms.BookForm.walk_in_value(row.starts_at) if row.mode == WALK_IN else row.starts_at.isoformat()
+    base = reverse("med_scheduling:book", args=(organization_id,))
+    offer = []
+    for entry in found[:10]:
+        patient = names.get(entry.patient_id)
+        if patient is None:
+            continue
+        query = {
+            "patient": entry.patient_id,
+            "entry": entry.sysid,
+            "revision": entry.revision,
+            "appointment_type": entry.appointment_type_id,
+            "schedule": row.schedule_id,
+            "day": row.starts_at.astimezone(zone).date().isoformat(),
+            "slot": slot,
+        }
+        offer.append({"entry": entry, "patient": patient, "url": f"{base}?{urlencode(query)}"})
+    return offer
 
 
 def _schedule_or_none(request: HttpRequest, schedule_id: UUID) -> Any:
@@ -1376,13 +1494,22 @@ def appointment_view(
     if can_reschedule:
         day = _reschedule_day(request, row, zone)
         picked = reschedule_form["slot"].value() or "" if reschedule_form is not None else ""
-        plan = _reschedule_plan(request, row, day, zone, picked)
+        # Another schedule that takes the kind (#206): the move cancels this one and books there.
+        targets = _reschedule_targets(request, row, _all_kinds(request))
+        target = _target_schedule(request, row, targets)
+        plan = _reschedule_plan(request, row, day, zone, picked, target)
+        carried = {"schedule": target} if target != row.schedule_id else {}
         move = {
             "day": day,
             "plan": plan,
             "submit": _picked_submit(plan or [], gettext("Remarcar")),
-            "days": _day_links(day, dj_timezone.localdate(), {}),
-            "open": reschedule_form is not None or "day" in request.GET,
+            "days": _day_links(
+                day, dj_timezone.localdate(), carried, _open_days(request, target, day, dj_timezone.localdate())
+            ),
+            "open": reschedule_form is not None or "day" in request.GET or "schedule" in request.GET,
+            "targets": targets,
+            "target": target,
+            "elsewhere": target != row.schedule_id,
         }
     now = dj_timezone.now()
     undo = (
@@ -1391,6 +1518,16 @@ def appointment_view(
         and detail.arrived_at is not None
         and now <= detail.arrived_at + timedelta(minutes=CHECK_IN_UNDO_MINUTES)
     )
+    names = {item.sysid: item.name for item in _service().schedules(actor=request.user, active_only=False)}
+    moves = [
+        {
+            "from": move.from_starts_at.astimezone(zone),
+            "walk_in": move.from_mode == WALK_IN,
+            "schedule": names.get(move.from_schedule_id, ""),
+            "at": move.moved_at.astimezone(zone),
+        }
+        for move in detail.moves
+    ]
     can_set_priority = detail.writable and walk_in and row.status in ("scheduled", "confirmed", "arrived")
     can_set_modality = detail.writable and row.status in ("scheduled", "confirmed", "arrived")
     return render(
@@ -1408,6 +1545,8 @@ def appointment_view(
             room=_room_name(request, row.room_id),
             kind=kind_names.get(row.appointment_type_id, ""),
             confirmed_by=_person_name(request, detail.confirmed_by_id),
+            moves=moves,
+            offer=_waitlist_offer(request, organization_id, row, detail, practice, zone),
             local_start=row.starts_at.astimezone(zone),
             local_end=row.ends_at.astimezone(zone),
             walk_in=walk_in,
@@ -1649,6 +1788,7 @@ def appointment_reschedule(request: HttpRequest, organization_id: UUID, appointm
     if starts_at is None:
         form.add_error("slot", gettext("Escolha um horário livre, ou um período de ordem de chegada."))
         return again()
+    target = _uuid_or_none(request.POST.get("schedule", ""))
     try:
         with transaction.atomic():
             moved = _service().reschedule(
@@ -1657,11 +1797,13 @@ def appointment_reschedule(request: HttpRequest, organization_id: UUID, appointm
                 starts_at=starts_at,
                 expected_revision=_revision(request),
                 mode=mode,
+                schedule_id=target,
             )
     except (NotFound, Forbidden):
         raise Http404 from None
     except Conflict as error:
-        form.add_error(BOOKING_FIELDS.get(error.code), conflict_text(error))
+        field = BOOKING_FIELDS.get(error.code)
+        form.add_error(field if field in form.fields else None, conflict_text(error))
         return again()
     except InvalidInput as error:
         form.add_error(None, _messages_of(error))
@@ -1921,9 +2063,11 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             chosen = PatientService().summary(actor=request.user, patient_id=UUID(chosen_id))
         except (NotFound, Forbidden, InvalidInput, ValueError):
             chosen = None
+    schedules = _service().schedules(actor=request.user)
     form = scheduling_forms.WaitlistForm(
         None if searching else (request.POST or None),
         types=types,
+        schedules=schedules,
         initial={"earliest_date": dj_timezone.localdate(), "patient": chosen.sysid if chosen else ""},
     )
     status = 200
@@ -1942,6 +2086,7 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                             appointment_type_id=UUID(values["appointment_type"])
                             if values["appointment_type"]
                             else None,
+                            schedule_id=UUID(values["schedule"]) if values["schedule"] else None,
                             preferred_period=values["preferred_period"],
                             earliest_date=values["earliest_date"],
                             latest_date=values["latest_date"],
@@ -1983,6 +2128,24 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                     "entry": entry,
                     "patient": names.get(entry.patient_id),
                     "kind": {item.sysid: item.name for item in types}.get(entry.appointment_type_id),
+                    # The schedule asked for (#206): "Marcar" opens on it, from the first day of the entry.
+                    "schedule": {item.sysid: item.name for item in schedules}.get(entry.schedule_id, ""),
+                    "book_query": urlencode(
+                        {
+                            "patient": entry.patient_id,
+                            "entry": entry.sysid,
+                            "revision": entry.revision,
+                            "appointment_type": entry.appointment_type_id or "",
+                            **(
+                                {
+                                    "schedule": entry.schedule_id,
+                                    "day": max(entry.earliest_date, dj_timezone.localdate()).isoformat(),
+                                }
+                                if entry.schedule_id in {item.sysid for item in schedules if item.writable}
+                                else {}
+                            ),
+                        }
+                    ),
                 }
                 for entry in page.items
             ],

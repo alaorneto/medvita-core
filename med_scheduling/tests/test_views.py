@@ -180,8 +180,8 @@ def test_reschedule_through_the_page(ready, subtests):
         assert at(ready, 11) in offered and at(ready, 10) not in offered and at(ready, 9) not in offered
         assert re.search(r"<details[^>]*appointment-change[^>]* open", html)
         assert "Remarcar para 11:00" in html and "data-slot-submit" in html
-        following = (ready.monday + timedelta(days=1)).isoformat()
-        assert f"day={following}" in html  # The next day, in the same picker.
+        following = (ready.monday + timedelta(days=7)).isoformat()
+        assert f"day={following}" in html  # The next day with a grid (Mondays, #206), in the same picker.
     with subtests.test("a time already taken is refused"):
         response = client.post(
             url(ready, "reschedule", appointment.sysid),

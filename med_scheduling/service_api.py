@@ -33,6 +33,7 @@ from . import common
 from .extension import AppointmentAction, _caller_label
 from .models import (
     Appointment,
+    AppointmentMove,
     AppointmentType,
     AvailabilityRule,
     AvailabilityRuleType,
@@ -78,6 +79,7 @@ __all__ = [
     "DayAgenda",
     "DayException",
     "DayWindowInput",
+    "MoveInfo",
     "PeriodPlan",
     "PlanConflict",
     "PracticeInfo",
@@ -494,6 +496,23 @@ def appointment_info(row: Appointment) -> AppointmentInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class MoveInfo:
+    """Where and when an appointment was before one reschedule (#206), and when it was moved."""
+
+    from_schedule_id: UUID
+    from_starts_at: datetime
+    from_ends_at: datetime
+    from_mode: str
+    moved_at: datetime
+
+
+def move_info(row: AppointmentMove) -> MoveInfo:
+    return MoveInfo(
+        row.from_schedule_id, as_utc(row.from_starts_at), as_utc(row.from_ends_at), row.from_mode, as_utc(row.moved_at)
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class AppointmentDetail:
     """One appointment with the notes, the history of its state and the priority mark (sensitive)."""
 
@@ -509,9 +528,10 @@ class AppointmentDetail:
     writable: bool
     is_priority: bool = False
     confirmed_by_id: UUID | None = None
+    moves: tuple[MoveInfo, ...] = ()
 
 
-def appointment_detail(row: Appointment, *, writable: bool) -> AppointmentDetail:
+def appointment_detail(row: Appointment, *, writable: bool, moves: tuple[MoveInfo, ...] = ()) -> AppointmentDetail:
     def stamp(value: datetime | None) -> datetime | None:
         return as_utc(value) if value else None
 
@@ -528,6 +548,7 @@ def appointment_detail(row: Appointment, *, writable: bool) -> AppointmentDetail
         writable,
         row.is_priority,
         row.confirmed_by_id,
+        moves,
     )
 
 
@@ -1451,6 +1472,25 @@ def _book(
     _project(actor, row, schedule)
     _publish(actor, "booked", row)
     return row
+
+
+def _moves(row: Appointment) -> Any:
+    return AppointmentMove.objects.filter(appointment=row).order_by("moved_at", "sysid")
+
+
+def _record_move(
+    row: Appointment, schedule_id: UUID, starts_at: datetime, ends_at: datetime, mode: str, moved_at: datetime
+) -> None:
+    """A line of the history of the appointment: where and when it was, and when it left (#206)."""
+    AppointmentMove(
+        organization_id=row.organization_id,
+        appointment=row,
+        from_schedule_id=schedule_id,
+        from_starts_at=starts_at,
+        from_ends_at=ends_at,
+        from_mode=mode,
+        moved_at=moved_at,
+    ).save()
 
 
 def _check_interval(
@@ -3584,6 +3624,9 @@ class SchedulingService(ServiceAPI):
 
         In the same schedule the appointment keeps its code and goes back to "agendada"; to another
         schedule the current one is cancelled ("remarcada") and a new one is booked pointing to it.
+        Each move keeps the schedule and the time left behind in a line of its own
+        (``AppointmentDetail.moves``, #206); the new appointment of a move to another schedule gets
+        the lines of the old one too. The target schedule must take the kind (``type_not_allowed``).
         It stays the fit-in or the regular appointment it was, unless ``fit_in`` says otherwise, and
         in the mode it had, unless ``mode`` says otherwise: to "walk_in", ``starts_at`` is an instant
         of the walk-in period it goes to, as in ``book``. A walk-in appointment whose patient already
@@ -3626,6 +3669,7 @@ class SchedulingService(ServiceAPI):
         minutes = _planned(row)
         as_fit_in = row.is_fit_in if fit_in is None else fit_in
         left = (str(row.mode), row.starts_at)
+        before = (row.schedule_id, row.starts_at, row.ends_at, str(row.mode))
         if target_id != row.schedule_id:
             from django.utils import timezone as dj_timezone
 
@@ -3654,6 +3698,18 @@ class SchedulingService(ServiceAPI):
                 mode=target_mode,
                 modality=row.modality,
             )
+            if moved.rescheduled_from_id == row.pk and not _moves(moved).exists():
+                # The new appointment keeps the history of the old one, and this move (#206).
+                for earlier in _moves(row):
+                    _record_move(
+                        moved,
+                        earlier.from_schedule_id,
+                        earlier.from_starts_at,
+                        earlier.from_ends_at,
+                        earlier.from_mode,
+                        earlier.moved_at,
+                    )
+                _record_move(moved, *before, dj_timezone.now())
             return appointment_info(moved)
         schedule = locked[row.schedule_id]
         kind = row.appointment_type
@@ -3677,6 +3733,11 @@ class SchedulingService(ServiceAPI):
         }
         if row.status == CONFIRMED:
             values["status"] = SCHEDULED
+        if (starts_at, ends_at, target_mode) != (row.starts_at, row.ends_at, str(row.mode)):
+            from django.utils import timezone as dj_timezone
+
+            # The time it leaves stays in a line of its own (#206): the change never erases it.
+            _record_move(row, *before, dj_timezone.now())
         common.apply_changes(row, values)
         if left[0] == WALK_IN:
             _project_session(actor, schedule, left[1])
@@ -3730,14 +3791,21 @@ class SchedulingService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def appointment(self, *, actor: Any, appointment_id: UUID) -> AppointmentDetail:
-        """One appointment with its notes and the times of each state.
+        """One appointment with its notes, the times of each state and where it was before each reschedule.
 
         Autorização: leitura da agenda.
         Erros: NotFound para consulta inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
+        from skeleton.access.policies import authorized_queryset
+
         row = _appointment(actor, appointment_id)
-        return appointment_detail(row, writable=row.schedule_id in _writable_schedule_ids(actor))
+        moves = authorized_queryset(AppointmentMove, user=actor, action="read").filter(appointment=row)
+        return appointment_detail(
+            row,
+            writable=row.schedule_id in _writable_schedule_ids(actor),
+            moves=tuple(move_info(move) for move in moves.order_by("moved_at", "sysid")[:50]),
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def appointments(
@@ -4291,11 +4359,19 @@ class SchedulingService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def waitlist_candidates(
-        self, *, actor: Any, schedule_id: UUID, starts_at: datetime, ends_at: datetime
+        self,
+        *,
+        actor: Any,
+        schedule_id: UUID,
+        starts_at: datetime,
+        ends_at: datetime,
+        appointment_type_id: UUID | None = None,
     ) -> tuple[WaitlistInfo, ...]:
         """Waiting patients that fit a free time of a schedule: type, schedule, period and dates.
 
         High priority first, then the oldest. The reception decides; nobody is booked automatically.
+        An entry with a schedule fits only that schedule. With ``appointment_type_id`` (the kind of
+        the appointment just cancelled, #206) only the entries of that kind fit.
         Autorização: leitura da agenda e do consultório.
         Erros: NotFound; InvalidInput para horário sem fuso ou invertido.
         Efeitos: nenhum.
@@ -4320,6 +4396,8 @@ class SchedulingService(ServiceAPI):
             status=WaitlistEntry.Status.WAITING,
             earliest_date__lte=day,
         )
+        if appointment_type_id is not None:
+            rows = rows.filter(appointment_type_id=as_uuid(appointment_type_id, field="appointment_type_id"))
         rows = rows.select_related("appointment_type").order_by(_priority_first(), "created_at", "sysid")[:200]
         return tuple(
             waitlist_info(row)

@@ -11,7 +11,7 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 ## Tabelas
 
 - Contêineres `Practice` (o consultório e a configuração) e `Schedule` (a agenda de um profissional, sala ou equipamento).
-- Derivadas do consultório: `Professional`, `Room`, `AppointmentType`, `WaitlistEntry`. Da agenda: `AvailabilityRule`, `ScheduleBlock`, `ScheduleAppointmentType`, `Appointment`. De `AvailabilityRule`, a dois saltos da agenda: `AvailabilityRuleType`.
+- Derivadas do consultório: `Professional`, `Room`, `AppointmentType`, `WaitlistEntry`. Da agenda: `AvailabilityRule`, `ScheduleBlock`, `ScheduleAppointmentType`, `Appointment`. De `AvailabilityRule`, a dois saltos da agenda: `AvailabilityRuleType`; de `Appointment`, também a dois saltos, `AppointmentMove` (o histórico das remarcações, #206).
 - Nome, conselho e CPF do profissional são `personal_fields`; observações da consulta e da lista de espera e a marca de prioridade da consulta são `sensitive_fields`.
 
 ## Serviços e pontos de extensão

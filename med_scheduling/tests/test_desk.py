@@ -288,7 +288,8 @@ def test_the_slot_plan_moves_by_day_and_says_the_time_on_the_button(ready):
         "day": ready.monday.isoformat(),
     }
     html = page(client, url(ready, "book"), **query)
-    for day in (ready.monday - timedelta(days=1), ready.monday + timedelta(days=1)):
+    # The grid is on Mondays: the day before and the day after are the Mondays around it (#206).
+    for day in (ready.monday - timedelta(days=7), ready.monday + timedelta(days=7)):
         assert f"day={day.isoformat()}" in html
     assert re.search(r"data-slot-submit[^>]*>Marcar consulta</button>", html)
     assert 'data-submit-label="Marcar consulta às 10:00"' in html

@@ -245,7 +245,7 @@ def register_appointments() -> None:
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.registry import TableSpec, register
 
-    from .models import Appointment
+    from .models import Appointment, AppointmentMove
 
     register(
         TableSpec(
@@ -288,6 +288,19 @@ def register_appointments() -> None:
             sensitive_fields=("notes", "cancel_note", "is_priority"),
             expose_api=False,
             access_parent="schedule",
+        )
+    )
+    register(
+        TableSpec(
+            model=AppointmentMove,
+            description=_("Remarcações de cada consulta: a agenda e o horário de antes (#206)."),
+            label=_("Remarcações"),
+            scope="organization",
+            read_fields=("appointment", "from_schedule", "from_starts_at", "from_ends_at", "from_mode", "moved_at"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="appointment",
         )
     )
     register_sequence(

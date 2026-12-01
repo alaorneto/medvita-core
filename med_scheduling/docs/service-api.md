@@ -50,7 +50,7 @@ Put a patient on the waitlist of the practice.
 
 #### `appointment(*, actor, appointment_id) -> AppointmentDetail`
 
-One appointment with its notes and the times of each state.
+One appointment with its notes, the times of each state and where it was before each reschedule.
 
 - **Autorização:** leitura da agenda.
 - **Erros:** NotFound para consulta inexistente, de outra organização ou ilegível.
@@ -512,7 +512,7 @@ The waitlist of the practice, high priority first, then the oldest.
 - **Erros:** NotFound sem consultório; InvalidInput para situação, cursor ou página inválidos.
 - **Efeitos:** nenhum.
 
-#### `waitlist_candidates(*, actor, schedule_id, starts_at, ends_at) -> tuple[WaitlistInfo, ...]`
+#### `waitlist_candidates(*, actor, schedule_id, starts_at, ends_at, appointment_type_id=None) -> tuple[WaitlistInfo, ...]`
 
 Waiting patients that fit a free time of a schedule: type, schedule, period and dates.
 
@@ -566,6 +566,7 @@ One appointment with the notes, the history of its state and the priority mark (
 | `writable` | `bool` |
 | `is_priority` | `bool` |
 | `confirmed_by_id` | `UUID | None` |
+| `moves` | `tuple[MoveInfo, ...]` |
 
 ### `AppointmentInfo`
 
@@ -715,6 +716,18 @@ A period of the exception of a day: minutes of that day on the practice's clock.
 | `mode` | `str` |
 | `capacity` | `int | None` |
 | `appointment_type_ids` | `tuple[UUID, ...]` |
+
+### `MoveInfo`
+
+Where and when an appointment was before one reschedule (#206), and when it was moved.
+
+| Campo | Tipo |
+|---|---|
+| `from_schedule_id` | `UUID` |
+| `from_starts_at` | `datetime` |
+| `from_ends_at` | `datetime` |
+| `from_mode` | `str` |
+| `moved_at` | `datetime` |
 
 ### `PeriodPlan`
 
@@ -993,3 +1006,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.4.0 | Encaixe da consulta (#177): `med_scheduling.appointment_actions`; `appointment_actions` lista também as contribuições do encaixe; `method` no fim de `AppointmentActionInfo`, com padrão `post` |
 | 0.4.0 | Depreciado (#178), sai na 0.5.0: `register_appointment_action` (use `med_scheduling.appointment_actions`), que vira envelope do encaixe com `DeprecationWarning`; `appointment_actions` passa a listar só o encaixe, e a rota de uma ação recebe `organization_id` e `appointment_id` pelo nome |
 | 0.5.0 | Avisos (#205): `acknowledged` em `book`, `book_from_waitlist` e `check_in` (padrão `None`, sem avisos) liga os conflitos `past_time`, `fit_in_overlap` e `arrived_elsewhere` (`WARNINGS`), que passam com o código em `acknowledged`; `check_in` recusa a chegada fora do dia da consulta com `not_today`; `confirm` grava quem confirmou, `confirmed_by_id` no fim de `AppointmentDetail`, com padrão |
+| 0.5.0 | Remarcação com histórico e vaga oferecida (#206): `MoveInfo` e `moves` no fim de `AppointmentDetail`, com padrão vazio (uma linha por remarcação, levada à consulta nova de uma troca de agenda); `appointment_type_id` opcional em `waitlist_candidates`; a página usa `reschedule(schedule_id=...)` e `add_to_waitlist(schedule_id=...)`, que já existiam |

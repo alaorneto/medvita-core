@@ -1149,6 +1149,12 @@ class WaitlistForm(forms.Form):
 
     patient = forms.CharField(required=False, widget=forms.HiddenInput)
     appointment_type = forms.ChoiceField(label=_("Tipo de atendimento"), required=False)
+    # The professional asked for (#206): the entry is offered only in the cancellations of that schedule.
+    schedule = forms.ChoiceField(
+        label=_("Agenda"),
+        required=False,
+        help_text=_("Para esperar um profissional: a vaga é oferecida só quando abre na agenda dele."),
+    )
     preferred_period = forms.ChoiceField(
         label=_("Período"), choices=WaitlistEntry.Period.choices, initial=WaitlistEntry.Period.ANY, widget=Radios
     )
@@ -1167,8 +1173,9 @@ class WaitlistForm(forms.Form):
             _("Pedido"),
             (
                 ("appointment_type", 6),
-                ("earliest_date", 3),
-                ("latest_date", 3),
+                ("schedule", 6),
+                ("earliest_date", 6),
+                ("latest_date", 6),
                 ("preferred_period", 12),
                 ("priority", 12),
                 ("note", 12),
@@ -1176,9 +1183,13 @@ class WaitlistForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args, types=(), **kwargs):
+    def __init__(self, *args, types=(), schedules=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["appointment_type"].choices = [("", "—"), *((str(item.sysid), item.name) for item in types)]
+        self.fields["schedule"].choices = [
+            ("", gettext("Qualquer agenda")),
+            *((str(item.sysid), item.name) for item in schedules),
+        ]
 
 
 class SetupForm(forms.Form):
