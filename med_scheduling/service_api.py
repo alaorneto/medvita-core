@@ -146,6 +146,8 @@ class ProfessionalInfo:
     tax_id: str
     is_active: bool
     revision: int
+    council_region: int | None = None
+    council_needs_region: bool = False
 
 
 def professional_info(row: Professional) -> ProfessionalInfo:
@@ -163,6 +165,8 @@ def professional_info(row: Professional) -> ProfessionalInfo:
         row.tax_id,
         row.is_active,
         row.revision,
+        row.council_region,
+        row.council_needs_region,
     )
 
 
@@ -2184,8 +2188,12 @@ class SchedulingService(ServiceAPI):
         tax_id: str = "",
         membership_user_id: UUID | None = None,
         idempotency_key: str | None = None,
+        council_region: int | None = None,
     ) -> ProfessionalInfo:
         """Register a professional of the practice, optionally linked to a member of the organization.
+
+        A council by UF takes ``council_state``; a council by region (CRN, CREFITO, CRP, CRFa)
+        takes ``council_region`` (1 to 99) and leaves the UF empty: "CRN-3 54321" (#210).
 
         Autorização: alteração no consultório.
         Erros: NotFound sem consultório; Forbidden se só lê; InvalidInput com o nome do campo ou
@@ -2203,6 +2211,7 @@ class SchedulingService(ServiceAPI):
                 "council": council,
                 "council_number": council_number,
                 "council_state": council_state,
+                "council_region": council_region,
                 "specialty": specialty,
                 "rqe": rqe,
                 "tax_id": tax_id,
@@ -2244,16 +2253,18 @@ class SchedulingService(ServiceAPI):
     ) -> ProfessionalInfo:
         """Change the data of a professional, with CAS; the linked person never changes.
 
+        A change to the council checks it whole, as the registration does (#210); a change that
+        leaves the council alone keeps an old UF in a council by region.
         Autorização: alteração no consultório.
         Erros: NotFound; Forbidden; InvalidInput; Conflict("stale_revision").
         Efeitos: grava só os campos que mudaram.
         """
-        from .services import PROFESSIONAL_FIELDS, clean_professional
+        from .services import COUNCIL_FIELDS, PROFESSIONAL_FIELDS, clean_professional
 
         values = common.changes_dict(changes)
         common.refuse_unknown(values, PROFESSIONAL_FIELDS)
-        clean = clean_professional(values, partial=True)
         row = common.row(actor, Professional, professional_id, field="professional_id", write=True, lock=True)
+        clean = clean_professional(values, partial=True, current={name: getattr(row, name) for name in COUNCIL_FIELDS})
         common.check_revision(row, expected_revision)
         common.apply_changes(row, clean)
         return professional_info(row)

@@ -9,10 +9,20 @@ from django.utils.translation import gettext
 from skeleton.service_api import InvalidInput
 
 from . import validators
-from .models import COLORS, AppointmentType, Modality, PaymentKind, Professional, Room
+from .models import COLORS, REGIONAL_COUNCILS, AppointmentType, Modality, PaymentKind, Professional, Room
 
 PRACTICE_FIELDS = ("name", "legal_name", "tax_id", "phone", "email", "address", "city", "state", "timezone")
-PROFESSIONAL_FIELDS = ("display_name", "council", "council_number", "council_state", "specialty", "rqe", "tax_id")
+PROFESSIONAL_FIELDS = (
+    "display_name",
+    "council",
+    "council_number",
+    "council_state",
+    "council_region",
+    "specialty",
+    "rqe",
+    "tax_id",
+)
+COUNCIL_FIELDS = ("council", "council_number", "council_state", "council_region")
 ROOM_FIELDS = ("name", "kind", "is_active")
 TYPE_FIELDS = (
     "name",
@@ -88,7 +98,28 @@ def clean_practice(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
     return clean
 
 
-def clean_professional(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
+def _region(raw: object) -> int | None | str:
+    """The number of a council's region; ``"invalid"`` for anything but 1 to 99 (empty is ``None``)."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if isinstance(raw, bool):
+        return "invalid"
+    try:
+        number = int(str(raw).strip())
+    except ValueError:
+        return "invalid"
+    return number if 1 <= number <= 99 else "invalid"
+
+
+def clean_professional(
+    values: dict[str, Any], *, partial: bool, current: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The values of a professional; ``current`` is what a professional being changed has now.
+
+    The council is checked as a whole when it is new or one of its fields changes (#210): a
+    council by region takes the region (1 to 99) and never the UF; a council by UF never keeps a
+    region. A change that leaves the council alone keeps an old UF in a regional council valid.
+    """
     errors: dict[str, list[str]] = {}
     clean: dict[str, Any] = {}
     for name, raw in values.items():
@@ -108,14 +139,43 @@ def clean_professional(values: dict[str, Any], *, partial: bool) -> dict[str, An
             clean[name] = _text(raw).upper()
             if not validators.valid_state(clean[name]):
                 errors[name] = [gettext("Escolha a UF na lista.")]
+        elif name == "council_region":
+            region = _region(raw)
+            if region == "invalid":
+                errors[name] = [gettext("Informe a região do conselho, de 1 a 99.")]
+            else:
+                clean[name] = region
         else:
             clean[name] = _text(raw)
     if (not partial or "display_name" in values) and not clean.get("display_name"):
         errors["display_name"] = [gettext("Informe o nome do profissional.")]
+    if not errors and (not partial or any(name in values for name in COUNCIL_FIELDS)):
+        _check_council(clean, current or {}, errors)
     _limit(clean, errors)
     if errors:
         raise InvalidInput(errors)
     return clean
+
+
+def _check_council(clean: dict[str, Any], current: dict[str, Any], errors: dict[str, list[str]]) -> None:
+    """A council by region takes its region and drops the UF; one by UF drops the region."""
+    council = clean.get("council", current.get("council", Professional.Council.CRM))
+    region = clean.get("council_region", current.get("council_region"))
+    state = clean.get("council_state", current.get("council_state", ""))
+    number = clean.get("council_number", current.get("council_number", ""))
+    if council not in REGIONAL_COUNCILS:
+        clean["council_region"] = None
+        return
+    if region is None and (number or state):
+        name = Professional.Council(council).label
+        errors["council_region"] = [
+            gettext("O %(council)s é organizado por região: informe o número da região (1 a 99), não a UF.")
+            % {"council": name}
+            if state
+            else gettext("Informe a região do conselho, de 1 a 99.")
+        ]
+        return
+    clean["council_state"] = ""
 
 
 def clean_room(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:

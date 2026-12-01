@@ -59,6 +59,7 @@ def register_practice_tables() -> None:
                 "council",
                 "council_number",
                 "council_state",
+                "council_region",
                 "specialty",
                 "rqe",
                 "tax_id",

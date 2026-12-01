@@ -176,3 +176,20 @@ def test_templates(ready, chart):
         )
         assert not off.is_active
         assert [item.sysid for item in service().templates(actor=doctor)] == [mine.sysid]
+
+
+def test_a_document_prints_the_council_by_region(ready, chart):
+    """#210: a nutritionist of CRN-3 signs "CRN-3 123456"; the label comes from the scheduling service."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    with ready.as_user(ready.a.doctor) as doctor:
+        mine = SchedulingService().my_professional(actor=doctor)
+    with ready.as_user(ready.a.admin) as admin:
+        SchedulingService().update_professional(
+            actor=admin,
+            professional_id=mine.sysid,
+            changes=(("council", "crn"), ("council_region", 3)),
+            expected_revision=mine.revision,
+        )
+    issued = issue(ready, draft(ready, chart, key="crn"))
+    assert issued.header.author_council == "CRN-3 123456"

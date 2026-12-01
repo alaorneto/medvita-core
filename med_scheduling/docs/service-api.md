@@ -312,7 +312,7 @@ The walk-in sessions of a schedule on one local day, each with its queue.
 - **Erros:** NotFound para agenda inexistente, de outra organização ou ilegível; InvalidInput para data inválida.
 - **Efeitos:** nenhum.
 
-#### `register_professional(*, actor, display_name, council='crm', council_number='', council_state='', specialty='', rqe='', tax_id='', membership_user_id=None, idempotency_key=None) -> ProfessionalInfo`
+#### `register_professional(*, actor, display_name, council='crm', council_number='', council_state='', specialty='', rqe='', tax_id='', membership_user_id=None, idempotency_key=None, council_region=None) -> ProfessionalInfo`
 
 Register a professional of the practice, optionally linked to a member of the organization.
 
@@ -783,6 +783,8 @@ An appointment that a change of the periods of its day does not hold as it is.
 | `tax_id` | `str` |
 | `is_active` | `bool` |
 | `revision` | `int` |
+| `council_region` | `int | None` |
+| `council_needs_region` | `bool` |
 
 ### `PublicSchedule`
 

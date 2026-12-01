@@ -30,7 +30,7 @@ O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do
 | `practice` | | imutável |
 | `user` | | pessoa da organização ligada ao profissional (opcional); uma ficha viva por pessoa |
 | `display_name` | P | obrigatório |
-| `council`, `council_number`, `council_state` | P (número) | conselho (`crm`, `cro`, `crp`, `coren`, `crefito`, `crn`, `crfa`, `other`), número e UF; `council_label` é "CRM-SP 123456" |
+| `council`, `council_number`, `council_state`, `council_region` | P (número) | conselho (`crm`, `cro`, `crp`, `coren`, `crefito`, `crn`, `crfa`, `other`), número e o lugar do registro (#210): os conselhos por região numerada (`REGIONAL_COUNCILS`: CRN, CREFITO, CRP e CRFa) levam `council_region` (1 a 99, também conferido pelo banco) e nunca a UF; os demais (CRM, CRO, COREN, outro) levam a UF e nunca a região. `council_label` é "CRN-3 54321" ou "CRM-SP 123456", e os documentos do prontuário e os recibos o leem pelo serviço. O cadastro novo, ou a mudança de qualquer campo do conselho, recusa conselho por região com número ou UF e sem região, com a mensagem no campo "Região do conselho". O profissional cadastrado antes, com UF num conselho por região, continua válido e com o rótulo antigo ("CRN-SP 54321"); `council_needs_region` o marca e a lista da Configuração mostra "Informe a região do conselho" até alguém informar a região. Na tela, o formulário mostra só a UF ou só a região, conforme o conselho escolhido (`show_when` do núcleo; sem script, os dois aparecem e a ajuda diz qual vale) |
 | `specialty`, `rqe` | | especialidade e registro de qualificação |
 | `tax_id` | P | CPF, para o recibo |
 | `is_active` | | inativo some das listas |

@@ -1242,6 +1242,72 @@ def test_organization_b_neither_sees_nor_changes_the_access_of_a(ready, subtests
             SchedulingService().schedule_access(actor=actor, schedule_id=schedule.sysid)
 
 
+def test_the_council_by_region_on_the_settings_page(ready, subtests):
+    """#210: the nutritionist is "CRN-3 54321", the doctor "CRM-SP 123456"; CRN with a UF and no region is refused."""
+    admin = client_for(ready.a.admin)
+    settings = url(ready, "settings")
+    with subtests.test("one of UF and region shows, as the council asks"):
+        html = assert_safe(admin.get(settings))
+        region = re.search(r'<input[^>]*name="professional-council_region"[^>]*>', html).group(0)
+        state = re.search(r'<select[^>]*name="professional-council_state"[^>]*>', html).group(0)
+        assert 'data-show-when="professional-council=crefito|crfa|crn|crp"' in region
+        assert 'data-show-when="professional-council=crm|cro|coren|other"' in state
+    with subtests.test("CRN with region 3"):
+        data = _professional(
+            "Nutri Três",
+            **{
+                "professional-council": "crn",
+                "professional-council_number": "54321",
+                "professional-council_region": "3",
+            },
+        )
+        assert admin.post(settings, data).status_code == 302
+        assert _professionals(ready)["Nutri Três"].council_label == "CRN-3 54321"
+        assert "CRN-3 54321" in assert_safe(admin.get(settings))
+    with subtests.test("CRM with UF SP"):
+        data = _professional(
+            "Dr. Uefe",
+            **{"professional-council_number": "123456", "professional-council_state": "SP"},
+        )
+        assert admin.post(settings, data).status_code == 302
+        assert _professionals(ready)["Dr. Uefe"].council_label == "CRM-SP 123456"
+    with subtests.test("CRN with a UF and no region: refused on the field"):
+        data = _professional(
+            "Nutri Errada",
+            **{
+                "professional-council": "crn",
+                "professional-council_number": "54321",
+                "professional-council_state": "SP",
+            },
+        )
+        response = admin.post(settings, data)
+        assert response.status_code == 400
+        assert "organizado por região" in response.content.decode()
+        assert response.context["forms"]["professional"].errors["council_region"]
+        assert "Nutri Errada" not in _professionals(ready)
+    with subtests.test("a region out of 1 to 99: refused on the field"):
+        data = _professional(
+            "Nutri Cem",
+            **{
+                "professional-council": "crn",
+                "professional-council_number": "54321",
+                "professional-council_region": "100",
+            },
+        )
+        response = admin.post(settings, data)
+        assert response.status_code == 400 and response.context["forms"]["professional"].errors["council_region"]
+    with subtests.test("an old CRN-SP stays listed, with the warning to correct it"):
+        from ..models import Professional
+
+        with ready.as_user(ready.a.admin) as actor:
+            old = SchedulingService().register_professional(actor=actor, display_name="Nutri Antiga", council="crn")
+            row = Professional.objects.get(pk=old.sysid)
+            row.council_number, row.council_state = "54321", "SP"
+            row.save()
+        html = assert_safe(admin.get(settings))
+        assert "CRN-SP 54321" in html and "Informe a região do conselho" in html
+
+
 def test_each_calendar_has_its_own_subscription_link(ready, subtests):
     organization = ready.org_a.pk
     calendar = ready.schedule.calendar_id

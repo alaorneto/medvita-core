@@ -12,8 +12,11 @@ from django import forms
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from skeleton.web.form_widgets import show_when
+
 from .models import (
     COLORS,
+    REGIONAL_COUNCILS,
     Appointment,
     Modality,
     Mode,
@@ -323,6 +326,13 @@ class ProfessionalForm(forms.Form):
     council = forms.ChoiceField(label=_("Conselho"), choices=Professional.Council.choices)
     council_number = forms.CharField(label=_("Número no conselho"), max_length=20, required=False)
     council_state = state_field(_("UF do conselho"))
+    council_region = forms.IntegerField(
+        label=_("Região do conselho"),
+        min_value=1,
+        max_value=99,
+        required=False,
+        help_text=_("Para CRN, CREFITO, CRP e CRFa, o número da região: 3 em CRN-3. Os demais conselhos usam a UF."),
+    )
     specialty = forms.CharField(label=_("Especialidade"), max_length=120, required=False)
     member = forms.ChoiceField(label=_("Pessoa da organização"), required=False)
     create_schedule = forms.BooleanField(
@@ -338,7 +348,7 @@ class ProfessionalForm(forms.Form):
 
     sections = (
         (_("Identificação"), (("display_name", 6), ("specialty", 6))),
-        (_("Conselho"), (("council", 6), ("council_number", 4), ("council_state", 2))),
+        (_("Conselho"), (("council", 4), ("council_number", 3), ("council_state", 5), ("council_region", 5))),
         (_("Pessoa e agenda"), (("member", 12), ("create_schedule", 12))),
     )
 
@@ -348,6 +358,16 @@ class ProfessionalForm(forms.Form):
         if not with_schedule:
             # Only who manages access creates a schedule: for anyone else the option does not exist.
             del self.fields["create_schedule"]
+        council_place_fields(self)
+
+
+def council_place_fields(form: forms.Form) -> None:
+    """Show the UF or the region of the council as the council chosen asks (#210); without script, both show."""
+    controller = form.add_prefix("council")
+    regional = sorted(REGIONAL_COUNCILS)
+    by_state = [code for code in Professional.Council.values if code not in REGIONAL_COUNCILS]
+    show_when(form.fields["council_region"], controller, *regional)
+    show_when(form.fields["council_state"], controller, *by_state)
 
 
 class RoomForm(forms.Form):

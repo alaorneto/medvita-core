@@ -80,8 +80,17 @@ class Practice(SecuredRecord):
         return self.name
 
 
+# The councils organized by numbered region, not by UF (#210): CRN-3 covers SP and MS, CREFITO-3 SP.
+REGIONAL_COUNCILS = frozenset({"crn", "crefito", "crp", "crfa"})
+
+
 class Professional(OrganizationRecord):
-    """A health professional of the practice, optionally linked to a member of the organization."""
+    """A health professional of the practice, optionally linked to a member of the organization.
+
+    A council by UF (CRM, CRO, COREN) takes ``council_state``; one by region (``REGIONAL_COUNCILS``)
+    takes ``council_region``, 1 to 99. A professional registered before the region existed keeps
+    the UF it had in a regional council and is still valid: ``council_needs_region`` asks for it.
+    """
 
     class Council(models.TextChoices):
         CRM = "crm", "CRM"
@@ -99,6 +108,7 @@ class Professional(OrganizationRecord):
     council = models.CharField(max_length=10, choices=Council.choices, default=Council.CRM)
     council_number = models.CharField(max_length=20, blank=True)
     council_state = models.CharField(max_length=2, blank=True)
+    council_region = models.PositiveSmallIntegerField(null=True, blank=True)
     specialty = models.CharField(max_length=120, blank=True)
     rqe = models.CharField(max_length=20, blank=True)
     tax_id = models.CharField(max_length=11, blank=True)
@@ -116,16 +126,28 @@ class Professional(OrganizationRecord):
             models.CheckConstraint(
                 condition=Q(tax_id__regex=r"^([0-9]{11})?$"), name="med_scheduling_professional_tax_id"
             ),
+            models.CheckConstraint(
+                condition=Q(council_region__isnull=True) | Q(council_region__gte=1, council_region__lte=99),
+                name="med_scheduling_professional_council_region",
+            ),
         ]
         ordering = ("display_name", "sysid")
 
     @property
     def council_label(self) -> str:
-        """``CRM-SP 123456``: what documents and receipts print."""
+        """``CRM-SP 123456`` or ``CRN-3 54321``: what documents and receipts print."""
         if not self.council_number:
             return ""
-        state = f"-{self.council_state}" if self.council_state else ""
-        return f"{self.get_council_display()}{state} {self.council_number}"
+        if self.council in REGIONAL_COUNCILS and self.council_region:
+            place = f"-{self.council_region}"
+        else:
+            place = f"-{self.council_state}" if self.council_state else ""
+        return f"{self.get_council_display()}{place} {self.council_number}"
+
+    @property
+    def council_needs_region(self) -> bool:
+        """A council by region with a number and no region (registered by UF before #210): to be corrected."""
+        return self.council in REGIONAL_COUNCILS and bool(self.council_number) and not self.council_region
 
 
 class Room(OrganizationRecord):
