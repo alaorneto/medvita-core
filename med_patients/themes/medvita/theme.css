@@ -278,8 +278,11 @@
     text-decoration: underline;
   }
   /* O logo do Medvita já traz o nome escrito: o texto ao lado fica só para o leitor de tela (a imagem
-     tem alt vazio). Se a estrutura do cabeçalho do núcleo mudar, o pior caso é voltar a repetição. */
-  .app-header .brand > picture + span {
+     tem alt vazio). O núcleo serve o logo da instância como picture no esquema do sistema e como
+     img de /brand/logo/ ou /brand/logo-dark/ no esquema forçado; o logo próprio de uma clínica tem
+     outra origem e mantém o nome dela visível. Se a estrutura do cabeçalho do núcleo mudar, o pior
+     caso é voltar a repetição. */
+  .app-header .brand > :is(picture, img[src^="/brand/logo"]) + span {
     position: absolute;
     width: 1px;
     height: 1px;
