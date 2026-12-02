@@ -3,7 +3,7 @@
 from django import template
 from django.utils.translation import gettext_lazy
 
-from ..models import CashMovement, CashSession, Charge, Payment
+from ..models import Bill, BillPayment, BillRecurrence, CashMovement, CashSession, Charge, Payment
 
 register = template.Library()
 
@@ -13,6 +13,10 @@ CHOICES = {
     "movement": CashMovement.Kind,
     "payment_status": Payment.Status,
     "session_status": CashSession.Status,
+    "bill_status": Bill.Status,
+    "bill_method": BillPayment.Method,
+    "bill_payment_status": BillPayment.Status,
+    "recurrence_status": BillRecurrence.Status,
 }
 # Labels of codes that are not model choices: the aging buckets of the receivables report.
 LABELS = {
@@ -22,6 +26,15 @@ LABELS = {
         "31-60": gettext_lazy("31–60 dias"),
         "61-90": gettext_lazy("61–90 dias"),
         "90+": gettext_lazy("Mais de 90 dias"),
+    },
+    # The buckets of the bills to pay (#234): overdue by age, then what falls due.
+    "due": {
+        "90+": gettext_lazy("Vencidas há mais de 90 dias"),
+        "61-90": gettext_lazy("Vencidas há 61–90 dias"),
+        "31-60": gettext_lazy("Vencidas há 31–60 dias"),
+        "1-30": gettext_lazy("Vencidas há 1–30 dias"),
+        "next_7": gettext_lazy("Vencem em até 7 dias"),
+        "later": gettext_lazy("Vencem depois"),
     },
 }
 
@@ -50,6 +63,17 @@ TONES = {
     ("price_status", "inactive"): "neutral",
     ("receipt_status", "issued"): "success",
     ("receipt_status", "voided"): "neutral",
+    ("bill_status", "open"): "warning",
+    ("bill_status", "partially_paid"): "warning",
+    ("bill_status", "paid"): "success",
+    ("bill_status", "cancelled"): "neutral",
+    ("bill_payment_status", "registered"): "success",
+    ("bill_payment_status", "reversed"): "neutral",
+    ("recurrence_status", "active"): "brand",
+    ("recurrence_status", "paused"): "warning",
+    ("recurrence_status", "ended"): "neutral",
+    ("supplier_status", "active"): "success",
+    ("supplier_status", "inactive"): "neutral",
 }
 
 
@@ -111,3 +135,32 @@ def in_words(value: object) -> str:
     from ..money_words import amount_words
 
     return amount_words(int(value)) if value not in (None, "") else ""
+
+
+@register.filter
+def expense_category(value: object) -> str:
+    """The label of an expense category of the bills (its account key): ``{{ bill.category|expense_category }}``."""
+    from ..payables import category_label
+
+    return category_label(str(value))
+
+
+@register.simple_tag(takes_context=True)
+def reads_payables(context: template.Context) -> bool:
+    """Whether the person reads a payables wallet: the tab "Contas a pagar" shows only then (#230)."""
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return False
+    memo = getattr(request, "_med_finance_reads_payables", None)
+    if memo is None:
+        from skeleton.service_api import Forbidden, Unavailable
+
+        from ..service_api import FinanceService
+
+        try:
+            memo = bool(FinanceService().wallets(actor=user))
+        except (Forbidden, Unavailable):
+            memo = False
+        request._med_finance_reads_payables = memo
+    return memo

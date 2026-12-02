@@ -99,7 +99,7 @@ def test_the_desk_lists_the_charges_open_until_today(ready):
             idempotency_key="paid",
         )
     page = assert_safe(client_for(ready.a.reception).get(url(ready, "desk")))
-    listed = page.split("Contas em aberto até hoje")[1]
+    listed = page.split("Contas a receber em aberto até hoje")[1]
     assert due_today.code in listed and overdue.code in listed
     assert later.code not in listed and draft.code not in listed and paid.code not in listed
     query = markup.escape(f"status=outstanding&due_to={today.isoformat()}")

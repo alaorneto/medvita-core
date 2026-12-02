@@ -40,6 +40,14 @@ Add an item to a price list (the default one when not informed).
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("duplicate_code") para código que a tabela já tem, ativo ou não, com a mensagem que diz o código.
 - **Efeitos:** grava o item. A mesma chave devolve o já gravado.
 
+#### `add_supplier(*, actor, name, document='', pix_key='', phone='', email='', note='', wallet_id=None, idempotency_key) -> SupplierInfo`
+
+Add a supplier (a company or a person) to the wallet (the default one without ``wallet_id``).
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; InvalidInput para nome, CPF ou CNPJ inválido ou já cadastrado na carteira, ou texto longo demais.
+- **Efeitos:** grava o fornecedor. A mesma chave devolve o já criado.
+
 #### `appointment_billing(*, actor, appointment_id) -> AppointmentBilling`
 
 What "Receber" of the appointment would bill, before billing it (#213).
@@ -47,6 +55,70 @@ What "Receber" of the appointment would bill, before billing it (#213).
 - **Autorização:** leitura da consulta (a agenda) e de um caixa.
 - **Erros:** NotFound para consulta ilegível ou para quem não lê caixa nenhum.
 - **Efeitos:** nenhum.
+
+#### `attach_to_bill(*, actor, bill_id, filename, stream, content_type=None) -> AttachmentInfo`
+
+Attach the boleto or the invoice of a bill: PDF, PNG or JPEG up to 10 MB, checked by the content.
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; InvalidInput para tipo não permitido ou arquivo acima do limite; Conflict("quota_exceeded").
+- **Efeitos:** grava o arquivo pelos anexos do núcleo.
+
+#### `bill(*, actor, bill_id) -> BillDetail`
+
+A bill with its payments.
+
+- **Autorização:** leitura da carteira.
+- **Erros:** NotFound.
+- **Efeitos:** nenhum.
+
+#### `bill_attachment_url(*, actor, bill_id, attachment_id) -> str`
+
+The core's authorized download address of a file of the bill.
+
+- **Autorização:** leitura da carteira.
+- **Erros:** NotFound para anexo de outra conta, ilegível, pendente ou em quarentena.
+- **Efeitos:** nenhum.
+
+#### `bill_attachments(*, actor, bill_id) -> tuple[AttachmentInfo, ...]`
+
+The files attached to a bill (``AttachmentInfo`` of the core), oldest first.
+
+- **Autorização:** leitura da carteira.
+- **Erros:** NotFound.
+- **Efeitos:** nenhum.
+
+#### `bill_payments_report(*, actor, start, end) -> BillPaymentsReport`
+
+The bill payments of a period of days (the day paid, both included, up to 366 days), with breakdowns.
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** NotFound para quem não lê carteira nenhuma; InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
+- **Efeitos:** nenhum.
+
+#### `bills(*, actor, status=None, outstanding=False, start=None, end=None, supplier_id=None, category='', series=None, recurrence_id=None, code='', cursor=None, page_size=50) -> Page[BillInfo]`
+
+The bills of the wallets the actor reads, by due date (the oldest first).
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** InvalidInput para situação, datas, categoria, número, cursor ou tamanho inválidos.
+- **Efeitos:** nenhum.
+
+#### `bills_for_origin(*, actor, origin_app, origin_key) -> tuple[BillInfo, ...]`
+
+The bills another app created for one of its records (a payout, for example).
+
+- **Autorização:** leitura da carteira.
+- **Erros:** InvalidInput para origem não registrada.
+- **Efeitos:** nenhum.
+
+#### `cancel_bill(*, actor, bill_id, reason, expected_revision) -> BillDetail`
+
+Cancel a bill with no active payment (reverse them first); its title is cancelled in the ledger.
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("cancelled") para conta já cancelada, Conflict("has_payments") com pagamento ativo, Conflict("stale_revision"), Conflict("ledger_rejected").
+- **Efeitos:** grava quando, quem e por quê, cancela o título e publica ``bill_cancelled``.
 
 #### `cancel_charge(*, actor, charge_id, reason, expected_revision) -> ChargeDetail`
 
@@ -136,6 +208,14 @@ Confirm a draft charge: its items freeze and it becomes a receivable title in th
 - **Erros:** NotFound; Forbidden; InvalidInput para total zero; Conflict("not_draft"), Conflict("stale_revision") ou Conflict("ledger_rejected").
 - **Efeitos:** cria o título, grava a situação "em aberto" e publica ``charge_confirmed``.
 
+#### `create_bill(*, actor, supplier_id, description, category, amount, due_date, idempotency_key, issue_date=None, installments=1, document_number='', barcode='', note='', origin_app='', origin_key='') -> tuple[BillInfo, ...]`
+
+Create a bill of the supplier's wallet, a payable title in the ledger; or N installments of it.
+
+- **Autorização:** alteração na carteira do fornecedor.
+- **Erros:** NotFound; Forbidden; InvalidInput para fornecedor inativo, categoria, valor, datas, parcelas, textos ou origem não registrada; Conflict("ledger_rejected").
+- **Efeitos:** grava as contas e cria o título a pagar de cada uma no livro (sem nome nem documento do fornecedor, só ``party_ref``); publica ``bill_created`` por conta. A mesma chave devolve as já criadas.
+
 #### `create_charge(*, actor, patient_id, items, desk_id=None, due_date=None, payer_name='', payer_document='', appointment_id=None, origin_app='', origin_key='', confirm=True, note='', idempotency_key) -> ChargeDetail`
 
 Create a charge of the patient at a desk; confirmed (the default), it becomes a receivable title.
@@ -143,6 +223,14 @@ Create a charge of the patient at a desk; confirmed (the default), it becomes a 
 - **Autorização:** alteração no caixa e leitura do paciente (e da consulta, quando informada).
 - **Erros:** NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada, consulta de outro paciente, cancelada ou com falta, ou total zero ao confirmar; Conflict("appointment_charged") para consulta que já tem conta viva, com a mensagem que diz a conta; Conflict("ledger_rejected").
 - **Efeitos:** grava a conta e os itens; ao confirmar, cria o título no livro (sem nome nem documento do paciente, só ``party_ref``) e publica ``charge_confirmed``. A mesma chave devolve a já criada.
+
+#### `create_recurrence(*, actor, supplier_id, description, category, amount, day_of_month, start_date, idempotency_key, interval_months=1, end_date=None, max_occurrences=None) -> RecurrenceInfo`
+
+Create a bill that repeats every ``interval_months`` on ``day_of_month``, from ``start_date``.
+
+- **Autorização:** alteração na carteira do fornecedor.
+- **Erros:** NotFound; Forbidden; InvalidInput para fornecedor inativo, categoria, valor, dia, intervalo, datas ou limite; Conflict("ledger_rejected").
+- **Efeitos:** grava a recorrência e gera as contas a pagar que vencem até 30 dias. A mesma chave devolve a já criada.
 
 #### `current_session(*, actor, desk_id=None) -> SessionInfo | None`
 
@@ -168,6 +256,22 @@ The cash desks the actor reads, the default first.
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
+#### `end_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
+
+End a recurring bill for good, with CAS (#232); the bills already generated stay.
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; Conflict("ended") para recorrência já encerrada; Conflict("stale_revision").
+- **Efeitos:** grava a situação "encerrada".
+
+#### `expense_categories(*, actor) -> tuple[ExpenseCategory, ...]`
+
+The expense categories of the bills: the account keys of the finance app in the ledger.
+
+- **Autorização:** nenhuma além do contrato (a lista é fixa).
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
 #### `fiscal_data(*, actor, payment_id) -> PaymentFiscalData`
 
 What a fiscal document of the payment needs: issuer, professional, payer, beneficiary and items.
@@ -175,6 +279,14 @@ What a fiscal document of the payment needs: issuer, professional, payer, benefi
 - **Autorização:** leitura do caixa (e a leitura do cadastro do paciente, do consultório e da consulta).
 - **Erros:** NotFound para pagamento inexistente, de outra organização ou ilegível, ou paciente ilegível.
 - **Efeitos:** nenhum; nada sai em evento.
+
+#### `generate_recurring_bills(*, actor, until=None) -> tuple[BillInfo, ...]`
+
+Generate the bills of the active recurrences due up to ``until`` (30 days ahead, at most a year).
+
+- **Autorização:** alteração na carteira de cada recorrência (as que o ator só lê ficam de fora).
+- **Erros:** InvalidInput para data inválida ou mais de um ano à frente; Conflict("ledger_rejected").
+- **Efeitos:** cria as contas a pagar e os títulos, e publica ``bill_created`` por conta.
 
 #### `issue_receipt(*, actor, payment_id, idempotency_key) -> ReceiptInfo`
 
@@ -208,12 +320,44 @@ What the patient still owes in the open and partially paid charges the actor rea
 - **Erros:** InvalidInput para identificador inválido.
 - **Efeitos:** nenhum.
 
+#### `pause_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
+
+Pause a recurring bill so it stops generating new bills until resumed, with CAS (#232).
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
+- **Efeitos:** grava a situação "pausada".
+
+#### `pay_bill(*, actor, bill_id, method, amount, expected_revision, idempotency_key, interest_amount=0, discount_amount=0, paid_on=None, desk_id=None) -> BillPaymentInfo`
+
+Pay a bill, all or part of it, and settle its title from the book account of the method.
+
+- **Autorização:** alteração na carteira; no dinheiro, também alteração no caixa.
+- **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, juros, desconto maior que o valor ou data no futuro; Conflict("not_open") para conta paga ou cancelada; Conflict("no_open_session") no dinheiro sem caixa aberto; Conflict("insufficient_cash") no dinheiro acima do esperado no caixa; Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected"). Recusado, nada muda.
+- **Efeitos:** grava o pagamento e a baixa no livro, atualiza o total pago e a situação, publica ``bill_payment_registered`` e, ao quitar, ``bill_paid``. A mesma chave devolve o já registrado.
+
+#### `payables(*, actor, as_of=None) -> PayablesReport`
+
+The balance of the open bills by due date: overdue 90+, 61–90, 31–60, 1–30, due in 7 days and later.
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** InvalidInput para data inválida.
+- **Efeitos:** nenhum.
+
 #### `payments(*, actor, charge_id) -> tuple[PaymentInfo, ...]`
 
 The payments of a charge, oldest first.
 
 - **Autorização:** leitura do caixa.
 - **Erros:** NotFound para conta ilegível.
+- **Efeitos:** nenhum.
+
+#### `pending_recurring_bills(*, actor, until=None) -> int`
+
+How many bills of the active recurrences fall due up to ``until`` (30 days ahead) and were not generated.
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** InvalidInput para data inválida.
 - **Efeitos:** nenhum.
 
 #### `price_for(*, actor, code, price_list_id=None) -> PriceItemInfo | None`
@@ -296,6 +440,22 @@ Open balances of the charges by days overdue: to come, 1–30, 31–60, 61–90 
 - **Erros:** InvalidInput para data inválida.
 - **Efeitos:** nenhum.
 
+#### `recurrence(*, actor, recurrence_id) -> RecurrenceInfo`
+
+A recurring bill.
+
+- **Autorização:** leitura da carteira.
+- **Erros:** NotFound.
+- **Efeitos:** nenhum.
+
+#### `recurrences(*, actor, status=None) -> tuple[RecurrenceInfo, ...]`
+
+The recurring bills of the wallets the actor reads, by description.
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** InvalidInput para situação desconhecida.
+- **Efeitos:** nenhum.
+
 #### `register_payment(*, actor, charge_id, method, amount, expected_revision, idempotency_key, installments=1, authorization_code='', issue_receipt=True, tendered_amount=None) -> PaymentInfo`
 
 Receive a payment of a charge in the open session of its desk and settle the title in the ledger.
@@ -319,6 +479,22 @@ Rename a cash desk, with CAS (#219); its book, accounts and access stay as they 
 - **Autorização:** a capacidade ``access.manage`` e alteração do caixa.
 - **Erros:** Forbidden; NotFound para caixa inexistente, de outra organização ou ilegível; InvalidInput para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
 - **Efeitos:** grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+
+#### `resume_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
+
+Resume a paused recurring bill so it generates new bills again, with CAS (#232).
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
+- **Efeitos:** grava a situação "ativa".
+
+#### `reverse_bill_payment(*, actor, payment_id, reason, expected_revision) -> BillPaymentInfo`
+
+Reverse a bill payment: the settlement is reversed in the ledger and the bill is open again.
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected").
+- **Efeitos:** grava o estorno, estorna a baixa, recalcula a conta e publica ``bill_payment_reversed``.
 
 #### `reverse_payment(*, actor, payment_id, reason, expected_revision, void_receipt=False) -> PaymentInfo`
 
@@ -360,6 +536,30 @@ Create the default price list and cash desk, and prepare the ledger book for the
 - **Erros:** Forbidden; InvalidInput para nome inválido ou mais de 20 grupos; Conflict("already_set_up") com um caixa padrão criado por outra chave; Unavailable com o livro contábil desativado.
 - **Efeitos:** cria o livro padrão (se faltar), aplica o plano de serviços, cria as contas e vincula as chaves do financeiro; cria a tabela de preços e o caixa padrão (privados, do ator), dá ao papel ``member`` leitura e alteração das duas tabelas, concede leitura aos grupos de leitura, leitura e alteração do caixa aos de escrita e alteração da tabela de preços aos gestores de preço. A mesma chave devolve o já criado.
 
+#### `setup_payables(*, actor, wallet_name='', writer_group_ids=(), reader_group_ids=(), idempotency_key) -> WalletInfo`
+
+Create the default accounts payable wallet and prepare the ledger book for it (#230).
+
+- **Autorização:** a capacidade ``access.manage``, ``create`` na tabela de carteiras de contas a pagar e a gestão do livro contábil padrão (que é criado se não existir).
+- **Erros:** Forbidden; InvalidInput para nome inválido ou mais de 20 grupos; Conflict("already_set_up") com uma carteira padrão criada por outra chave; Unavailable com o livro contábil desativado.
+- **Efeitos:** prepara o livro como o ``setup`` do caixa (idempotente) com o cartão de crédito da clínica e as categorias de despesa; cria a carteira padrão (privada, do ator), dá ao papel ``member`` leitura e alteração da tabela, concede leitura aos grupos de leitura e leitura e alteração aos de escrita. A mesma chave devolve a já criada.
+
+#### `supplier(*, actor, supplier_id) -> SupplierInfo`
+
+A supplier.
+
+- **Autorização:** leitura da carteira.
+- **Erros:** NotFound.
+- **Efeitos:** nenhum.
+
+#### `suppliers(*, actor, wallet_id=None, active=None, query='') -> tuple[SupplierInfo, ...]`
+
+The suppliers of the wallets the actor reads, by name; ``query`` finds by name or document.
+
+- **Autorização:** leitura da carteira.
+- **Erros:** InvalidInput para busca de mais de 100 caracteres.
+- **Efeitos:** nenhum.
+
 #### `unbilled_appointments(*, actor, patient_id=None, start=None, end=None, limit=50) -> tuple[UnbilledAppointment, ...]`
 
 The private appointments seen ("Realizada") with no live charge, newest first (#213).
@@ -376,6 +576,22 @@ Change the description or activity of a price item, with CAS (the code never cha
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("stale_revision").
 - **Efeitos:** grava só os campos que mudaram; contas já criadas não mudam.
 
+#### `update_recurrence(*, actor, recurrence_id, changes, expected_revision) -> RecurrenceInfo`
+
+Change the description, amount, day, end or limit of a recurrence, or pause, resume or end it.
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; InvalidInput para campo desconhecido ou valor inválido; Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
+- **Efeitos:** grava as mudanças.
+
+#### `update_supplier(*, actor, supplier_id, changes, expected_revision) -> SupplierInfo`
+
+Change a supplier's data or deactivate it (``is_active`` false); a supplier is never deleted.
+
+- **Autorização:** alteração na carteira.
+- **Erros:** NotFound; Forbidden; InvalidInput para campo desconhecido ou valor inválido; Conflict("stale_revision").
+- **Efeitos:** grava as mudanças; as contas já lançadas não mudam.
+
 #### `verify_receipt(*, actor, receipt_id) -> bool`
 
 Whether the stored content of the receipt still matches its seal.
@@ -391,6 +607,14 @@ Void a receipt: it stays intact, marked as voided; the number is never reused.
 - **Autorização:** alteração no caixa.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo.
 - **Efeitos:** grava a anulação e publica ``receipt_voided``. Repetir devolve o mesmo recibo anulado.
+
+#### `wallets(*, actor) -> tuple[WalletInfo, ...]`
+
+The accounts payable wallets the actor reads, the default first.
+
+- **Autorização:** leitura de cada carteira; sem a permissão na tabela (as contas a pagar ainda não configuradas), nenhuma.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
 
 ## DTOs
 
@@ -420,6 +644,121 @@ What "Receber" of an appointment would bill (#213): the item of its billing code
 | `amount` | `int | None` |
 | `charge_id` | `UUID | None` |
 | `charge_code` | `str` |
+
+### `BillDetail`
+
+A bill with its payments; ``writable`` says the actor pays, reverses and cancels it.
+
+| Campo | Tipo |
+|---|---|
+| `bill` | `BillInfo` |
+| `payments` | `tuple[BillPaymentInfo, ...]` |
+| `writable` | `bool` |
+
+### `BillInfo`
+
+A bill of the clinic; ``balance`` is what is left to pay (the principal, without interest).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `wallet_id` | `UUID` |
+| `code` | `str` |
+| `supplier_id` | `UUID` |
+| `supplier_name` | `str` |
+| `description` | `str` |
+| `category` | `str` |
+| `amount` | `int` |
+| `paid_total` | `int` |
+| `balance` | `int` |
+| `issue_date` | `date` |
+| `due_date` | `date` |
+| `status` | `str` |
+| `document_number` | `str` |
+| `barcode` | `str` |
+| `series` | `UUID | None` |
+| `installment_number` | `int` |
+| `installment_count` | `int` |
+| `recurrence_id` | `UUID | None` |
+| `origin_app` | `str` |
+| `origin_key` | `str` |
+| `ledger_title` | `UUID | None` |
+| `note` | `str` |
+| `cancelled_at` | `datetime | None` |
+| `cancel_reason` | `str` |
+| `cancelled_by_id` | `UUID | None` |
+| `revision` | `int` |
+
+### `BillOrigin`
+
+An app that creates bills to pay through ``FinanceService.create_bill(origin_app=...)`` (#231).
+
+| Campo | Tipo |
+|---|---|
+| `app_label` | `str` |
+| `label` | `Any` |
+
+### `BillPaymentInfo`
+
+A payment of a bill; ``outflow`` is what left the account: amount + interest - discount.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `bill_id` | `UUID` |
+| `method` | `str` |
+| `amount` | `int` |
+| `interest_amount` | `int` |
+| `discount_amount` | `int` |
+| `outflow` | `int` |
+| `paid_on` | `date` |
+| `paid_at` | `datetime` |
+| `session_id` | `UUID | None` |
+| `paid_by_id` | `UUID` |
+| `status` | `str` |
+| `reversed_at` | `datetime | None` |
+| `reversed_by_id` | `UUID | None` |
+| `reverse_reason` | `str` |
+| `revision` | `int` |
+
+### `BillPaymentLine`
+
+One bill payment of the period: the bill's code, the supplier's name and the amounts.
+
+| Campo | Tipo |
+|---|---|
+| `payment_id` | `UUID` |
+| `paid_on` | `date` |
+| `bill_id` | `UUID` |
+| `bill_code` | `str` |
+| `supplier_name` | `str` |
+| `category` | `str` |
+| `method` | `str` |
+| `status` | `str` |
+| `amount` | `int` |
+| `interest_amount` | `int` |
+| `discount_amount` | `int` |
+| `outflow` | `int` |
+
+### `BillPaymentsReport`
+
+The bill payments of a period of days (by the day paid), up to 366 days.
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `paid` | `int` |
+| `interest` | `int` |
+| `discount` | `int` |
+| `outflow` | `int` |
+| `reversed` | `int` |
+| `net` | `int` |
+| `by_category` | `tuple[PaymentBreakdown, ...]` |
+| `by_method` | `tuple[PaymentBreakdown, ...]` |
+| `by_supplier` | `tuple[PaymentBreakdown, ...]` |
+| `lines` | `tuple[BillPaymentLine, ...]` |
+| `more` | `bool` |
 
 ### `ChargeAppointmentInfo`
 
@@ -555,6 +894,27 @@ One local day: ``received`` is the net (payments not reversed), ``gross`` all th
 | `writable` | `bool` |
 | `fiscal_issuer` | `str` |
 
+### `DueBucket`
+
+One bucket of the bills to pay; ``due_from`` and ``due_to`` (both included, ``None`` = open) are its due dates.
+
+| Campo | Tipo |
+|---|---|
+| `name` | `str` |
+| `amount` | `int` |
+| `count` | `int` |
+| `due_from` | `date | None` |
+| `due_to` | `date | None` |
+
+### `ExpenseCategory`
+
+An expense category of the bills: the account key of the ledger and its label.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `label` | `str` |
+
 ### `MethodCount`
 
 One line of the check of a cash session (#214): what the method should have, what was informed, the gap.
@@ -598,6 +958,27 @@ A panel another app adds to the charge or the receipt page, ready to show.
 | `url_name` | `str` |
 | `order` | `int` |
 | `context` | `tuple[tuple[str, str], ...]` |
+
+### `PayablesReport`
+
+The balance of the open bills on a day, by due date: overdue by age, due in 7 days, later.
+
+| Campo | Tipo |
+|---|---|
+| `as_of` | `date` |
+| `buckets` | `tuple[DueBucket, ...]` |
+| `total` | `int` |
+
+### `PaymentBreakdown`
+
+One row of a breakdown of the bill payments: a category, a method or a supplier, with the net outflow.
+
+| Campo | Tipo |
+|---|---|
+| `key` | `str` |
+| `label` | `str` |
+| `amount` | `int` |
+| `count` | `int` |
 
 ### `PaymentFiscalData`
 
@@ -769,6 +1150,29 @@ The payments received in a period of local days (#216), with the breakdowns of t
 | `buckets` | `tuple[AgingRow, ...]` |
 | `total` | `int` |
 
+### `RecurrenceInfo`
+
+A bill that repeats; ``pending`` is how many bills are due to be generated up to 30 days ahead.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `wallet_id` | `UUID` |
+| `supplier_id` | `UUID` |
+| `supplier_name` | `str` |
+| `description` | `str` |
+| `category` | `str` |
+| `amount` | `int` |
+| `day_of_month` | `int` |
+| `interval_months` | `int` |
+| `start_date` | `date` |
+| `end_date` | `date | None` |
+| `max_occurrences` | `int | None` |
+| `status` | `str` |
+| `generated_until` | `date | None` |
+| `generated` | `int` |
+| `revision` | `int` |
+
 ### `ReportLine`
 
 One payment received in the period (#216), with no patient data: the charge's code only.
@@ -825,6 +1229,24 @@ One row of a breakdown of the receipts report (#216): the net received of a prof
 | `withdrawals` | `int` |
 | `expected_cash` | `int` |
 | `movements` | `tuple[MovementInfo, ...]` |
+| `bills_paid_cash` | `int` |
+
+### `SupplierInfo`
+
+Who the clinic pays; ``name``, ``document``, ``pix_key``, ``phone`` and ``email`` are personal data.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `wallet_id` | `UUID` |
+| `name` | `str` |
+| `document` | `str` |
+| `pix_key` | `str` |
+| `phone` | `str` |
+| `email` | `str` |
+| `note` | `str` |
+| `is_active` | `bool` |
+| `revision` | `int` |
 
 ### `UnbilledAppointment`
 
@@ -841,6 +1263,19 @@ A completed private appointment with no active charge (#213), with the item its 
 | `description` | `str` |
 | `amount` | `int | None` |
 
+### `WalletInfo`
+
+The accounts payable of the clinic: a container; ``writable`` says the actor creates and pays bills.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `name` | `str` |
+| `book_id` | `UUID` |
+| `is_default` | `bool` |
+| `writable` | `bool` |
+| `revision` | `int` |
+
 <!-- END GENERATED -->
 
 ## Eventos publicados
@@ -850,12 +1285,16 @@ A completed private appointment with no active charge (#213), with the item its 
 | `med_finance.charge_confirmed`, `_paid`, `_cancelled` | confirmação, quitação e cancelamento da conta | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
 | `med_finance.payment_registered`, `_reversed` | `register_payment`, `reverse_payment` | `charge`, `method`, `amount`, `status` |
 | `med_finance.receipt_issued`, `_voided` | emissão e anulação do recibo | `number`, `charge`, `amount`, `seal_digest` |
+| `med_finance.bill_created`, `_paid`, `_cancelled` | lançamento, quitação e cancelamento da conta a pagar (#231) | `code`, `wallet`, `supplier`, `status`, `amount`, `origin_app`, `origin_key` |
+| `med_finance.bill_payment_registered`, `_reversed` | `pay_bill`, `reverse_bill_payment` | `bill`, `method`, `amount`, `status` |
 
-Nunca nome nem documento do paciente ou do pagador.
+Nunca nome nem documento do paciente, do pagador ou do fornecedor (o fornecedor vai só pelo `sysid`).
 
 ## Pontos de extensão
 
 `register_charge_origin(ChargeOrigin(app_label, label))`, reexportada por este módulo e chamada no `ready()`: declara uma app que cria contas por `create_charge(origin_app=..., origin_key=...)`; a mesma origem devolve a mesma conta. O financeiro registra a origem `med_scheduling` (a consulta).
+
+`register_bill_origin(BillOrigin(app_label, label))` (#231), reexportada e chamada no `ready()` como a de cima: declara uma app que lança contas a pagar por `create_bill(origin_app=..., origin_key=...)`; a mesma origem devolve as mesmas contas (as parcelas, se houver). Nenhuma origem vem registrada: é para o repasse e outras despesas que nascem em outra app.
 
 `register_charge_panel(ChargePanel(code, label, template | url_name, order, visible, context))` e `register_receipt_panel(ReceiptPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-da-conta-e-do-recibo) `med_finance.charge_panels` e `med_finance.receipt_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_charge` ou `<code>_receipt` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., charge_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. O código é `<app_label>.<nome>` da app que registra; código repetido com outro painel ou fora do formato é recusado (`ValueError`). Um painel de link (`url_name`) vira um painel desenhado por `med_finance/templates/med_finance/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`.
 
@@ -877,7 +1316,7 @@ A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](ht
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: o passo de configuração `med_finance.desk`, a aba `med_finance.account` e o painel `med_finance.balance` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_finance.finance` e a guarda `med_finance.retention` de `med_patients`; a ação `med_finance.collect` ("Receber", 20) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou, em atendimento ou realizada), lida pelo `SchedulingService`; as chaves de conta `med_finance.*` e as regras `med_finance.cash_supply` e `cash_withdrawal` do livro.
+Registradas no `ready()`: os passos de configuração `med_finance.desk` e `med_finance.payables` (#230), a aba `med_finance.account` e o painel `med_finance.balance` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`), a linha do tempo e o relatório do titular `med_finance.finance` e a guarda `med_finance.retention` de `med_patients`; a ação `med_finance.collect` ("Receber", 20) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou, em atendimento ou realizada), lida pelo `SchedulingService`; as chaves de conta `med_finance.*` (as de despesa `med_finance.expense_*` e `med_finance.company_card` desde a 0.6.0) e as regras `med_finance.cash_supply` e `cash_withdrawal` do livro.
 
 ## API REST
 
@@ -895,3 +1334,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Recibo completo e buscas (#215): `issuer_address`, `issuer_phone`, `charge_code`, `charge_total`, `balance`, `installments`, `appointment_code`, `service_at` e `patient_id` no fim de `ReceiptInfo`, com padrão (vazios num recibo anterior); o recibo do paciente pagador leva o CPF dele em `payer_document`; `charges(patient_ids=, code=)` e `receipts(number=, patient_ids=, start=, end=)`, com padrão |
 | 0.5.0 | Caixa conferido por forma e estorno num passo (#214): `close_session(counted_by_method=)` e `closing_check` (`ClosingCheck`), com `MethodCount` e `conference` no fim de `SessionInfo`; `register_payment(tendered_amount=)`, com `tendered_amount` e `change` no fim de `PaymentInfo`; `reverse_payment(void_receipt=)` anula o recibo vivo com o mesmo motivo na mesma transação; `cancelled_by_id` no fim de `ChargeInfo`. Tudo com padrão: quem chama como antes recebe o mesmo |
 | 0.5.0 | Relatório de recebimentos (#216): `receipts_report` (`ReceiptsReport`, `ReportTotal`, `ReportLine`); `gross`, `cancelled` e `cancelled_total` no fim de `DailySummary`, com padrão, e `charges_created` e `charged` deixam de contar as contas canceladas |
+| 0.6.0 | Contas a pagar (#228): `setup_payables`, `wallets`, `expense_categories`, `suppliers`, `supplier`, `add_supplier`, `update_supplier`, `create_bill`, `bill`, `bills`, `bills_for_origin`, `cancel_bill`, `pay_bill`, `reverse_bill_payment`, `attach_to_bill`, `bill_attachments`, `bill_attachment_url`, `create_recurrence`, `recurrences`, `recurrence`, `update_recurrence`, `pending_recurring_bills`, `generate_recurring_bills`, `payables` e `bill_payments_report`, com os DTOs deles e o registry `register_bill_origin`; `bills_paid_cash` no fim de `SessionReport`, com padrão, e o dinheiro esperado da sessão desconta as contas pagas em dinheiro |

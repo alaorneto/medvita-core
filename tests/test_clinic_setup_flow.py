@@ -44,16 +44,16 @@ def send_setup(client, organization_id, page, chosen):
 def test_the_progress_counts_the_steps_of_the_active_apps(clinic):
     with clinic.as_user(clinic.a.admin) as admin:
         progress = PatientService().setup_progress(actor=admin)
-    assert (progress.done, progress.total, progress.next_label) == (0, 4, "Pacientes")
+    assert (progress.done, progress.total, progress.next_label) == (0, 5, "Pacientes")
     set_up(clinic, clinic.a)
     with clinic.as_user(clinic.a.admin) as admin:
         progress = PatientService().setup_progress(actor=admin)
-    assert (progress.done, progress.total, progress.pending, progress.next_label) == (4, 4, False, "")
+    assert (progress.done, progress.total, progress.pending, progress.next_label) == (5, 5, False, "")
 
 
 def test_the_home_card_counts_the_pending_steps_for_the_administrator_only(clinic, subtests):
     html = card(clinic, clinic.a.admin)
-    assert "Configuração da clínica: 0 de 4" in html and "Próximo passo: Pacientes" in html
+    assert "Configuração da clínica: 0 de 5" in html and "Próximo passo: Pacientes" in html
     assert reverse("med_patients:setup", args=(clinic.org_a.pk,)) in html
     for role in ("reception", "doctor", "finance"):
         with subtests.test(role=role):
@@ -62,13 +62,13 @@ def test_the_home_card_counts_the_pending_steps_for_the_administrator_only(clini
     done = card(clinic, clinic.a.admin)
     assert "Configuração da clínica concluída." in done and "Próximo passo" not in done
     # Organization B's administrator counts B's steps, none of A's.
-    assert "Configuração da clínica: 0 de 4" in card(clinic, clinic.b.admin, clinic.org_b)
+    assert "Configuração da clínica: 0 de 5" in card(clinic, clinic.b.admin, clinic.org_b)
 
 
 def test_each_step_goes_back_to_the_list_saying_the_next_one(clinic):
     admin = client_for(clinic.a.admin)
     steps = reverse("med_patients:clinic_setup", args=(clinic.org_a.pk,))
-    expected = ("Agenda médica", "Prontuário", "Financeiro", None)
+    expected = ("Agenda médica", "Prontuário", "Financeiro", "Contas a pagar", None)
     for (page, chosen), following in zip(SETUP_PAGES, expected, strict=True):
         response = send_setup(admin, clinic.org_a.pk, page, chosen)
         texts = [str(message) for message in get_messages(response.wsgi_request)]

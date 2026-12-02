@@ -1,7 +1,8 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% translate "Contas" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% translate "Contas a receber" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{% translate "Contas" %}</h1><p class="page-description">{% translate "As contas dos caixas que você vê, das mais novas para as mais antigas." %}</p></div></div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{% translate "Contas a receber" %}</h1><p class="page-description">{% translate "As contas a receber dos caixas que você vê, das mais novas para as mais antigas." %}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_finance:charge_new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Nova conta a receber" %}</a></nav></div>
 {% with section="charges" %}{% include "med_finance/_nav.html" %}{% endwith %}
 {# The search by patient or number goes by POST (#215): a name or a CPF never lands in the URL. #}
 <form method="post" class="filter-bar">{% csrf_token %}<div class="field"><label for="charge-search">{% translate "Paciente ou número da conta" %}</label><input id="charge-search" name="q" type="search" value="{{ query }}" maxlength="100" autocomplete="off" spellcheck="false"><p class="helptext">{% translate "O nome, o CPF, o código ou o telefone do paciente, ou o número da conta, como C00000004." %}</p></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "search" "size-4" %}{% translate "Buscar" %}</button>{% if query %}<a class="btn btn-ghost" href="?">{% translate "Limpar" %}</a>{% endif %}</div></form>

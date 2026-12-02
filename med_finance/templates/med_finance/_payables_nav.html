@@ -1,0 +1,8 @@
+{% load i18n %}{% comment %}The pages of the accounts payable (#230-#234), under the tab "Contas a pagar": bills, suppliers,
+recurring bills and the two reports. `current` names the page shown.{% endcomment %}<nav class="day-nav mb-4" aria-label="{% translate "Contas a pagar" %}">
+<a href="{% url 'med_finance:bills' organization_id %}"{% if current == "bills" %} aria-current="page"{% endif %}>{% translate "Contas" %}</a>
+<a href="{% url 'med_finance:suppliers' organization_id %}"{% if current == "suppliers" %} aria-current="page"{% endif %}>{% translate "Fornecedores" %}</a>
+<a href="{% url 'med_finance:recurrences' organization_id %}"{% if current == "recurrences" %} aria-current="page"{% endif %}>{% translate "Recorrentes" %}</a>
+<a href="{% url 'med_finance:payables_report' organization_id %}"{% if current == "payables_report" %} aria-current="page"{% endif %}>{% translate "A pagar por vencimento" %}</a>
+<a href="{% url 'med_finance:bill_payments_report' organization_id %}"{% if current == "bill_payments_report" %} aria-current="page"{% endif %}>{% translate "Pagamentos por período" %}</a>
+</nav>

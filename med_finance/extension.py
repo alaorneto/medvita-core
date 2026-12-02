@@ -6,6 +6,8 @@ called in ``ready()`` of the app that plugs in.
 - ``register_charge_origin`` declares an app that creates charges through
   ``FinanceService.create_charge(origin_app=...)``; the label is shown next to the charge. An
   origin registered again with something else is refused (``ValueError``).
+- ``register_bill_origin`` does the same for the bills to pay, through
+  ``FinanceService.create_bill(origin_app=...)`` (the payout of Medvita Business, for example).
 
 The panels of the charge and of the receipt go through the core's slots (``slots.py``, #177). The
 DTOs ``ChargePanel`` and ``ReceiptPanel`` stay here for the deprecated ``register_charge_panel`` and
@@ -48,6 +50,31 @@ def register_charge_origin(origin: ChargeOrigin) -> ChargeOrigin:
 
 def charge_origin(app_label: str) -> ChargeOrigin | None:
     return _origins.get(app_label)
+
+
+@dataclass(frozen=True)
+class BillOrigin:
+    """An app that creates bills to pay through ``FinanceService.create_bill(origin_app=...)`` (#231)."""
+
+    app_label: str
+    label: Any
+
+
+_bill_origins: dict[str, BillOrigin] = {}
+
+
+def register_bill_origin(origin: BillOrigin) -> BillOrigin:
+    if not isinstance(origin, BillOrigin) or not _LABEL.fullmatch(origin.app_label or ""):
+        raise ValueError(f"Invalid bill origin: {origin!r}.")
+    existing = _bill_origins.get(origin.app_label)
+    if existing is not None and existing != origin:
+        raise ValueError(f"The bill origin {origin.app_label} is already registered.")
+    _bill_origins[origin.app_label] = origin
+    return origin
+
+
+def bill_origin(app_label: str) -> BillOrigin | None:
+    return _bill_origins.get(app_label)
 
 
 @dataclass(frozen=True)

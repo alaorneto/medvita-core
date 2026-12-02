@@ -1,0 +1,21 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Conta recorrente" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:recurrences' organization_id %}">{% translate "Contas recorrentes" %}</a></p><h1>{{ recurrence.description }}</h1><p class="page-description">{% with label=recurrence.status|finance_label:"recurrence_status" %}{{ recurrence.status|finance_state:"recurrence_status"|status_badge:label }}{% endwith %} · {{ recurrence.amount|brl }}</p></div></div>
+{% with section="payables" %}{% include "med_finance/_nav.html" %}{% endwith %}
+<dl class="meta-list mb-6">
+<dt>{% translate "Fornecedor" %}</dt><dd><a href="{% url 'med_finance:supplier' organization_id recurrence.supplier_id %}">{{ recurrence.supplier_name }}</a></dd>
+<dt>{% translate "Categoria" %}</dt><dd>{{ recurrence.category|expense_category }}</dd>
+<dt>{% translate "Repetição" %}</dt><dd>{% if recurrence.interval_months == 1 %}{% blocktranslate with day=recurrence.day_of_month %}Todo mês, dia {{ day }}{% endblocktranslate %}{% else %}{% blocktranslate with months=recurrence.interval_months day=recurrence.day_of_month %}A cada {{ months }} meses, dia {{ day }}{% endblocktranslate %}{% endif %}</dd>
+<dt>{% translate "A partir de" %}</dt><dd>{{ recurrence.start_date|moment:"date" }}</dd>
+<dt>{% translate "Até" %}</dt><dd>{% if recurrence.end_date %}{{ recurrence.end_date|moment:"date" }}{% else %}{% translate "Sem fim" %}{% endif %}</dd>
+{% if recurrence.max_occurrences %}<dt>{% translate "Número de contas" %}</dt><dd>{{ recurrence.max_occurrences }}</dd>{% endif %}
+<dt>{% translate "Contas geradas" %}</dt><dd>{{ recurrence.generated }}</dd>
+</dl>
+<h2 class="section-heading">{% translate "Contas geradas" %}</h2>
+{% with bills=bills empty_message=_("Nenhuma conta gerada ainda.") %}{% include "med_finance/_bill_rows.html" %}{% endwith %}
+{% if writable and recurrence.status != "ended" %}<div class="row-actions mb-6">
+{% if recurrence.status == "active" %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ recurrence.revision }}"><input type="hidden" name="status" value="paused"><button type="submit" class="btn btn-secondary">{% translate "Pausar" %}</button></form>{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ recurrence.revision }}"><input type="hidden" name="status" value="active"><button type="submit" class="btn btn-secondary">{% translate "Retomar" %}</button></form>{% endif %}
+<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ recurrence.revision }}"><input type="hidden" name="status" value="ended"><button type="submit" class="btn btn-danger-outline">{% translate "Encerrar" %}</button></form>
+</div><p class="helptext">{% translate "Pausada, não gera contas novas até ser retomada. Encerrada, não gera mais; as contas já geradas continuam." %}</p>{% endif %}
+{% endblock %}

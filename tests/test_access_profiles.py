@@ -24,6 +24,7 @@ REGISTRY = "med_patients.patientregistry"
 PRACTICE, SCHEDULE = "med_scheduling.practice", "med_scheduling.schedule"
 ARCHIVE = "med_records.archive"
 DESK, PRICES = "med_finance.cashdesk", "med_finance.pricelist"
+PAYABLES = "med_finance.payablewallet"
 RW, R = ("read", "update"), ("read",)
 
 # The profile, its group, and the table permissions it gets with the four apps active.
@@ -40,8 +41,12 @@ EXPECTED = {
         "Médico",
         {REGISTRY: RW, PRACTICE: R, SCHEDULE: RW, ARCHIVE: RW, PRICES: R},
     ),
-    # The finance reads the schedules (#213): what was seen and not billed; it never books.
-    "med_finance.finance": ("Financeiro", {REGISTRY: R, PRACTICE: R, SCHEDULE: R, DESK: RW, PRICES: RW}),
+    # The finance reads the schedules (#213): what was seen and not billed; it never books. It alone
+    # writes the accounts payable (#230): the reception does not see the clinic's expenses.
+    "med_finance.finance": (
+        "Financeiro",
+        {REGISTRY: R, PRACTICE: R, SCHEDULE: R, DESK: RW, PRICES: RW, PAYABLES: RW},
+    ),
     "med_patients.clinic_admin": ("Administrador da clínica", {REGISTRY: R, PRACTICE: R, PRICES: R}),
 }
 NEVER_THE_CHART = ("med_patients.reception", "med_finance.finance", "med_patients.clinic_admin")

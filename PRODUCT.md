@@ -14,7 +14,7 @@ Roles inside a practice, as the suite models them (the access profiles Recepçã
 
 - **Recepção:** books and reschedules on the phone, registers arrivals, runs the walk-in queue and the waiting list, takes payments and prints receipts. Works with the phone ringing and the patient in front of the desk.
 - **Profissional de saúde:** opens the patient, starts or resumes the encounter between consultations, writes the chart, issues certificates and simple prescriptions, signs.
-- **Financeiro:** prices, open accounts, daily cash and receivables.
+- **Financeiro:** prices, accounts receivable ("Contas a receber"), daily cash, and the clinic's accounts payable ("Contas a pagar"): suppliers, bills, installments, recurring bills and what falls due. The reception never sees the payables.
 - **Administrador (dono):** sets up the practice, schedules, types of appointment, access and privacy requests.
 - **Paciente (portal):** books what a schedule published; reaches the suite only through the patient portal.
 

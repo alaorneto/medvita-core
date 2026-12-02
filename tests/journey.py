@@ -49,6 +49,7 @@ SETUP_PAGES = (
     ("med_scheduling:setup", {}),
     ("med_records:setup", {"mode": "shared"}),
     ("med_finance:setup", {}),
+    ("med_finance:payables_setup", {}),
 )
 
 
@@ -112,7 +113,7 @@ def set_up(clinic: Any, side: Any, *, pages: bool = False) -> Clinic:
 
 
 def _set_up_by_services(admin: Any, groups: dict[str, Any]) -> None:
-    """The four setups called directly, with the groups the tests choose."""
+    """The setups called directly, with the groups the tests choose."""
     PatientService().setup(
         actor=admin,
         name="Pacientes",
@@ -134,6 +135,7 @@ def _set_up_by_services(admin: Any, groups: dict[str, Any]) -> None:
         price_manager_group_ids=(groups["finance"],),
         idempotency_key="finance",
     )
+    FinanceService().setup_payables(actor=admin, writer_group_ids=(groups["finance"],), idempotency_key="payables")
 
 
 def new_patient(clinic: Any, side: Any, **values: Any) -> Any:

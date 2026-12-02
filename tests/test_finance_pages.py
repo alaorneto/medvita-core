@@ -128,7 +128,7 @@ def test_receber_on_the_appointment_asks_before_creating_the_charge(ready):
     done = reception.post(action or url(ready, "collect", appointment.sysid), data)
     assert done.status_code == 302 and "/charges/" in done["Location"]
     charge_page = page(reception, done["Location"])
-    assert "Conta criada." in charge_page and "Consulta de origem" in charge_page
+    assert "Conta a receber criada." in charge_page and "Consulta de origem" in charge_page
     assert appointment.code in charge_page and "Dra. Ana" in charge_page and "CRM-SP 123456" in charge_page
     with ready.as_user(ready.a.reception) as actor:
         (charge,) = FinanceService().charges(actor=actor, patient_id=patient.sysid).items
@@ -155,7 +155,7 @@ def test_the_finance_sees_what_was_seen_and_not_billed_and_bills_it(ready):
     done = finance.post(action or url(ready, "collect", appointment.sysid), data)
     assert done.status_code == 302
     charge_page = page(finance, done["Location"])
-    assert "Conta criada." in charge_page
+    assert "Conta a receber criada." in charge_page
     assert reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid)) in charge_page
     assert appointment.code not in page(finance, url(ready, "desk")).split("Atendimentos realizados sem conta")[1]
 

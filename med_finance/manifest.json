@@ -13,7 +13,7 @@
     "io.medvita.scheduling": ">=0.5.0,<0.6.0",
     "org.skeleton.ledger": ">=0.16.0,<0.17.0"
   },
-  "description": "Financeiro do consultório: tabela de preços, caixa, contas do paciente, pagamentos e recibos.",
+  "description": "Financeiro do consultório: tabela de preços, caixa, contas a receber do paciente, pagamentos, recibos e contas a pagar.",
   "files": [],
   "kind": "app",
   "lifecycle": {
@@ -28,7 +28,7 @@
       "med_finance"
     ],
     "leaves": [
-      "0019_record_infrastructure"
+      "0021_record_infrastructure"
     ]
   },
   "name": "Financeiro",
@@ -91,7 +91,7 @@
     ],
     "access_profiles": [
       {
-        "description": "Recebe no caixa, altera os preços e acompanha os relatórios; nunca lê o prontuário.",
+        "description": "Recebe no caixa, altera os preços, lança e paga as contas a pagar e acompanha os relatórios; nunca lê o prontuário.",
         "id": "med_finance.finance",
         "label": "Financeiro",
         "table_permissions": [
@@ -108,6 +108,13 @@
               "update"
             ],
             "table_key": "med_finance.pricelist"
+          },
+          {
+            "actions": [
+              "read",
+              "update"
+            ],
+            "table_key": "med_finance.payablewallet"
           }
         ]
       }
@@ -134,6 +141,16 @@
           "scope": "organization",
           "section_id": "settings",
           "url_name": "med_finance:screen_prices"
+        },
+        {
+          "id": "payables",
+          "kind": "custom",
+          "label": "Contas a pagar",
+          "order": 30,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_finance:screen_payables"
         }
       ],
       "sections": [

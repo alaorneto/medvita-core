@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import views, views_payables
 
 app_name = "med_finance"
 urlpatterns = [
@@ -35,4 +35,33 @@ urlpatterns = [
     path("reports/receipts/csv/", views.receipts_report_csv, name="receipts_report_csv"),
     path("reports/receivables/", views.receivables_view, name="receivables"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
+    # Accounts payable (#230-#234): a container of its own, read by the Financeiro only by default.
+    path("payables/setup/", views_payables.payables_setup, name="payables_setup"),
+    path("screens/payables/", views_payables.payables_screen, name="screen_payables"),
+    path("bills/", views_payables.bills_view, name="bills"),
+    path("bills/new/", views_payables.bill_new, name="bill_new"),
+    path("bills/generate/", views_payables.bills_generate, name="bills_generate"),
+    path("bills/<uuid:bill_id>/", views_payables.bill_view, name="bill"),
+    path(
+        "bills/<uuid:bill_id>/files/<uuid:attachment_id>/",
+        views_payables.bill_attachment,
+        name="bill_attachment",
+    ),
+    path(
+        "bills/<uuid:bill_id>/payments/<uuid:payment_id>/reverse/",
+        views_payables.bill_payment_reverse,
+        name="bill_payment_reverse",
+    ),
+    path("bills/<uuid:bill_id>/<slug:action>/", views_payables.bill_action, name="bill_action"),
+    path("suppliers/", views_payables.suppliers_view, name="suppliers"),
+    path("suppliers/<uuid:supplier_id>/", views_payables.supplier_view, name="supplier"),
+    path("recurrences/", views_payables.recurrences_view, name="recurrences"),
+    path("recurrences/<uuid:recurrence_id>/", views_payables.recurrence_view, name="recurrence"),
+    path("reports/payables/", views_payables.payables_report_view, name="payables_report"),
+    path("reports/bill-payments/", views_payables.bill_payments_report_view, name="bill_payments_report"),
+    path(
+        "reports/bill-payments/csv/",
+        views_payables.bill_payments_report_csv,
+        name="bill_payments_report_csv",
+    ),
 ]

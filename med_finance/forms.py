@@ -13,7 +13,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from .models import CashMovement, Payment
+from .models import BillPayment, CashMovement, Payment
 
 # The largest amount the service takes (MAX_AMOUNT of the service), in centavos.
 MAX_AMOUNT = 10**11
@@ -522,3 +522,201 @@ class PriceChangeForm(forms.Form):
     )
 
     sections = ((None, (("amount", 6), ("valid_from", 6))),)
+
+
+# ------------------------------------------------------------------------------ accounts payable
+
+
+def _date_widget() -> forms.DateInput:
+    return forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+
+
+DATE_ERRORS = {"invalid": _("Informe uma data válida.")}
+
+
+class PayablesSetupForm(forms.Form):
+    """The step "Contas a pagar" of the clinic setup (#230): the Financeiro checked by default."""
+
+    wallet_name = forms.CharField(
+        label=_("Nome"), max_length=120, required=False, help_text=_("Em branco, fica Contas a pagar.")
+    )
+    writer_groups = forms.MultipleChoiceField(label=_("Grupos que lançam e pagam"), required=False, widget=Boxes)
+    reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
+
+    sections = (
+        (_("Contas a pagar"), (("wallet_name", 6),)),
+        (_("Acesso"), (("writer_groups", 12), ("reader_groups", 12))),
+    )
+
+    # Only the Financeiro: the reception, who works at the desk, does not see the clinic's expenses.
+    profile_defaults = {"writer_groups": ("med_finance.finance",)}
+
+    def __init__(self, *args, groups=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = [(str(group.sysid), group.name) for group in groups]
+        for name in ("writer_groups", "reader_groups"):
+            self.fields[name].choices = choices
+
+
+class SupplierForm(forms.Form):
+    name = forms.CharField(
+        label=_("Nome ou razão social"), max_length=200, widget=forms.TextInput(attrs={"autocomplete": "off"})
+    )
+    document = forms.CharField(
+        label=_("CPF ou CNPJ"),
+        max_length=18,
+        required=False,
+        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off", "spellcheck": "false"}),
+    )
+    pix_key = forms.CharField(
+        label=_("Chave Pix"),
+        max_length=140,
+        required=False,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
+    )
+    phone = forms.CharField(
+        label=_("Telefone"),
+        max_length=30,
+        required=False,
+        widget=forms.TextInput(attrs={"type": "tel", "autocomplete": "off"}),
+    )
+    email = forms.EmailField(
+        label=_("E-mail"),
+        max_length=200,
+        required=False,
+        widget=forms.EmailInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
+    )
+    note = forms.CharField(
+        label=_("Observação"), max_length=300, required=False, widget=forms.TextInput(attrs={"autocomplete": "off"})
+    )
+
+    sections = (
+        (_("Fornecedor"), (("name", 8), ("document", 4))),
+        (_("Contato e pagamento"), (("pix_key", 6), ("phone", 6), ("email", 6), ("note", 6))),
+    )
+
+
+class BillForm(forms.Form):
+    """A new bill to pay (#231): one, or N installments month by month (#232)."""
+
+    supplier = forms.ChoiceField(label=_("Fornecedor"))
+    description = forms.CharField(label=_("Descrição"), max_length=190)
+    category = forms.ChoiceField(label=_("Categoria"))
+    amount = MoneyField(label=_("Valor total"), min_amount=1)
+    due_date = forms.DateField(label=_("Vencimento"), widget=_date_widget(), error_messages=DATE_ERRORS)
+    installments = forms.IntegerField(
+        label=_("Parcelas"),
+        min_value=1,
+        max_value=120,
+        initial=1,
+        help_text=_("Mais de uma divide o total em parcelas mensais a partir do vencimento."),
+    )
+    issue_date = forms.DateField(
+        label=_("Emissão"),
+        required=False,
+        widget=_date_widget(),
+        error_messages=DATE_ERRORS,
+        help_text=_("Em branco, hoje."),
+    )
+    document_number = forms.CharField(label=_("Número da nota ou do boleto"), max_length=60, required=False)
+    barcode = forms.CharField(
+        label=_("Linha digitável"),
+        max_length=60,
+        required=False,
+        widget=forms.TextInput(attrs={"inputmode": "numeric", "autocomplete": "off", "spellcheck": "false"}),
+    )
+    note = forms.CharField(label=_("Observação"), max_length=300, required=False)
+
+    sections = (
+        (_("Conta"), (("supplier", 6), ("category", 6), ("description", 12))),
+        (_("Valor e vencimento"), (("amount", 4), ("due_date", 4), ("installments", 4), ("issue_date", 4))),
+        (_("Documento"), (("document_number", 6), ("barcode", 6), ("note", 12))),
+    )
+
+    def __init__(self, *args: Any, suppliers: Any = (), categories: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["supplier"].choices = [("", _("Escolha o fornecedor")), *suppliers]
+        self.fields["category"].choices = [("", _("Escolha a categoria")), *categories]
+
+    def clean_barcode(self) -> str:
+        return re.sub(r"\D", "", self.cleaned_data["barcode"])
+
+
+class BillPaymentForm(forms.Form):
+    """A payment of a bill (#231): cash comes out of the open cash desk."""
+
+    method = forms.ChoiceField(label=_("Forma de pagamento"), choices=BillPayment.Method.choices)
+    amount = MoneyField(
+        label=_("Valor"), min_amount=1, help_text=_("O principal, até o saldo. Em reais, como 1.250,00.")
+    )
+    interest_amount = MoneyField(label=_("Juros e multa"), required=False)
+    discount_amount = MoneyField(label=_("Desconto"), required=False)
+    paid_on = forms.DateField(
+        label=_("Pago em"),
+        required=False,
+        widget=_date_widget(),
+        error_messages=DATE_ERRORS,
+        help_text=_("Em branco, hoje."),
+    )
+
+    sections = ((None, (("method", 6), ("amount", 3), ("paid_on", 3), ("interest_amount", 3), ("discount_amount", 3))),)
+
+    def clean_interest_amount(self) -> int:
+        return self.cleaned_data.get("interest_amount") or 0
+
+    def clean_discount_amount(self) -> int:
+        return self.cleaned_data.get("discount_amount") or 0
+
+
+class BillsFilterForm(ChargesFilterForm):
+    """The filter of the bills list, in the query string: dates, status, category; never a supplier's name."""
+
+    category = forms.ChoiceField(label=_("Categoria"), required=False)
+
+    def __init__(self, *args: Any, categories: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["category"].choices = [("", _("Todas")), *categories]
+
+
+class RecurrenceForm(forms.Form):
+    """A bill that repeats (#232): rent, internet, salaries."""
+
+    supplier = forms.ChoiceField(label=_("Fornecedor"))
+    description = forms.CharField(label=_("Descrição"), max_length=200)
+    category = forms.ChoiceField(label=_("Categoria"))
+    amount = MoneyField(label=_("Valor"), min_amount=1)
+    day_of_month = forms.IntegerField(
+        label=_("Dia do vencimento"), min_value=1, max_value=31, help_text=_("Nos meses mais curtos, o último dia.")
+    )
+    interval_months = forms.IntegerField(label=_("A cada quantos meses"), min_value=1, max_value=12, initial=1)
+    start_date = forms.DateField(label=_("A partir de"), widget=_date_widget(), error_messages=DATE_ERRORS)
+    end_date = forms.DateField(
+        label=_("Até"),
+        required=False,
+        widget=_date_widget(),
+        error_messages=DATE_ERRORS,
+        help_text=_("Em branco, sem fim."),
+    )
+    max_occurrences = forms.IntegerField(
+        label=_("Número de contas"), min_value=1, max_value=600, required=False, help_text=_("Em branco, sem limite.")
+    )
+
+    sections = (
+        (_("Conta"), (("supplier", 6), ("category", 6), ("description", 12))),
+        (
+            _("Repetição"),
+            (
+                ("amount", 4),
+                ("day_of_month", 4),
+                ("interval_months", 4),
+                ("start_date", 4),
+                ("end_date", 4),
+                ("max_occurrences", 4),
+            ),
+        ),
+    )
+
+    def __init__(self, *args: Any, suppliers: Any = (), categories: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["supplier"].choices = [("", _("Escolha o fornecedor")), *suppliers]
+        self.fields["category"].choices = [("", _("Escolha a categoria")), *categories]

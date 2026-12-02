@@ -109,3 +109,77 @@ def test_scope_role_and_organization(ready, native_clients):
     assert session(ready.a.doctor).get(charge).status_code == 404
     outsider = native_clients.client(ready.b.reception)
     assert outsider.get(charge).status_code == 404
+
+
+def test_token_creates_reads_and_pays_bills_with_scopes_and_isolation(ready, native_clients):
+    """Accounts payable REST API with native client tokens (#235): same answers as the session."""
+    from django.utils import timezone
+
+    from .test_payables import new_supplier, setup_payables
+
+    setup_payables(ready, ready.a)
+    setup_payables(ready, ready.b)
+    supplier = new_supplier(ready)
+    token = native_clients.client(ready.a.finance)
+    browser = session(ready.a.finance)
+    assert (
+        token.get(api(ready, "suppliers") + "?active=1").json()
+        == browser.get(api(ready, "suppliers") + "?active=1").json()
+    )
+    body = {
+        "supplier": str(supplier.sysid),
+        "description": "Água",
+        "category": "med_finance.expense_utilities",
+        "amount": 18500,
+        "due_date": timezone.localdate().isoformat(),
+    }
+    assert post(token, api(ready, "bills"), {**body, "extra": 1}, HTTP_IDEMPOTENCY_KEY="bad").status_code == 400
+    created = post(token, api(ready, "bills"), body, HTTP_IDEMPOTENCY_KEY="bill-tok-1")
+    assert created.status_code == 201, created.content
+    (bill,) = created.json()["results"]
+    detail_url = api(ready, "bill", bill["sysid"])
+    detail = token.get(detail_url)
+    assert detail.status_code == 200 and detail["ETag"] == f'"{bill["revision"]}"'
+    assert detail.json() == browser.get(detail_url).json()
+    pay_url = api(ready, "bill_payments", bill["sysid"])
+    stale = post(
+        token,
+        pay_url,
+        {"method": "pix", "amount": 18500},
+        HTTP_IDEMPOTENCY_KEY="p-stale",
+        HTTP_IF_MATCH='"99"',
+    )
+    assert stale.status_code == 409
+    paid = post(
+        token,
+        pay_url,
+        {"method": "pix", "amount": 18500},
+        HTTP_IDEMPOTENCY_KEY="p-ok",
+        HTTP_IF_MATCH=f'"{bill["revision"]}"',
+    )
+    assert paid.status_code == 201, paid.content
+    assert token.get(pay_url).json() == browser.get(pay_url).json()
+    assert (
+        token.get(api(ready, "bills") + "?status=paid").json()
+        == browser.get(api(ready, "bills") + "?status=paid").json()
+    )
+    # Narrowed scopes, unauthorized methods, reception and organization B are refused.
+    reader = narrowed(
+        native_clients,
+        ready.a.finance,
+        "medvita-pagar-leitura",
+        ("finance:read", "med_finance.payablewallet:read"),
+    )
+    assert reader.get(api(ready, "bills")).status_code == 200
+    assert reader.get(api(ready, "suppliers")).status_code == 200
+    assert_scope_refused(post(reader, api(ready, "bills"), body, HTTP_IDEMPOTENCY_KEY="r-bill"))
+    assert_scope_refused(
+        post(reader, pay_url, {"method": "pix", "amount": 100}, HTTP_IDEMPOTENCY_KEY="r-pay", HTTP_IF_MATCH='"1"')
+    )
+    no_finance = narrowed(native_clients, ready.a.finance, "medvita-sem-fin", ("patients:read",))
+    assert_scope_refused(no_finance.get(api(ready, "bills")))
+    assert_scope_refused(no_finance.get(api(ready, "suppliers")))
+    assert token.delete(api(ready, "bills")).status_code == 403
+    assert post(token, api(ready, "suppliers"), {}).status_code == 403
+    assert native_clients.client(ready.a.reception).get(detail_url).status_code == 404
+    assert native_clients.client(ready.b.finance).get(detail_url).status_code == 404

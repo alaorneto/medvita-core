@@ -15,11 +15,21 @@ from django.utils.translation import gettext
 
 CHARGE_TABLE = "med_finance.charge"
 MOVEMENT_TABLE = "med_finance.cashmovement"
+BILL_TABLE = "med_finance.bill"
 # Extra accounts the finance app adds to the services chart: (code, name, kind, parent code).
 EXTRA_ACCOUNTS = (
     ("1.4", "Pix a compensar", "asset", "1"),
     ("1.5", "Cartões a receber", "asset", "1"),
     ("3.2", "Aportes e retiradas do titular", "equity", "3"),
+    # Accounts payable (#230): the clinic's credit card and the expense categories of the bills.
+    ("2.2", "Cartão de crédito da clínica", "liability", "2"),
+    ("5.5", "Aluguel e condomínio", "expense", "5"),
+    ("5.6", "Pessoal e encargos", "expense", "5"),
+    ("5.7", "Materiais e insumos", "expense", "5"),
+    ("5.8", "Água, luz, telefone e internet", "expense", "5"),
+    ("5.9", "Serviços de terceiros", "expense", "5"),
+    ("5.10", "Impostos e taxas", "expense", "5"),
+    ("5.11", "Outras despesas", "expense", "5"),
 )
 # Account key of the finance app -> account code of the chart.
 BINDINGS = {
@@ -29,6 +39,24 @@ BINDINGS = {
     "med_finance.cards": "1.5",
     "med_finance.bank": "1.2",
     "med_finance.owner_transfers": "3.2",
+    "med_finance.company_card": "2.2",
+    "med_finance.expense_rent": "5.5",
+    "med_finance.expense_payroll": "5.6",
+    "med_finance.expense_supplies": "5.7",
+    "med_finance.expense_utilities": "5.8",
+    "med_finance.expense_services": "5.9",
+    "med_finance.expense_taxes": "5.10",
+    "med_finance.expense_other": "5.11",
+}
+# Payment method of a bill payment -> (book account: "wallet:<key>" or "desk:cash", ledger settlement method).
+BILL_METHODS = {
+    "pix": ("wallet:bank", "pix"),
+    "boleto": ("wallet:bank", "boleto"),
+    "bank_transfer": ("wallet:bank", "transfer"),
+    "debit": ("wallet:bank", "transfer"),
+    "company_card": ("wallet:company_card", "card"),
+    "cash": ("desk:cash", "cash"),
+    "other": ("wallet:bank", "other"),
 }
 # Payment method of a payment -> (payment account key on the desk, ledger settlement method).
 METHODS = {
@@ -67,6 +95,77 @@ def setup_book(actor: Any) -> tuple[UUID, dict[str, str]]:
             bound[key] = accounts[code].sysid
     desk_accounts = {name: str(bound[f"med_finance.{name}"]) for name in ("cash", "pix", "cards", "bank")}
     return book.sysid, desk_accounts
+
+
+def setup_payables_book(actor: Any) -> tuple[UUID, dict[str, str]]:
+    """The default book prepared as ``setup_book`` (idempotent), with the accounts the bills are paid from."""
+    book_id, desk_accounts = setup_book(actor)
+    bound = {item.code: item.account_id for item in _ledger().account_keys(actor=actor, book_id=book_id)}
+    return book_id, {"bank": desk_accounts["bank"], "company_card": str(bound["med_finance.company_card"])}
+
+
+def create_payable_title(actor: Any, *, bill: Any, description: str, idempotency_key: str) -> UUID:
+    """The payable title of a bill: its source is the bill, the party only the supplier's ``sysid``."""
+    title = _ledger().create_title(
+        actor=actor,
+        direction="payable",
+        amount=bill.amount,
+        due_date=bill.due_date,
+        issue_date=bill.issue_date,
+        description=description,
+        category_key=bill.category,
+        idempotency_key=idempotency_key,
+        party_ref=str(bill.supplier_id),
+        party_kind="med_finance.supplier",
+        source_table=BILL_TABLE,
+        source_id=bill.pk,
+        book_id=bill.wallet.book_id,
+    )
+    return title.sysid
+
+
+def settle_payable(
+    actor: Any,
+    *,
+    bill: Any,
+    method: str,
+    amount: int,
+    interest: int,
+    discount: int,
+    on: date,
+    desk: Any | None,
+    idempotency_key: str,
+) -> UUID:
+    """Settle the title of a bill from the book account of the method (cash: the desk of the session)."""
+    from skeleton.service_api import Conflict
+
+    source, ledger_method = BILL_METHODS[method]
+    holder, name = source.split(":")
+    if holder == "desk":
+        if desk is None or desk.book_id != bill.wallet.book_id:
+            raise Conflict("ledger_rejected", gettext("O caixa e as contas a pagar usam livros contábeis diferentes."))
+        account = (desk.payment_accounts or {}).get(name)
+    else:
+        account = (bill.wallet.payment_accounts or {}).get(name)
+    if not account:
+        raise Conflict(
+            "ledger_rejected", gettext("As contas a pagar não têm a conta desta forma de pagamento no livro.")
+        )
+    ledger = _ledger()
+    title = ledger.title(actor=actor, title_id=bill.ledger_title)
+    settlement = ledger.settle_title(
+        actor=actor,
+        title_id=bill.ledger_title,
+        amount=amount,
+        date=on,
+        payment_account_id=UUID(account),
+        method=ledger_method,
+        expected_revision=title.revision,
+        idempotency_key=idempotency_key,
+        interest=interest,
+        discount=discount,
+    )
+    return settlement.sysid
 
 
 def create_title(actor: Any, *, charge: Any, desk: Any, description: str, idempotency_key: str) -> UUID:

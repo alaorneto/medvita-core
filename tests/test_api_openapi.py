@@ -28,14 +28,22 @@ WRITES = {
     ("med_scheduling", "appointments/{appointment_id}/priority/", "post"),
     ("med_finance", "charges/", "post"),
     ("med_finance", "charges/{charge_id}/payments/", "post"),
+    ("med_finance", "bills/", "post"),
+    ("med_finance", "bills/{bill_id}/payments/", "post"),
 }
 
 
 @pytest.fixture
 def ready(clinic):
+    from applications.med_finance.service_api import FinanceService
+
     prepared = prepare(clinic)  # Patients, the practice, a schedule and a patient in A.
     setup_archive(clinic)
     setup_finance(clinic, clinic.a)
+    with clinic.as_user(clinic.a.admin) as admin:
+        FinanceService().setup_payables(
+            actor=admin, writer_group_ids=(clinic.a.groups["finance"],), idempotency_key="payables"
+        )
     add_price(clinic, "C1", 25000)
     return prepared
 
@@ -78,6 +86,21 @@ def test_a_token_sees_only_what_it_may_call(ready, native_clients):
         ("med_patients", "patients/{patient_id}/guardians/", "get"),
         ("med_patients", "patients/{patient_id}/coverages/", "get"),
     }
+    native_clients.register("medvita-payables-read", scopes=("finance:read", "med_finance.payablewallet:read"))
+    payables_reader = native_clients.client(
+        ready.a.finance,
+        scope="openid finance:read med_finance.payablewallet:read",
+        client_id="medvita-payables-read",
+    )
+    payables_ops = operations(schema_of(payables_reader))
+    assert {
+        ("med_finance", "bills/", "get"),
+        ("med_finance", "bills/{bill_id}/", "get"),
+        ("med_finance", "bills/{bill_id}/payments/", "get"),
+        ("med_finance", "suppliers/", "get"),
+    } <= payables_ops
+    assert ("med_finance", "bills/", "post") not in payables_ops
+    assert ("med_finance", "bills/{bill_id}/payments/", "post") not in payables_ops
 
 
 def keys_match(schema, value, document, where="$"):
@@ -177,6 +200,35 @@ def test_the_declared_schemas_match_the_responses(ready, native_clients):
     ]
     assert charge.status_code == 201, charge.content
     calls.append((token, "med_finance", f"charges/{charge.json()['charge']['sysid']}/", ""))
+    from applications.med_finance.service_api import FinanceService
+
+    with ready.as_user(ready.a.finance) as actor:
+        supplier = FinanceService().add_supplier(actor=actor, name="Fornecedor Schema", idempotency_key="schema-sup")
+    finance = native_clients.client(ready.a.finance)
+    bill_response = finance.post(
+        f"/api/v1/o/{org}/apps/med_finance/bills/",
+        data=json.dumps(
+            {
+                "supplier": str(supplier.sysid),
+                "description": "Energia",
+                "category": "med_finance.expense_utilities",
+                "amount": 15000,
+                "due_date": ready.monday.isoformat(),
+            }
+        ),
+        content_type="application/json",
+        HTTP_IDEMPOTENCY_KEY="schema-bill",
+    )
+    assert bill_response.status_code == 201, bill_response.content
+    bill_id = bill_response.json()["results"][0]["sysid"]
+    calls.extend(
+        [
+            (finance, "med_finance", "suppliers/", ""),
+            (finance, "med_finance", "bills/", ""),
+            (finance, "med_finance", f"bills/{bill_id}/", ""),
+            (finance, "med_finance", f"bills/{bill_id}/payments/", ""),
+        ]
+    )
     browser = Client()
     browser.force_login(ready.a.doctor)
     document = schema_of(browser)

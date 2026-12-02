@@ -81,6 +81,17 @@ ACCOUNT_KEYS = (
     ("cards", "Cartões a receber", "asset"),
     ("bank", "Banco", "asset"),
     ("owner_transfers", "Aportes e retiradas do titular", "equity"),
+    ("company_card", "Cartão de crédito da clínica", "liability"),
+)
+# Expense categories of the bills (#230): account key name, label, account code in the services chart.
+EXPENSE_CATEGORIES = (
+    ("expense_rent", "Aluguel e condomínio", "5.5"),
+    ("expense_payroll", "Pessoal e encargos", "5.6"),
+    ("expense_supplies", "Materiais e insumos", "5.7"),
+    ("expense_utilities", "Água, luz, telefone e internet", "5.8"),
+    ("expense_services", "Serviços de terceiros", "5.9"),
+    ("expense_taxes", "Impostos e taxas", "5.10"),
+    ("expense_other", "Outras despesas", "5.11"),
 )
 
 
@@ -89,18 +100,29 @@ def register_account_keys() -> None:
 
     for name, label, kind in ACCOUNT_KEYS:
         register_account_key(AccountKey(code=f"{APP_LABEL}.{name}", label=label, kind=kind))
+    for name, label, _code in EXPENSE_CATEGORIES:
+        register_account_key(AccountKey(code=f"{APP_LABEL}.{name}", label=label, kind="expense"))
 
 
 def register_contributions() -> None:
     from applications.med_patients.service_api import SetupStep, register_setup_step
 
     register_setup_step(SetupStep("med_finance.desk", _("Financeiro"), "med_finance:setup", _has_desk, order=40))
+    register_setup_step(
+        SetupStep("med_finance.payables", _("Contas a pagar"), "med_finance:payables_setup", _has_wallet, order=45)
+    )
 
 
 def _has_desk(*, actor) -> bool:
     from .service_api import FinanceService
 
     return bool(FinanceService().desks(actor=actor))
+
+
+def _has_wallet(*, actor) -> bool:
+    from .service_api import FinanceService
+
+    return bool(FinanceService().wallets(actor=actor))
 
 
 def register_cash_tables() -> None:
@@ -178,8 +200,8 @@ def register_charges() -> None:
     register(
         TableSpec(
             model=Charge,
-            description=_("Contas do paciente no caixa; confirmadas viram títulos a receber no livro."),
-            label=_("Contas"),
+            description=_("Contas a receber do paciente no caixa; confirmadas viram títulos a receber no livro."),
+            label=_("Contas a receber"),
             scope="organization",
             read_fields=(
                 "desk",
@@ -369,8 +391,10 @@ def register_token_scopes() -> None:
 
     from .api_support import SCOPE_READ, SCOPE_WRITE
 
-    register_token_scope(SCOPE_READ, _("Ler preços, contas, pagamentos e recibos pela API"))
-    register_token_scope(SCOPE_WRITE, _("Abrir contas e registrar recebimentos pela API"))
+    register_token_scope(SCOPE_READ, _("Ler preços, contas a receber e a pagar, pagamentos e recibos pela API"))
+    register_token_scope(
+        SCOPE_WRITE, _("Abrir contas a receber e a pagar e registrar recebimentos e pagamentos pela API")
+    )
 
 
 def register_slots() -> None:
@@ -378,3 +402,159 @@ def register_slots() -> None:
     from .slots import declare_slots
 
     declare_slots()
+
+
+BILL_SEQUENCE = "med_finance.bill"
+BILL_EVENTS = ("created", "paid", "cancelled")
+# The boleto and the invoice of a bill (#233): checked by content by the core's files.
+BILL_ATTACHMENT_TYPES = ("application/pdf", "image/png", "image/jpeg")
+BILL_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+
+
+def register_payables() -> None:
+    """The accounts payable (#230, #231): the wallet, suppliers, bills, payments and recurrences."""
+    from skeleton.events.registry import EventType, register_event_type
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.record_operations import RecordOperations, register_record_operations
+    from skeleton.system.registry import AttachmentPolicy, TableSpec, register
+
+    from .models import Bill, BillPayment, BillRecurrence, PayableWallet, Supplier
+
+    register(
+        TableSpec(
+            model=PayableWallet,
+            description=_("Contas a pagar da clínica: fornecedores, contas e pagamentos, ligados a um livro contábil."),
+            label=_("Carteiras de contas a pagar"),
+            scope="organization",
+            read_fields=("name", "book", "is_default", "owner", "visibility"),
+            write_fields=("name",),
+            sensitive_fields=(),
+            expose_api=True,
+        )
+    )
+    register_record_operations("med_finance.payablewallet", RecordOperations(update=_name_update))
+    register(
+        TableSpec(
+            model=Supplier,
+            description=_("Fornecedores e favorecidos das contas a pagar."),
+            label=_("Fornecedores"),
+            scope="organization",
+            read_fields=("wallet", "name", "document", "pix_key", "phone", "email", "note", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            personal_fields=("name", "document", "pix_key", "phone", "email"),
+            expose_api=False,
+            access_parent="wallet",
+        )
+    )
+    register(
+        TableSpec(
+            model=BillRecurrence,
+            description=_("Contas a pagar que se repetem todo mês ou a cada alguns meses."),
+            label=_("Contas a pagar recorrentes"),
+            scope="organization",
+            read_fields=(
+                "wallet",
+                "supplier",
+                "description",
+                "category",
+                "amount",
+                "day_of_month",
+                "interval_months",
+                "start_date",
+                "end_date",
+                "max_occurrences",
+                "status",
+                "generated_until",
+            ),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="wallet",
+        )
+    )
+    register(
+        TableSpec(
+            model=Bill,
+            description=_("Contas a pagar da clínica; cada uma é um título a pagar no livro."),
+            label=_("Contas a pagar"),
+            scope="organization",
+            read_fields=(
+                "wallet",
+                "code",
+                "supplier",
+                "description",
+                "category",
+                "amount",
+                "paid_total",
+                "issue_date",
+                "due_date",
+                "status",
+                "document_number",
+                "barcode",
+                "series",
+                "installment_number",
+                "installment_count",
+                "recurrence",
+                "origin_app",
+                "origin_key",
+                "ledger_title",
+                "note",
+                "cancelled_at",
+                "cancel_reason",
+                "cancelled_by",
+            ),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="wallet",
+            attachments=AttachmentPolicy(max_bytes=BILL_ATTACHMENT_MAX_BYTES, types=BILL_ATTACHMENT_TYPES),
+        )
+    )
+    register(
+        TableSpec(
+            model=BillPayment,
+            description=_("Pagamentos das contas a pagar, baixados no livro."),
+            label=_("Pagamentos de contas a pagar"),
+            scope="organization",
+            read_fields=(
+                "bill",
+                "method",
+                "amount",
+                "interest_amount",
+                "discount_amount",
+                "paid_on",
+                "paid_at",
+                "session",
+                "paid_by",
+                "status",
+                "reversed_at",
+                "reversed_by",
+                "reverse_reason",
+                "ledger_settlement",
+            ),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="bill",
+        )
+    )
+    register_sequence(SequenceSpec(key=BILL_SEQUENCE, period="none", template="P{number:08d}", owner_app=APP_LABEL))
+    for name in BILL_EVENTS:
+        register_event_type(
+            EventType(
+                code=f"{APP_LABEL}.bill_{name}",
+                table_key="med_finance.bill",
+                payload_fields=("code", "wallet", "supplier", "status", "amount", "origin_app", "origin_key"),
+                owner_app=APP_LABEL,
+            )
+        )
+    for name in ("registered", "reversed"):
+        register_event_type(
+            EventType(
+                code=f"{APP_LABEL}.bill_payment_{name}",
+                table_key="med_finance.billpayment",
+                payload_fields=("bill", "method", "amount", "status"),
+                owner_app=APP_LABEL,
+            )
+        )

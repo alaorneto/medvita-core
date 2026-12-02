@@ -2,7 +2,8 @@
 
 The pages and the REST API of this app call it too. Money is an integer of the minor unit of the
 currency (centavos), never a float. The ledger (skeleton_ledger) keeps titles, settlements and
-reports; this app is the front desk: prices, charges, payments, cash sessions and receipts. The
+reports; this app is the front desk: prices, charges, payments, cash sessions and receipts, and
+the clinic's accounts payable (``payables.py``, mixed into ``FinanceService``, ADR-006). The
 deprecated ``register_charge_panel`` and ``register_receipt_panel`` contribute to the slots of the
 charge and of the receipt (#178).
 """
@@ -33,10 +34,12 @@ from skeleton.service_api import (
 
 from . import common, slots
 from .extension import (
+    BillOrigin,
     ChargeOrigin,
     ChargePanel,
     ReceiptPanel,
     _caller_label,
+    register_bill_origin,
     register_charge_origin,
 )
 from .models import (
@@ -52,6 +55,22 @@ from .models import (
     Receipt,
     ReceiptVoid,
 )
+from .payables import (
+    BillDetail,
+    BillInfo,
+    BillPaymentInfo,
+    BillPaymentLine,
+    BillPaymentsReport,
+    DueBucket,
+    ExpenseCategory,
+    PayablesReport,
+    PayablesService,
+    PaymentBreakdown,
+    RecurrenceInfo,
+    SupplierInfo,
+    WalletInfo,
+    bill_cash_payments,
+)
 
 APP_LABEL = common.APP_LABEL
 APP_ID = "io.medvita.finance"
@@ -62,6 +81,20 @@ MEMBER_TABLES = (PRICE_LIST_TABLE, DESK_TABLE)
 MAX_AMOUNT = 10**11  # R$ 1 bilhão em centavos: a sanity bound, not a business rule.
 
 __all__ = [
+    "BillDetail",
+    "BillInfo",
+    "BillOrigin",
+    "BillPaymentInfo",
+    "BillPaymentLine",
+    "BillPaymentsReport",
+    "DueBucket",
+    "ExpenseCategory",
+    "PayablesReport",
+    "PaymentBreakdown",
+    "RecurrenceInfo",
+    "SupplierInfo",
+    "WalletInfo",
+    "register_bill_origin",
     "ReceivablesReport",
     "ReceiptsReport",
     "ReportLine",
@@ -341,6 +374,8 @@ class SessionReport:
     withdrawals: int
     expected_cash: int
     movements: tuple[MovementInfo, ...]
+    # What the bills paid in cash took out of the session (#231), already out of ``expected_cash``.
+    bills_paid_cash: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,7 +456,7 @@ def _cash_payments(session: CashSession) -> int:
 
 
 def _expected_cash(session: CashSession) -> int:
-    """Opening cash + cash payments + supplies - withdrawals of the session."""
+    """Opening cash + cash payments + supplies - withdrawals - bills paid in cash (#231) of the session."""
     from django.db.models import Sum
 
     totals = {
@@ -429,7 +464,11 @@ def _expected_cash(session: CashSession) -> int:
         for row in CashMovement.objects.filter(session=session).values("kind").annotate(total=Sum("amount"))
     }
     return (
-        session.opening_amount + _cash_payments(session) + (totals.get("supply") or 0) - (totals.get("withdrawal") or 0)
+        session.opening_amount
+        + _cash_payments(session)
+        + (totals.get("supply") or 0)
+        - (totals.get("withdrawal") or 0)
+        - bill_cash_payments(session)
     )
 
 
@@ -1494,8 +1533,8 @@ def _charge_detail(actor: Any, charge: Charge) -> ChargeDetail:
 # ------------------------------------------------------------------------------------ service
 
 
-class FinanceService(ServiceAPI):
-    """The clinic's front desk: prices, charges, payments, cash sessions and receipts, on top of the ledger."""
+class FinanceService(PayablesService, ServiceAPI):
+    """The clinic's front desk (prices, charges, payments, cash sessions, receipts) and accounts payable, on the ledger."""
 
     app_label = APP_LABEL
 
@@ -2044,6 +2083,7 @@ class FinanceService(ServiceAPI):
             totals.get("withdrawal", 0) or 0,
             _expected_cash(session),
             tuple(movement_info(row) for row in movements.order_by("at", "sysid")),
+            bill_cash_payments(session),
         )
 
     @service_method(read_only=True, since="0.1.0")

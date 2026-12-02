@@ -1,0 +1,35 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Pagamentos por período" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}"><script src="{% static 'med_finance/med_finance.js' %}" defer></script>{% endblock %}
+{% block content %}
+<article class="print-page">
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:bills' organization_id %}">{% translate "Contas a pagar" %}</a></p><h1>{% translate "Pagamentos por período" %}</h1><p class="page-description">{% if report %}{% blocktranslate with start=report.start|moment:"date" end=report.end|moment:"date" %}De {{ start }} a {{ end }}, pelo dia do pagamento.{% endblocktranslate %}{% else %}{% translate "Escolha um período de até 366 dias." %}{% endif %}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if report %}<a class="btn btn-secondary" href="{% url 'med_finance:bill_payments_report_csv' organization_id %}?{{ query }}" download>{% translate "Exportar CSV" %}</a><button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
+{% with section="payables" %}{% include "med_finance/_nav.html" %}{% endwith %}
+<div class="med-finance-no-print">{% with current="bill_payments_report" %}{% include "med_finance/_payables_nav.html" %}{% endwith %}</div>
+<nav class="day-nav med-finance-no-print mb-4" aria-label="{% translate "Períodos" %}">{% for item in shortcuts %}<a href="?{{ item.query }}"{% if item.current %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}</nav>
+<form method="get" class="filter-bar med-finance-no-print mb-6">{% include "skeleton/web/components/form-errors.html" with form=form %}{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<p class="errorlist">{{ error }}</p>{% endfor %}</div>{% endfor %}<div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "eye" "size-4" %}{% translate "Ver" %}</button></div></form>
+{% if report %}
+<dl class="meta-list mb-2">
+<dt>{% translate "Pago (principal)" %}</dt><dd class="amount">{{ report.paid|brl }}</dd>
+<dt>{% translate "Juros e multa" %}</dt><dd class="amount">{{ report.interest|brl }}</dd>
+<dt>{% translate "Descontos" %}</dt><dd class="amount">{{ report.discount|brl }}</dd>
+<dt>{% translate "Saída (bruta)" %}</dt><dd class="amount">{{ report.outflow|brl }}</dd>
+<dt>{% translate "Estornado" %}</dt><dd class="amount">{{ report.reversed|brl }}</dd>
+<dt>{% translate "Saída líquida" %}</dt><dd class="amount"><strong>{{ report.net|brl }}</strong></dd>
+</dl>
+<p class="helptext mb-6">{% translate "A saída é o principal mais juros e multa, menos o desconto. Saída líquida é a saída menos o que foi estornado; as quebras abaixo somam a saída líquida." %}</p>
+{% for title, rows in breakdowns %}<h2 class="section-heading">{{ title }}</h2>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{{ title }}</caption>
+<thead><tr><th scope="col">{{ title }}</th><th scope="col" class="amount col-num">{% translate "Pagamentos" %}</th><th scope="col" class="amount col-num">{% translate "Saída líquida" %}</th></tr></thead>
+<tbody>{% for item in rows %}<tr><th scope="row" data-label="{{ title }}">{{ item.label }}</th><td class="amount col-num" data-label="{% translate "Pagamentos" %}">{{ item.count }}</td><td class="amount col-num" data-label="{% translate "Saída líquida" %}">{{ item.amount|brl }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum pagamento no período.") %}{% endfor %}</tbody>
+<tfoot><tr><th scope="row" colspan="2">{% translate "Total" %}</th><td class="amount col-num" data-label="{% translate "Saída líquida" %}"><strong>{{ report.net|brl }}</strong></td></tr></tfoot></table></div>
+{% endfor %}
+<h2 class="section-heading">{% translate "Pagamentos do período" %}</h2>
+{% if report.more %}<p class="helptext mb-2">{% translate "A lista mostra os primeiros pagamentos do período; os totais contam todos." %}</p>{% endif %}
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Pagamentos do período" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Pago em" %}</th><th scope="col">{% translate "Conta" %}</th><th scope="col">{% translate "Fornecedor" %}</th><th scope="col">{% translate "Categoria" %}</th><th scope="col">{% translate "Forma" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="amount col-num">{% translate "Saída" %}</th></tr></thead>
+<tbody>{% for line in report.lines %}<tr><td class="col-date" data-label="{% translate "Pago em" %}">{{ line.paid_on|moment:"date" }}</td><td data-label="{% translate "Conta" %}"><a href="{% url 'med_finance:bill' organization_id line.bill_id %}" translate="no">{{ line.bill_code }}</a></td><td data-label="{% translate "Fornecedor" %}">{{ line.supplier_name }}</td><td data-label="{% translate "Categoria" %}">{{ line.category|expense_category }}</td><td data-label="{% translate "Forma" %}">{{ line.method|finance_label:"bill_method" }}</td><td data-label="{% translate "Situação" %}">{% with label=line.status|finance_label:"bill_payment_status" %}{{ line.status|finance_state:"bill_payment_status"|status_badge:label }}{% endwith %}</td><td class="amount col-num" data-label="{% translate "Saída" %}">{{ line.outflow|brl }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=7 message=_("Nenhum pagamento no período.") %}{% endfor %}</tbody></table></div>
+<p class="helptext med-finance-no-print">{% translate "O CSV traz as mesmas linhas e totais. Para imprimir, use a impressão do navegador (Ctrl+P)." %}</p>
+{% endif %}
+</article>
+{% endblock %}
