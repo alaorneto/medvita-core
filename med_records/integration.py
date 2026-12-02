@@ -6,9 +6,10 @@ reads some clinical archive; the timeline says only "Atendimento registrado", "D
 data report lists dates, codes and professionals of the records the actor reads, and only dates,
 codes and situation of the lab orders and results. "Atender" (the slot
 ``med_scheduling.appointment_actions``, #177) shows on an appointment that arrived or is in
-progress, read through the scheduling service. The highlight "Fora da faixa" (the slot
-``med_records.clinical_highlights``, #189) counts the results out of their range in the newest
-confirmed set, naming no marker and no value.
+progress, read through the scheduling service, and becomes "Continuar atendimento" when the actor
+already has the draft of the appointment (#199), whose conclusion warns about the open drafts. The highlight "Fora da faixa" (the slot
+``med_records.clinical_highlights``, #189) counts the exams whose newest confirmed value, from any
+set in use, is out of its range (#197), naming no marker and no value.
 """
 
 from __future__ import annotations
@@ -44,12 +45,75 @@ def reads_patient_labs(*, actor: Any, patient_id: UUID) -> bool:
 ATTEND_STATUSES = ("arrived", "in_progress")
 
 
-def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` of "Atender": the appointment's state, read by the scheduling service (NotFound hides it)."""
+def _attending(actor: Any, appointment_id: UUID) -> tuple[bool, bool, UUID | None]:
+    """Whether "Atender" fits the appointment's state, whether the actor already has its draft (#199), and its professional.
+
+    The state is read by the scheduling service (NotFound hides the action); the draft by the records
+    service, which counts it by the appointment, so who reads no archive simply has none.
+    """
     from applications.med_scheduling.service_api import SchedulingService
 
+    from .service_api import RecordsService
+
     detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
-    return detail.appointment.status in ATTEND_STATUSES
+    if detail.appointment.status not in ATTEND_STATUSES:
+        return False, False, None
+    drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment_id)
+    return True, drafts.own_id is not None, detail.appointment.professional_id
+
+
+def attend_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Atender": the patient is here, the actor has no draft of it yet and is its professional (#218).
+
+    The professional of the appointment's schedule (the one linked to the actor), who writes a
+    clinical archive; an appointment of a room or equipment, without a professional, shows it to
+    who writes one. Only presentation: ``start_encounter`` keeps authorizing the archive, so the
+    reception, which writes none, is refused even by a direct post.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    from .service_api import RecordsService
+
+    fits, own, professional_id = _attending(actor, appointment_id)
+    if not fits or own:
+        return False
+    if not any(archive.writable for archive in RecordsService().archives(actor=actor)):
+        return False
+    if professional_id is None:
+        return True
+    mine = SchedulingService().my_professional(actor=actor)
+    return mine is not None and mine.sysid == professional_id
+
+
+def resume_fits(*, actor: Any, appointment_id: UUID) -> bool:
+    """``visible`` of "Continuar atendimento" (#199): the actor's draft of the appointment is open."""
+    fits, own, _professional = _attending(actor, appointment_id)
+    return fits and own
+
+
+def draft_warning(*, actor: Any, appointment_id: UUID) -> Any:
+    """Before the appointment is concluded (#199): the drafts started from it, with a link to the actor's own.
+
+    Only a state: the reception, which reads no clinical archive, reads "there is a draft" and no
+    link; the author gets "Abrir o rascunho".
+    """
+    from applications.med_scheduling.service_api import CompletionWarning
+
+    from .service_api import RecordsService
+
+    drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment_id)
+    if not drafts.count:
+        return None
+    message = ngettext(
+        "Há um atendimento em rascunho, ainda não assinado, ligado a esta consulta.",
+        "Há %(count)d atendimentos em rascunho, ainda não assinados, ligados a esta consulta.",
+        drafts.count,
+    ) % {"count": drafts.count}
+    if drafts.own_id is None:
+        return CompletionWarning(message=message)
+    return CompletionWarning(
+        message=message, url_name="med_records:appointment_draft", link_label=gettext("Abrir o rascunho")
+    )
 
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
@@ -79,7 +143,7 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
 
 
 def labs_highlight(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID) -> Any:
-    """The highlight "Fora da faixa: N exames" in the clinical strip, from the newest confirmed set of the chart (#189).
+    """The highlight "Fora da faixa: N exames" in the clinical strip, from the newest value of each exam (#189, #197).
 
     Only who reads the chart sees it (``NotFound`` hides it); nothing to show without a confirmed
     set or with every result in range. No marker, value or range leaves the records service.
@@ -97,21 +161,32 @@ def labs_highlight(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID
         value=count,
         unit=ngettext("exame", "exames", count),
         tone="warning",
-        detail=gettext("No último conjunto de resultados"),
+        detail=gettext("No último valor de cada exame"),
         href_name="med_records:patient_labs",
         href_args=("patient_id",),
     )
 
 
-def _readable(actor: Any, model: type, patient_id: UUID) -> Any:
+def _readable(actor: Any, model: type, patient_id: UUID, *, clinical: bool = True) -> Any:
+    """The sealed rows of the patient the actor reads: clinically (#218), or by the container for the data report.
+
+    The data subject report carries only the date, the code and the professional of each record, no
+    clinical content, and is made by whom manages the patient registry (an administrator, who reads
+    no chart): it lists the records by the container's rule so the person gets them all.
+    """
     from django.core.exceptions import PermissionDenied
 
     from skeleton.access.policies import authorized_queryset
 
+    from . import common
+
     try:
-        return authorized_queryset(model, user=actor, action="read").filter(
-            patient_id=patient_id, sealed_at__isnull=False
+        rows = (
+            common.authorized(model, user=actor, action="read")
+            if clinical
+            else authorized_queryset(model, user=actor, action="read")
         )
+        return rows.filter(patient_id=patient_id, sealed_at__isnull=False)
     except PermissionDenied:
         return model.objects.none()
 
@@ -187,22 +262,22 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
     from .models import ClinicalDocument, Encounter, LabOrder, LabResultSet
 
     lines = []
-    for row in _readable(actor, Encounter, patient_id).order_by("occurred_at", "sysid")[:500]:
+    for row in _readable(actor, Encounter, patient_id, clinical=False).order_by("occurred_at", "sysid")[:500]:
         lines.append(
             (gettext("Atendimento %(code)s") % {"code": row.code}, f"{row.occurred_at:%Y-%m-%d} · {row.author_name}")
         )
-    for row in _readable(actor, ClinicalDocument, patient_id).order_by("issued_at", "sysid")[:500]:
+    for row in _readable(actor, ClinicalDocument, patient_id, clinical=False).order_by("issued_at", "sysid")[:500]:
         lines.append(
             (gettext("Documento %(code)s") % {"code": row.code}, f"{row.issued_at:%Y-%m-%d} · {row.author_name}")
         )
-    for row in _readable(actor, LabOrder, patient_id).order_by("requested_at", "sysid")[:500]:
+    for row in _readable(actor, LabOrder, patient_id, clinical=False).order_by("requested_at", "sysid")[:500]:
         lines.append(
             (
                 gettext("Pedido de exames %(code)s") % {"code": row.code},
                 f"{row.requested_at:%Y-%m-%d} · {gettext('Emitido')}",
             )
         )
-    sets = list(_readable(actor, LabResultSet, patient_id).order_by("collected_on", "sysid")[:500])
+    sets = list(_readable(actor, LabResultSet, patient_id, clinical=False).order_by("collected_on", "sysid")[:500])
     corrections = {row.supersedes_id: row.code for row in sets if row.supersedes_id is not None}
     for row in sets:
         if row.pk in corrections:
@@ -220,6 +295,7 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
 
 def register() -> None:
     from applications.med_patients.service_api import register_patient_data_provider, register_timeline_provider
+    from applications.med_scheduling.service_api import register_completion_warning
     from skeleton.system.slots import SlotContribution, contribute
 
     # The tab and the "Resumo" panel of the patient page (slots of med_patients, #175), both only for
@@ -286,5 +362,19 @@ def register() -> None:
             context=labs_highlight,
         )
     )
+    # #199: the same route when the actor already has the draft of the appointment, under its own name.
+    contribute(
+        SlotContribution(
+            slot="med_scheduling.appointment_actions",
+            name="med_records.resume",
+            owner_app="med_records",
+            label=gettext_lazy("Continuar atendimento"),
+            order=10,
+            visible=resume_fits,
+            url_name="med_records:attend",
+            method="post",
+        )
+    )
+    register_completion_warning("med_records.open_draft", draft_warning)
     register_timeline_provider("med_records.records", timeline_provider)
     register_patient_data_provider("med_records.records", data_provider)

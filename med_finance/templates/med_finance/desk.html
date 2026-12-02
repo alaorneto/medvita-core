@@ -4,22 +4,27 @@
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{{ desk.name }}</h1><p class="page-description">{% if session %}{% blocktranslate with when=session.opened_at|moment %}Caixa aberto desde {{ when }}.{% endblocktranslate %}{% else %}{% translate "Caixa fechado." %}{% endif %}</p></div>
 <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_finance:charge_new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Nova conta" %}</a></nav></div>
 {% with section="desk" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{# #196: who only reads the desk sees no form to open, move or close it, and reads who does. #}
+{% if not desk.writable %}<p class="helptext mb-6" id="desk-readonly">{% translate "Você só consulta este caixa. Abrir, registrar suprimento ou sangria e fechar o caixa é de quem recebe nele: a Recepção e o Financeiro, na configuração padrão do Financeiro." %}</p>{% endif %}
 {% if not session %}
 {% if desk.writable %}<form method="post" action="{% url 'med_finance:session_open' organization_id %}" class="card max-w-xl mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" with form=open_form %}{% include "med_finance/_fields.html" with form=open_form summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "cash_desk" "size-4" %}{% translate "Abrir o caixa" %}</button></div></form>{% endif %}
 {% else %}
-<dl class="meta-list mb-6"><dt>{% translate "Dinheiro na gaveta" %}</dt><dd class="amount">{{ session.opening_amount|brl }}</dd>
+{# #214: the opening is the change fund; the cash in the drawer now is the expected cash below. #}
+<dl class="meta-list mb-6"><dt>{% translate "Fundo de troco" %}</dt><dd class="amount">{{ session.opening_amount|brl }}</dd>
 {% for item in report.by_method %}<dt>{{ item.method|finance_label:"method" }} ({{ item.count }})</dt><dd class="amount">{{ item.amount|brl }}</dd>{% endfor %}
 <dt>{% translate "Suprimentos" %}</dt><dd class="amount">{{ report.supplies|brl }}</dd><dt>{% translate "Sangrias" %}</dt><dd class="amount">{{ report.withdrawals|brl }}</dd>
 <dt>{% translate "Dinheiro esperado" %}</dt><dd class="amount"><strong>{{ report.expected_cash|brl }}</strong></dd></dl>
 {% if desk.writable %}
-<div class="day-columns mb-6">
-<form method="post" action="{% url 'med_finance:session_movement' organization_id session.sysid %}" class="card">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-m"><h2 class="section-heading">{% translate "Suprimento ou sangria" %}</h2>{% include "skeleton/web/components/form-errors.html" with form=movement_form %}{% include "med_finance/_fields.html" with form=movement_form summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Registrar movimento" %}</button></div></form>
-<form method="post" action="{% url 'med_finance:session_close' organization_id session.sysid %}" class="card">{% csrf_token %}<input type="hidden" name="revision" value="{{ session.revision }}"><h2 class="section-heading">{% translate "Fechar o caixa" %}</h2>{% include "skeleton/web/components/form-errors.html" with form=close_form %}{% include "med_finance/_fields.html" with form=close_form summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-danger-outline">{% med_icon "cash_desk" "size-4" %}{% translate "Conferir e fechar o caixa" %}</button></div></form>
-</div>
+<form method="post" action="{% url 'med_finance:session_movement' organization_id session.sysid %}" class="card max-w-xl mb-6">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-m"><h2 class="section-heading">{% translate "Suprimento ou sangria" %}</h2>{% include "skeleton/web/components/form-errors.html" with form=movement_form %}{% include "med_finance/_fields.html" with form=movement_form summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Registrar movimento" %}</button></div></form>
+{# #214: the closing checks every method: the cash counted and the totals of the statement and the card machine. #}
+<form method="post" action="{% url 'med_finance:session_close' organization_id session.sysid %}" class="card mb-6 desk-close">{% csrf_token %}<input type="hidden" name="revision" value="{{ session.revision }}"><h2 class="section-heading">{% translate "Fechar o caixa" %}</h2><p class="helptext mb-2">{% translate "Conte o dinheiro da gaveta e informe o total de cada forma no extrato ou na maquininha; a conferência mostra o esperado e a diferença de cada uma antes de fechar." %}</p>{% include "skeleton/web/components/form-errors.html" with form=close_form %}{% include "med_finance/_fields.html" with form=close_form summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-danger-outline">{% med_icon "cash_desk" "size-4" %}{% translate "Conferir e fechar o caixa" %}</button></div></form>
 {% endif %}
 {% endif %}
 <h2 class="section-heading">{% translate "Contas em aberto até hoje" %}</h2>
 <p class="helptext mb-2">{% translate "Contas deste caixa com saldo a receber e vencimento até hoje." %}</p>
 {% translate "Nenhuma conta em aberto até hoje." as empty_message %}{% with rows=charges %}{% include "med_finance/_charge_rows.html" %}{% endwith %}
 <p class="mb-6"><a href="{% url 'med_finance:charges' organization_id %}?{{ outstanding_query }}">{% if more_charges %}{% translate "Ver todas as contas em aberto até hoje" %}{% else %}{% translate "Abrir na lista de contas" %}{% endif %}</a></p>
+<h2 class="section-heading" id="unbilled-heading">{% translate "Atendimentos realizados sem conta" %}</h2>
+<p class="helptext mb-2">{% blocktranslate with days=unbilled_days %}Consultas particulares realizadas nos últimos {{ days }} dias, nas agendas que você vê, que ainda não viraram conta.{% endblocktranslate %}</p>
+{% with can_charge=desk.writable back="desk" %}{% include "med_finance/_unbilled.html" %}{% endwith %}
 {% endblock %}

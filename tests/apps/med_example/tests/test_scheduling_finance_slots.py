@@ -2,7 +2,9 @@
 
 "Atender" (records) and "Receber" (finance) are contributions to ``med_scheduling.appointment_actions``
 and show by the state of the appointment, on its page and on the reception board, next to the
-example app's own action ("Ver notas", ``slots.py``). The example app adds, for one test at a time,
+example app's own action ("Ver notas", ``slots.py``). Since #218 "Atender" shows only to the
+professional of the schedule and "Receber" only to who receives at a desk: the person who sees both is
+the doctor of a solo practice, who also receives (here, Dra. Ana in the group Recepção too). The example app adds, for one test at a time,
 more actions and more panels of the charge and of the receipt around its own. The core's kit proves
 each of its contributions in ``test_extension_points.py`` (#179).
 """
@@ -71,6 +73,18 @@ def ready(clinic, afternoon):
     return SimpleNamespace(clinic=clinic, patient=patient, appointments=appointments, org=clinic.org_a.pk)
 
 
+@pytest.fixture
+def solo(ready):
+    """Dra. Ana also receives at the desk: she joins the group Recepção (a solo practice), for the tests of both actions."""
+    _receives_too(ready.clinic)
+    return ready
+
+
+def _receives_too(clinic):
+    """Dra. Ana joins the group Recepção."""
+    clinic.add_to_groups(clinic.a.doctor, ("reception",))
+
+
 def client_for(user):
     client = Client()
     client.force_login(user)
@@ -113,8 +127,9 @@ def post_form(url, label, primary=False):
     )
 
 
-def test_atender_and_receber_follow_the_state_of_the_appointment(ready, subtests):
-    reception = client_for(ready.clinic.a.reception)
+def test_atender_and_receber_follow_the_state_of_the_appointment(solo, subtests):
+    ready = solo
+    solo = client_for(ready.clinic.a.doctor)
     expected = {
         "scheduled": [],
         "arrived": ["med_records.attend", "med_finance.collect", "med_example.look"],
@@ -123,7 +138,7 @@ def test_atender_and_receber_follow_the_state_of_the_appointment(ready, subtests
     }
     for state, codes in expected.items():
         with subtests.test("the service lists the slot's actions with the example app's own", state=state):
-            with ready.clinic.as_user(ready.clinic.a.reception) as actor:
+            with ready.clinic.as_user(ready.clinic.a.doctor) as actor:
                 found = SchedulingService().appointment_actions(
                     actor=actor, appointment_id=ready.appointments[state].sysid
                 )
@@ -135,30 +150,31 @@ def test_atender_and_receber_follow_the_state_of_the_appointment(ready, subtests
             }
     attend, collect = "med_records:attend", "med_finance:collect"
     with subtests.test("scheduled: neither"):
-        bar = toolbar(page_of(ready, reception, "scheduled"))
+        bar = toolbar(page_of(ready, solo, "scheduled"))
         assert "Atender" not in bar and "Receber" not in bar
     with subtests.test("arrived: Atender is the main action, then Receber and the example app's action, all by POST"):
-        bar = toolbar(page_of(ready, reception, "arrived"))
+        bar = toolbar(page_of(ready, solo, "arrived"))
         assert post_form(route(ready, attend, "arrived"), "Atender", primary=True).search(bar)
         assert post_form(route(ready, collect, "arrived"), "Receber").search(bar)
         assert post_form(route(ready, "med_example:look", "arrived"), "Ver notas").search(bar)
         assert bar.index("Atender") < bar.index("Receber") < bar.index("Ver notas")
         assert bar.count("btn-primary") == 1 and "Iniciar atendimento" not in bar
     with subtests.test("in progress: Atender and Receber"):
-        bar = toolbar(page_of(ready, reception, "in_progress"))
+        bar = toolbar(page_of(ready, solo, "in_progress"))
         assert post_form(route(ready, attend, "in_progress"), "Atender", primary=True).search(bar)
         assert post_form(route(ready, collect, "in_progress"), "Receber").search(bar)
     with subtests.test("completed: only Receber, the main action"):
-        bar = toolbar(page_of(ready, reception, "completed"))
+        bar = toolbar(page_of(ready, solo, "completed"))
         assert "Atender" not in bar
         assert post_form(route(ready, collect, "completed"), "Receber", primary=True).search(bar)
-    with subtests.test("the doctor sees the same actions"):
-        bar = toolbar(page_of(ready, client_for(ready.clinic.a.doctor), "arrived"))
-        assert "Atender" in bar and "Receber" in bar
+    with subtests.test("the reception receives and does not attend (#218)"):
+        bar = toolbar(page_of(ready, client_for(ready.clinic.a.reception), "arrived"))
+        assert "Atender" not in bar and "Receber" in bar
 
 
-def test_the_reception_board_offers_them_from_the_arrival_on(ready, subtests):
-    html = html_of(client_for(ready.clinic.a.reception).get(reverse("med_scheduling:reception", args=(ready.org,))))
+def test_the_reception_board_offers_them_from_the_arrival_on(solo, subtests):
+    ready = solo
+    html = html_of(client_for(ready.clinic.a.doctor).get(reverse("med_scheduling:reception", args=(ready.org,))))
     with subtests.test("scheduled: the desk's own steps only"):
         row = board_row(ready, html, "scheduled")
         assert "Atender" not in row and "Receber" not in row and "Registrar chegada" in row
@@ -184,8 +200,9 @@ def test_the_reception_board_offers_them_from_the_arrival_on(ready, subtests):
                 assert bool(form.search(row)) == (label in labels), (state, label)
 
 
-def test_a_disabled_app_takes_its_action_away(ready, subtests):
-    reception = client_for(ready.clinic.a.reception)
+def test_a_disabled_app_takes_its_action_away(solo, subtests):
+    ready = solo
+    reception = client_for(ready.clinic.a.doctor)  # Dra. Ana also receives: she sees both actions.
     board = reverse("med_scheduling:reception", args=(ready.org,))
     with (
         subtests.test("records off: no Atender, and the agenda's own start comes back"),
@@ -274,14 +291,14 @@ def test_an_action_of_another_app_by_the_slot_name_only(ready, subtests, caplog)
             row = board_row(ready, html, "arrived")
             assert "Espiar no exemplo" in row and "Ação quebrada" not in row
         with subtests.test("the gate: a capability the reception lacks hides the action"):
-            with ready.clinic.as_user(ready.clinic.a.reception) as actor:
+            with ready.clinic.as_user(ready.clinic.a.doctor) as actor:
                 found = SchedulingService().appointment_actions(
                     actor=actor, appointment_id=ready.appointments["arrived"].sysid
                 )
-            # The service runs no context: the broken action is left out by the screens only.
+            # The service runs no context: the broken action is left out by the screens only. The doctor
+            # attends and does not receive (#218): no "Receber".
             assert [item.code for item in found] == [
                 "med_records.attend",
-                "med_finance.collect",
                 "med_example.peek",
                 "med_example.broken",
                 "med_example.look",

@@ -63,6 +63,7 @@ BY_NAME = {slot.name: slot for slot in SLOTS}
 # deprecated ``register_appointment_action`` (#178).
 ACTION_ICONS = {
     "med_records.attend": "encounter",
+    "med_records.resume": "encounter",
     "med_finance.collect": "payment",
 }
 

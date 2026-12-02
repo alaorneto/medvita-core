@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest import mock
 
 from applications.med_patients.service_api import PatientInput, PatientService
 from applications.med_scheduling.service_api import SchedulingService
@@ -56,6 +57,27 @@ def setup_archive(clinic: Any, side: Any = None, *, mode: str = "shared") -> Any
         )
 
 
+def grant_admin_reading(clinic: Any, side: Any = None) -> None:
+    """The administrator grants herself reading and writing of the clinic archive (#218).
+
+    The organization administrator reads no clinical content by her role: like anyone else, she
+    reads an archive she was granted, and the grant stays in the core's audit.
+    """
+    from skeleton.service_api.access import AccessService
+
+    side = side or clinic.a
+    with clinic.as_user(side.admin, side.organization) as admin:
+        for archive in RecordsService().managed_archives(actor=admin):
+            for action in ("read", "update"):
+                AccessService().grant_record_access(
+                    actor=admin,
+                    table_key="med_records.archive",
+                    record_id=archive.sysid,
+                    action=action,
+                    membership_user_id=admin.pk,
+                )
+
+
 def prepare(clinic: Any, *, mode: str = "shared") -> Any:
     for side in (clinic.a, clinic.b):
         setup_patients(clinic, side)
@@ -87,8 +109,13 @@ def monday_at(hour: int, minute: int = 0) -> Any:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=ZoneInfo("America/Sao_Paulo"))
 
 
-def book_arrived(clinic: Any, patient: Any, professional: Any, side: Any = None) -> Any:
-    """A Monday 09:00 appointment of the patient with the professional, checked in by the reception."""
+def book_arrived(
+    clinic: Any, patient: Any, professional: Any, side: Any = None, *, kind_code: str = "consulta", kind_name: str = ""
+) -> Any:
+    """A Monday 09:00 appointment of the patient with the professional, checked in by the reception.
+
+    ``kind_code`` and ``kind_name`` name the kind of the appointment ("consulta", "Consulta" by default).
+    """
     from datetime import date
 
     from applications.med_scheduling.service_api import AvailabilityRuleInput
@@ -97,7 +124,11 @@ def book_arrived(clinic: Any, patient: Any, professional: Any, side: Any = None)
     scheduling = SchedulingService()
     with clinic.as_user(side.admin, side.organization) as admin:
         kind = scheduling.add_appointment_type(
-            actor=admin, code="consulta", name="Consulta", duration_minutes=30, idempotency_key="kind"
+            actor=admin,
+            code=kind_code,
+            name=kind_name or kind_code.capitalize(),
+            duration_minutes=30,
+            idempotency_key=f"kind-{kind_code}",
         )
         schedule = scheduling.create_schedule(
             actor=admin,
@@ -122,7 +153,9 @@ def book_arrived(clinic: Any, patient: Any, professional: Any, side: Any = None)
             starts_at=monday_at(9),
             idempotency_key=f"book-{patient.sysid}",
         )
-        return scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
+        # The arrival is registered only on the day of the appointment (#205): the clock is Monday's.
+        with mock.patch("django.utils.timezone.now", return_value=monday_at(8, 50)):
+            return scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
 
 
 def start(clinic: Any, chart: Any, *, key: str = "draft", user: Any = None, side: Any = None, **values: Any) -> Any:

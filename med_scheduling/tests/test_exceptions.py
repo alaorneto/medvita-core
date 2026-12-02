@@ -13,7 +13,7 @@ from skeleton.testing.service_api import assert_cas_conflict
 
 from ..service_api import AvailabilityRuleInput, DayWindowInput, SchedulingService
 from .booking import SP, at, book, prepare
-from .helpers import as_admin, new_patient
+from .helpers import arrival_clock, as_admin, new_patient
 
 START = date(2026, 1, 1)
 MORNING = AvailabilityRuleInput(0, 8 * 60, 12 * 60, START)
@@ -123,7 +123,7 @@ def detail(ready, appointment):
 
 def step(ready, name, appointment, user=None, **extra):
     current = detail(ready, appointment)
-    with ready.as_user(user or ready.a.reception) as actor:
+    with ready.as_user(user or ready.a.reception) as actor, arrival_clock(name, current):
         return getattr(service(), name)(
             actor=actor, appointment_id=current.sysid, expected_revision=current.revision, **extra
         )

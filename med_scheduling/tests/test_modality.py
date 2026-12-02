@@ -9,7 +9,7 @@ from skeleton.testing.events import capture_events
 
 from ..service_api import SchedulingService
 from .booking import at, prepare
-from .helpers import as_admin
+from .helpers import arrival_clock, as_admin
 
 
 @pytest.fixture
@@ -68,7 +68,8 @@ def test_the_modality_changes_until_the_appointment_starts(ready):
                 actor=actor, appointment_id=booked.sysid, modality="in_person", expected_revision=booked.revision
             )
         assert stale.value.code == "stale_revision"
-        arrived = service.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=changed.revision)
+        with arrival_clock("check_in", booked):
+            arrived = service.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=changed.revision)
     with ready.as_user(ready.a.doctor) as doctor:
         started = service.start(actor=doctor, appointment_id=booked.sysid, expected_revision=arrived.revision)
     with ready.as_user(ready.a.reception) as actor, pytest.raises(Conflict) as late:

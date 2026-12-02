@@ -39,3 +39,20 @@
 .patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
 .patient-highlights .stat { padding: 0.5rem 0.75rem; }
 .patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
+
+/* #221: a row of tabs wider than the screen says there is more: a shadow at the edge where a tab is
+   hidden, on either side, and none when every tab fits. The covers scroll with the tabs (local) and
+   hide the shadows (scroll) at the ends; no script, any browser, with or without the Medvita theme. */
+.link-tabs {
+  background:
+    linear-gradient(to right, var(--color-canvas) 40%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-canvas) 40%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) left center / 1rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) right center / 1rem 100% no-repeat scroll;
+}
+/* #221: the closing of the desk asks four or more amounts; below 1024 px two share a line, so a label
+   ("Dinheiro contado") and its hint never break inside a word. On a phone (600 px) the core stacks them. */
+@media (max-width: 63.99rem) {
+  .desk-close .form-grid > :is(.field-span-2, .field-span-3, .field-span-4) { grid-column: span 6 / span 6; }
+}
+.desk-close label, .desk-close .form-field-note { overflow-wrap: normal; word-break: normal; hyphens: manual; }

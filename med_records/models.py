@@ -74,6 +74,8 @@ class Encounter(SealableMixin, OrganizationRecord):
         CONSULTATION = "consultation", gettext_lazy("Consulta")
         RETURN = "return", gettext_lazy("Retorno")
         PROCEDURE = "procedure", gettext_lazy("Procedimento")
+        # An assessment (nutritional, physiotherapy, psychological…) started from its appointment (#199).
+        ASSESSMENT = "assessment", gettext_lazy("Avaliação")
         REMOTE_CONTACT = "remote_contact", gettext_lazy("Contato a distância")
         NOTE = "note", gettext_lazy("Anotação")
         ADDENDUM = "addendum", gettext_lazy("Adendo")
@@ -481,6 +483,9 @@ class ClinicalDocument(SealableMixin, OrganizationRecord):
     author_council = models.CharField(max_length=60, blank=True)
     encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # #198: the ``sysid`` (text) of the active allergies the text cited and the author confirmed on issuing,
+    # written once with the issue; the seal digest covers it through the extra when there is one.
+    allergy_confirmations = models.JSONField(default=list, blank=True)
     # The references are immutable from creation; the seal digest covers them through the extra.
     seal_fields = ("code", "kind", "title", "body", "issued_at", "author_name", "author_council")
     immutable_fields = ("chart_id", "patient_id", "author_id", "encounter_id", "replaces_id")
@@ -504,6 +509,8 @@ class LabOrder(SealableMixin, OrganizationRecord):
     class Status(models.TextChoices):
         DRAFT = "draft", gettext_lazy("Rascunho")
         ISSUED = "issued", gettext_lazy("Emitido")
+        # #201: a draft its author gave up; it keeps its number and its items, out of the lists.
+        DISCARDED = "discarded", gettext_lazy("Descartado")
 
     chart = models.ForeignKey(PatientChart, on_delete=models.PROTECT, related_name="+")
     patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
@@ -512,7 +519,7 @@ class LabOrder(SealableMixin, OrganizationRecord):
     author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
     clinical_indication = models.TextField(blank=True)
     encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
-    status = models.CharField(max_length=8, choices=Status.choices, default=Status.DRAFT)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     document = models.ForeignKey(ClinicalDocument, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     # The references are immutable from creation; the seal digest covers them through ``lab_order_extra``.
     seal_fields = ("code", "requested_at", "clinical_indication", "status", "document")
@@ -522,7 +529,8 @@ class LabOrder(SealableMixin, OrganizationRecord):
         constraints = OrganizationRecord.Meta.constraints + [
             models.UniqueConstraint(fields=("organization", "code"), name="med_records_lab_order_code"),
             models.CheckConstraint(
-                condition=Q(status="draft", document__isnull=True) | Q(status="issued", document__isnull=False),
+                condition=Q(status__in=("draft", "discarded"), document__isnull=True)
+                | Q(status="issued", document__isnull=False),
                 name="med_records_lab_order_document",
             ),
         ]

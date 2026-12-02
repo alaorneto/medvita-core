@@ -57,6 +57,22 @@ def test_an_attachment_without_a_file_stays_on_the_chart(ready, chart):
     links_lead_somewhere(html)
 
 
+def test_an_attachment_goes_to_the_chart_with_its_extension_and_never_its_name(ready, chart):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from ..service_api import RecordsService
+    from .test_access_log import PDF
+
+    upload = SimpleUploadedFile("laudo-joana.PDF", PDF, content_type="application/pdf")
+    response = doctor(ready).post(
+        reverse("med_records:chart_attach", args=(ready.org_a.pk, chart.sysid)), {"file": upload}
+    )
+    assert response.status_code == 302  # #194: a name without the extension was always refused by the core.
+    with ready.as_user(ready.a.doctor) as actor:
+        (attached,) = RecordsService().attachments(actor=actor, chart_id=chart.sysid)
+    assert attached.filename == "exame.pdf"
+
+
 def test_the_member_groups_of_the_service_go_to_the_field():
     form = SetupForm({"mode": "shared", "name": "Prontuário"})
     assert form.is_valid()

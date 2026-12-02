@@ -9,14 +9,17 @@ from django.urls import reverse
 from skeleton.service_api import InvalidInput, NotFound
 
 from ..service_api import RecordsService
-from .helpers import book_arrived, new_patient, open_chart, prepare, register_doctor, save, start
+from .helpers import book_arrived, grant_admin_reading, new_patient, open_chart, prepare, register_doctor, save, start
 
 NAME = "Joana Entrada Sigilosa"
 
 
 @pytest.fixture
 def ready(clinic):
-    return prepare(clinic)
+    prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
+    return clinic
 
 
 @pytest.fixture
@@ -131,7 +134,9 @@ def test_who_reads_no_archive_sees_no_entry(ready, patient, chart):
     reception = client_for(ready.a.reception)
     page = reception.post(url(ready, "home"), {"q": "Joana"})
     html = page.content.decode()
-    assert page.status_code == 200 and "Nenhum arquivo clínico que você possa ler." in html
+    # #218: the reception reads why, with no invitation to ask for an access it should not have.
+    assert page.status_code == 200 and "O prontuário é restrito aos profissionais de saúde." in html
+    assert "Peça a quem administra" not in html and "Arquivos clínicos que você lê" not in html
     assert 'name="q"' not in html and "Meus rascunhos" not in html and NAME not in html
     outsider = client_for(ready.b.doctor)
     other = outsider.post(url(ready, "home", organization=ready.org_b), {"q": "Joana"})

@@ -154,3 +154,117 @@ def test_a_stale_revision_signs_nothing(ready, draft):
     response = client.post(edit_url(ready, draft, "encounter_sign"), {"revision": stale})
     assert response.status_code == 409 and "mudou desde que a página abriu" in response.content.decode()
     assert not info(ready, draft).header.signed
+
+
+# ------------------------------------------------------------------ #194: the page as the browser sends it
+
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
+
+def editor_html(ready, encounter_id, query=""):
+    response = doctor_client(ready).get(edit_url(ready, encounter_id) + query)
+    assert response.status_code == 200
+    return response.content.decode()
+
+
+def test_the_editor_form_holds_no_required_field_of_another_form(ready, draft):
+    from .browser import forms
+
+    pages = {
+        "rascunho": editor_html(ready, draft, "?add=med_records.vitals"),
+        "erro": doctor_client(ready)
+        .post(edit_url(ready, draft, "encounter_attach"), {})
+        .content.decode(),  # The page that comes back from a refused file still keeps the file apart.
+    }
+    for name, html in pages.items():
+        page = forms(html)
+        (editor,) = [form for form in page if "encounter-editor" in form.attrs.get("class", "")]
+        assert [control.name for control in editor.controls if control.required] == [], name
+        assert "file" not in {control.name for control in editor.controls}, name
+        assert "enctype" not in editor.attrs, name
+        (attach,) = [form for form in page if form.attrs.get("action", "").endswith("/attach/")]
+        assert [
+            (control.name, control.required) for control in attach.controls if control.name != "csrfmiddlewaretoken"
+        ] == [("file", True)], name
+
+
+@pytest.mark.parametrize("button", ["Acrescentar", "Buscar", "Salvar rascunho", "Revisar e assinar"])
+def test_every_button_of_the_rendered_editor_sends_with_the_file_empty(ready, draft, button):
+    from .browser import submit
+
+    response = submit(doctor_client(ready), edit_url(ready, draft), button, {"s0-text": f"escrito antes de {button}"})
+    assert response.status_code in (200, 302), response.status_code
+    assert [section.text for section in info(ready, draft).sections] == [f"escrito antes de {button}"]
+
+
+def test_written_signed_and_amended_through_the_rendered_pages(ready, draft):
+    from .browser import submit
+
+    client = doctor_client(ready)
+    added = submit(client, edit_url(ready, draft), "Acrescentar", {"add_type": "med_records.vitals"})
+    assert added.status_code == 302
+    saved = submit(client, added["Location"], "Salvar rascunho", {"s0-text": "queixa escrita", "s1-systolic": "120"})
+    assert saved.status_code == 302
+    review = submit(client, edit_url(ready, draft), "Revisar e assinar")
+    assert review.status_code == 302 and review["Location"] == edit_url(ready, draft, "encounter_sign")
+    signed = submit(client, review["Location"], "Assinar o atendimento")
+    assert signed.status_code == 302
+    sealed = info(ready, draft)
+    assert sealed.header.signed
+    assert {section.section_type for section in sealed.sections} == {"med_records.free_text", "med_records.vitals"}
+    encounter_page = reverse("med_records:encounter", args=(ready.org_a.pk, draft))
+    amended = submit(client, encounter_page, "Criar adendo", {"text": "correção da queixa"})
+    assert amended.status_code == 302
+    addendum_id = amended["Location"].rstrip("/").split("/")[-2]
+    review = submit(client, amended["Location"], "Revisar e assinar")
+    assert review.status_code == 302
+    assert submit(client, review["Location"], "Assinar o atendimento").status_code == 302
+    addendum = info(ready, addendum_id)
+    assert addendum.header.kind == "addendum" and addendum.header.signed
+    assert "correção da queixa" in [section.text for section in addendum.sections]
+
+
+def test_the_file_goes_by_its_own_form_and_shows_in_the_list(ready, draft):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from .browser import submit
+
+    before = info(ready, draft).header.revision
+    upload = SimpleUploadedFile("exame-joana.pdf", PDF, content_type="application/pdf")
+    response = submit(doctor_client(ready), edit_url(ready, draft), "Anexar", {"file": upload})
+    assert response.status_code == 302 and response["Location"] == edit_url(ready, draft)
+    with ready.as_user(ready.a.doctor) as actor:
+        (attached,) = RecordsService().attachments(actor=actor, encounter_id=draft)
+    # The name may carry the patient's: only the extension is kept, which the core checks against the content.
+    assert attached.filename == "anexo.pdf"
+    html = editor_html(ready, draft)
+    assert f"attachments/{attached.sysid}/?encounter={draft}" in html
+    assert info(ready, draft).header.revision == before  # The draft itself did not change.
+
+
+def test_a_file_left_empty_is_refused_on_the_field_and_the_draft_does_not_change(ready, draft):
+    from .browser import BlockedByTheBrowser, submit
+
+    before = info(ready, draft)
+    with pytest.raises(BlockedByTheBrowser):
+        submit(doctor_client(ready), edit_url(ready, draft), "Anexar")
+    response = doctor_client(ready).post(edit_url(ready, draft, "encounter_attach"), {})
+    assert response.status_code == 400
+    html = response.content.decode()
+    assert "Escolha um arquivo." in html and 'href="#file"' in html and 'aria-invalid="true"' in html
+    after = info(ready, draft)
+    assert after.header.revision == before.header.revision
+    assert [section.text for section in after.sections] == ["queixa inicial"]
+    with ready.as_user(ready.a.doctor) as actor:
+        assert RecordsService().attachments(actor=actor, encounter_id=draft) == ()
+
+
+def test_only_the_author_attaches_to_the_draft(ready, draft):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    address = edit_url(ready, draft, "encounter_attach")
+    for user in (ready.a.reception, ready.b.doctor):
+        upload = SimpleUploadedFile("x.pdf", PDF, content_type="application/pdf")
+        assert doctor_client(ready, user).post(address, {"file": upload}).status_code == 404
+    with ready.as_user(ready.a.doctor) as actor:
+        assert RecordsService().attachments(actor=actor, encounter_id=draft) == ()

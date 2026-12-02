@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.management import call_command
@@ -23,7 +24,7 @@ from skeleton.testing.service_api import (
 from ..extension import isolated_registries
 from ..models import AccessLog, LabResult, LabResultSet
 from ..service_api import RecordsService, lab_results_extra, register_pregnancy_status_provider
-from .helpers import new_patient, open_chart, prepare
+from .helpers import grant_admin_reading, new_patient, open_chart, prepare
 
 CATALOG = Path(__file__).resolve().parents[1] / "refdata" / "lab_catalog_v1.csv"
 PAYLOAD = {"code", "chart", "patient", "status", "supersedes", "seal_digest"}
@@ -36,7 +37,11 @@ def service():
 
 
 def today():
-    return timezone.localdate()
+    """Today at the clinic (A's practice in São Paulo, #217): the last collection day its pages accept.
+
+    Not ``timezone.localdate()``, the instance's (UTC), which is already tomorrow after 21h there.
+    """
+    return timezone.localtime(timezone.now(), ZoneInfo("America/Sao_Paulo")).date()
 
 
 def years_ago(years):
@@ -46,6 +51,8 @@ def years_ago(years):
 @pytest.fixture
 def ready(clinic):
     prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
     call_command("load_lab_catalog", str(CATALOG), "--version", "v1", "--confirm")
     return clinic
 
@@ -579,7 +586,7 @@ def _calls(info, chart_id, ref):
             actor=actor, chart_id=chart_id, marker_ref=ref
         ),
         "draft_lab_results": lambda actor: service().draft_lab_results(
-            actor=actor, chart_id=chart_id, collected_on=timezone.localdate(), idempotency_key="x"
+            actor=actor, chart_id=chart_id, collected_on=today(), idempotency_key="x"
         ),
         "set_lab_result": lambda actor: service().set_lab_result(
             actor=actor,
@@ -608,7 +615,9 @@ def test_the_reception_organization_b_and_another_archive_reach_nothing(ready, c
             assert_denied_as_not_found(ready.caller(call, ready.b.doctor, ready.org_b))
     with subtests.test("a professional of another archive"):
         with ready.as_user(ready.a.admin) as admin:
-            other = service().create_archive(actor=admin, name="Arquivo restrito", idempotency_key="restrito")
+            other = service().create_archive(
+                actor=admin, name="Arquivo restrito", kind="personal", idempotency_key="restrito"
+            )
             hidden_chart = service().open_chart(actor=admin, patient_id=chart.patient_id, archive_id=other.sysid)
             hidden = service().draft_lab_results(
                 actor=admin, chart_id=hidden_chart.sysid, collected_on=today(), idempotency_key="h"

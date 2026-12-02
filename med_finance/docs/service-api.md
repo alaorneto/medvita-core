@@ -1,6 +1,6 @@
 # API de serviços: Financeiro
 
-Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/service-api.md).
+Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -37,8 +37,16 @@ Record a supply or a withdrawal of cash in an open session and post it to the le
 Add an item to a price list (the default one when not informed).
 
 - **Autorização:** alteração na tabela de preços.
-- **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("integrity_conflict") para código repetido na tabela.
+- **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("duplicate_code") para código que a tabela já tem, ativo ou não, com a mensagem que diz o código.
 - **Efeitos:** grava o item. A mesma chave devolve o já gravado.
+
+#### `appointment_billing(*, actor, appointment_id) -> AppointmentBilling`
+
+What "Receber" of the appointment would bill, before billing it (#213).
+
+- **Autorização:** leitura da consulta (a agenda) e de um caixa.
+- **Erros:** NotFound para consulta ilegível ou para quem não lê caixa nenhum.
+- **Efeitos:** nenhum.
 
 #### `cancel_charge(*, actor, charge_id, reason, expected_revision) -> ChargeDetail`
 
@@ -46,13 +54,29 @@ Cancel a charge without registered payments (reverse them first); its title is c
 
 - **Autorização:** alteração no caixa.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"), Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
-- **Efeitos:** grava a situação e o motivo, cancela o título no livro e publica ``charge_cancelled``.
+- **Efeitos:** grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica ``charge_cancelled``.
+
+#### `change_price(*, actor, item_id, amount, valid_from, idempotency_key) -> PriceItemInfo`
+
+Give a price item a new amount from a day on (#212); the price before it keeps its days.
+
+- **Autorização:** alteração na tabela de preços.
+- **Erros:** NotFound; Forbidden; InvalidInput para valor negativo ou acima do limite, ou para vigência que não é data ou que vem antes da última vigência do item.
+- **Efeitos:** grava a vigência no histórico do item. A mesma chave devolve o item sem gravar de novo.
 
 #### `charge(*, actor, charge_id) -> ChargeDetail`
 
 One charge with its items.
 
 - **Autorização:** leitura do caixa.
+- **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `charge_appointment(*, actor, charge_id) -> ChargeAppointmentInfo | None`
+
+The appointment the charge came from, with its date and professional, or ``None`` (#213).
+
+- **Autorização:** leitura do caixa (e a da agenda para o que vem dela).
 - **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
@@ -72,12 +96,12 @@ The panels other apps add to the charge page, in order; only active apps.
 - **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
-#### `charges(*, actor, patient_id=None, status=None, desk_id=None, start=None, end=None, outstanding=False, cursor=None, page_size=50) -> Page[ChargeInfo]`
+#### `charges(*, actor, patient_id=None, status=None, desk_id=None, start=None, end=None, outstanding=False, cursor=None, page_size=50, patient_ids=None, code='') -> Page[ChargeInfo]`
 
 Charges of the desks the actor reads, newest first, by patient, status, desk, due date or balance to receive.
 
 - **Autorização:** leitura de cada caixa.
-- **Erros:** InvalidInput para situação, datas, ``outstanding``, cursor ou tamanho inválidos.
+- **Erros:** InvalidInput para situação, datas, ``outstanding``, pacientes, número, cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
 #### `charges_for_origin(*, actor, origin_app, origin_key) -> tuple[ChargeInfo, ...]`
@@ -88,13 +112,21 @@ The charge another app created for one of its records (an appointment, for examp
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
-#### `close_session(*, actor, session_id, counted_amount, expected_revision, note='') -> SessionInfo`
+#### `close_session(*, actor, session_id, counted_amount, expected_revision, note='', counted_by_method=()) -> SessionInfo`
 
-Close a session with the counted cash; the difference to the expected cash is recorded.
+Close a session with the counted cash and the amounts of the other methods; the differences are recorded.
 
-- **Autorização:** alteração no caixa, e ser quem abriu a sessão ou ter a gestão de acesso do caixa.
-- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("session_closed") ou Conflict("stale_revision").
-- **Efeitos:** grava valor contado, esperado e diferença; a sessão fechada não recebe pagamento nem movimento.
+- **Autorização:** alteração no caixa.
+- **Erros:** NotFound; Forbidden para quem só lê o caixa; InvalidInput para valor, observação ou forma inválida, repetida ou em dinheiro em ``counted_by_method``; Conflict("session_closed") ou Conflict("stale_revision").
+- **Efeitos:** grava quem fechou, quando, valor contado, esperado e diferença do dinheiro e o esperado e o informado das outras formas; a sessão fechada não recebe pagamento nem movimento.
+
+#### `closing_check(*, actor, session_id, counted_amount, counted_by_method=()) -> ClosingCheck`
+
+What closing the session with these amounts would record, without closing it (#214).
+
+- **Autorização:** leitura do caixa.
+- **Erros:** NotFound para sessão ilegível; InvalidInput como em ``close_session``.
+- **Efeitos:** nenhum.
 
 #### `confirm_charge(*, actor, charge_id, expected_revision) -> ChargeDetail`
 
@@ -109,7 +141,7 @@ Confirm a draft charge: its items freeze and it becomes a receivable title in th
 Create a charge of the patient at a desk; confirmed (the default), it becomes a receivable title.
 
 - **Autorização:** alteração no caixa e leitura do paciente (e da consulta, quando informada).
-- **Erros:** NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada, consulta de outro paciente ou total zero ao confirmar; Conflict("ledger_rejected").
+- **Erros:** NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada, consulta de outro paciente, cancelada ou com falta, ou total zero ao confirmar; Conflict("appointment_charged") para consulta que já tem conta viva, com a mensagem que diz a conta; Conflict("ledger_rejected").
 - **Efeitos:** grava a conta e os itens; ao confirmar, cria o título no livro (sem nome nem documento do paciente, só ``party_ref``) e publica ``charge_confirmed``. A mesma chave devolve a já criada.
 
 #### `current_session(*, actor, desk_id=None) -> SessionInfo | None`
@@ -152,6 +184,14 @@ Issue the receipt of a payment (one per payment), numbered per year without gaps
 - **Erros:** NotFound; Forbidden; Conflict("reversed") para pagamento estornado.
 - **Efeitos:** grava o recibo, pede o número depois de validar tudo, sela e publica ``receipt_issued`` (sem nome nem documento). Repetir devolve o mesmo recibo.
 
+#### `managed_desks(*, actor) -> tuple[DeskInfo, ...]`
+
+The cash desks of the organization for whom manages their access (#219), the default first.
+
+- **Autorização:** a capacidade ``access.manage`` e leitura de cada caixa.
+- **Erros:** Forbidden sem a capacidade.
+- **Efeitos:** nenhum.
+
 #### `open_session(*, actor, desk_id=None, opening_amount=0, idempotency_key) -> SessionInfo`
 
 Open a session of the cash desk with the cash in the drawer.
@@ -178,15 +218,31 @@ The payments of a charge, oldest first.
 
 #### `price_for(*, actor, code, price_list_id=None) -> PriceItemInfo | None`
 
-The active item of a code (the appointment type's billing code), or ``None``.
+The active item of a code (the appointment type's billing code) with its amount today, or ``None``.
 
 - **Autorização:** leitura da tabela de preços.
 - **Erros:** NotFound para tabela ilegível ou sem tabela padrão.
 - **Efeitos:** nenhum.
 
+#### `price_history(*, actor, item_id) -> tuple[PriceChangeInfo, ...]`
+
+The prices of an item, newest first, down to the amount it was created with (#212).
+
+- **Autorização:** leitura da tabela de preços.
+- **Erros:** NotFound para item inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `price_item(*, actor, item_id) -> PriceItemInfo`
+
+One item of a price list, active or not, with the amount in force today and the next change.
+
+- **Autorização:** leitura da tabela de preços.
+- **Erros:** NotFound para item inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `price_items(*, actor, price_list_id=None, query='', active_only=True) -> tuple[PriceItemInfo, ...]`
 
-Items of a price list (the default one when not informed), by code.
+Items of a price list (the default one when not informed), by code, with the amount in force today.
 
 - **Autorização:** leitura da tabela de preços.
 - **Erros:** NotFound para tabela ilegível ou sem tabela padrão; InvalidInput para busca longa demais.
@@ -216,12 +272,20 @@ The panels other apps add to the receipt page, in order; only active apps.
 - **Erros:** NotFound para recibo inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
-#### `receipts(*, actor, charge_id=None, year=None, cursor=None, page_size=50) -> Page[ReceiptInfo]`
+#### `receipts(*, actor, charge_id=None, year=None, cursor=None, page_size=50, number='', patient_ids=None, start=None, end=None) -> Page[ReceiptInfo]`
 
-Receipts of the desks the actor reads, newest first, by charge or year.
+Receipts of the desks the actor reads, newest first, by charge, year, number, patients or period (#215).
 
 - **Autorização:** leitura de cada caixa.
-- **Erros:** InvalidInput para ano, cursor ou tamanho inválidos.
+- **Erros:** InvalidInput para ano, número, pacientes, datas, cursor ou tamanho inválidos.
+- **Efeitos:** nenhum.
+
+#### `receipts_report(*, actor, start, end, desk_id=None) -> ReceiptsReport`
+
+The payments received in a period of local days, with gross, reversed and net and their breakdowns (#216).
+
+- **Autorização:** leitura de cada caixa (e da agenda, para o profissional).
+- **Erros:** NotFound para quem não lê caixa nenhum ou caixa ilegível; InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
 - **Efeitos:** nenhum.
 
 #### `receivables(*, actor, as_of=None) -> ReceivablesReport`
@@ -232,12 +296,12 @@ Open balances of the charges by days overdue: to come, 1–30, 31–60, 61–90 
 - **Erros:** InvalidInput para data inválida.
 - **Efeitos:** nenhum.
 
-#### `register_payment(*, actor, charge_id, method, amount, expected_revision, idempotency_key, installments=1, authorization_code='', issue_receipt=True) -> PaymentInfo`
+#### `register_payment(*, actor, charge_id, method, amount, expected_revision, idempotency_key, installments=1, authorization_code='', issue_receipt=True, tendered_amount=None) -> PaymentInfo`
 
 Receive a payment of a charge in the open session of its desk and settle the title in the ledger.
 
 - **Autorização:** alteração no caixa da conta.
-- **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de uma só no crédito) ou código de autorização inválidos; Conflict("not_open") para conta em rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
+- **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de uma só no crédito), código de autorização inválido, ou valor entregue em forma que não é dinheiro ou menor que o valor; Conflict("not_open") para conta em rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
 - **Efeitos:** grava o pagamento, a baixa no livro, o total pago e a situação da conta; publica ``payment_registered`` e, ao quitar, ``charge_paid``; com ``issue_receipt``, emite o recibo na mesma transação. A mesma chave devolve o já registrado.
 
 #### `remove_item(*, actor, charge_id, item_id, expected_revision) -> ChargeDetail`
@@ -248,13 +312,21 @@ Remove a line of a draft charge, with CAS on the charge.
 - **Erros:** NotFound; Forbidden; Conflict("not_draft") ou Conflict("stale_revision").
 - **Efeitos:** exclusão lógica do item e novo total.
 
-#### `reverse_payment(*, actor, payment_id, reason, expected_revision) -> PaymentInfo`
+#### `rename_desk(*, actor, desk_id, name, expected_revision) -> DeskInfo`
+
+Rename a cash desk, with CAS (#219); its book, accounts and access stay as they are.
+
+- **Autorização:** a capacidade ``access.manage`` e alteração do caixa.
+- **Erros:** Forbidden; NotFound para caixa inexistente, de outra organização ou ilegível; InvalidInput para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+- **Efeitos:** grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+
+#### `reverse_payment(*, actor, payment_id, reason, expected_revision, void_receipt=False) -> PaymentInfo`
 
 Reverse a payment: the settlement is reversed in the ledger and the charge is open again.
 
 - **Autorização:** alteração no caixa da conta.
-- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("receipt_not_voided") com recibo vivo, Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected").
-- **Efeitos:** grava o estorno, estorna a baixa, recalcula a conta e publica ``payment_reversed``. Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("receipt_not_voided") com recibo vivo e sem ``void_receipt``, Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected"). Recusado, nada muda.
+- **Efeitos:** grava o estorno (e, com ``void_receipt``, a anulação do recibo, publicando ``receipt_voided``), estorna a baixa, recalcula a conta e publica ``payment_reversed``. Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
 
 #### `session_report(*, actor, session_id) -> SessionReport`
 
@@ -288,13 +360,21 @@ Create the default price list and cash desk, and prepare the ledger book for the
 - **Erros:** Forbidden; InvalidInput para nome inválido ou mais de 20 grupos; Conflict("already_set_up") com um caixa padrão criado por outra chave; Unavailable com o livro contábil desativado.
 - **Efeitos:** cria o livro padrão (se faltar), aplica o plano de serviços, cria as contas e vincula as chaves do financeiro; cria a tabela de preços e o caixa padrão (privados, do ator), dá ao papel ``member`` leitura e alteração das duas tabelas, concede leitura aos grupos de leitura, leitura e alteração do caixa aos de escrita e alteração da tabela de preços aos gestores de preço. A mesma chave devolve o já criado.
 
+#### `unbilled_appointments(*, actor, patient_id=None, start=None, end=None, limit=50) -> tuple[UnbilledAppointment, ...]`
+
+The private appointments seen ("Realizada") with no live charge, newest first (#213).
+
+- **Autorização:** leitura de um caixa e, de cada consulta, a da agenda dela.
+- **Erros:** NotFound para quem não lê caixa nenhum; InvalidInput para datas sem fuso ou limite fora de 1 a 200.
+- **Efeitos:** nenhum.
+
 #### `update_price_item(*, actor, item_id, changes, expected_revision) -> PriceItemInfo`
 
-Change the description, amount or activity of a price item, with CAS (the code never changes).
+Change the description or activity of a price item, with CAS (the code never changes).
 
 - **Autorização:** alteração na tabela de preços.
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("stale_revision").
-- **Efeitos:** grava só os campos que mudaram; contas já confirmadas não mudam.
+- **Efeitos:** grava só os campos que mudaram; contas já criadas não mudam.
 
 #### `verify_receipt(*, actor, receipt_id) -> bool`
 
@@ -325,6 +405,36 @@ One bucket of the receivables; ``due_from`` and ``due_to`` (both included, ``Non
 | `count` | `int` |
 | `due_from` | `date | None` |
 | `due_to` | `date | None` |
+
+### `AppointmentBilling`
+
+What "Receber" of an appointment would bill (#213): the item of its billing code and the charge it has.
+
+| Campo | Tipo |
+|---|---|
+| `appointment` | `ChargeAppointmentInfo` |
+| `patient_id` | `UUID` |
+| `payment_kind` | `str` |
+| `billing_code` | `str` |
+| `description` | `str` |
+| `amount` | `int | None` |
+| `charge_id` | `UUID | None` |
+| `charge_code` | `str` |
+
+### `ChargeAppointmentInfo`
+
+The appointment a charge came from, read through the scheduling service as the actor reads it (#213).
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `readable` | `bool` |
+| `code` | `str` |
+| `starts_at` | `datetime | None` |
+| `status` | `str` |
+| `professional_id` | `UUID | None` |
+| `professional_name` | `str` |
+| `professional_council` | `str` |
 
 ### `ChargeDetail`
 
@@ -358,6 +468,7 @@ One bucket of the receivables; ``due_from`` and ``due_to`` (both included, ``Non
 | `cancelled_at` | `datetime | None` |
 | `cancel_reason` | `str` |
 | `revision` | `int` |
+| `cancelled_by_id` | `UUID | None` |
 
 ### `ChargeItemInfo`
 
@@ -404,7 +515,19 @@ A panel on the charge page, after the app's own content.
 | `visible` | `Callable[..., bool] | None` |
 | `context` | `Callable[..., Mapping[str, Any]] | None` |
 
+### `ClosingCheck`
+
+What closing the session would record (#214), before closing it.
+
+| Campo | Tipo |
+|---|---|
+| `session` | `SessionInfo` |
+| `conference` | `tuple[MethodCount, ...]` |
+| `open_charges` | `int` |
+
 ### `DailySummary`
+
+One local day: ``received`` is the net (payments not reversed), ``gross`` all the payments received that day and ``reversed`` those of them reversed since (#216): gross − reversed = received.
 
 | Campo | Tipo |
 |---|---|
@@ -415,6 +538,9 @@ A panel on the charge page, after the app's own content.
 | `charges_created` | `int` |
 | `charged` | `int` |
 | `open_due` | `int` |
+| `gross` | `int` |
+| `cancelled` | `int` |
+| `cancelled_total` | `int` |
 
 ### `DeskInfo`
 
@@ -428,6 +554,17 @@ A panel on the charge page, after the app's own content.
 | `revision` | `int` |
 | `writable` | `bool` |
 | `fiscal_issuer` | `str` |
+
+### `MethodCount`
+
+One line of the check of a cash session (#214): what the method should have, what was informed, the gap.
+
+| Campo | Tipo |
+|---|---|
+| `method` | `str` |
+| `expected` | `int` |
+| `counted` | `int | None` |
+| `difference` | `int | None` |
 
 ### `MethodTotal`
 
@@ -509,8 +646,26 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `reverse_reason` | `str` |
 | `ledger_settlement_id` | `UUID | None` |
 | `revision` | `int` |
+| `tendered_amount` | `int | None` |
+| `change` | `int` |
+
+### `PriceChangeInfo`
+
+One price of an item in its history (#212); ``valid_from`` ``None`` is the amount it was created with.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `item_id` | `UUID` |
+| `amount` | `int` |
+| `valid_from` | `date | None` |
+| `changed_by_id` | `UUID | None` |
+| `recorded_at` | `datetime` |
+| `in_force` | `bool` |
 
 ### `PriceItemInfo`
+
+An item of a price list with the amount in force today (#212).
 
 | Campo | Tipo |
 |---|---|
@@ -521,6 +676,9 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `amount` | `int` |
 | `is_active` | `bool` |
 | `revision` | `int` |
+| `valid_from` | `date | None` |
+| `next_amount` | `int | None` |
+| `next_valid_from` | `date | None` |
 
 ### `PriceListInfo`
 
@@ -558,6 +716,15 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `void_reason` | `str` |
 | `voided_at` | `datetime | None` |
 | `revision` | `int` |
+| `issuer_address` | `str` |
+| `issuer_phone` | `str` |
+| `charge_code` | `str` |
+| `charge_total` | `int | None` |
+| `balance` | `int | None` |
+| `installments` | `int` |
+| `appointment_code` | `str` |
+| `service_at` | `datetime | None` |
+| `patient_id` | `UUID | None` |
 
 ### `ReceiptPanel`
 
@@ -573,6 +740,27 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `visible` | `Callable[..., bool] | None` |
 | `context` | `Callable[..., Mapping[str, Any]] | None` |
 
+### `ReceiptsReport`
+
+The payments received in a period of local days (#216), with the breakdowns of the net.
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `gross` | `int` |
+| `reversed` | `int` |
+| `net` | `int` |
+| `by_method` | `tuple[MethodTotal, ...]` |
+| `by_professional` | `tuple[ReportTotal, ...]` |
+| `by_kind` | `tuple[ReportTotal, ...]` |
+| `charges_issued` | `int` |
+| `charged` | `int` |
+| `cancelled` | `int` |
+| `cancelled_total` | `int` |
+| `lines` | `tuple[ReportLine, ...]` |
+| `truncated` | `bool` |
+
 ### `ReceivablesReport`
 
 | Campo | Tipo |
@@ -580,6 +768,33 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `as_of` | `date` |
 | `buckets` | `tuple[AgingRow, ...]` |
 | `total` | `int` |
+
+### `ReportLine`
+
+One payment received in the period (#216), with no patient data: the charge's code only.
+
+| Campo | Tipo |
+|---|---|
+| `payment_id` | `UUID` |
+| `received_at` | `datetime` |
+| `charge_id` | `UUID` |
+| `charge_code` | `str` |
+| `method` | `str` |
+| `status` | `str` |
+| `amount` | `int` |
+| `professional` | `str` |
+| `kind` | `str` |
+
+### `ReportTotal`
+
+One row of a breakdown of the receipts report (#216): the net received of a professional or a kind.
+
+| Campo | Tipo |
+|---|---|
+| `key` | `str` |
+| `label` | `str` |
+| `amount` | `int` |
+| `count` | `int` |
 
 ### `SessionInfo`
 
@@ -598,6 +813,7 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `difference` | `int | None` |
 | `note` | `str` |
 | `revision` | `int` |
+| `conference` | `tuple[MethodCount, ...]` |
 
 ### `SessionReport`
 
@@ -609,6 +825,21 @@ A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place o
 | `withdrawals` | `int` |
 | `expected_cash` | `int` |
 | `movements` | `tuple[MovementInfo, ...]` |
+
+### `UnbilledAppointment`
+
+A completed private appointment with no active charge (#213), with the item its charge would have.
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `code` | `str` |
+| `patient_id` | `UUID` |
+| `starts_at` | `datetime` |
+| `professional_name` | `str` |
+| `billing_code` | `str` |
+| `description` | `str` |
+| `amount` | `int | None` |
 
 <!-- END GENERATED -->
 
@@ -632,7 +863,7 @@ Nunca nome nem documento do paciente ou do pagador.
 
 ## Encaixes da conta e do recibo
 
-A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -659,3 +890,8 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.2.0 | Painéis de outras apps na conta e no recibo (`register_charge_panel`, `register_receipt_panel`, `charge_panels`, `receipt_panels`, `PanelInfo`); dados fiscais do pagamento (`fiscal_data`, `PaymentFiscalData`) e emitente fiscal do caixa (`set_fiscal_issuer`, `fiscal_issuer` no fim de `DeskInfo`, com padrão) |
 | 0.4.0 | Encaixes da conta e do recibo (#177): `med_finance.charge_panels` e `med_finance.receipt_panels`, desenhados junto com os painéis de `register_charge_panel` e `register_receipt_panel`; "Receber" passa a ser a contribuição `med_finance.collect` ao encaixe `med_scheduling.appointment_actions` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_charge_panel` (use `med_finance.charge_panels`) e `register_receipt_panel` (use `med_finance.receipt_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `charge_panels` e `receipt_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
+| 0.5.0 | Preço com vigência (#212): `change_price`, `price_item`, `price_history` e `PriceChangeInfo`; `valid_from`, `next_amount` e `next_valid_from` no fim de `PriceItemInfo`, com padrão, e `amount` passa a ser o valor que vale hoje; um `amount` em `update_price_item` vira vigência a partir de hoje; código repetido em `add_price_item` é `Conflict("duplicate_code")` (era `integrity_conflict`) com a mensagem que diz o código |
+| 0.5.0 | Conta ligada à consulta (#213): `appointment_billing` (`AppointmentBilling`), `charge_appointment` (`ChargeAppointmentInfo`) e `unbilled_appointments` (`UnbilledAppointment`); `create_charge` recusa a segunda conta viva da consulta com `Conflict("appointment_charged")` e a consulta cancelada ou com falta; `charge_for_appointment` devolve a conta viva da consulta, feita por qualquer caminho, e cria outra, sem a origem, depois de cancelada a primeira |
+| 0.5.0 | Recibo completo e buscas (#215): `issuer_address`, `issuer_phone`, `charge_code`, `charge_total`, `balance`, `installments`, `appointment_code`, `service_at` e `patient_id` no fim de `ReceiptInfo`, com padrão (vazios num recibo anterior); o recibo do paciente pagador leva o CPF dele em `payer_document`; `charges(patient_ids=, code=)` e `receipts(number=, patient_ids=, start=, end=)`, com padrão |
+| 0.5.0 | Caixa conferido por forma e estorno num passo (#214): `close_session(counted_by_method=)` e `closing_check` (`ClosingCheck`), com `MethodCount` e `conference` no fim de `SessionInfo`; `register_payment(tendered_amount=)`, com `tendered_amount` e `change` no fim de `PaymentInfo`; `reverse_payment(void_receipt=)` anula o recibo vivo com o mesmo motivo na mesma transação; `cancelled_by_id` no fim de `ChargeInfo`. Tudo com padrão: quem chama como antes recebe o mesmo |
+| 0.5.0 | Relatório de recebimentos (#216): `receipts_report` (`ReceiptsReport`, `ReportTotal`, `ReportLine`); `gross`, `cancelled` e `cancelled_total` no fim de `DailySummary`, com padrão, e `charges_created` e `charged` deixam de contar as contas canceladas |

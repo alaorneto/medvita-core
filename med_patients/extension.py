@@ -184,6 +184,7 @@ TIMELINE_PROVIDERS = Registry("timeline provider")
 DATA_PROVIDERS = Registry("patient data provider")
 SETUP_STEPS = Registry("setup step")
 PORTAL_PATIENTS = Registry("portal patients resolver")
+CLINIC_TIMEZONES = Registry("clinic time zone")
 REGISTRIES = [
     CONSENT_PURPOSES,
     RETENTION_GUARDS,
@@ -191,6 +192,7 @@ REGISTRIES = [
     DATA_PROVIDERS,
     SETUP_STEPS,
     PORTAL_PATIENTS,
+    CLINIC_TIMEZONES,
 ]
 
 
@@ -252,6 +254,20 @@ def register_portal_patients(code: str, resolver: Callable[..., Any]) -> Callabl
     if not callable(resolver):
         raise TypeError("register_portal_patients takes a callable.")
     return PORTAL_PATIENTS.add(code, resolver, caller=_caller_label())
+
+
+def register_clinic_timezone(code: str, provider: Callable[..., str | None]) -> Callable[..., str | None]:
+    """Say which time zone the clinic's clock keeps (the scheduling's practice, #217).
+
+    ``provider(*, actor)`` returns the IANA name of the clinic's zone, read with its own app's
+    service, or ``None`` when the actor's organization has none (no practice set up, none readable).
+    The pages of the suite show their hours in the first zone a provider of an active app gives
+    (``clock.clinic_timezone``); a provider that fails, or gives a name the server does not know, is
+    skipped.
+    """
+    if not callable(provider):
+        raise TypeError("register_clinic_timezone takes a callable.")
+    return CLINIC_TIMEZONES.add(code, provider, caller=_caller_label())
 
 
 def call_safely(code: str, function: Callable[..., Any], **arguments: Any) -> tuple[bool, Any]:

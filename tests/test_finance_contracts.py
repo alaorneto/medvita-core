@@ -55,6 +55,43 @@ def test_price_item_follows_the_price_list(skeleton_db):
     )
 
 
+def test_price_change_follows_the_price_list(skeleton_db):
+    """The history of prices (#212) is read and written as its price list."""
+    from applications.med_finance.models import PriceChange, PriceItem, PriceList
+
+    for label in APPS:
+        open_app(label)
+    scenario = build_service_scenario(PriceChange, slug="derived-pricechange")
+
+    def make_list(*, organization, owner):
+        row = PriceList(organization=organization, owner=owner, visibility="private", name=f"T{next(NUMBERS)}")
+        row.save()
+        return row
+
+    def make_change(price_list):
+        item = PriceItem(
+            organization=price_list.organization,
+            price_list=price_list,
+            code=f"C{next(NUMBERS)}",
+            description="Consulta",
+            amount=1,
+        )
+        item.save()
+        row = PriceChange(
+            organization=price_list.organization,
+            price_list=price_list,
+            item=item,
+            amount=2,
+            valid_from=date(2026, 12, 1),
+        )
+        row.save()
+        return row
+
+    assert_derived_access_contract(
+        child_model=PriceChange, make_anchor=make_list, make_child=make_change, scenario=scenario
+    )
+
+
 def desk_maker():
     from applications.med_finance.models import CashDesk
 

@@ -187,6 +187,25 @@ def typed_slots(
     return [(start, end, kinds) for start, (end, kinds) in sorted(found.items())]
 
 
+def covered(
+    starts: Iterable[datetime], *, slot_minutes: int, appointments: Iterable[tuple[datetime, datetime]]
+) -> list[tuple[datetime, datetime]]:
+    """The times of the grid an appointment takes without starting on them, by start (#209).
+
+    A 45-minute appointment at 10:00 on a grid of 30 minutes takes 10:00 (where it shows) and
+    10:30: the board shows 10:30 as taken instead of leaving it out. A time an appointment starts
+    on is that appointment's, and a time no appointment touches is free or blocked, never here.
+    """
+    spans = list(appointments)
+    begins = {start for start, _end in spans}
+    step = timedelta(minutes=slot_minutes)
+    return [
+        (start, start + step)
+        for start in sorted(set(starts))
+        if start not in begins and overlaps(start, start + step, spans)
+    ]
+
+
 def compute_slots(**arguments: Any) -> list[tuple[datetime, datetime]]:
     """Free ``(start, end)`` pairs: ``typed_slots`` without the kinds of each window."""
     return [(start, end) for start, end, _kinds in typed_slots(**arguments)]

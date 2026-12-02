@@ -157,3 +157,159 @@ def test_authorization_and_isolation(ready):
         assert service().charge(actor=doctor, charge_id=charge.sysid).writable is False
         with pytest.raises(Forbidden):
             service().cancel_charge(actor=doctor, charge_id=charge.sysid, reason="x", expected_revision=charge.revision)
+
+
+# ------------------------------------------------------------------ prices over time (#212)
+
+
+def at(moment):
+    """The clock of the services on ``moment`` (the day of a charge is the local day it is created)."""
+    from unittest import mock
+
+    return mock.patch("django.utils.timezone.now", return_value=moment)
+
+
+def test_the_price_in_force_is_chosen_by_the_day():
+    """Unit: the latest change on or before the day; on the same day the last one recorded wins."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from ..service_api import _price_on
+
+    item = SimpleNamespace(amount=35000)
+    changes = [
+        SimpleNamespace(valid_from=date(2026, 12, 1), amount=38000),
+        SimpleNamespace(valid_from=date(2026, 12, 1), amount=37000),
+        SimpleNamespace(valid_from=date(2026, 12, 10), amount=40000),
+        SimpleNamespace(valid_from=date(2026, 12, 10), amount=41000),
+    ]
+    assert _price_on(item, changes, date(2026, 11, 30))[:2] == (35000, None)
+    assert _price_on(item, changes, date(2026, 12, 1))[:2] == (37000, date(2026, 12, 1))
+    amount, since, upcoming = _price_on(item, changes, date(2026, 12, 9))
+    assert (amount, since, upcoming.amount) == (37000, date(2026, 12, 1), 41000)
+    assert _price_on(item, changes, date(2026, 12, 10))[:2] == (41000, date(2026, 12, 10))
+
+
+def test_a_new_price_holds_from_its_day_and_old_charges_keep_theirs(ready):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    patient = new_patient(ready)
+    now = timezone.now()
+    today = ready.today()  # The clinic's day (#217), the one a charge takes.
+    with ready.as_user(ready.a.finance) as actor:
+        item = service().add_price_item(
+            actor=actor, code="consulta", description="Consulta médica", amount=35000, idempotency_key="consulta"
+        )
+    with at(now - timedelta(days=1)):
+        yesterday = create(ready, patient, key="yesterday", items=(ChargeItemInput(code="consulta"),)).charge
+    with ready.as_user(ready.a.finance) as actor:
+        changed = service().change_price(
+            actor=actor, item_id=item.sysid, amount=38000, valid_from=today, idempotency_key="reajuste"
+        )
+        assert (changed.amount, changed.valid_from, changed.next_amount) == (38000, today, None)
+        # The same key records nothing again.
+        service().change_price(
+            actor=actor, item_id=item.sysid, amount=38000, valid_from=today, idempotency_key="reajuste"
+        )
+        scheduled = service().change_price(
+            actor=actor,
+            item_id=item.sysid,
+            amount=40000,
+            valid_from=today + timedelta(days=3),
+            idempotency_key="futuro",
+        )
+        assert (scheduled.amount, scheduled.next_amount, scheduled.next_valid_from) == (
+            38000,
+            40000,
+            today + timedelta(days=3),
+        )
+        history = service().price_history(actor=actor, item_id=item.sysid)
+    assert [(row.amount, row.in_force) for row in history] == [(40000, False), (38000, True), (35000, False)]
+    assert history[-1].valid_from is None
+    fresh = create(ready, patient, key="today", items=(ChargeItemInput(code="consulta"),)).charge
+    assert (yesterday.total, fresh.total) == (35000, 38000)
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().charge(actor=actor, charge_id=yesterday.sysid).charge.total == 35000
+        assert service().price_for(actor=actor, code="consulta").amount == 38000
+    # The future price holds only from its day on.
+    with at(now + timedelta(days=3)):
+        later = create(ready, patient, key="later", items=(ChargeItemInput(code="consulta"),)).charge
+        with ready.as_user(ready.a.reception) as actor:
+            assert service().price_for(actor=actor, code="consulta").amount == 40000
+    assert later.total == 40000
+
+
+def test_a_price_change_is_refused_when_wrong(ready):
+    from datetime import timedelta
+
+    today = ready.today()  # The clinic's day (#217), the one a charge takes.
+    with ready.as_user(ready.a.finance) as actor:
+        item = service().add_price_item(
+            actor=actor, code="consulta", description="Consulta", amount=35000, idempotency_key="consulta"
+        )
+        for amount in (-1, 1.5, "380"):
+            with pytest.raises(InvalidInput) as refused:
+                service().change_price(
+                    actor=actor, item_id=item.sysid, amount=amount, valid_from=today, idempotency_key=f"a{amount}"
+                )
+            assert "amount" in refused.value.errors
+        service().change_price(
+            actor=actor, item_id=item.sysid, amount=38000, valid_from=today + timedelta(days=5), idempotency_key="f"
+        )
+        # Before the latest vigency: refused, and nothing recorded.
+        with pytest.raises(InvalidInput) as refused:
+            service().change_price(
+                actor=actor, item_id=item.sysid, amount=39000, valid_from=today, idempotency_key="past"
+            )
+        assert "valid_from" in refused.value.errors
+        with pytest.raises(InvalidInput):
+            service().change_price(
+                actor=actor, item_id=item.sysid, amount=39000, valid_from="2026-12-01", idempotency_key="text"
+            )
+        assert len(service().price_history(actor=actor, item_id=item.sysid)) == 2
+    # Who only reads the prices does not change them; another organization does not see the item.
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().price_item(actor=actor, item_id=item.sysid).amount == 35000
+        with pytest.raises(Forbidden):
+            service().change_price(
+                actor=actor, item_id=item.sysid, amount=1, valid_from=today + timedelta(days=9), idempotency_key="r"
+            )
+        with pytest.raises(Forbidden):
+            service().update_price_item(
+                actor=actor, item_id=item.sysid, changes=(("is_active", False),), expected_revision=item.revision
+            )
+    with ready.as_user(ready.b.finance, ready.org_b) as outsider:
+        with pytest.raises(NotFound):
+            service().price_history(actor=outsider, item_id=item.sysid)
+        with pytest.raises(NotFound):
+            service().change_price(actor=outsider, item_id=item.sysid, amount=1, valid_from=today, idempotency_key="b")
+
+
+def test_a_deactivated_item_comes_back_and_its_code_is_never_taken_twice(ready):
+    patient = new_patient(ready)
+    with ready.as_user(ready.a.finance) as actor:
+        item = service().add_price_item(
+            actor=actor, code="consulta", description="Consulta", amount=35000, idempotency_key="consulta"
+        )
+        off = service().update_price_item(
+            actor=actor, item_id=item.sysid, changes=(("is_active", False),), expected_revision=item.revision
+        )
+        assert service().price_for(actor=actor, code="consulta") is None
+        # The code stays the item's, active or not: the conflict says which code.
+        with pytest.raises(Conflict) as repeated:
+            service().add_price_item(
+                actor=actor, code="consulta", description="Outra", amount=38000, idempotency_key="again"
+            )
+        assert repeated.value.code == "duplicate_code"
+        assert str(repeated.value.detail) == "Já existe um item com o código consulta."
+        assert [row.code for row in service().price_items(actor=actor, active_only=False)] == ["C1", "consulta"]
+    with pytest.raises(InvalidInput):
+        create(ready, patient, key="off", items=(ChargeItemInput(code="consulta"),))
+    with ready.as_user(ready.a.finance) as actor:
+        on = service().update_price_item(
+            actor=actor, item_id=item.sysid, changes=(("is_active", True),), expected_revision=off.revision
+        )
+        assert on.is_active and service().price_for(actor=actor, code="consulta").amount == 35000
+    assert create(ready, patient, key="on", items=(ChargeItemInput(code="consulta"),)).charge.total == 35000

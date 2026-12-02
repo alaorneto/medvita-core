@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format %}{% block title %}{{ header.code }} · {% translate "Impressão" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_clock %}{% block title %}{{ header.code }} · {% translate "Impressão" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <p class="med-records-no-print mb-4"><a href="{% url 'med_records:document' organization_id header.sysid %}">{% translate "Voltar ao documento" %}</a> · {% translate "Use a impressão do navegador (Ctrl+P)." %}</p>
@@ -8,6 +8,6 @@
 <div class="clinical-text mb-6">{{ info.body }}</div>
 <p>{% if practice.city %}{{ practice.city }}, {% endif %}{{ header.issued_at|moment:"date" }}</p>
 <div class="signature-block"><p class="signature-line">{{ header.author_name }}{% if header.author_council %} · {{ header.author_council }}{% endif %}</p><p class="helptext">{% translate "Assinatura e carimbo" %}</p></div>
-<footer class="mt-6 helptext"><p>{% translate "Documento" %} <span translate="no">{{ header.code }}</span> · {% translate "Código de verificação:" %} <span class="seal-digest" translate="no">{{ header.seal_digest }}</span></p><p>{% translate "Sem assinatura digital ICP-Brasil." %}</p>{% if info.notice %}<p>{{ info.notice }}</p>{% endif %}</footer>
+<footer class="mt-6 helptext"><p>{% translate "Documento" %} <span translate="no">{{ header.code }}</span> · {% translate "Código de verificação:" %} <span class="seal-digest" translate="no">{{ header.seal_digest }}</span></p><p>{% blocktranslate with when=header.issued_at|moment zone=header.issued_at|zone_label %}Assinado em {{ when }} ({{ zone }}).{% endblocktranslate %}</p><p>{% translate "Sem assinatura digital ICP-Brasil." %}</p>{% if info.notice %}<p>{{ info.notice }}</p>{% endif %}</footer>
 </article>
 {% endblock %}

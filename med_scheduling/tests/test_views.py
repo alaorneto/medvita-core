@@ -75,6 +75,7 @@ def test_every_page_renders_safe_html(ready, subtests):
         "schedule-days": url(ready, "schedule-days", ready.schedule.sysid),
         "schedule-types": url(ready, "schedule-types", ready.schedule.sysid),
         "schedule-online": url(ready, "schedule-online", ready.schedule.sysid),
+        "schedule-access": url(ready, "schedule-access", ready.schedule.sysid),
         "period-edit": url(ready, "period-edit", ready.schedule.sysid, grid(ready)[0].sysid),
         "day-exception": url(ready, "day-exception", ready.schedule.sysid) + f"?date={ready.monday:%Y-%m-%d}",
         "setup": url(ready, "setup"),
@@ -85,7 +86,9 @@ def test_every_page_renders_safe_html(ready, subtests):
             assert_safe(client.get(address))
 
 
-def test_book_and_attend_through_the_pages(ready):
+def test_book_and_attend_through_the_pages(ready, monkeypatch):
+    # Monday morning on the practice's clock: the arrival is registered on the day (#205).
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8))
     client = client_for(ready.a.reception)
     query = {
         "patient": ready.patient.sysid,
@@ -136,7 +139,8 @@ def test_book_and_attend_through_the_pages(ready):
     assert client.get(url(ready, "cancel", row.sysid)).status_code == 404  # Nothing left to cancel.
 
 
-def test_final_transitions_ask_first(ready):
+def test_final_transitions_ask_first(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8))  # The day of the arrival (#205).
     appointment = book(ready, 9)
     client = client_for(ready.a.reception)
     page = assert_safe(client.get(url(ready, "appointment", appointment.sysid)))
@@ -176,8 +180,8 @@ def test_reschedule_through_the_page(ready, subtests):
         assert at(ready, 11) in offered and at(ready, 10) not in offered and at(ready, 9) not in offered
         assert re.search(r"<details[^>]*appointment-change[^>]* open", html)
         assert "Remarcar para 11:00" in html and "data-slot-submit" in html
-        following = (ready.monday + timedelta(days=1)).isoformat()
-        assert f"day={following}" in html  # The next day, in the same picker.
+        following = (ready.monday + timedelta(days=7)).isoformat()
+        assert f"day={following}" in html  # The next day with a grid (Mondays, #206), in the same picker.
     with subtests.test("a time already taken is refused"):
         response = client.post(
             url(ready, "reschedule", appointment.sysid),
@@ -348,7 +352,8 @@ def test_the_appointment_takes_the_color_of_its_type(ready, subtests, monkeypatc
         assert set(colors(day).values()) == {"gray"}
 
 
-def test_start_and_complete_through_the_pages(ready):
+def test_start_and_complete_through_the_pages(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8))  # The day of the arrival (#205).
     appointment = book(ready, 9)
     client = client_for(ready.a.reception)
     for name, status in (("check_in", "arrived"), ("start", "in_progress"), ("complete", "completed")):
@@ -701,6 +706,168 @@ def test_booking_from_the_waitlist_keeps_the_kind_of_the_entry(ready):
     assert (row.appointment_type_id, row.ends_at) == (ready.kind.sysid, at(ready, 9, 45))
 
 
+# ------------------------------------------------------ changing the schedule of the booking (#204)
+
+
+def second_schedule(ready, name="A Agenda da Nutri", *kinds):
+    """A schedule first in the list (by name), the reception writes, Mondays 08:00-12:00, taking ``kinds``."""
+    service = SchedulingService()
+    with ready.as_user(ready.a.admin) as admin:
+        professional = service.register_professional(
+            actor=admin, display_name=f"Profissional {name}", idempotency_key=name
+        )
+        other = service.create_schedule(
+            actor=admin,
+            name=name,
+            professional_id=professional.sysid,
+            writer_group_ids=(ready.a.groups["reception"],),
+            idempotency_key=name,
+        )
+    with ready.as_user(ready.a.reception) as actor:
+        service.set_availability(
+            actor=actor,
+            schedule_id=other.sysid,
+            rules=(AvailabilityRuleInput(0, 8 * 60, 12 * 60, date(2026, 1, 1)),),
+            expected_revision=other.revision,
+        )
+        other = service.schedule(actor=actor, schedule_id=other.sysid)
+        if kinds:
+            service.set_schedule_types(
+                actor=actor,
+                schedule_id=other.sysid,
+                types=tuple(ScheduleTypeInput(kind.sysid) for kind in kinds),
+                expected_revision=other.revision,
+            )
+    return other
+
+
+def schedule_picked(html):
+    select = re.search(r'<select name="schedule".*?</select>', html, re.S).group(0)
+    return re.search(r'<option value="([^"]+)"[^>]*selected', select).group(1)
+
+
+def test_changing_the_schedule_brings_its_kinds_without_an_error(ready, subtests):
+    """B4: the kinds of the old schedule stayed on the page until a refused "Ver horários"."""
+    assessment = add_kind(ready, code="avaliacao", name="Avaliação", duration_minutes=45, payment_kind="private")
+    follow_up = add_kind(ready, code="retorno", name="Retorno", duration_minutes=20, payment_kind="private")
+    nutri = second_schedule(ready, "A Agenda da Nutri", assessment, follow_up)
+    take(ready, (ready.kind, None), (follow_up, None))
+    client = client_for(ready.a.reception)
+    base = {"patient": ready.patient.sysid, "day": ready.monday.isoformat()}
+
+    with subtests.test("the page opens on the first schedule, with its kinds"):
+        html = assert_safe(client.get(url(ready, "book"), {"patient": ready.patient.sysid}))
+        assert schedule_picked(html) == str(nutri.sysid)
+        assert offered_kinds(html) == ["Avaliação · 45 min", "Retorno · 20 min"]
+        assert f'name="types_of" value="{nutri.sysid}"' in html and "data-schedule-refresh" in html
+    with subtests.test("another schedule that takes the kind: the free times, without the message of the kind"):
+        asked = {**base, "types_of": nutri.sysid, "schedule": ready.schedule.sysid, "appointment_type": follow_up.sysid}
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert "não atende este tipo" not in html and "error-summary" not in html
+        assert offered_kinds(html) == ["Consulta · 30 min", "Retorno · 20 min"] and duration_shown(html) == "20"
+        assert at(ready, 9) in offered_slots(html) and f'name="types_of" value="{ready.schedule.sysid}"' in html
+    with subtests.test("another schedule that does not take the kind: the field comes empty, without an error"):
+        asked = {
+            **base,
+            "types_of": nutri.sysid,
+            "schedule": ready.schedule.sysid,
+            "appointment_type": assessment.sysid,
+        }
+        response = client.get(url(ready, "book"), asked)
+        html = assert_safe(response)
+        assert "não atende este tipo" not in html and "error-summary" not in html and 'name="slot"' not in html
+        assert offered_kinds(html) == ["Escolha o tipo de atendimento", "Consulta · 30 min", "Retorno · 20 min"]
+        assert re.search(r'<option value="" selected>Escolha o tipo de atendimento</option>', html)
+        assert "não atende o tipo escolhido antes" in html and schedule_picked(html) == str(ready.schedule.sysid)
+    with subtests.test("“Trocar agenda” only updates the form, keeping the kind the new schedule takes"):
+        asked = {
+            **base,
+            "types_of": nutri.sysid,
+            "schedule": ready.schedule.sysid,
+            "appointment_type": follow_up.sysid,
+            "step": "schedule",
+        }
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert 'name="slot"' not in html and "error-summary" not in html
+        assert re.search(rf'<option value="{follow_up.sysid}" selected>Retorno · 20 min</option>', html)
+        assert f'name="types_of" value="{ready.schedule.sysid}"' in html and duration_shown(html) == "20"
+    with subtests.test("negative: a kind forced on the same schedule is still refused with the field's message"):
+        asked = {
+            **base,
+            "types_of": ready.schedule.sysid,
+            "schedule": ready.schedule.sysid,
+            "appointment_type": assessment.sysid,
+        }
+        response = client.get(url(ready, "book"), asked)
+        html = response.content.decode()
+        assert "Esta agenda não atende este tipo de atendimento. Escolha outro." in html and 'name="slot"' not in html
+        sent = client.post(url(ready, "book"), {**asked, "slot": at(ready, 9).isoformat(), "idempotency_key": "x"})
+        assert sent.status_code == 400 and booked(ready) == []
+    with subtests.test("negative: the message of no active kind is only for a schedule without one"):
+        assert "nenhum tipo de atendimento ativo" not in html
+        for kind in (assessment, follow_up):
+            current = kinds(ready)[kind.code]
+            with ready.as_user(ready.a.admin) as admin:
+                SchedulingService().update_appointment_type(
+                    actor=admin, type_id=kind.sysid, changes=(("is_active", False),), expected_revision=current.revision
+                )
+        html = assert_safe(client.get(url(ready, "book"), {**base, "schedule": nutri.sysid}))
+        assert "Esta agenda não atende nenhum tipo de atendimento ativo" in html
+
+
+def test_booking_from_the_waitlist_opens_on_a_schedule_that_takes_the_kind(ready, subtests):
+    """B8: the waitlist opened the booking on the first schedule by name, with a false message."""
+    assessment = add_kind(ready, code="avaliacao", name="Avaliação", duration_minutes=45, payment_kind="private")
+    nutri = second_schedule(ready, "A Agenda da Nutri", assessment)
+    take(ready, (ready.kind, None))
+    with ready.as_user(ready.a.reception) as actor:
+        SchedulingService().add_to_waitlist(
+            actor=actor,
+            patient_id=ready.patient.sysid,
+            appointment_type_id=ready.kind.sysid,
+            earliest_date=ready.monday,
+            idempotency_key="entry",
+        )
+    client = client_for(ready.a.reception)
+    waitlist = assert_safe(client.get(url(ready, "waitlist")))
+    link = re.search(r'href="([^"]*entry=[^"]+)"', waitlist).group(1).replace("&amp;", "&")
+    query = dict(item.split("=", 1) for item in link.split("?", 1)[1].split("&"))
+
+    with subtests.test("“Marcar” opens on the schedule that takes the kind of the entry"):
+        html = assert_safe(client.get(url(ready, "book"), query))
+        assert schedule_picked(html) == str(ready.schedule.sysid)
+        assert offered_kinds(html) == ["Consulta · 30 min"] and "nenhum tipo de atendimento ativo" not in html
+    with subtests.test("a schedule that does not take it says which one does, without an error"):
+        asked = {**query, "schedule": nutri.sysid, "types_of": ready.schedule.sysid, "day": ready.monday.isoformat()}
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert "Esta agenda não atende Consulta. Atende: Agenda da Dra. Ana." in html
+        assert "nenhum tipo de atendimento ativo" not in html and "error-summary" not in html
+        assert 'name="slot"' not in html and f'name="entry_kind" value="{ready.kind.sysid}"' in html
+    with subtests.test("back to the schedule that takes it, the free times and the booking from the entry"):
+        asked = {
+            **query,
+            "entry_kind": ready.kind.sysid,
+            "schedule": ready.schedule.sysid,
+            "types_of": nutri.sysid,
+            "day": ready.monday.isoformat(),
+        }
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert at(ready, 9) in offered_slots(html) and "error-summary" not in html
+        chosen = {**query, "schedule": ready.schedule.sysid, "day": ready.monday.isoformat()}
+        response = client.post(
+            url(ready, "book"), {**chosen, "slot": at(ready, 9).isoformat(), "idempotency_key": "from-the-list"}
+        )
+        assert response.status_code == 302
+        (row,) = booked(ready)
+        assert (row.schedule_id, row.appointment_type_id) == (ready.schedule.sysid, ready.kind.sysid)
+    with subtests.test("negative: no schedule takes the kind, and the page says so"):
+        follow_up = add_kind(ready, code="retorno", name="Retorno", duration_minutes=20, payment_kind="private")
+        asked = {**query, "appointment_type": follow_up.sysid}
+        html = assert_safe(client.get(url(ready, "book"), asked))
+        assert "Nenhuma agenda em que você marca atende Retorno." in html
+        assert "nenhum tipo de atendimento ativo" not in html
+
+
 # ------------------------------------------------------ the weekly grid: periods and their kinds
 
 MONDAY_MORNING = (0, 480, 720, ())
@@ -945,8 +1112,11 @@ def test_the_script_is_an_optional_static_file_bound_by_data_attributes(ready):
     assert 'control.closest("[data-period]")' in source
     assert source.startswith('"use strict";')
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|XMLHttpRequest", source)
-    # The one request of the script (#129): the reception asks its own address again, on the same origin.
-    assert source.count("fetch(") == 1 and 'credentials: "same-origin"' in source and "DOMParser" in source
+    # The requests of the script, on the same origin: the reception asks its own address again (#129) and
+    # the booking its own page with the schedule picked (#204).
+    assert source.count("fetch(") == 2 and source.count('credentials: "same-origin"') == 2 and "DOMParser" in source
+    assert "window.location.pathname" in source and 'query.set("step", "schedule")' in source
+    assert 'data-book-swap="kind"' in booking and "data-book-kinds" in booking
 
 
 def test_day_page_query_count_does_not_grow_with_the_periods(ready):
@@ -1025,6 +1195,21 @@ def test_the_pages_follow_the_clock_of_the_practice_not_of_the_reader(ready, sub
         assert ">09:00</time>" in html and "Maria Paciente Secreta" in html
 
 
+def test_the_accessible_names_of_the_free_hours_are_the_practice_s(ready):
+    """#217: a screen reader says the hour of the practice, not the instant in UTC the value carries."""
+    query = {
+        "patient": ready.patient.sysid,
+        "schedule": ready.schedule.sysid,
+        "appointment_type": ready.kind.sysid,
+        "day": ready.monday.isoformat(),
+    }
+    html = assert_safe(client_for(ready.a.reception).get(url(ready, "book"), query))
+    named = re.findall(r'name="slot" value="([^"]+)"[^>]* aria-label="([^"]+)">', html)
+    assert named and len(named) == html.count('name="slot"')
+    assert all(f"{datetime.fromisoformat(value).astimezone(SP):%H:%M}" == label for value, label in named)
+    assert ("09:00" in dict(named).values()) and "12:00" not in dict(named).values()
+
+
 def test_the_pages_open_before_the_practice_is_set_up(clinic):
     client = client_for(clinic.a.admin)
 
@@ -1084,9 +1269,26 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
         created = _schedules(ready)["Dr. Bruno"]
         assert response.status_code == 302 and response["Location"] == url(ready, "schedule", created.sysid)
         assert created.professional_id == _professionals(ready)["Dr. Bruno"].sysid
-        # The professional's person owns the schedule: it is theirs to change, with no group granted.
+        # The professional's person owns the schedule: it is theirs to change.
         assert _schedules(ready, ready.a.finance)["Dr. Bruno"].writable
-        assert "Dr. Bruno" not in _schedules(ready, ready.a.reception)
+    with subtests.test("born with the groups the form Nova agenda comes with (#195)"):
+        schedule = _schedules(ready)["Dr. Bruno"]
+        with ready.as_user(ready.a.admin) as actor:
+            access = SchedulingService().schedule_access(actor=actor, schedule_id=schedule.sysid)
+        suggested = assert_safe(admin.get(url(ready, "schedules")))
+        checked = set(re.findall(r'<input[^>]*name="(\w+_groups)"[^>]*value="([^"]+)"[^>]*checked', suggested))
+        assert checked == {
+            *(("writer_groups", str(group)) for group in access.writer_group_ids),
+            *(("reader_groups", str(group)) for group in access.reader_group_ids),
+        }
+        groups = ready.a.groups
+        assert set(access.writer_group_ids) == {groups["reception"]}
+        assert set(access.reader_group_ids) == {
+            groups[name] for name in ("physicians", "professionals", "finance", "clinic_admins")
+        }
+        # The reception books there; the doctor (Médico, Profissional de saúde) reads it.
+        assert _schedules(ready, ready.a.reception)["Dr. Bruno"].writable
+        assert not _schedules(ready, ready.a.doctor)["Dr. Bruno"].writable
     with subtests.test("unticked, only the professional"):
         response = admin.post(settings, _professional("Dra. Carla"))
         assert response.status_code == 302 and response["Location"] == settings
@@ -1106,6 +1308,188 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
         response = admin.post(settings, _professional("Dra. Elisa", **{"professional-create_schedule": "on"}))
         assert response.status_code == 400 and "Agenda recusada no teste." in response.content.decode()
         assert "Dra. Elisa" not in _professionals(ready)
+
+
+def _access_data(ready, writers=(), readers=(), revision=None):
+    data = {
+        "writer_groups": [str(ready.a.groups[name]) for name in writers],
+        "reader_groups": [str(ready.a.groups[name]) for name in readers],
+    }
+    if revision is not None:
+        data["revision"] = revision
+    return data
+
+
+def _access(ready, schedule_id):
+    with ready.as_user(ready.a.admin) as actor:
+        return SchedulingService().schedule_access(actor=actor, schedule_id=schedule_id)
+
+
+def test_the_access_tab_changes_the_schedule_and_its_calendar(ready, subtests):
+    """#195: who manages access changes, on the page of the schedule, who books and who only reads."""
+    schedule = ready.schedule
+    tab = url(ready, "schedule-access", schedule.sysid)
+    admin = client_for(ready.a.admin)
+    with subtests.test("the tab shows the access as it is, to who manages access"):
+        html = assert_safe(admin.get(url(ready, "schedule", schedule.sysid)))
+        assert tab in html
+        page = assert_safe(admin.get(tab))
+        assert "Grupos que marcam" in page and "Salvar o acesso" in page
+        box = re.search(rf'<input[^>]*value="{ready.a.groups["reception"]}"[^>]*>', page).group(0)
+        assert 'name="writer_groups"' in box and "checked" in box
+    with subtests.test("the finance books, the reception only reads, and the calendar follows"):
+        current = _access(ready, schedule.sysid)
+        response = admin.post(tab, _access_data(ready, ("finance",), ("reception",), current.revision))
+        assert response.status_code == 302 and response["Location"] == tab
+        changed = _access(ready, schedule.sysid)
+        assert changed.writer_group_ids == (ready.a.groups["finance"],)
+        assert changed.reader_group_ids == (ready.a.groups["reception"],)
+        assert changed.writer_user_ids == current.writer_user_ids
+        assert not _schedules(ready, ready.a.reception)[schedule.name].writable
+        assert _schedules(ready, ready.a.finance)[schedule.name].writable
+        query = {
+            "patient": ready.patient.sysid,
+            "schedule": schedule.sysid,
+            "appointment_type": ready.kind.sysid,
+            "day": ready.monday.isoformat(),
+        }
+        offered = assert_safe(client_for(ready.a.reception).get(url(ready, "book"), query))
+        assert f'value="{schedule.sysid}"' not in offered  # The reception no longer books there.
+        with ready.as_user(ready.a.finance) as actor:
+            calendars = {item.calendar_id: item for item in SchedulingService().calendars(actor=actor)}
+        assert calendars[schedule.calendar_id].writable
+    with subtests.test("back to the reception, which books as before"):
+        current = _access(ready, schedule.sysid)
+        response = admin.post(tab, _access_data(ready, ("reception",), (), current.revision))
+        assert response.status_code == 302
+        reception = client_for(ready.a.reception)
+        html = assert_safe(reception.get(url(ready, "book"), query))
+        slot = next(value for value in re.findall(r'name="slot" value="([^"]+)"', html))
+        booking = {**query, "slot": slot, "payment_kind": "private", "idempotency_key": "back"}
+        booked = reception.post(url(ready, "book"), booking, follow=True)
+        assert "Consulta marcada." in booked.content.decode()
+        assert _schedules(ready, ready.a.finance).get(schedule.name) is None
+
+
+def test_the_access_tab_is_only_for_who_manages_access(ready, subtests):
+    schedule = ready.schedule
+    tab = url(ready, "schedule-access", schedule.sysid)
+    before = _access(ready, schedule.sysid)
+    for role in ("reception", "doctor", "finance"):
+        client = client_for(getattr(ready.a, role))
+        with subtests.test("no tab and no page", role=role):
+            if role != "finance":  # The finance does not read this schedule at all.
+                assert tab not in assert_safe(client.get(url(ready, "schedule", schedule.sysid)))
+            assert client.get(tab).status_code == 404
+        with subtests.test("the direct post is refused and changes nothing", role=role):
+            response = client.post(tab, _access_data(ready, (role if role != "doctor" else "physicians",), (), 1))
+            assert response.status_code == 404
+            assert _access(ready, schedule.sysid) == before
+
+
+def test_the_access_tab_refuses_a_stale_revision(ready):
+    schedule = ready.schedule
+    tab = url(ready, "schedule-access", schedule.sysid)
+    admin = client_for(ready.a.admin)
+    seen = _access(ready, schedule.sysid).revision
+    # Somebody else changes the schedule after the page opened.
+    with ready.as_user(ready.a.admin) as actor:
+        SchedulingService().set_schedule_access(
+            actor=actor,
+            schedule_id=schedule.sysid,
+            writer_group_ids=(ready.a.groups["reception"], ready.a.groups["physicians"]),
+            reader_group_ids=(),
+            expected_revision=seen,
+        )
+    other = _access(ready, schedule.sysid)
+    response = admin.post(tab, _access_data(ready, ("finance",), (), seen), follow=True)
+    assert response.redirect_chain[-1][0] == tab
+    assert "A agenda mudou desde que a página abriu" in response.content.decode()
+    assert _access(ready, schedule.sysid) == other
+
+
+def test_organization_b_neither_sees_nor_changes_the_access_of_a(ready, subtests):
+    schedule = ready.schedule
+    before = _access(ready, schedule.sysid)
+    tab = url(ready, "schedule-access", schedule.sysid, organization=ready.org_b)
+    admin_b = client_for(ready.b.admin)
+    with subtests.test("page"):
+        assert admin_b.get(tab).status_code == 404
+    with subtests.test("post"):
+        data = {"writer_groups": [str(ready.b.groups["reception"])], "revision": before.revision}
+        assert admin_b.post(tab, data).status_code == 404
+        assert _access(ready, schedule.sysid) == before
+    with subtests.test("service"), ready.as_user(ready.b.admin, ready.org_b) as actor:
+        from skeleton.service_api import NotFound
+
+        with pytest.raises(NotFound):
+            SchedulingService().schedule_access(actor=actor, schedule_id=schedule.sysid)
+
+
+def test_the_council_by_region_on_the_settings_page(ready, subtests):
+    """#210: the nutritionist is "CRN-3 54321", the doctor "CRM-SP 123456"; CRN with a UF and no region is refused."""
+    admin = client_for(ready.a.admin)
+    settings = url(ready, "settings")
+    with subtests.test("one of UF and region shows, as the council asks"):
+        html = assert_safe(admin.get(settings))
+        region = re.search(r'<input[^>]*name="professional-council_region"[^>]*>', html).group(0)
+        state = re.search(r'<select[^>]*name="professional-council_state"[^>]*>', html).group(0)
+        assert 'data-show-when="professional-council=crefito|crfa|crn|crp"' in region
+        assert 'data-show-when="professional-council=crm|cro|coren|other"' in state
+    with subtests.test("CRN with region 3"):
+        data = _professional(
+            "Nutri Três",
+            **{
+                "professional-council": "crn",
+                "professional-council_number": "54321",
+                "professional-council_region": "3",
+            },
+        )
+        assert admin.post(settings, data).status_code == 302
+        assert _professionals(ready)["Nutri Três"].council_label == "CRN-3 54321"
+        assert "CRN-3 54321" in assert_safe(admin.get(settings))
+    with subtests.test("CRM with UF SP"):
+        data = _professional(
+            "Dr. Uefe",
+            **{"professional-council_number": "123456", "professional-council_state": "SP"},
+        )
+        assert admin.post(settings, data).status_code == 302
+        assert _professionals(ready)["Dr. Uefe"].council_label == "CRM-SP 123456"
+    with subtests.test("CRN with a UF and no region: refused on the field"):
+        data = _professional(
+            "Nutri Errada",
+            **{
+                "professional-council": "crn",
+                "professional-council_number": "54321",
+                "professional-council_state": "SP",
+            },
+        )
+        response = admin.post(settings, data)
+        assert response.status_code == 400
+        assert "organizado por região" in response.content.decode()
+        assert response.context["forms"]["professional"].errors["council_region"]
+        assert "Nutri Errada" not in _professionals(ready)
+    with subtests.test("a region out of 1 to 99: refused on the field"):
+        data = _professional(
+            "Nutri Cem",
+            **{
+                "professional-council": "crn",
+                "professional-council_number": "54321",
+                "professional-council_region": "100",
+            },
+        )
+        response = admin.post(settings, data)
+        assert response.status_code == 400 and response.context["forms"]["professional"].errors["council_region"]
+    with subtests.test("an old CRN-SP stays listed, with the warning to correct it"):
+        from ..models import Professional
+
+        with ready.as_user(ready.a.admin) as actor:
+            old = SchedulingService().register_professional(actor=actor, display_name="Nutri Antiga", council="crn")
+            row = Professional.objects.get(pk=old.sysid)
+            row.council_number, row.council_state = "54321", "SP"
+            row.save()
+        html = assert_safe(admin.get(settings))
+        assert "CRN-SP 54321" in html and "Informe a região do conselho" in html
 
 
 def test_each_calendar_has_its_own_subscription_link(ready, subtests):
@@ -1250,3 +1634,131 @@ def test_setup_page_checks_the_profile_groups(clinic):
         str(groups[key]) for key in ("professionals", "physicians", "finance", "clinic_admins")
     }
     assert form["practice_name"].value() == "Consultório"
+
+
+# ---------------------------------------------------------- #211 edit and deactivate rooms and professionals
+
+
+def _rooms(ready, active_only=False):
+    with ready.as_user(ready.a.admin) as actor:
+        return {item.name: item for item in SchedulingService().rooms(actor=actor, active_only=active_only)}
+
+
+def _edit_fields(form, current, **values):
+    """What the edit page of a professional or a room sends: the record as it is, then ``values``."""
+    data = {"revision": current.revision, **form}
+    data.update(values)
+    return {name: value for name, value in data.items() if value is not None}
+
+
+def _professional_fields(item, **values):
+    form = {
+        "display_name": item.display_name,
+        "council": item.council,
+        "council_number": item.council_number,
+        "council_state": item.council_state,
+        "council_region": item.council_region or "",
+        "specialty": item.specialty,
+        "is_active": "on" if item.is_active else None,
+    }
+    return _edit_fields(form, item, **values)
+
+
+def test_rooms_and_professionals_are_edited_and_deactivated(ready, subtests):
+    admin = client_for(ready.a.admin)
+    settings = url(ready, "settings")
+    with ready.as_user(ready.a.admin) as actor:
+        room = SchedulingService().add_room(actor=actor, name="Consultório 1", idempotency_key="room")
+    booked = book(ready, 9, room_id=room.sysid)
+    with subtests.test("the settings lead to each edit"):
+        html = assert_safe(admin.get(settings))
+        assert url(ready, "room-edit", room.sysid) in html
+        assert url(ready, "professional-edit", ready.doctor.sysid) in html
+        assert_safe(admin.get(url(ready, "room-edit", room.sysid)))
+        assert_safe(admin.get(url(ready, "professional-edit", ready.doctor.sysid)))
+    with subtests.test("a second Consultório 1 is refused on the name"):
+        data = {"form": "room", "room-name": "consultório 1 ", "room-kind": "room", "idempotency_key": "twice"}
+        response = admin.post(settings, data)
+        assert response.status_code == 400 and response.context["forms"]["room"].errors["name"]
+        assert list(_rooms(ready)) == ["Consultório 1"]
+    with subtests.test("renaming the room changes the list and the appointment shows it"):
+        current = _rooms(ready)["Consultório 1"]
+        data = _edit_fields({"name": "Consultório Azul", "kind": "room", "is_active": "on"}, current)
+        response = admin.post(url(ready, "room-edit", room.sysid), data)
+        assert response.status_code == 302 and response["Location"] == settings
+        assert "Consultório Azul" in assert_safe(admin.get(settings))
+        assert "Consultório Azul" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+    with subtests.test("renaming the professional changes the list and the appointments"):
+        with ready.as_user(ready.a.admin) as actor:
+            item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+        response = admin.post(
+            url(ready, "professional-edit", item.sysid), _professional_fields(item, display_name="Dra. Ana Souza")
+        )
+        assert response.status_code == 302
+        assert "Dra. Ana Souza" in assert_safe(admin.get(settings))
+        assert "Dra. Ana Souza" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+    with subtests.test("the deactivated room leaves the choices; the appointment keeps it"):
+        current = _rooms(ready)["Consultório Azul"]
+        data = _edit_fields({"name": current.name, "kind": "room"}, current)
+        assert admin.post(url(ready, "room-edit", room.sysid), data).status_code == 302
+        assert "Consultório Azul" not in _rooms(ready, active_only=True)
+        new_schedule = assert_safe(admin.get(url(ready, "schedules")))
+        assert f'value="{room.sysid}"' not in new_schedule
+        assert "Consultório Azul" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+        assert "Inativa" in assert_safe(admin.get(settings))
+    with subtests.test("the deactivated professional leaves the lists; the appointment stays"):
+        with ready.as_user(ready.a.admin) as actor:
+            item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+        assert (
+            admin.post(url(ready, "professional-edit", item.sysid), _professional_fields(item, is_active=None))
+        ).status_code == 302
+        assert "Dra. Ana Souza" not in {p.display_name for p in _active_professionals(ready)}
+        assert detail(ready, booked.sysid).status == "scheduled"
+
+
+def _active_professionals(ready):
+    with ready.as_user(ready.a.admin) as actor:
+        return SchedulingService().professionals(actor=actor)
+
+
+def test_the_edit_of_a_room_with_a_stale_revision_saves_nothing(ready):
+    admin = client_for(ready.a.admin)
+    with ready.as_user(ready.a.admin) as actor:
+        room = SchedulingService().add_room(actor=actor, name="Sala 1", idempotency_key="room")
+        SchedulingService().update_room(
+            actor=actor, room_id=room.sysid, changes=(("name", "Sala Um"),), expected_revision=room.revision
+        )
+    page = url(ready, "room-edit", room.sysid)
+    data = _edit_fields({"name": "Sala Antiga", "kind": "room", "is_active": "on"}, room)
+    response = admin.post(page, data, follow=True)
+    assert response.redirect_chain[-1][0] == page
+    assert "A sala mudou desde que a página abriu" in response.content.decode()
+    assert list(_rooms(ready)) == ["Sala Um"]
+
+
+def test_who_does_not_manage_the_practice_neither_sees_nor_sends_the_edits(ready, subtests):
+    with ready.as_user(ready.a.admin) as actor:
+        room = SchedulingService().add_room(actor=actor, name="Sala 1", idempotency_key="room")
+        item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+    pages = {"room": url(ready, "room-edit", room.sysid), "professional": url(ready, "professional-edit", item.sysid)}
+    posts = {
+        "room": _edit_fields({"name": "Outra", "kind": "room", "is_active": "on"}, room),
+        "professional": _professional_fields(item, display_name="Outra"),
+    }
+    doctor = client_for(ready.a.doctor)  # Reads the practice, does not change it.
+    with subtests.test("no edit link"):
+        html = assert_safe(doctor.get(url(ready, "settings")))
+        assert pages["room"] not in html and pages["professional"] not in html
+    for name, page in pages.items():
+        with subtests.test("refused", record=name):
+            assert doctor.get(page).status_code == 404
+            assert doctor.post(page, posts[name]).status_code == 404
+    other = client_for(ready.b.admin)
+    for name in pages:
+        with subtests.test("organization B", record=name):
+            address = url(ready, f"{name}-edit", room.sysid if name == "room" else item.sysid, organization=ready.org_b)
+            assert other.get(address).status_code == 404
+            assert other.post(address, posts[name]).status_code == 404
+    assert list(_rooms(ready)) == ["Sala 1"]
+    with ready.as_user(ready.a.admin) as actor:
+        assert SchedulingService().professional(actor=actor, professional_id=item.sysid).display_name == "Dra. Ana"

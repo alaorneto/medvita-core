@@ -10,7 +10,7 @@ from skeleton.service_api import InvalidInput, NotFound
 
 from ..service_api import AvailabilityRuleInput, SchedulingService
 from .booking import book, prepare
-from .helpers import Prepared, as_admin, setup_patients, setup_practice
+from .helpers import Prepared, arrival_clock, as_admin, setup_patients, setup_practice
 
 SP = ZoneInfo("America/Sao_Paulo")
 
@@ -133,7 +133,7 @@ def free_both_ways(ready, schedule):
 
 
 def step(ready, name, appointment, **extra):
-    with ready.as_user(ready.a.reception) as actor:
+    with ready.as_user(ready.a.reception) as actor, arrival_clock(name, appointment):
         return getattr(SchedulingService(), name)(
             actor=actor, appointment_id=appointment.sysid, expected_revision=appointment.revision, **extra
         )

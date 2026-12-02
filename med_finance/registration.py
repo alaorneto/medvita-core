@@ -18,7 +18,7 @@ def register_price_and_desk_tables() -> None:
     from skeleton.system.record_operations import RecordOperations, register_record_operations
     from skeleton.system.registry import TableSpec, register
 
-    from .models import CashDesk, PriceItem, PriceList
+    from .models import CashDesk, PriceChange, PriceItem, PriceList
 
     register(
         TableSpec(
@@ -40,6 +40,19 @@ def register_price_and_desk_tables() -> None:
             label=_("Itens de preço"),
             scope="organization",
             read_fields=("price_list", "code", "description", "amount", "is_active"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="price_list",
+        )
+    )
+    register(
+        TableSpec(
+            model=PriceChange,
+            description=_("Histórico de preços de um item: o valor e a data a partir da qual vale."),
+            label=_("Vigências de preço"),
+            scope="organization",
+            read_fields=("price_list", "item", "amount", "valid_from", "changed_by"),
             write_fields=(),
             sensitive_fields=(),
             expose_api=False,
@@ -114,6 +127,8 @@ def register_cash_tables() -> None:
                 "expected_amount",
                 "difference",
                 "note",
+                "expected_by_method",
+                "counted_by_method",
             ),
             write_fields=(),
             sensitive_fields=(),
@@ -184,6 +199,7 @@ def register_charges() -> None:
                 "confirmed_at",
                 "cancelled_at",
                 "cancel_reason",
+                "cancelled_by",
             ),
             write_fields=(),
             sensitive_fields=(),
@@ -251,6 +267,7 @@ def register_payments() -> None:
                 "reversed_at",
                 "reverse_reason",
                 "ledger_settlement",
+                "tendered_amount",
             ),
             write_fields=(),
             sensitive_fields=(),
@@ -301,6 +318,7 @@ def register_receipts() -> None:
                 "professional_name",
                 "professional_council",
                 "professional_tax_id",
+                "details",
                 "seal_digest",
             ),
             write_fields=(),

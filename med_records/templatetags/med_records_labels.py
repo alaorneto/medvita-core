@@ -9,6 +9,7 @@ from django import template
 from ..models import (
     AccessLog,
     Allergy,
+    Archive,
     Encounter,
     EntryTemplate,
     LabCategory,
@@ -27,6 +28,7 @@ CHOICES = {
     "allergy_status": Allergy.Status,
     "medication_status": Medication.Status,
     "access_action": AccessLog.Action,
+    "archive_kind": Archive.Kind,
     "template_kind": EntryTemplate.Kind,
     "encounter_kind": Encounter.Kind,
     "lab_category": LabCategory,
@@ -67,6 +69,7 @@ TONES = {
     # A lab order (#187): a draft, or issued as an exam request document.
     ("lab_order", "draft"): "neutral",
     ("lab_order", "issued"): "success",
+    ("lab_order", "discarded"): "neutral",  # #201: a draft its author gave up.
     # A lab result set (#188): a draft, confirmed, or corrected by a newer confirmed set.
     ("lab_results", "draft"): "neutral",
     ("lab_results", "confirmed"): "success",

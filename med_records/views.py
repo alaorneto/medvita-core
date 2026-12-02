@@ -21,15 +21,14 @@ from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from applications.med_patients.service_api import PatientService
+from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
 
 from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
-from .sections import body_mass_index
-from .service_api import ConsumptionInput, RecordsService, TemplateSectionInput
+from .sections import derived_rows, shown_decimal
+from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput
 from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
 logger = logging.getLogger(__name__)
@@ -53,7 +52,12 @@ def confirmation_page(
             "cancel_url": confirmation.cancel_url,
             "subject_label": confirmation.subject,
             "eyebrow": confirmation.eyebrow,
-            "hidden": sorted(confirmation.hidden.items()),
+            # A list goes back as one field per item, as the core's page sends it (#198: the allergies cited).
+            "hidden": [
+                (name, item)
+                for name, value in sorted(confirmation.hidden.items())
+                for item in (value if isinstance(value, list | tuple) else (value,))
+            ],
             "reason_label": confirmation.reason_label,
             "reason_required": confirmation.reason_required,
             "error": error,
@@ -77,6 +81,7 @@ def conflict_text(error: Conflict) -> str:
         "not_signed": gettext("Só um atendimento assinado recebe adendo."),
         "not_issued": gettext("Só um documento emitido é substituído."),
         "already_set_up": gettext("O prontuário já foi configurado nesta organização."),
+        "allergy": gettext("Marque a confirmação do aviso de alergia para emitir; o texto foi mantido."),
     }
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
 
@@ -94,6 +99,22 @@ def _revision(request: HttpRequest) -> int:
 
 def _key(request: HttpRequest) -> str:
     return (request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex
+
+
+# The extensions of the files the chart takes (AttachForm); the core checks the content against the extension.
+ATTACHMENT_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
+
+
+def _stored_name(base: str, upload: Any) -> str:
+    """The name kept for an uploaded file: ``base`` and the extension sent, never the name (#194).
+
+    The name sent may carry the patient's, so it is never kept; the extension is, because the core
+    accepts a file only when its content matches its extension (a name without one was always refused).
+    """
+    from pathlib import PurePath
+
+    extension = PurePath(upload.name or "").suffix.lower()
+    return base + extension if extension in ATTACHMENT_EXTENSIONS else base
 
 
 def _uuid(value: Any) -> UUID:
@@ -200,12 +221,14 @@ def _section_rows(section: Any) -> list[dict[str, Any]]:
             value = gettext("Sim") if value else gettext("Não")
         elif field.kind == "choice":
             value = str(dict(field.choices).get(value, value))
-        elif field.unit:
-            value = f"{value} {field.unit}"  # The unit never wraps away from its number.
+        else:
+            if field.kind == "decimal":
+                value = shown_decimal(value)  # Stored with a dot, read with a comma, as it is typed (#200).
+            if field.unit:
+                value = f"{value} {field.unit}"  # The unit never wraps away from its number.
         # A date stays in ISO: the template shows it with |moment.
         rows.append({"label": field.label, "value": value, "kind": field.kind, "span": span})
-    if section.section_type == "med_records.vitals" and body_mass_index(data):
-        rows.append({"label": gettext("IMC (calculado)"), "value": body_mass_index(data), "span": 12})
+    rows += [{**row, "span": 12} for row in derived_rows(section.section_type, data)]
     return rows
 
 
@@ -256,18 +279,26 @@ def _draft_rows(request: HttpRequest, organization_id: UUID, drafts: tuple[Any, 
     return rows
 
 
-@tenant_page()
+@clinic_page()
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The entry of the records (#133): find a patient, resume one's own drafts.
 
     The search goes by POST so the term (a name, a CPF) never lands in the URL, the history or a
-    server log; the page title never carries it. Who reads no clinical archive sees neither.
+    server log; the page title never carries it. Who reads no clinical archive sees neither, and
+    reads why (#218): who works in the charts may ask for an archive; anyone else reads that the
+    chart is for the health professionals, with no invitation to ask for an access it should not have.
     """
-    from skeleton.service_api.access import AccessService
-
     archives = _service().archives(actor=request.user)
-    manager = "access.manage" in AccessService().capabilities(actor=request.user)
-    context = _context(organization_id, archives=archives, manager=manager, query="", results=None, search_error="")
+    reading = _service().reading(actor=request.user)
+    context = _context(
+        organization_id,
+        archives=archives,
+        manager=reading.manages,
+        reading=reading,
+        query="",
+        results=None,
+        search_error="",
+    )
     if archives:
         query = (request.POST.get("q") or "").strip()[:SEARCH_LENGTH] if request.method == "POST" else ""
         if query:
@@ -280,6 +311,14 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 context["search_error"] = _errors(error)
         context["drafts"] = _draft_rows(request, organization_id, _service().my_drafts(actor=request.user))
     return render(request, "med_records/home.html", context)
+
+
+def _managed_archives(request: HttpRequest) -> tuple[Any, ...]:
+    """The archives of the organization for who manages their access (#218), or none for anyone else."""
+    try:
+        return _service().managed_archives(actor=request.user)
+    except Forbidden:
+        return ()
 
 
 def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
@@ -301,13 +340,17 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
-@tenant_page()
+@clinic_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
 
     if "access.manage" not in AccessService().capabilities(actor=request.user):
         raise Http404
+    if request.method != "POST" and _managed_archives(request):
+        # #219: the first form only while nothing exists; afterwards the page of what exists.
+        messages.info(request, gettext("O prontuário já está configurado. Estes são os arquivos clínicos da clínica."))
+        return redirect("med_records:archives", organization_id)
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = record_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, record_forms.SetupForm)
@@ -333,19 +376,116 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Prontuário configurado."))
-                return redirect("med_records:home", organization_id)
+                return _after_setup(
+                    request, organization_id, gettext("Prontuário configurado."), "med_records:archives"
+                )
     return render(request, "med_records/setup.html", _context(organization_id, form=form), status=status)
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
+    try:
+        progress = PatientService().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)
+
+
+def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[list[str], list[str]]:
+    """Who writes (reads and changes) and who only reads a record, by name: groups, people and roles (#219)."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.identity import IdentityService
+    from skeleton.service_api.organizations import OrganizationService
+
+    grants = AccessService().record_grants(actor=request.user, table_key=table_key, record_id=record_id)
+    groups = {item.sysid: item.name for item in OrganizationService().groups(actor=request.user, page_size=100).items}
+    user_ids = tuple({item.membership_user_id for item in grants if item.membership_user_id is not None})
+    people = (
+        {item.sysid: item.display_name for item in IdentityService().people(actor=request.user, user_ids=user_ids)}
+        if user_ids
+        else {}
+    )
+
+    def name(grant: Any) -> str:
+        if grant.group_id is not None:
+            return groups.get(grant.group_id, gettext("Grupo indisponível"))
+        if grant.membership_user_id is not None:
+            return people.get(grant.membership_user_id, gettext("Pessoa indisponível"))
+        return gettext("Um papel")
+
+    by_action: dict[str, list[str]] = {"read": [], "update": []}
+    for grant in grants:
+        if grant.action in by_action and name(grant) not in by_action[grant.action]:
+            by_action[grant.action].append(name(grant))
+    writers = sorted(by_action["update"], key=str.casefold)
+    readers = sorted((item for item in by_action["read"] if item not in writers), key=str.casefold)
+    return writers, readers
+
+
+@never_cache
+@clinic_page()
+def archives_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinical archives that exist (#219): who reads and writes each one, and its name.
+
+    Only who manages the access (``managed_archives``); never a chart or clinical content (#218).
+    Without an archive yet, the first form of the setup. A POST renames one archive, with its
+    revision as CAS.
+    """
+    archives = _managed_archives(request)
+    if not archives:
+        from skeleton.service_api.access import AccessService
+
+        if "access.manage" not in AccessService().capabilities(actor=request.user):
+            raise Http404
+        return redirect("med_records:setup", organization_id)
+    if request.method == "POST":
+        name = (request.POST.get("name") or "").strip()
+        try:
+            with transaction.atomic():
+                _service().rename_archive(
+                    actor=request.user,
+                    archive_id=_uuid(request.POST.get("archive") or ""),
+                    name=name,
+                    expected_revision=_revision_of(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        except Conflict as error:
+            messages.error(request, conflict_text(error))
+        else:
+            messages.success(request, gettext("Arquivo clínico renomeado."))
+        return redirect("med_records:archives", organization_id)
+    rows = []
+    for archive in archives:
+        writers, readers = _grantees(request, ARCHIVE_TABLE, archive.sysid)
+        rows.append({"archive": archive, "writers": writers, "readers": readers})
+    return render(request, "med_records/archives.html", _context(organization_id, rows=rows))
+
+
+def _revision_of(request: HttpRequest) -> int:
+    try:
+        return int(request.POST.get("expected_revision") or "")
+    except ValueError:
+        return 0
 
 
 @require_GET
 def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The setup of the clinical archives: the entry of the card in Configurações → Apps (#182).
+    """The clinical archives: the entry of the card in Configurações → Apps (#182).
 
     The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
+    own authorization and the app's activation, so declaring the screen changes no page. Since #219
+    it opens what exists (``archives``), which sends to the first form only while nothing exists.
     """
-    return redirect("med_records:setup", organization_id)
+    return redirect("med_records:archives", organization_id)
 
 
 @require_GET
@@ -435,16 +575,17 @@ def _ages_text(item: Any) -> str:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The archive's own lab catalog (#186): the clinic's laboratory ranges, own markers and panels.
 
     Who reads the archive sees it; who writes it adds items. The reference catalog is loaded by the
     operator (``load_lab_catalog``) and never changes here. ``?archive=`` picks the archive by sysid.
+    Who manages the access configures the catalog of every archive without reading the charts (#218).
     """
     from django.urls import reverse
 
-    archives = _service().archives(actor=request.user)
+    archives = _service().archives(actor=request.user) or _managed_archives(request)
     if not archives:
         raise Http404
     chosen = request.POST.get("archive") or request.GET.get("archive") or ""
@@ -558,8 +699,27 @@ def _patient_tab_context(
     )
 
 
+def _appointments_of(request: HttpRequest, appointment_ids: list[UUID | None]) -> dict[UUID, Any]:
+    """The appointments the encounters came from (#199), read by the agenda: code and start, by id.
+
+    One read per appointment of the page; an appointment the actor does not read is left out (the
+    row then says nothing of it).
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    found: dict[UUID, Any] = {}
+    for appointment_id in dict.fromkeys(item for item in appointment_ids if item is not None):
+        try:
+            found[appointment_id] = (
+                SchedulingService().appointment(actor=request.user, appointment_id=appointment_id).appointment
+            )
+        except (NotFound, Forbidden):
+            continue
+    return found
+
+
 @never_cache
-@tenant_page()
+@clinic_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Prontuário" tab of the patient page: the chart of the chosen archive."""
     return _patient_section_page(request, organization_id, patient_id)
@@ -609,6 +769,7 @@ def _patient_section_page(
                 "icon": "allergy",
             }
         )
+        origins = _appointments_of(request, [line.header.appointment_id for line in history.items])
         context.update(
             summary=_service().chart_summary(actor=request.user, chart_id=chart.sysid),
             encounters=[
@@ -616,6 +777,7 @@ def _patient_section_page(
                     "line": line,
                     "header": line.header,
                     "first_section": _section_label(line.section_types[0]) if line.section_types else "",
+                    "appointment": origins.get(line.header.appointment_id),
                 }
                 for line in history.items
             ],
@@ -678,6 +840,7 @@ def _lab_grid(table: Any) -> list[dict[str, Any]]:
         arrow, label = TRENDS.get(row.trend, ("", ""))
         rows.append(
             {
+                "panel": row.panel_name or gettext("Outros exames"),
                 "name": row.marker_name,
                 "unit": row.unit,
                 "marker_id": row.marker_ref.split(":", 1)[1],
@@ -691,7 +854,7 @@ def _lab_grid(table: Any) -> list[dict[str, Any]]:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Exames" tab of the patient page (#189): the markers by collection, the lab orders and the result sets.
 
@@ -705,7 +868,17 @@ def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
         context.update(
             table=table,
             grid=_lab_grid(table),
-            hidden_sets=table.set_count - len(table.columns),
+            hidden_sets=table.set_count - sum(len(column.set_ids) for column in table.columns),
+            # #201: a column may hold the sets of one day; the panel rows span the whole table.
+            columns=[
+                {
+                    "collected_on": column.collected_on,
+                    "sets": list(zip(column.set_ids, column.set_codes, strict=True)),
+                    "lab_name": column.lab_name,
+                }
+                for column in table.columns
+            ],
+            column_span=len(table.columns) + 2,
             lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
             lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
             idempotency_key=uuid.uuid4().hex,
@@ -748,7 +921,7 @@ def _chart_description(points: list[Any]) -> str:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID, marker_id: UUID) -> HttpResponse:
     """The evolution of one marker in the chart (#189): an SVG drawn on the server and a table with the same values.
 
@@ -797,7 +970,7 @@ def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def chart_open(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     archive_id = request.POST.get("archive") or ""
     try:
@@ -816,7 +989,7 @@ def chart_open(request: HttpRequest, organization_id: UUID, patient_id: UUID) ->
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     form = record_forms.AttachForm(request.POST, request.FILES, auto_id="%s")
     try:
@@ -827,7 +1000,7 @@ def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
                 _service().attach_to_chart(
                     actor=request.user,
                     chart_id=chart_id,
-                    filename="exame",
+                    filename=_stored_name("exame", upload),
                     stream=upload,
                     content_type=upload.content_type,
                 )
@@ -846,7 +1019,7 @@ def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def attachment_download(request: HttpRequest, organization_id: UUID, attachment_id: UUID) -> HttpResponse:
     """Redirect to the core's authorized download of an attachment of a chart or encounter (trail recorded)."""
     target = {}
@@ -864,7 +1037,7 @@ def attachment_download(request: HttpRequest, organization_id: UUID, attachment_
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def encounter_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     form = record_forms.NewEncounterForm(
         request.POST, prefix="encounter", templates=_service().templates(actor=request.user, kind="encounter")
@@ -887,7 +1060,7 @@ def encounter_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def attend(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
     """From an appointment: open (or resume) the actor's draft encounter of that appointment.
 
@@ -913,6 +1086,23 @@ def attend(request: HttpRequest, organization_id: UUID, appointment_id: UUID) ->
     return redirect("med_records:encounter_edit", organization_id, info.header.sysid)
 
 
+@never_cache
+@require_GET
+@clinic_page()
+def appointment_draft(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """The actor's own draft of an appointment (#199), the link of the warning before concluding it.
+
+    Only the author's draft: who has none (the reception, another professional) gets 404.
+    """
+    try:
+        drafts = _service().appointment_drafts(actor=request.user, appointment_id=appointment_id)
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
+    if drafts.own_id is None:
+        raise Http404
+    return redirect("med_records:encounter_edit", organization_id, drafts.own_id)
+
+
 # ------------------------------------------------------------------------------------ encounters
 
 
@@ -936,7 +1126,7 @@ def _encounter_context(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def encounter_view(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     return _encounter_page(request, organization_id, encounter_id)
 
@@ -957,7 +1147,7 @@ def _encounter_page(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def encounter_print(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     from applications.med_scheduling.service_api import SchedulingService
 
@@ -983,12 +1173,15 @@ def _stored_cards(info: Any) -> list[dict[str, Any]]:
         kind = SECTION_TYPES.get(section.section_type)
         if kind is None:
             continue
+        data = json.loads(section.data_json)
         cards.append(
             {
                 "section": section,
                 "kind": kind,
                 "position": section.position,
-                "initial": record_forms.section_initial(kind, json.loads(section.data_json), section.text),
+                "initial": record_forms.section_initial(kind, data, section.text),
+                # What the service computed on the last save (#200: the BMI), under the card's fields.
+                "derived": derived_rows(section.section_type, data),
             }
         )
     return cards
@@ -1100,18 +1293,6 @@ def _encounter_action(
     elif kind == "consumption_remove":
         # What was typed is saved; the removal asks first, as a section's does (#160).
         return redirect("med_records:consumption_remove", organization_id, encounter_id, _uuid(target))
-    elif kind == "attach":
-        upload = request.FILES.get("file")
-        if upload is None:
-            raise InvalidInput({"file": [gettext("Escolha um arquivo.")]})
-        _service().attach_to_encounter(
-            actor=request.user,
-            encounter_id=encounter_id,
-            filename="anexo",
-            stream=upload,
-            content_type=upload.content_type,
-        )
-        messages.success(request, gettext("Anexo incluído."))
     elif kind == "template":
         current = _service().encounter(actor=request.user, encounter_id=encounter_id)
         _service().create_template(
@@ -1185,12 +1366,15 @@ def _editor_page(
         raise Http404 from None
     side = side or _side_forms(None)
     side["consumption"].offer(consumables)
+    returns = _return_section(request, info.header, side.get("return"))
     groups = [(card["kind"].label, card["form"]) for card in cards]
     groups += [
         (gettext("Itens consumidos"), side["consumption"]),
         (gettext("Modelo"), side["template"]),
         (gettext("Anexos"), side["attach"]),
     ]
+    if returns.get("form") is not None:
+        groups.append((gettext("Retorno"), returns["form"]))
     context.update(
         editor_errors=record_forms.EditorErrors(groups, general),
         consumption_form=side["consumption"],
@@ -1203,24 +1387,46 @@ def _editor_page(
         has_icd=any(field.kind == ICD_LIST for card in cards for field in card["kind"].fields),
         idempotency_key=uuid.uuid4().hex,
         consumables=consumables,
+        return_section=returns,
     )
     return render(request, "med_records/encounter_edit.html", context, status=status)
 
 
-def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
-    """The forms beside the cards: the item used, the template's name and the file (#157).
+def _return_section(request: HttpRequest, header: Any, form: Any = None) -> dict[str, Any]:
+    """ "Pedir retorno" in the editor (#203): only for an encounter of an appointment the actor books in.
 
-    Bound to the POST, so what was typed comes back after an error; the file only on "Anexar"
-    (a browser never sends a file back).
+    The return already asked for shows instead of the form. What goes to the agenda is the number of
+    days, the kind and a short note, through its service; nothing of the record.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    if header.kind == "addendum" or header.appointment_id is None:
+        return {}
+    scheduling = SchedulingService()
+    try:
+        detail = scheduling.appointment(actor=request.user, appointment_id=header.appointment_id)
+        if not detail.writable:
+            return {}
+        asked = scheduling.return_requests(actor=request.user, origin_id=header.appointment_id, page_size=1).items
+        types = scheduling.appointment_types(actor=request.user)
+    except (NotFound, Forbidden):
+        return {}
+    if asked:
+        return {"asked": asked[0]}
+    return {"form": form or record_forms.ReturnForm(types=types, prefix="return")}
+
+
+def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
+    """The forms beside the cards: the item used and the template's name (#157), and the file.
+
+    The first two are bound to the POST, so what was typed comes back after an error. The file has a
+    ``<form>`` of its own, outside the editor's (#194): its required field stopped every button.
     """
     data = request.POST if request is not None else None
-    attach = request is not None and data.get("action") == "attach"
     return {
         "consumption": record_forms.ConsumptionForm(data, auto_id="%s"),
         "template": record_forms.TemplateNameForm(data, auto_id="%s"),
-        "attach": record_forms.AttachForm(data, request.FILES, auto_id="%s")
-        if attach
-        else record_forms.AttachForm(auto_id="%s"),
+        "attach": record_forms.AttachForm(auto_id="%s"),
     }
 
 
@@ -1228,12 +1434,11 @@ def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
 SIDE_ERRORS = {
     "consumption_add": ("consumption", {"item_ref": "item", "provider": "item"}),
     "template": ("template", {"name": "template_name"}),
-    "attach": ("attach", {}),
 }
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     """The draft editor: one form for every section; each button saves what was typed, then acts."""
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
@@ -1251,7 +1456,7 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
     if action.startswith("use_icd:") and not _use_icd(request, cards, action.partition(":")[2]):
         messages.error(request, gettext("Acrescente a seção de hipóteses diagnósticas para usar o código."))
     cards_valid = all([card["form"].is_valid() for card in cards])
-    if not cards_valid or (action == "attach" and not side["attach"].is_valid()):
+    if not cards_valid:
         general = (gettext("Nada foi salvo. Corrija os campos abaixo."),)
         return _editor_page(request, organization_id, encounter_id, context, types, **page, general=general, status=400)
     try:
@@ -1284,6 +1489,89 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
     return _editor_page(request, organization_id, encounter_id, context, types, **page, general=general, status=400)
 
 
+@require_POST
+@clinic_page()
+def encounter_attach(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """A file for the draft, from its own form (#194): the editor comes back with what was saved."""
+    context = _encounter_context(request, organization_id, encounter_id, strip=True)
+    if not context["info"].writable:
+        raise Http404  # Only the author of the draft attaches to it, as only the author edits it.
+    form = record_forms.AttachForm(request.POST, request.FILES, auto_id="%s")
+    general: tuple[str, ...] = ()
+    if form.is_valid():
+        upload = form.cleaned_data["file"]
+        try:
+            with transaction.atomic():
+                _service().attach_to_encounter(
+                    actor=request.user,
+                    encounter_id=encounter_id,
+                    filename=_stored_name("anexo", upload),
+                    stream=upload,
+                    content_type=upload.content_type,
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            record_forms.apply_service_errors(form, error)
+        except Conflict as error:
+            general = (conflict_text(error),)
+        else:
+            messages.success(request, gettext("Anexo incluído."))
+            return redirect("med_records:encounter_edit", organization_id, encounter_id)
+    types = {item.code: item for item in active_section_types(request.user)}
+    side = {**_side_forms(None), "attach": form}
+    return _editor_page(request, organization_id, encounter_id, context, types, side=side, general=general, status=400)
+
+
+@require_POST
+@clinic_page()
+def encounter_return(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """ "Retorno em N dias" from the editor (#203), a form of its own (#194): it asks the agenda.
+
+    Only the author of a draft of an appointment; the text of the draft is not saved by this button
+    (the page says so). A refusal comes back on the editor with the error on its field.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+
+    context = _encounter_context(request, organization_id, encounter_id, strip=True)
+    header = context["info"].header
+    if not context["info"].writable or header.appointment_id is None or header.kind == "addendum":
+        raise Http404
+    scheduling = SchedulingService()
+    try:
+        types = scheduling.appointment_types(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    form = record_forms.ReturnForm(request.POST, types=types, prefix="return")
+    general: tuple[str, ...] = ()
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                scheduling.request_return(
+                    actor=request.user,
+                    appointment_id=header.appointment_id,
+                    days=values["days"],
+                    appointment_type_id=_uuid(values["appointment_type"]) if values["appointment_type"] else None,
+                    note=values["note"],
+                    idempotency_key=_key(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            record_forms.apply_service_errors(form, error, {"appointment_type_id": "appointment_type"})
+        except Conflict as error:
+            general = (conflict_text(error),)
+        else:
+            messages.success(request, gettext("Retorno pedido à recepção."))
+            return redirect("med_records:encounter_edit", organization_id, encounter_id)
+    types_of = {item.code: item for item in active_section_types(request.user)}
+    side = {**_side_forms(None), "return": form}
+    return _editor_page(
+        request, organization_id, encounter_id, context, types_of, side=side, general=general, status=400
+    )
+
+
 def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> Confirmation:
     from django.urls import reverse
 
@@ -1305,7 +1593,7 @@ def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UU
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_sign)
 @require_POST
 def encounter_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
@@ -1347,7 +1635,7 @@ def _describe_section_remove(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_section_remove)
 @require_POST
 def section_remove(request: HttpRequest, organization_id: UUID, encounter_id: UUID, section_id: UUID) -> HttpResponse:
@@ -1389,7 +1677,7 @@ def _describe_consumption_remove(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_consumption_remove)
 @require_POST
 def consumption_remove(
@@ -1427,7 +1715,7 @@ def _describe_discard(request: HttpRequest, organization_id: UUID, encounter_id:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_discard)
 @require_POST
 def encounter_discard(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
@@ -1447,7 +1735,7 @@ def encounter_discard(request: HttpRequest, organization_id: UUID, encounter_id:
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def addendum(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     form = record_forms.AddendumForm(request.POST)
     if not form.is_valid():
@@ -1478,7 +1766,7 @@ LIST_ADDERS = {"allergy": "add_allergy", "medication": "add_medication"}
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lists_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     try:
         chart = _service().chart(actor=request.user, chart_id=chart_id)
@@ -1578,7 +1866,7 @@ def _describe_list_end(request: HttpRequest, organization_id: UUID, chart_id: UU
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_list_end)
 @require_POST
 def list_end(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: str, item_id: UUID) -> HttpResponse:
@@ -1614,7 +1902,7 @@ def list_end(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: 
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def document_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     form = record_forms.NewDocumentForm(
         request.POST,
@@ -1663,7 +1951,7 @@ def _document_context(
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id)
     header = context["header"]
@@ -1675,7 +1963,7 @@ def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def document_print(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     from applications.med_scheduling.service_api import SchedulingService
 
@@ -1690,7 +1978,7 @@ def document_print(request: HttpRequest, organization_id: UUID, document_id: UUI
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def document_edit(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id, strip=True)
     info = context["info"]
@@ -1726,12 +2014,21 @@ def document_edit(request: HttpRequest, organization_id: UUID, document_id: UUID
 
 
 def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UUID) -> Confirmation:
+    """The review before issuing (#198): the allergy warning of the text, with its own confirmation box.
+
+    Only the author of the draft reaches it (anyone else gets 404), so only who writes the document
+    sees which allergy its text cites; the patient and the allergies stay in the clinical strip.
+    """
     from django.urls import reverse
 
-    context = _document_context(request, organization_id, document_id)
+    context = _document_context(request, organization_id, document_id, strip=True)
     header = context["header"]
     if not context["info"].writable:
         raise Http404
+    try:
+        alerts = _service().document_allergy_alerts(actor=request.user, document_id=document_id)
+    except (NotFound, Forbidden, Conflict):
+        raise Http404 from None
     return Confirmation(
         title=gettext("Emitir o documento"),
         eyebrow=f"{header.code} · {context['kind_label']}",
@@ -1741,18 +2038,37 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
         ),
         submit_label=gettext("Emitir o documento"),
         cancel_url=reverse("med_records:document_edit", args=(organization_id, document_id)),
-        hidden={"revision": header.revision},
+        hidden={"revision": header.revision, "allergy": [str(item.sysid) for item in alerts]},
+        template="med_records/document_issue.html",
+        context={
+            "alerts": alerts,
+            "allergy_checked": request.method == "POST" and request.POST.get("confirm_allergy") == "on",
+            "patient": context["patient"],
+            "header": header,
+            "organization_id": organization_id,
+            "strip_allergies": context["strip_allergies"],
+            # #201: the text that will be sealed, read in the review (the read is in the trail).
+            "body": context["info"].body,
+            "notice": context["info"].notice,
+        },
     )
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_issue)
 @require_POST
 def document_issue(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+    # The allergies cited go back only with the box ticked: the confirmation is explicit (#198).
+    confirmed = request.POST.getlist("allergy")[:50] if request.POST.get("confirm_allergy") == "on" else []
     try:
         with transaction.atomic():
-            _service().issue_document(actor=request.user, document_id=document_id, expected_revision=_revision(request))
+            _service().issue_document(
+                actor=request.user,
+                document_id=document_id,
+                expected_revision=_revision(request),
+                confirmed_allergy_ids=tuple(_uuid(item) for item in confirmed),
+            )
     except (NotFound, Forbidden):
         raise Http404 from None
     except (Conflict, InvalidInput) as error:
@@ -1769,7 +2085,8 @@ def _describe_replace(request: HttpRequest, organization_id: UUID, document_id: 
 
     context = _document_context(request, organization_id, document_id)
     header = context["header"]
-    if not header.issued or header.replaced_by_code:
+    # Who may not replace it (#218) gets the same 404 on the confirmation and on the POST.
+    if not context["info"].can_replace:
         raise Http404
     return Confirmation(
         title=gettext("Substituir o documento"),
@@ -1786,7 +2103,7 @@ def _describe_replace(request: HttpRequest, organization_id: UUID, document_id: 
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_replace)
 @require_POST
 def document_replace(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
@@ -1813,7 +2130,7 @@ def lab_scope_text() -> str:
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def lab_order_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     """Start a lab order draft from the chart tab or, with ``encounter`` in the POST, from the encounter."""
     encounter = request.POST.get("encounter") or ""
@@ -1921,7 +2238,7 @@ LAB_ORDER_DONE = {
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     """The author's lab order draft: one form, every button saves the indication first, then acts (#187).
 
@@ -1974,7 +2291,7 @@ def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) 
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     context = _lab_order_context(request, organization_id, order_id)
     header = context["header"]
@@ -1986,7 +2303,7 @@ def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) 
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_order_print(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     from applications.med_scheduling.service_api import SchedulingService
 
@@ -2003,7 +2320,7 @@ def lab_order_print(request: HttpRequest, organization_id: UUID, order_id: UUID)
 def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> Confirmation:
     from django.urls import reverse
 
-    context = _lab_order_context(request, organization_id, order_id)
+    context = _lab_order_context(request, organization_id, order_id, strip=True)
     header = context["header"]
     if not context["info"].writable:
         raise Http404
@@ -2018,11 +2335,55 @@ def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order
         submit_label=gettext("Emitir o pedido"),
         cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
         hidden={"revision": header.revision},
+        # #201: the exams by panel and the indication, as the order will be sealed.
+        template="med_records/lab_order_issue.html",
+        context={
+            key: context[key] for key in ("organization_id", "info", "header", "groups", "patient", "strip_allergies")
+        },
+    )
+
+
+def _describe_lab_order_discard(request: HttpRequest, organization_id: UUID, order_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    context = _lab_order_context(request, organization_id, order_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404  # An issued or discarded order, or someone else's: nothing to discard.
+    return Confirmation(
+        title=gettext("Descartar o rascunho do pedido"),
+        eyebrow=header.code,
+        message=gettext(
+            "O rascunho sai das listas do prontuário e não pode mais ser emitido. Ele não é apagado: "
+            "o número fica registrado como descartado."
+        ),
+        submit_label=gettext("Descartar o rascunho"),
+        cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
+        hidden={"revision": header.revision},
     )
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
+@confirmation_step(_describe_lab_order_discard)
+@require_POST
+def lab_order_discard(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
+    """Discard the author's lab order draft (#201); an issued one is refused and stays as it was."""
+    header = _lab_order_context(request, organization_id, order_id)["header"]
+    try:
+        with transaction.atomic():
+            _service().discard_lab_order(actor=request.user, order_id=order_id, expected_revision=_revision(request))
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, lab_order_conflict_text(error))
+        return redirect("med_records:lab_order", organization_id, order_id)
+    messages.success(request, gettext("Rascunho do pedido descartado."))
+    return redirect("med_records:patient_labs", organization_id, header.patient_id)
+
+
+@never_cache
+@clinic_page()
 @confirmation_step(_describe_lab_order_issue)
 @require_POST
 def lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
@@ -2051,6 +2412,7 @@ def lab_order_conflict_text(error: Conflict) -> str:
     texts = {
         "empty": gettext("Acrescente ao menos um exame antes de emitir."),
         "issued": gettext("O pedido já foi emitido e não muda."),
+        "discarded": gettext("O rascunho do pedido foi descartado e não muda mais."),
         "professional_required": gettext("Só um profissional com conselho cadastrado na agenda emite o pedido."),
     }
     return texts.get(error.code) or conflict_text(error)
@@ -2181,6 +2543,13 @@ def _save_results(request: HttpRequest, info: Any) -> tuple[Any, dict[str, str]]
     return current, errors
 
 
+def _kept_rows(request: HttpRequest, info: Any) -> tuple[Any, ...]:
+    """The markers of the rows the page sent, in their order: a row found and not typed yet stays (#201)."""
+    refs = list(dict.fromkeys(request.POST.getlist("refs")))[:LAB_RESULT_ROWS]
+    usable = {item.ref: item for item in _usable_markers(request, info)}
+    return tuple(usable[ref] for ref in refs if ref in usable)
+
+
 def _usable_markers(request: HttpRequest, info: Any, query: str = "") -> tuple[Any, ...]:
     """The active markers of the set's archive (the catalog's current version and the own ones), found by ``query``."""
     archive_id = _service().chart(actor=request.user, chart_id=info.header.chart_id).archive_id
@@ -2207,7 +2576,7 @@ def _lab_results_context(request: HttpRequest, organization_id: UUID, result_set
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_results_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     """A new set of lab results of the chart (#188): the collection, then the editor of the values.
 
@@ -2272,7 +2641,7 @@ def lab_results_new(request: HttpRequest, organization_id: UUID, chart_id: UUID)
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
     """The author's draft of results: one row per marker, the search of loose markers, then the confirmation.
 
@@ -2306,14 +2675,17 @@ def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id:
             # The page again with what was typed, the rows of markers found before included.
             status, posted = 400, request.POST
             context = _lab_results_context(request, organization_id, result_set_id)
-            refs = request.POST.getlist("refs")[:LAB_RESULT_ROWS]
-            found = tuple(item for item in _usable_markers(request, info) if item.ref in refs)
+            found = _kept_rows(request, info)
         elif action == "confirm":
             return redirect("med_records:lab_results_confirm", organization_id, result_set_id)
         elif action == "search" and query:
             context = _lab_results_context(request, organization_id, result_set_id)
-            found = _usable_markers(request, info, query)[:SEARCH_RESULTS]
-            context["searched"] = True
+            # #201: the rows found before and still empty stay; the new ones come after them.
+            kept = _kept_rows(request, info)
+            new = _usable_markers(request, info, query)[:SEARCH_RESULTS]
+            found = (*kept, *(item for item in new if item.ref not in {row.ref for row in kept}))
+            context.update(searched=True, found_none=not new)
+            form = record_forms.LabResultsForm()  # The term was used: the field comes back empty.
         else:
             messages.success(request, gettext("Resultados salvos."))
             return redirect("med_records:lab_results_edit", organization_id, result_set_id)
@@ -2326,7 +2698,7 @@ def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def lab_results_view(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
     context = _lab_results_context(request, organization_id, result_set_id)
     info = context["info"]
@@ -2348,6 +2720,15 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
     if not context["info"].writable:
         raise Http404
     count = header.result_count
+    # #201: the results that will be sealed, each with its value, range and situation.
+    review = {
+        "organization_id": organization_id,
+        "info": context["info"],
+        "header": header,
+        "patient": context["patient"],
+        "rows": _result_rows(context["info"]),
+        "strip_allergies": _strip_allergies(request, header.chart_id),
+    }
     return Confirmation(
         title=gettext("Confirmar os resultados"),
         eyebrow=header.code,
@@ -2359,11 +2740,13 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
         submit_label=gettext("Confirmar os resultados"),
         cancel_url=reverse("med_records:lab_results_edit", args=(organization_id, result_set_id)),
         hidden={"revision": header.revision},
+        template="med_records/lab_results_confirm.html",
+        context=review,
     )
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_lab_results_confirm)
 @require_POST
 def lab_results_confirm(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
@@ -2408,7 +2791,7 @@ def _describe_lab_results_supersede(request: HttpRequest, organization_id: UUID,
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_lab_results_supersede)
 @require_POST
 def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
@@ -2428,7 +2811,7 @@ def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_se
 # ------------------------------------------------------------------------------------ templates and trail
 
 
-@tenant_page()
+@clinic_page()
 def templates_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if not _service().archives(actor=request.user):
         raise Http404
@@ -2489,7 +2872,7 @@ def _describe_template_deactivate(request: HttpRequest, organization_id: UUID, t
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_template_deactivate)
 @require_POST
 def template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> HttpResponse:
@@ -2520,7 +2903,7 @@ def _origin(entry: Any) -> str:
 
 
 @never_cache
-@tenant_page()
+@clinic_page()
 def access_log_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
     from skeleton.service_api.identity import IdentityService
 

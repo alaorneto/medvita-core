@@ -11,8 +11,8 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 ## Tabelas
 
 - Contêineres `Practice` (o consultório e a configuração) e `Schedule` (a agenda de um profissional, sala ou equipamento).
-- Derivadas do consultório: `Professional`, `Room`, `AppointmentType`, `WaitlistEntry`. Da agenda: `AvailabilityRule`, `ScheduleBlock`, `ScheduleAppointmentType`, `Appointment`. De `AvailabilityRule`, a dois saltos da agenda: `AvailabilityRuleType`.
-- Nome, conselho e CPF do profissional são `personal_fields`; observações da consulta e da lista de espera e a marca de prioridade da consulta são `sensitive_fields`.
+- Derivadas do consultório: `Professional`, `Room`, `AppointmentType`, `WaitlistEntry`. Da agenda: `AvailabilityRule`, `ScheduleBlock`, `ScheduleAppointmentType`, `Appointment`, `ReturnRequest` (o retorno pedido numa consulta, #203). De `AvailabilityRule`, a dois saltos da agenda: `AvailabilityRuleType`; de `Appointment`, também a dois saltos, `AppointmentMove` (o histórico das remarcações, #206).
+- Nome, conselho e CPF do profissional são `personal_fields`; observações da consulta e da lista de espera, o recado e o motivo da dispensa do pedido de retorno e a marca de prioridade da consulta são `sensitive_fields`.
 
 ## Serviços e pontos de extensão
 
@@ -41,7 +41,7 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 15. A marca de prioridade (`is_priority`) só sai em `QueueEntry` e `AppointmentDetail`; nunca em `AppointmentInfo`, evento, notificação, calendário, linha do tempo ou log.
 16. A consulta de ordem de chegada não tem evento próprio no calendário: a sessão tem um, "Ordem de chegada · N pacientes", refeito a cada marcação, remarcação e cancelamento.
 17. O único JavaScript da app é `static/med_scheduling/med_scheduling.js`, opcional e ligado por `data-*`: nenhuma página depende dele.
-18. Toda página é `@practice_page` (nunca `@tenant_page()` direto): ela ativa o fuso do consultório, e hora exibida, dia corrente e hora digitada usam esse relógio, não o da preferência de quem lê.
+18. Toda página é `@practice_page` (nunca `@tenant_page()` direto): é o `clinic_page` do `med_patients`, que ativa o fuso do consultório (o provedor `med_scheduling.practice` desta app, #217), e hora exibida, dia corrente e hora digitada usam esse relógio, não o da preferência de quem lê.
 19. O dia alterado são linhas de `AvailabilityRule` com `on_date`; o dia que as tem segue só elas (`slots.windows_on`). A grade semanal é lida e gravada com `on_date` vazio e nunca toca nelas.
 20. Trocar os períodos de um dia só move consultas confirmado (`convert_existing`) e com a lista vista (`expected_affected`), conferida com a agenda travada; só se move para a ordem de chegada, e a grade semanal nunca converte: recusa a troca de modo sob consultas vivas (`plan_conflicts`).
 21. A app não gera link de calendário, não guarda nem registra token: abrir, baixar o `.ics` e assinar são páginas do núcleo, só apontadas pelas páginas de agendas (`calendar_pages` devolve os caminhos; `calendar-subscribe` redireciona). `calendar_bridge.py` continua o único módulo que fala com o `skeleton_calendar`, e as regras de consulta valem só para o calendário de uma agenda.

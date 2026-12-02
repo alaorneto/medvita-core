@@ -85,10 +85,11 @@ def _date(value: object, field: str, errors: dict[str, list[str]]) -> date | Non
         return None
 
 
-def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
+def clean_patient_values(values: dict[str, Any], *, partial: bool, today: date | None = None) -> dict[str, Any]:
     """Normalize and validate patient fields; errors name the field, never echo its value.
 
     ``partial`` validates only the fields given (an update); otherwise ``full_name`` is required.
+    ``today`` is the clinic's (``clinic_today``, #217); the active zone's when not given (an import).
     """
     from skeleton.service_api import InvalidInput
 
@@ -102,7 +103,7 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, 
             continue
         if name == "birth_date":
             value = _date(raw, name, errors)
-            if value is not None and value > timezone.localdate():
+            if value is not None and value > (today or timezone.localdate()):
                 errors[name] = [gettext("A data de nascimento não pode ser futura.")]
             clean[name] = value
         elif name == "cpf":
@@ -198,16 +199,26 @@ def apply_search_name(patient: Patient) -> None:
     patient.search_name = validators.search_name(patient.full_name, patient.social_name)
 
 
+PHONE_END_DIGITS = 4
+
+
 def search_filter(query: str) -> tuple[str, str]:
-    """How a free-text query is matched: ``("cpf", value)``, ``("code", ...)``, ``("phone", ...)`` or ``("name", ...)``."""
+    """How a free-text query is matched: ``("cpf", value)``, ``("code", ...)``, ``("phone", ...)``,
+    ``("short_phone", ...)`` or ``("name", ...)``.
+
+    Only digits (with the marks of a phone or a CPF): 11 forming a valid CPF, or written with its
+    dots, are a CPF; 4 or more are the end of a phone (#220), so "4321" finds "(21) 98765-4321";
+    1 to 3 are too few to be one.
+    """
     text = (query or "").strip()
     plain = validators.digits(text)
     if len(plain) == 11 and len(text.replace(".", "").replace("-", "").replace(" ", "")) == 11:
-        return "cpf", plain
+        if validators.valid_cpf(plain) or "." in text:
+            return "cpf", plain
     if text[:1] in "Pp" and text[1:].isdigit():
         return "code", "P" + text[1:].zfill(6)
-    if plain and len(plain) >= 8 and plain == text.replace("(", "").replace(")", "").replace(" ", "").replace("-", ""):
-        return "phone", plain
+    if plain and plain == text.replace("(", "").replace(")", "").replace(" ", "").replace("-", "").lstrip("+"):
+        return ("phone" if len(plain) >= PHONE_END_DIGITS else "short_phone"), plain
     return "name", validators.normalize_name(text)
 
 
@@ -286,7 +297,9 @@ def needs_guardian(patient: Patient, actor: Any) -> bool:
 
     if patient.birth_date is None:
         return False
-    today = timezone.localdate()
+    from .clock import clinic_today
+
+    today = clinic_today(actor=actor)
     born = patient.birth_date
     age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
     if age >= 18:

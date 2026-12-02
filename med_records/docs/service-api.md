@@ -1,6 +1,6 @@
 # API de serviços: Prontuário
 
-Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/service-api.md).
+Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -20,7 +20,7 @@ Referência de `RecordsService` (`applications.med_records.service_api`). O cont
 
 Who read clinical content of the chart, newest first.
 
-- **Autorização:** gestão de acesso do arquivo (dono ou administrador); quem só lê ou escreve o prontuário não lê a trilha.
+- **Autorização:** dono do arquivo (o profissional de um arquivo pessoal) ou quem gere o acesso dele (administrador); quem só lê ou escreve o prontuário não lê a trilha, nem a dos pacientes que atendeu (ADR-007, #202).
 - **Erros:** NotFound para prontuário ilegível; Forbidden sem gestão de acesso.
 - **Efeitos:** nenhum.
 
@@ -72,11 +72,19 @@ The allergies of the chart, active first, severe before the others.
 - **Erros:** NotFound para prontuário ilegível.
 - **Efeitos:** registra a leitura na trilha do prontuário.
 
+#### `appointment_drafts(*, actor, appointment_id) -> AppointmentDrafts`
+
+How many drafts the appointment has, and the actor's own, for the agenda's screens (#199).
+
+- **Autorização:** leitura da consulta (pela agenda).
+- **Erros:** NotFound para consulta inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `archives(*, actor) -> tuple[ArchiveInfo, ...]`
 
 The clinical archives the actor reads, the default first.
 
-- **Autorização:** leitura de cada arquivo.
+- **Autorização:** leitura clínica de cada arquivo (#218): concessão à pessoa, a um grupo ou a um papel dela, ou ser dono de um arquivo pessoal. O papel de administrador da organização e ser dono do arquivo da clínica não abrem o conteúdo clínico.
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
@@ -200,6 +208,14 @@ Discard the actor's draft encounter with its sections.
 - **Erros:** NotFound; Forbidden; Conflict("signed") para atendimento assinado; Conflict("stale_revision").
 - **Efeitos:** exclusão lógica das seções e do atendimento.
 
+#### `discard_lab_order(*, actor, order_id, expected_revision) -> LabOrderInfo`
+
+Discard the actor's lab order draft (#201): it leaves the lists and is never deleted.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para pedido emitido; Conflict("discarded") para pedido já descartado; Conflict("stale_revision").
+- **Efeitos:** grava a situação; nenhum evento.
+
 #### `document(*, actor, document_id, printing=False) -> DocumentInfo`
 
 One document with its text; the read (or the print, with ``printing``) is recorded in the trail.
@@ -207,6 +223,14 @@ One document with its text; the read (or the print, with ``printing``) is record
 - **Autorização:** leitura do arquivo do prontuário.
 - **Erros:** NotFound para documento inexistente, de outra organização ou ilegível.
 - **Efeitos:** registra a leitura ou a impressão na trilha do prontuário.
+
+#### `document_allergy_alerts(*, actor, document_id) -> tuple[AllergyInfo, ...]`
+
+The active allergies of the patient whose substance the actor's draft document cites (#198).
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para documento emitido.
+- **Efeitos:** nenhum.
 
 #### `document_panels(*, actor, document_id) -> tuple[PanelInfo, ...]`
 
@@ -280,13 +304,13 @@ Headers of the chart's encounters, newest first, without clinical content.
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
-#### `issue_document(*, actor, document_id, expected_revision) -> DocumentInfo`
+#### `issue_document(*, actor, document_id, expected_revision, confirmed_allergy_ids=()) -> DocumentInfo`
 
 Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
-- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
-- **Efeitos:** grava data de emissão, nome e conselho, sela e publica o evento (sem título nem texto).
+- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
+- **Efeitos:** grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela e publica o evento (sem título, texto nem alergia).
 
 #### `issue_lab_order(*, actor, order_id, expected_revision) -> LabOrderInfo`
 
@@ -306,11 +330,11 @@ The history of one marker (``lab_marker_history``) with its code, name and unit,
 
 #### `lab_latest_summary(*, actor, chart_id) -> LabSetSummary | None`
 
-How many results of the newest confirmed set in use are out of their range (#189), without naming any.
+How many markers have their newest value out of range (#189, #197), without naming any.
 
 - **Autorização:** leitura do arquivo do prontuário.
 - **Erros:** NotFound para prontuário ilegível.
-- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o conjunto).
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
 #### `lab_marker_history(*, actor, chart_id, marker_ref) -> tuple[LabPoint, ...]`
 
@@ -392,6 +416,14 @@ The chart's results as markers by collection, for the "Exames" tab (#189).
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
 - **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
+#### `managed_archives(*, actor) -> tuple[ArchiveInfo, ...]`
+
+Every clinical archive of the organization, for whom manages who reads them (#218, #219).
+
+- **Autorização:** a capacidade ``access.manage``.
+- **Erros:** Forbidden sem a capacidade.
+- **Efeitos:** nenhum.
+
 #### `medications(*, actor, chart_id) -> tuple[MedicationInfo, ...]`
 
 The medications of the chart, in use first.
@@ -415,6 +447,14 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Autorização:** alteração no arquivo e leitura do paciente.
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
+
+#### `reading(*, actor) -> RecordsReading`
+
+What the records app is to the actor (#218): whether it reads, may ask to read or manages.
+
+- **Autorização:** vínculo ativo do ator.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
 
 #### `record_read(*, actor, chart_id, target_app, target_table, target_id, action='read', via='') -> None`
 
@@ -448,11 +488,19 @@ Remove one section of the actor's draft.
 - **Erros:** NotFound; Forbidden; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** exclusão lógica da seção e nova revisão do atendimento.
 
+#### `rename_archive(*, actor, archive_id, name, expected_revision) -> ArchiveInfo`
+
+Rename a clinical archive, with CAS (#219): the page of the archives that exist.
+
+- **Autorização:** a capacidade ``access.manage`` e alteração do arquivo.
+- **Erros:** Forbidden; NotFound para arquivo inexistente, de outra organização ou ilegível; InvalidInput para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+- **Efeitos:** grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+
 #### `replace_document(*, actor, document_id, idempotency_key) -> DocumentInfo`
 
 Start a draft that replaces an issued document, with the same kind, title and text.
 
-- **Autorização:** alteração no arquivo do documento.
+- **Autorização:** alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
 - **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
 - **Efeitos:** cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
 
@@ -462,7 +510,7 @@ Write one section of the actor's draft (the section at ``section_type`` and ``po
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden para quem não é o autor; InvalidInput para tipo desconhecido ou campo inválido (citado pelo nome); Conflict("signed") ou Conflict("stale_revision").
-- **Efeitos:** grava a seção, sobe a revisão do atendimento e o último registro do prontuário.
+- **Efeitos:** grava a seção, sobe a revisão do atendimento e o último registro do prontuário. Na antropometria (``med_records.anthropometry``, #200), a altura abaixo de 10 é em metros e é gravada em centímetros, e o IMC (``bmi``, uma casa, por ``Decimal``) é calculado aqui e gravado com a seção, que o selo cobre; um ``bmi`` enviado em ``data`` é ignorado.
 
 #### `search_icd10(*, actor, query, limit=20) -> tuple[Icd10Info, ...]`
 
@@ -496,7 +544,7 @@ Sign the actor's draft: photograph the author, seal it and publish ``encounter_s
 - **Erros:** NotFound; Forbidden; Conflict("empty") sem seção com conteúdo; Conflict("professional_required") sem ficha de profissional com conselho na agenda; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** grava nome e conselho do autor, sela o atendimento com as seções e os itens consumidos, publica ``encounter_signed`` e um ``items_consumed`` por item.
 
-#### `start_encounter(*, actor, chart_id, kind='consultation', occurred_at=None, appointment_id=None, template_id=None, idempotency_key) -> EncounterInfo`
+#### `start_encounter(*, actor, chart_id, kind=None, occurred_at=None, appointment_id=None, template_id=None, idempotency_key) -> EncounterInfo`
 
 Start a draft encounter written by the actor; with an arrived appointment, start the attendance.
 
@@ -633,6 +681,16 @@ Recompute the seal of an encounter from the stored content and its sections.
 | `noted_on` | `date | None` |
 | `revision` | `int` |
 
+### `AppointmentDrafts`
+
+The drafts started from one appointment (#199), without clinical content.
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `count` | `int` |
+| `own_id` | `UUID | None` |
+
 ### `ArchiveInfo`
 
 | Campo | Tipo |
@@ -657,6 +715,7 @@ A chart without clinical content: which patient, which archive, when it was last
 | `last_entry_at` | `datetime | None` |
 | `revision` | `int` |
 | `writable` | `bool` |
+| `can_read_access_log` | `bool` |
 
 ### `ChartSummary`
 
@@ -737,6 +796,7 @@ A clinical document without its text: what lists show.
 | `replaced_by_code` | `str` |
 | `seal_digest` | `str` |
 | `revision` | `int` |
+| `allergy_confirmed` | `bool` |
 
 ### `DocumentInfo`
 
@@ -748,6 +808,7 @@ A clinical document with its text (clinical content: the read is recorded in the
 | `body` | `str` |
 | `notice` | `str` |
 | `writable` | `bool` |
+| `can_replace` | `bool` |
 
 ### `DocumentKind`
 
@@ -1072,7 +1133,7 @@ What one rule lets the actor order (#187): marker and panel codes, ``None`` mean
 
 ### `LabSetSummary`
 
-The newest confirmed set in use, counted: how many results and how many out of their range.
+The newest confirmed value of each marker of the chart, counted (#197).
 
 | Campo | Tipo |
 |---|---|
@@ -1102,6 +1163,9 @@ One collection of the table: a confirmed set that no correction replaced.
 | `result_set_id` | `UUID` |
 | `code` | `str` |
 | `collected_on` | `date` |
+| `set_ids` | `tuple[UUID, ...]` |
+| `set_codes` | `tuple[str, ...]` |
+| `lab_name` | `str` |
 
 ### `LabTableRow`
 
@@ -1116,6 +1180,8 @@ One marker of the table: a cell per column (``None`` without a result in that se
 | `cells` | `tuple[LabCell | None, ...]` |
 | `trend` | `str` |
 | `latest_flag` | `str` |
+| `panel_code` | `str` |
+| `panel_name` | `str` |
 
 ### `MedicationInfo`
 
@@ -1145,6 +1211,17 @@ A panel another app adds to a signed encounter or an issued document, ready to s
 | `url_name` | `str` |
 | `order` | `int` |
 | `context` | `tuple[tuple[str, str], ...]` |
+
+### `RecordsReading`
+
+What the records app is to a person (#218), for the menu and the entry page only.
+
+| Campo | Tipo |
+|---|---|
+| `reads` | `bool` |
+| `may_read` | `bool` |
+| `manages` | `bool` |
+| `configured` | `bool` |
 
 ### `SealCheck`
 
@@ -1262,7 +1339,7 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 
 ## Encaixes do prontuário
 
-As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1281,7 +1358,7 @@ As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interfa
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, as abas `med_records.chart` (30) e `med_records.labs` ("Exames", 34, #189) e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`; o da aba Exames também lê o paciente pelo `PatientService`), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), e a ação `med_records.attend` ("Atender", 10) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`.
+Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, as abas `med_records.chart` (30) e `med_records.labs` ("Exames", 34, #189) e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`; o da aba Exames também lê o paciente pelo `PatientService`), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), as ações `med_records.attend` ("Atender", 10) e `med_records.resume` ("Continuar atendimento", 10, #199) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`, e pelo rascunho do ator para a consulta (`appointment_drafts`: sem ele "Atender", com ele "Continuar atendimento", as duas para a rota `attend`), e o aviso `med_records.open_draft` em `register_completion_warning` da agenda (#199: a situação "há atendimento em rascunho", com o link `appointment_draft` só para o autor).
 
 ## API REST
 
@@ -1298,4 +1375,8 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.4.0 | Pedido de exames (#187): `draft_lab_order`, `update_lab_order`, `add_lab_order_items`, `remove_lab_order_item`, `issue_lab_order`, `lab_orders`, `lab_order`, os DTOs `LabOrderHeader`, `LabOrderItemInfo`, `LabOrderInfo` e `LabScope`, o registry `register_lab_scope` e o evento `lab_order_issued` |
 | 0.4.0 | Resultados de exames (#188): `draft_lab_results`, `set_lab_result`, `confirm_lab_results`, `supersede_lab_results`, `lab_results`, `lab_result_set`, `lab_marker_history`, os DTOs `LabResultSetHeader`, `LabResultInfo`, `LabResultSetInfo` e `LabPoint`, o registry `register_pregnancy_status_provider` e o evento `lab_results_confirmed` |
 | 0.4.0 | Exames na página do paciente (#189): `lab_table`, `lab_evolution`, `lab_latest_summary` e os DTOs `LabCell`, `LabTableColumn`, `LabTableRow`, `LabTable`, `LabEvolution` e `LabSetSummary`; a aba `med_records.labs` e o destaque `med_records.labs_out_of_range` |
+| 0.5.0 | Rascunho ligado à consulta (#199): `appointment_drafts` e `AppointmentDrafts`; `start_encounter(kind=None)` (o novo padrão) tira o tipo do tipo de atendimento da consulta, e o rascunho já leva `author_name` e `author_council` da ficha do autor; o tipo `assessment` ("Avaliação") em `Encounter.kind`, que `encounter_signed` também pode publicar |
+| 0.5.0 | Aviso de alergia na emissão (#198): `document_allergy_alerts`; `issue_document(confirmed_allergy_ids=())`, com padrão, e `Conflict("allergy")`; `allergy_confirmed` no fim de `DocumentHeader`, com padrão |
+| 0.5.0 | Revisão e arestas dos exames (#201): `discard_lab_order` e a situação `discarded` do pedido (fora de `lab_orders`); `set_ids`, `set_codes` e `lab_name` no fim de `LabTableColumn` (coletas do mesmo dia numa coluna) e `panel_code` e `panel_name` no fim de `LabTableRow` (o grupo da linha), com padrão |
+| 0.5.0 | Trilha de leitura (#202): `can_read_access_log` no fim de `ChartInfo`, com padrão, em `chart`, `charts_for_patient` e `open_chart`; `access_log` passa a aceitar também o dono do arquivo (ADR-007) |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

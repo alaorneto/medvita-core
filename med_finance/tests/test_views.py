@@ -152,9 +152,18 @@ def test_collect_and_patient_tab(ready):
         assert not FinanceService().charges_for_origin(
             actor=actor, origin_app="med_scheduling", origin_key=str(appointment.sysid)
         )
-    response = client.post(url(ready, "collect", appointment.sysid))
+    # #213: the first POST shows what the charge will bill and creates nothing; the confirmation creates it.
+    asked = assert_safe(client.post(url(ready, "collect", appointment.sysid)))
+    assert "Criar a conta" in asked and brl(25000) in asked and appointment.code in asked
+    with ready.as_user(ready.a.reception) as actor:
+        assert not FinanceService().charges(actor=actor, patient_id=patient.sysid).items
+    response = client.post(url(ready, "collect", appointment.sysid), {"confirmed": "1"})
     assert response.status_code == 302 and "/charges/" in response["Location"]
-    assert client.post(url(ready, "collect", appointment.sysid))["Location"] == response["Location"]
+    assert "Conta criada." in client.get(response["Location"]).content.decode()
+    # With its charge, "Receber" goes straight to it, saying so.
+    again = client.post(url(ready, "collect", appointment.sysid))
+    assert again["Location"] == response["Location"]
+    assert "Esta consulta já tem a conta" in client.get(again["Location"]).content.decode()
     assert brl(25000) in assert_safe(client.get(url(ready, "patient_section", patient.sysid)))
 
 
@@ -177,7 +186,12 @@ def test_who_sees_what(ready):
     outsider = client_for(ready.b.reception)
     assert outsider.get(url(ready, "charge", charge.sysid, organization=ready.org_b)).status_code == 404
     assert client_for(ready.a.reception).get(url(ready, "setup")).status_code == 404
-    assert_safe(client_for(ready.a.admin).get(url(ready, "setup")))
+    # #219: once the desk exists, the first form leads to the page of what exists.
+    admin = client_for(ready.a.admin)
+    response = admin.get(url(ready, "setup"))
+    assert response.status_code == 302 and response["Location"] == url(ready, "desks")
+    assert_safe(admin.get(url(ready, "desks")))
+    assert client_for(ready.a.reception).get(url(ready, "desks")).status_code == 404
 
 
 def test_api(ready):
@@ -351,3 +365,48 @@ def test_opening_the_desk_never_goes_back_to_a_charge_of_another_organization(re
         url(ready, "session_open"), {"charge": other.sysid, "idempotency_key": "cross"}
     )
     assert response.status_code == 302 and response["Location"] == url(ready, "desk")
+
+
+# ------------------------------------------------------------------ prices (#212)
+
+
+def test_a_repeated_code_says_which_and_saves_nothing(ready):
+    finance = client_for(ready.a.finance)
+    values = {"code": "consulta", "description": "Consulta", "amount": "350,00"}
+    assert finance.post(url(ready, "prices"), {**values, "idempotency_key": "one"}).status_code == 302
+    again = finance.post(url(ready, "prices"), {**values, "amount": "380,00", "idempotency_key": "two"})
+    assert again.status_code == 400
+    html = again.content.decode()
+    assert "Já existe um item com o código consulta." in html
+    assert "A operação conflita com o estado atual." not in html
+    with ready.as_user(ready.a.finance) as actor:
+        rows = [row for row in FinanceService().price_items(actor=actor, active_only=False) if row.code == "consulta"]
+    assert [row.amount for row in rows] == [35000]
+
+
+def test_who_only_reads_the_prices_sees_no_change_nor_reactivation(ready):
+    with ready.as_user(ready.a.finance) as actor:
+        (item,) = FinanceService().price_items(actor=actor)
+        off = FinanceService().add_price_item(
+            actor=actor, code="old", description="Antigo", amount=100, idempotency_key="old"
+        )
+        FinanceService().update_price_item(
+            actor=actor, item_id=off.sysid, changes=(("is_active", False),), expected_revision=off.revision
+        )
+    reception = client_for(ready.a.reception)
+    listing = assert_safe(reception.get(url(ready, "prices")))
+    assert "Alterar preço" not in listing and "Reativar" not in listing and "Desativar" not in listing
+    page = assert_safe(reception.get(url(ready, "price", item.sysid)))
+    assert "Histórico de preços" in page and "Alterar preço" not in page
+    assert assert_safe(reception.get(url(ready, "price", off.sysid))).count("Reativar") == 0
+    refused = reception.post(
+        url(ready, "price", item.sysid), {"amount": "1,00", "valid_from": "2030-01-01", "idempotency_key": "r"}
+    )
+    assert refused.status_code == 404
+    assert reception.get(url(ready, "price_reactivate", off.sysid)).status_code == 404
+    assert reception.post(url(ready, "price_reactivate", off.sysid), {"revision": 2}).status_code == 404
+    outsider = client_for(ready.b.finance)
+    assert outsider.get(url(ready, "price", item.sysid, organization=ready.org_b)).status_code == 404
+    with ready.as_user(ready.a.finance) as actor:
+        assert len(FinanceService().price_history(actor=actor, item_id=item.sysid)) == 1
+        assert FinanceService().price_item(actor=actor, item_id=off.sysid).is_active is False

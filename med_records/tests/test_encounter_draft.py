@@ -9,7 +9,7 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.service_api.audit import AuditService
 
 from ..service_api import RecordsService
-from .helpers import book_arrived, new_patient, open_chart, prepare, register_doctor, save, start
+from .helpers import book_arrived, grant_admin_reading, new_patient, open_chart, prepare, register_doctor, save, start
 
 SECRET = "dor torácica há três dias"
 
@@ -17,6 +17,8 @@ SECRET = "dor torácica há três dias"
 @pytest.fixture
 def ready(clinic):
     prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
     return clinic
 
 
@@ -120,3 +122,51 @@ def test_start_from_an_appointment(ready, chart):
         start(ready, other_chart, key="wrong", appointment_id=appointment.sysid)
     with pytest.raises(NotFound):
         start(ready, chart, key="missing", appointment_id="00000000-0000-0000-0000-000000000009")
+
+
+def test_attending_an_assessment_starts_a_draft_of_that_kind_by_its_professional(ready, chart):
+    """#199: the draft "Atender" starts knows its appointment, its author's name and its kind."""
+    from applications.med_patients.service_api import PatientService
+
+    professional = register_doctor(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        patient = PatientService().summary(actor=actor, patient_id=chart.patient_id)
+    appointment = book_arrived(ready, patient, professional, kind_code="nutri", kind_name="Avaliação nutricional")
+    draft = start(ready, chart, key="attend", appointment_id=appointment.sysid)
+    assert draft.header.appointment_id == appointment.sysid
+    assert draft.header.kind == "assessment"
+    assert (draft.header.author_name, draft.header.author_council) == ("Dra. Ana", professional.council_label)
+    # Starting it again with the same key is the same draft, never a second one.
+    again = start(ready, chart, key="attend", appointment_id=appointment.sysid)
+    assert again.header.sysid == draft.header.sysid
+    with ready.as_user(ready.a.doctor) as actor:
+        drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid)
+    assert (drafts.count, drafts.own_id) == (1, draft.header.sysid)
+    # Without an appointment, or with an explicit kind, nothing changes.
+    assert start(ready, chart, key="plain").header.kind == "consultation"
+    assert start(ready, chart, key="explicit", kind="note", appointment_id=appointment.sysid).header.kind == "note"
+
+
+def test_the_drafts_of_an_appointment_are_a_count_to_the_reception_and_nothing_elsewhere(ready, chart):
+    """#199: the reception, which reads no archive, learns only that a draft is open; B learns nothing."""
+    from applications.med_patients.service_api import PatientService
+
+    professional = register_doctor(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        patient = PatientService().summary(actor=actor, patient_id=chart.patient_id)
+    appointment = book_arrived(ready, patient, professional)
+    draft = start(ready, chart, key="attend", appointment_id=appointment.sysid)
+    with ready.as_user(ready.a.reception) as actor:
+        drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid)
+    assert (drafts.count, drafts.own_id) == (1, None)
+    with ready.as_user(ready.b.doctor, ready.org_b) as actor, pytest.raises(NotFound):
+        RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid)
+    # Signed, it is no longer a draft.
+    save(ready, draft, "med_records.free_text", text=SECRET)
+    with ready.as_user(ready.a.doctor) as actor:
+        current = RecordsService().encounter(actor=actor, encounter_id=draft.header.sysid)
+        RecordsService().sign_encounter(
+            actor=actor, encounter_id=draft.header.sysid, expected_revision=current.header.revision
+        )
+        drafts = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid)
+    assert (drafts.count, drafts.own_id) == (0, None)

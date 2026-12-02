@@ -122,6 +122,23 @@ class Clinic:
                     add_group_member(user=admin, data={"group": group, "membership": membership})
         return person
 
+    def add_to_groups(self, user: Any, groups: tuple[str, ...], organization: Any | None = None) -> None:
+        """Put a member of ``organization`` (A by default) in more profile groups (by key), as its administrator.
+
+        For the tests of an app under ``tests/apps``, which reach the core only by its public surfaces.
+        """
+        from skeleton.access.models import AccessGroup
+        from skeleton.access.services import add_group_member
+        from skeleton.tenancy.models import Membership
+        from skeleton.testing.service_api import acting_as
+
+        side = self.side(organization or self.org_a)
+        with acting_as(side.admin, side.organization, source="fixture:clinic-groups") as admin:
+            membership = Membership.objects.get(user=user, is_active=True)
+            for group_key in groups:
+                group = AccessGroup.objects.get(pk=side.groups[group_key])
+                add_group_member(user=admin, data={"group": group, "membership": membership})
+
     def caller(self, function: Any, user: Any, organization: Any | None = None):
         """A zero-argument call of ``function(actor)`` in the user's own context (for the kit's asserts)."""
 
@@ -130,6 +147,26 @@ class Clinic:
                 return function(actor)
 
         return call
+
+    def today(self, organization: Any | None = None) -> Any:
+        """Today on the clock of ``organization``'s clinic (A by default, #217): the day a page, a charge
+        and a collection take, which is not ``timezone.localdate()`` of the instance (UTC) after 21h in
+        São Paulo."""
+        from applications.med_patients.service_api import clinic_today
+
+        side = self.side(organization or self.org_a)
+        with self.as_user(side.admin, side.organization) as actor:
+            return clinic_today(actor=actor)
+
+    def zone(self, organization: Any | None = None) -> Any:
+        """The ``ZoneInfo`` of the clock of ``organization``'s clinic (A by default), the pages' zone (#217)."""
+        from zoneinfo import ZoneInfo
+
+        from applications.med_patients.service_api import clinic_timezone
+
+        side = self.side(organization or self.org_a)
+        with self.as_user(side.admin, side.organization) as actor:
+            return ZoneInfo(clinic_timezone(actor=actor).name)
 
     @contextmanager
     def as_user(self, user: Any, organization: Any | None = None):

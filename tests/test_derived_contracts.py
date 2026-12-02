@@ -85,6 +85,86 @@ def test_appointment_follows_the_schedule(skeleton_db):
     )
 
 
+def test_return_request_follows_the_schedule(skeleton_db):
+    """#203: the return asked for at an appointment is read and written as its schedule is."""
+    from datetime import date
+
+    from applications.med_scheduling.models import (
+        Appointment,
+        AppointmentType,
+        Practice,
+        ReturnRequest,
+        Room,
+        Schedule,
+    )
+    from skeleton.contrib.calendar.service_api import CalendarService
+
+    for label in ("med_patients", "med_scheduling"):
+        open_app(label)
+    scenario = build_service_scenario(ReturnRequest, slug="derived-return")
+    calendars = {}
+    for organization, admin in ((scenario.a, scenario.admin_a), (scenario.b, scenario.admin_b)):
+        with acting_as(admin, organization) as actor:
+            calendars[organization.pk] = (
+                CalendarService()
+                .create_shared_calendar(
+                    actor=actor, name="Base", owner_user_id=admin.pk, timezone="UTC", idempotency_key="base"
+                )
+                .sysid
+            )
+
+    def make_schedule(*, organization, owner):
+        practice = Practice(organization=organization, owner=owner, visibility="private", name=f"C{next(NUMBERS)}")
+        practice.save()
+        room = Room(organization=organization, practice=practice, name="Sala")
+        room.save()
+        schedule = Schedule(
+            organization=organization,
+            owner=owner,
+            visibility="private",
+            practice=practice,
+            name="Agenda",
+            room=room,
+            calendar_id=calendars[organization.pk],
+        )
+        schedule.save()
+        return schedule
+
+    def make_request(schedule):
+        kind = AppointmentType(
+            organization=schedule.organization, practice=schedule.practice, code=f"t{next(NUMBERS)}", name="Consulta"
+        )
+        kind.save()
+        start = datetime(2026, 5, 4, 12, tzinfo=UTC)
+        patient = _patient(schedule.organization, schedule.owner)
+        origin = Appointment(
+            organization=schedule.organization,
+            schedule=schedule,
+            code=f"A{next(NUMBERS):07d}",
+            patient=patient,
+            appointment_type=kind,
+            starts_at=start,
+            ends_at=start + timedelta(minutes=30),
+            status="completed",
+        )
+        origin.save()
+        row = ReturnRequest(
+            organization=schedule.organization,
+            schedule=schedule,
+            origin=origin,
+            patient=patient,
+            appointment_type=kind,
+            days=30,
+            target_date=date(2026, 6, 3),
+        )
+        row.save()
+        return row
+
+    assert_derived_access_contract(
+        child_model=ReturnRequest, make_anchor=make_schedule, make_child=make_request, scenario=scenario
+    )
+
+
 @pytest.mark.parametrize(
     "table",
     [

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from typing import Any
+from unittest import mock
 
 from applications.med_patients.service_api import PatientInput, PatientService
 
@@ -55,3 +58,30 @@ class Prepared:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._clinic, name)
+
+
+@contextmanager
+def on_the_day(moment: Any) -> Iterator[Any]:
+    """The clock at ``moment``: the arrival is registered only on the day of the appointment (#205).
+
+    The service and the pages read ``django.utils.timezone.now``; a test that books on a coming
+    Monday registers the arrival with this clock on that Monday.
+    """
+    with mock.patch("django.utils.timezone.now", return_value=moment):
+        yield moment
+
+
+def arrival_clock(name: str, appointment: Any) -> Any:
+    """The clock a step of an appointment runs on: the arrival, on the day of the appointment (#205).
+
+    Only ``check_in`` on another day than the clock's moves it, to the start of the appointment;
+    everything else (and an arrival already on the day, as a test with a fixed clock books) keeps it.
+    """
+    from zoneinfo import ZoneInfo
+
+    from django.utils import timezone
+
+    zone = ZoneInfo("America/Sao_Paulo")
+    if name != "check_in" or appointment.starts_at.astimezone(zone).date() == timezone.now().astimezone(zone).date():
+        return nullcontext()
+    return on_the_day(appointment.starts_at)

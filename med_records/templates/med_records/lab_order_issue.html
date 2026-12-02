@@ -1,0 +1,6 @@
+{% extends "med_records/confirm_review.html" %}{% load i18n %}
+{% block review %}<section class="card mb-4" aria-labelledby="review-heading"><h2 id="review-heading" class="section-heading">{% translate "Exames que serão pedidos" %}</h2>
+{% for group in groups %}{% if group.panel %}<h3 class="lab-order-group">{{ group.panel }}</h3>{% elif groups|length > 1 %}<h3 class="lab-order-group">{% translate "Outros exames" %}</h3>{% endif %}
+<ul class="lab-order-items">{% for item in group.items %}<li>{{ item.marker_name }}</li>{% endfor %}</ul>
+{% empty %}<p class="helptext">{% translate "Nenhum exame no pedido." %}</p>{% endfor %}
+<h3 class="lab-order-group">{% translate "Indicação clínica" %}</h3>{% if info.clinical_indication %}<div class="clinical-text">{{ info.clinical_indication }}</div>{% else %}<p class="helptext">{% translate "Sem indicação clínica." %}</p>{% endif %}</section>{% endblock %}

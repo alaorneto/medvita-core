@@ -294,7 +294,8 @@ def test_a_walk_in_from_the_waitlist_and_the_patient_tab(ready):
 # ------------------------------------------------------------------------- day, week and queue
 
 
-def test_day_and_week_show_the_session_with_its_occupancy(ready, subtests):
+def test_day_and_week_show_the_session_with_its_occupancy(ready, subtests, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 7, 30))  # The day of the arrival (#205).
     first = arrive(ready, "a")
     other = new_patient(ready, full_name="Joaquim Outro Paciente")
     arrive(ready, "b", patient_id=other.sysid)
@@ -338,7 +339,8 @@ def test_day_and_week_show_the_session_with_its_occupancy(ready, subtests):
             assert "Registrar chegada" not in html and "Chegou agora" not in html
 
 
-def test_the_day_page_query_count_does_not_grow_with_the_queue(ready):
+def test_the_day_page_query_count_does_not_grow_with_the_queue(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 7, 30))  # The day of the arrival (#205).
     client = client_for(ready.a.reception)
     address = url(ready, "day") + f"?date={ready.monday:%Y-%m-%d}"
 
@@ -365,7 +367,8 @@ def test_the_day_page_query_count_does_not_grow_with_the_queue(ready):
     assert count() == one
 
 
-def test_the_queue_page_and_its_routes(ready, subtests):
+def test_the_queue_page_and_its_routes(ready, subtests, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 7, 30))  # The day of the arrival (#205).
     appointment = arrive(ready, "a")
     client = client_for(ready.a.reception)
     page = url(ready, "queue", ready.schedule.sysid, ready.monday.isoformat())
@@ -500,7 +503,8 @@ def test_the_reception_runs_the_queue_of_today(ready, subtests):
         assert detail(ready, row).is_priority and row.status == "scheduled"
 
 
-def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, subtests):
+def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, subtests, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 7, 30))  # The day of the arrival (#205).
     set_grid(ready, walk_in(), AFTERNOON, walk_in(weekday=1))
     appointment = arrive(ready, "a")
     client = client_for(ready.a.reception)

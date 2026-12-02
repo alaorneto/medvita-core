@@ -183,3 +183,16 @@ def conflicts(periods: Sequence[Period], bookings: Iterable[Booking]) -> list[tu
         elif period.mode == WALK_IN:
             found.append((booking, ARRIVED if booking.arrived else TO_WALK_IN, period))
     return found
+
+
+def nearest_open_day(
+    open_days: Iterable[date], day: date, *, forward: bool = True, floor: date | None = None
+) -> date | None:
+    """The first day after ``day`` (or before it) among the days a schedule works (#206), or ``None``.
+
+    "Próximo dia" and "Dia anterior" skip the days without a period; ``floor`` is the first day a
+    step back may reach (today: no booking goes to a day already past).
+    """
+    if forward:
+        return min((item for item in open_days if item > day), default=None)
+    return max((item for item in open_days if item < day and (floor is None or item >= floor)), default=None)

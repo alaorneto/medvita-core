@@ -68,20 +68,138 @@ def test_movements_are_posted_to_the_ledger(ready):
     assert entry.sysid == supply.ledger_entry_id and entry.total == 5000
 
 
-def test_only_the_opener_or_a_manager_closes(ready):
+def test_who_receives_at_the_desk_closes_it_whoever_opened_it(ready):
+    """#196: the finance team checks and closes the session the reception opened."""
     session = open_session(ready)
-    with ready.as_user(ready.a.finance) as other, pytest.raises(Forbidden):
-        service().close_session(actor=other, session_id=session.sysid, counted_amount=0, expected_revision=1)
-    with ready.as_user(ready.a.admin) as admin:
-        assert (
-            service()
-            .close_session(
-                actor=admin, session_id=session.sysid, counted_amount=10000, expected_revision=session.revision
-            )
-            .difference
-            == 0
+    with ready.as_user(ready.a.finance) as finance:
+        closed = service().close_session(
+            actor=finance, session_id=session.sysid, counted_amount=9500, expected_revision=session.revision
         )
+    assert (closed.status, closed.opened_by_id, closed.closed_by_id) == (
+        "closed",
+        ready.a.reception.pk,
+        ready.a.finance.pk,
+    )
+    assert (closed.expected_amount, closed.difference) == (10000, -500) and closed.closed_at is not None
+    with ready.as_user(ready.a.reception) as actor, pytest.raises(Conflict) as error:
+        service().close_session(
+            actor=actor, session_id=session.sysid, counted_amount=0, expected_revision=closed.revision
+        )
+    assert error.value.code == "session_closed"
+
+
+def test_who_only_reads_the_desk_does_not_close_it(ready):
+    session = open_session(ready)
+    grant_desk_reading(ready)
+    with ready.as_user(ready.a.doctor) as reader:
+        assert service().current_session(actor=reader).sysid == session.sysid  # Reads the desk.
+        with pytest.raises(Forbidden):
+            service().close_session(actor=reader, session_id=session.sysid, counted_amount=0, expected_revision=1)
+    with ready.as_user(ready.b.reception, ready.org_b) as outsider, pytest.raises(NotFound):
+        service().close_session(actor=outsider, session_id=session.sysid, counted_amount=0, expected_revision=1)
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().current_session(actor=actor).status == "open"
+
+
+def test_no_access_to_the_desk_reads_no_session(ready):
+    session = open_session(ready)
     with ready.as_user(ready.a.doctor) as doctor, pytest.raises(NotFound):
         service().current_session(actor=doctor)
     with ready.as_user(ready.b.reception, ready.org_b) as outsider, pytest.raises(NotFound):
         service().session_report(actor=outsider, session_id=session.sysid)
+
+
+def grant_desk_reading(ready):
+    """The professionals read the desk of A (the setup's "só consultam"), without changing it."""
+    from skeleton.service_api.access import AccessService
+
+    with ready.as_user(ready.a.admin) as admin:
+        (desk,) = service().desks(actor=admin)
+        AccessService().grant_record_access(
+            actor=admin,
+            table_key="med_finance.cashdesk",
+            record_id=desk.sysid,
+            action="read",
+            group_id=ready.a.groups["professionals"],
+        )
+
+
+# ------------------------------------------------------------------------------------ the pages (#196)
+
+
+def page_client(user):
+    from django.test import Client
+
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+def close_url(ready, session):
+    from django.urls import reverse
+
+    return reverse("med_finance:session_close", args=(ready.org_a.pk, session.sysid))
+
+
+def desk_url(ready):
+    from django.urls import reverse
+
+    return reverse("med_finance:desk", args=(ready.org_a.pk,))
+
+
+def test_the_finance_team_closes_through_the_page_the_session_the_reception_opened(ready):
+    from django.urls import reverse
+
+    session = open_session(ready)
+    client = page_client(ready.a.finance)
+    desk = client.get(desk_url(ready)).content.decode()
+    assert "Conferir e fechar o caixa" in desk and "Você só consulta este caixa" not in desk
+    sent = {"counted_amount": "95,00", "note": "", "revision": session.revision}
+    check = client.post(close_url(ready, session), sent)
+    assert check.status_code == 200 and "Faltam R$ 5,00" in check.content.decode().replace("&nbsp;", " ")
+    closed = client.post(close_url(ready, session), {**sent, "confirmed": "1"})
+    session_url = reverse("med_finance:session", args=(ready.org_a.pk, session.sysid))
+    assert closed.status_code == 302 and closed["Location"] == session_url
+    with ready.as_user(ready.a.finance) as finance:
+        report = service().session_report(actor=finance, session_id=session.sysid)
+    assert (report.session.status, report.session.closed_by_id, report.session.difference) == (
+        "closed",
+        ready.a.finance.pk,
+        -500,
+    )
+    page = client.get(session_url).content.decode()
+    closer = page.split("Fechado por", 1)[1].split("</dd>", 1)[0]
+    assert str(ready.a.finance.pk) in closer and "Pessoa indisponível" not in closer
+    assert str(ready.a.reception.pk) in page.split("Aberto por", 1)[1].split("</dd>", 1)[0]
+
+
+def test_a_closed_session_is_not_closed_again_and_the_page_says_so(ready):
+    session = open_session(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        closed = service().close_session(
+            actor=actor, session_id=session.sysid, counted_amount=10000, expected_revision=session.revision
+        )
+    client = page_client(ready.a.finance)
+    for step in ({}, {"confirmed": "1"}):
+        response = client.post(
+            close_url(ready, session), {"counted_amount": "1,00", "revision": closed.revision, **step}, follow=True
+        )
+        assert response.status_code == 200 and "Este caixa já foi fechado" in response.content.decode()
+    with ready.as_user(ready.a.reception) as actor:
+        report = service().session_report(actor=actor, session_id=session.sysid)
+    assert (report.session.counted_amount, report.session.closed_by_id) == (10000, ready.a.reception.pk)
+
+
+def test_who_only_reads_the_desk_sees_no_close_and_the_address_refuses_it(ready):
+    session = open_session(ready)
+    grant_desk_reading(ready)
+    client = page_client(ready.a.doctor)
+    desk = client.get(desk_url(ready))
+    html = desk.content.decode()
+    assert desk.status_code == 200 and "Conferir e fechar o caixa" not in html
+    assert "Você só consulta este caixa" in html and "a Recepção e o Financeiro" in html
+    sent = {"counted_amount": "100,00", "revision": session.revision}
+    for step in ({}, {"confirmed": "1"}):
+        assert client.post(close_url(ready, session), {**sent, **step}).status_code == 404
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().current_session(actor=actor).status == "open"

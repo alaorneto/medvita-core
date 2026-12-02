@@ -1,4 +1,4 @@
 {% load i18n skeleton_format %}{% for item in sections %}<section class="card section-card" aria-labelledby="section-{{ item.section.sysid }}"><h2 id="section-{{ item.section.sysid }}" class="section-heading">{{ item.label }}</h2>
-{% if item.rows %}<dl class="form-grid value-grid">{% for row in item.rows %}<div class="field field-span-{{ row.span }}"><dt>{{ row.label }}</dt><dd class="clinical-text">{% if row.kind == "date" %}{{ row.value|moment:"date" }}{% else %}{{ row.value }}{% endif %}</dd></div>{% endfor %}</dl>{% endif %}
+{% if item.rows %}<dl class="form-grid value-grid">{% for row in item.rows %}<div class="field field-span-{{ row.span }}"><dt>{{ row.label }}</dt><dd class="clinical-text">{% if row.kind == "date" %}{{ row.value|moment:"date" }}{% else %}{{ row.value }}{% endif %}{% if row.note %}<span class="cell-secondary">{{ row.note }}</span>{% endif %}</dd></div>{% endfor %}</dl>{% endif %}
 {% if item.section.text %}<p class="clinical-text">{{ item.section.text }}</p>{% endif %}</section>
 {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhuma seção.") class="mb-4" %}{% endfor %}

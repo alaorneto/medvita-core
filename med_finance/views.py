@@ -15,13 +15,13 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from applications.med_patients.service_api import PatientService
+from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
 
 from . import forms as finance_forms
 from .service_api import ChargeItemInput, FinanceService
@@ -58,8 +58,27 @@ def confirmation_page(
     )
 
 
+# The confirmation of this app (#214): the core's card with "Voltar" (or the label of ``back_label``) instead of
+# "Cancelar", so "Cancelar a conta" never sits beside a "Cancelar" that does the opposite.
+CONFIRM_TEMPLATE = "med_finance/confirm.html"
+
+
 def _service() -> FinanceService:
     return FinanceService()
+
+
+def _people(request: HttpRequest, ids: Any) -> dict[str, str]:
+    """The display names of members, by id as text; one lookup, a former member shows as unavailable."""
+    from skeleton.service_api.identity import IdentityService
+
+    wanted = tuple(dict.fromkeys(item for item in ids if item))
+    if not wanted:
+        return {}
+    try:
+        found = IdentityService().people(actor=request.user, user_ids=wanted)
+    except (Forbidden, InvalidInput):
+        return {}
+    return {str(person.sysid): person.display_name for person in found}
 
 
 def conflict_text(error: Conflict) -> str:
@@ -75,7 +94,13 @@ def conflict_text(error: Conflict) -> str:
         "ledger_rejected": gettext("O livro contábil recusou o lançamento (período travado ou conta não vinculada)."),
         "already_set_up": gettext("O financeiro já foi configurado nesta organização."),
     }
+    if error.code in DETAILED_CONFLICTS:
+        return str(error.detail)
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
+
+
+# Conflicts whose message the service writes with what the page cannot know (the code repeated, #212).
+DETAILED_CONFLICTS = ("duplicate_code", "appointment_charged")
 
 
 def _errors(error: InvalidInput) -> str:
@@ -160,6 +185,28 @@ def _patients(request: HttpRequest, ids: list[UUID]) -> dict[UUID, Any]:
     return {item.sysid: item for item in found}
 
 
+# How far back the desk looks for appointments seen and not billed, and the patient's new charge (#213).
+UNBILLED_DAYS_DESK = 60
+UNBILLED_DAYS_PATIENT = 365
+
+
+def _unbilled(request: HttpRequest, *, days: int, patient_id: UUID | None = None, limit: int = 20) -> list[Any]:
+    """The appointments seen and not billed, with the patient, read by the services (#213); none on a refusal."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    # Seen is the state, not the clock: no end, an appointment concluded early still shows.
+    try:
+        rows = _service().unbilled_appointments(
+            actor=request.user, patient_id=patient_id, start=timezone.now() - timedelta(days=days), limit=limit
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        return []
+    names = _patients(request, [item.patient_id for item in rows])
+    return [{"appointment": item, "patient": names.get(item.patient_id)} for item in rows]
+
+
 def _run(request: HttpRequest, action: Any, success: str) -> bool:
     """Run a service command in a transaction; show the outcome as a message. 404 for unreadable."""
     try:
@@ -196,7 +243,7 @@ def _form_run(form: Any, action: Any) -> bool:
 # ------------------------------------------------------------------------------------ desk
 
 
-@tenant_page()
+@clinic_page()
 def desk_view(
     request: HttpRequest, organization_id: UUID, *, forms: dict[str, Any] | None = None, status: int = 200
 ) -> HttpResponse:
@@ -230,12 +277,14 @@ def desk_view(
             charges=[{"charge": item, "patient": names.get(item.patient_id)} for item in charges],
             more_charges=bool(page.next_cursor),
             outstanding_query=_charges_query(status=OUTSTANDING, due_to=today),
+            unbilled=_unbilled(request, days=UNBILLED_DAYS_DESK),
+            unbilled_days=UNBILLED_DAYS_DESK,
             idempotency_key=uuid.uuid4().hex,
             # A refused form comes back bound in ``forms`` and replaces its empty one (#154).
             **{
                 "open_form": finance_forms.OpenSessionForm(),
                 "movement_form": finance_forms.MovementForm(),
-                "close_form": finance_forms.CloseSessionForm(),
+                "close_form": finance_forms.CloseSessionForm(methods=_close_methods(report)),
                 **(forms or {}),
             },
         ),
@@ -244,7 +293,7 @@ def desk_view(
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def session_open(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """Open the cash desk; from a charge (#148), the desk of that charge, and back to it.
 
@@ -278,7 +327,7 @@ def session_open(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def session_movement(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     form = finance_forms.MovementForm(request.POST)
     if form.is_valid() and _form_run(
@@ -297,63 +346,127 @@ def session_movement(request: HttpRequest, organization_id: UUID, session_id: UU
     return desk_view(request, organization_id=organization_id, forms={"movement_form": form}, status=400)
 
 
+def _close_methods(report: Any) -> tuple[str, ...]:
+    """The methods the closing checks besides cash (#214): Pix and the cards, and any other the session received."""
+    others = tuple(
+        item.method
+        for item in (report.by_method if report else ())
+        if item.method != "cash" and item.method not in finance_forms.CHECKED_METHODS
+    )
+    return (*finance_forms.CHECKED_METHODS, *others)
+
+
 @require_POST
-@tenant_page()
+@clinic_page()
 def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
-    """Close the session in two steps (#119): what was counted against what is expected, then the close."""
+    """Close the session in two steps (#119): the check by method against what was received, then the close.
+
+    The first step (#214) shows, for cash and each other method, expected, informed and difference,
+    warns of the desk's charges still open and repeats the note; the second closes.
+    """
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl
 
-    form = finance_forms.CloseSessionForm(request.POST)
+    try:
+        report = _service().session_report(actor=request.user, session_id=session_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    # Who only reads the desk does not close it (#196): the page does not offer it, the address refuses it.
+    if not any(desk.writable for desk in _service().desks(actor=request.user) if desk.sysid == report.session.desk_id):
+        raise Http404
+    if report.session.status != "open":
+        return _session_closed(request, organization_id, session_id)
+    form = finance_forms.CloseSessionForm(request.POST, methods=_close_methods(report))
     if not form.is_valid():
         return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
     counted = form.cleaned_data["counted_amount"]
     if request.POST.get("confirmed") != "1":
         try:
-            report = _service().session_report(actor=request.user, session_id=session_id)
+            check = _service().closing_check(
+                actor=request.user,
+                session_id=session_id,
+                counted_amount=counted,
+                counted_by_method=form.counted_by_method(),
+            )
         except (NotFound, Forbidden):
             raise Http404 from None
-        difference = counted - report.expected_cash
-        if difference == 0:
+        except InvalidInput as error:
+            finance_forms.apply_service_errors(form, error)
+            return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
+        cash = check.conference[0]
+        if cash.difference == 0:
             outcome = gettext("O caixa fecha sem diferença.")
-        elif difference > 0:
-            outcome = gettext("Sobram %(amount)s.") % {"amount": brl(difference)}
+        elif cash.difference > 0:
+            outcome = gettext("Sobram %(amount)s.") % {"amount": brl(cash.difference)}
         else:
-            outcome = gettext("Faltam %(amount)s.") % {"amount": brl(-difference)}
+            outcome = gettext("Faltam %(amount)s.") % {"amount": brl(-cash.difference)}
         message = gettext(
             "Esperado em dinheiro: %(expected)s. Contado: %(counted)s. %(outcome)s "
             "Fechado, o caixa não recebe mais pagamentos nem movimentos."
-        ) % {"expected": brl(report.expected_cash), "counted": brl(counted), "outcome": outcome}
+        ) % {"expected": brl(cash.expected), "counted": brl(counted), "outcome": outcome}
+        hidden = {
+            "confirmed": "1",
+            "revision": request.POST.get("revision", ""),
+            "counted_amount": request.POST.get("counted_amount", ""),
+            "note": form.cleaned_data["note"],
+        }
+        for method in form.methods:
+            hidden[f"counted_{method}"] = request.POST.get(f"counted_{method}", "")
         confirmation = Confirmation(
             title=gettext("Fechar o caixa"),
             message=message,
             submit_label=gettext("Fechar o caixa"),
             cancel_url=reverse("med_finance:desk", args=(organization_id,)),
-            hidden={
-                "confirmed": "1",
-                "revision": request.POST.get("revision", ""),
-                "counted_amount": request.POST.get("counted_amount", ""),
+            hidden=hidden,
+            template=CONFIRM_TEMPLATE,
+            context={
+                "conference": check.conference,
+                "open_charges": check.open_charges,
+                "open_charges_url": f"{reverse('med_finance:charges', args=(organization_id,))}?"
+                + _charges_query(status=OUTSTANDING, due_to=_today()),
                 "note": form.cleaned_data["note"],
+                "back_label": gettext("Voltar ao caixa"),
             },
         )
         return confirmation_page(request, confirmation)
-    if _form_run(
-        form,
-        lambda: _service().close_session(
-            actor=request.user,
-            session_id=session_id,
-            counted_amount=counted,
-            note=form.cleaned_data["note"],
-            expected_revision=_revision(request),
-        ),
-    ):
+    try:
+        with transaction.atomic():
+            _service().close_session(
+                actor=request.user,
+                session_id=session_id,
+                counted_amount=counted,
+                counted_by_method=form.counted_by_method(),
+                note=form.cleaned_data["note"],
+                expected_revision=_revision(request),
+            )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        finance_forms.apply_service_errors(form, error)
+    except Conflict as error:
+        if error.code == "session_closed":
+            return _session_closed(request, organization_id, session_id)
+        form.add_error(None, conflict_text(error))
+    else:
         messages.success(request, gettext("Caixa fechado."))
         return redirect("med_finance:session", organization_id, session_id)
     return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
 
 
-@tenant_page()
+def _today() -> Any:
+    from django.utils import timezone
+
+    return timezone.localdate()
+
+
+def _session_closed(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
+    """A session closed meanwhile (another tab, another person): its page says who closed it and when."""
+    messages.error(request, gettext("Este caixa já foi fechado. Nada foi alterado."))
+    return redirect("med_finance:session", organization_id, session_id)
+
+
+@clinic_page()
 def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     try:
         report = _service().session_report(actor=request.user, session_id=session_id)
@@ -363,6 +476,8 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
 
     session = report.session
     closing = {"counted_amount": brl(session.counted_amount), "note": session.note}
+    # Who opened and who closed (#196): they may differ; one lookup, a former member shows as unavailable.
+    people = _people(request, (session.opened_by_id, session.closed_by_id))
     return render(
         request,
         "med_finance/session.html",
@@ -373,6 +488,7 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
             opening_values={"opening_amount": brl(session.opening_amount)},
             closing_reading=finance_forms.CloseSessionForm(),
             closing_values=closing,
+            people=people,
         ),
     )
 
@@ -408,13 +524,53 @@ def _query_date(request: HttpRequest, name: str) -> Any:
         raise Http404 from None
 
 
-@tenant_page()
+CHARGE_CODE = r"[Cc]0*\d{1,8}"
+RECEIPT_NUMBER = r"(\d{4})/0*(\d{1,6})"
+
+
+def _search_patients(request: HttpRequest, query: str) -> tuple[UUID, ...]:
+    """The patients a search term finds (name, CPF, code or phone), by the patients' service; none on a refusal.
+
+    A CPF typed with its dots and dash ("390.533.447-05") goes as its 11 digits.
+    """
+    import re
+
+    if re.fullmatch(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}", query):
+        query = re.sub(r"\D", "", query)
+    try:
+        return tuple(
+            item.sysid for item in PatientService().search(actor=request.user, query=query, page_size=100).items
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        return ()
+
+
+def _search_term(request: HttpRequest) -> str:
+    """The search term of a list, posted (#215): a name or a CPF never lands in the URL, as in the patients."""
+    if request.method != "POST":
+        return ""
+    return request.POST.get("q", "").strip()[:100]
+
+
+@clinic_page()
 def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The charges, filtered by status ("A receber" too) and due dates; the filter travels in the query string."""
+    """The charges, filtered by status ("A receber" too) and due dates; the filter travels in the query string.
+
+    The search by patient (name, CPF, code or phone) or by the charge's number goes by POST (#215).
+    """
+    import re
+
     from django.utils.http import urlencode
 
     from .models import Charge
 
+    query = _search_term(request)
+    searched: dict[str, Any] = {}
+    if query:
+        if re.fullmatch(CHARGE_CODE, query):
+            searched["code"] = "C" + re.sub(r"\D", "", query).zfill(8)
+        else:
+            searched["patient_ids"] = _search_patients(request, query)
     statuses = ((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices)
     form = finance_forms.ChargesFilterForm(request.GET or None, statuses=statuses, auto_id="%s")
     valid = form.is_valid() if form.is_bound else True
@@ -430,16 +586,17 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             outstanding=status == OUTSTANDING,
             start=due_from,
             end=due_to,
-            cursor=request.GET.get("cursor") or None,
+            cursor=None if query else request.GET.get("cursor") or None,
             page_size=50,
+            **searched,
         )
     except InvalidInput:
         raise Http404 from None
     names = _patients(request, [item.patient_id for item in page.items])
-    query = _charges_query(status=status, due_from=due_from, due_to=due_to)
+    filters = _charges_query(status=status, due_from=due_from, due_to=due_to)
     next_url = ""
-    if page.next_cursor:
-        next_url = "?" + "&".join(part for part in (query, urlencode({"cursor": page.next_cursor})) if part)
+    if page.next_cursor and not query:
+        next_url = "?" + "&".join(part for part in (filters, urlencode({"cursor": page.next_cursor})) if part)
     return render(
         request,
         "med_finance/charges.html",
@@ -449,7 +606,9 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             status=status,
             due_from=due_from,
             due_to=due_to,
-            filtered=bool(query) or not valid,
+            query=query,
+            more_found=bool(query and page.next_cursor),
+            filtered=bool(filters) or bool(query) or not valid,
             filter_form=form,
             next_url=next_url,
             rows=[{"charge": item, "patient": names.get(item.patient_id)} for item in page.items],
@@ -458,7 +617,7 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@tenant_page()
+@clinic_page()
 def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     desks = _service().desks(actor=request.user)
     if not desks:
@@ -489,7 +648,13 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         count = 1
     count = min(max(count, 1), finance_forms.MAX_ITEMS)
     adding = posted and "add_row" in request.POST and count < finance_forms.MAX_ITEMS
-    form = finance_forms.ChargeForm(request.POST if posted and not adding else None, initial=_typed(request, "", ()))
+    # The patient's appointments seen and not billed (#213): "Gerar a conta" or the origin of this charge.
+    unbilled = _unbilled(request, days=UNBILLED_DAYS_PATIENT, patient_id=patient.sysid) if patient else []
+    form = finance_forms.ChargeForm(
+        request.POST if posted and not adding else None,
+        initial=_typed(request, "", ("payer_name", "payer_document", "appointment")),
+        appointments=[row["appointment"] for row in unbilled],
+    )
     if adding:
         # "Acrescentar item": the same page with one more line and what was typed, nothing validated yet.
         count += 1
@@ -522,6 +687,7 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                         items=items,
                         payer_name=values["payer_name"],
                         payer_document=values["payer_document"],
+                        appointment_id=UUID(values["appointment"]) if values.get("appointment") else None,
                         idempotency_key=_key(request),
                     )
             except (NotFound, Forbidden):
@@ -529,7 +695,8 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except InvalidInput as error:
                 finance_forms.apply_service_errors(form, error, rows=filled)
             except Conflict as error:
-                form.add_error(None, conflict_text(error))
+                # A second live charge of the appointment names the one it has, on the field (#213).
+                form.add_error("appointment" if error.code == "appointment_charged" else None, conflict_text(error))
             else:
                 messages.success(request, gettext("Conta criada."))
                 return redirect("med_finance:charge", organization_id, detail.charge.sysid)
@@ -570,6 +737,9 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             row_count=len(rows),
             can_add=len(rows) < finance_forms.MAX_ITEMS,
             item_errors=item_errors,
+            unbilled=unbilled,
+            unbilled_days=UNBILLED_DAYS_PATIENT,
+            can_charge=desks[0].writable,
             idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
         ),
         status=status,
@@ -580,7 +750,7 @@ def _typed(request: HttpRequest, prefix: str, names: Any) -> dict[str, str]:
     """What was typed in a form, as initial values: "Acrescentar item" shows it back without validating."""
     if request.method != "POST":
         return {}
-    names = names or ("payer_name", "payer_document")
+    names = names or ("payer_name", "payer_document", "appointment")
     return {name: request.POST[f"{prefix}{name}"] for name in names if f"{prefix}{name}" in request.POST}
 
 
@@ -593,7 +763,7 @@ def _item_row(request: HttpRequest, form_class: Any, index: int, prices: Any, *,
     return form_class(initial=_typed(request, f"{prefix}-", tuple(form_class.base_fields)), **options)
 
 
-@tenant_page()
+@clinic_page()
 def charge_view(
     request: HttpRequest,
     organization_id: UUID,
@@ -625,6 +795,7 @@ def charge_view(
             organization_id,
             detail=detail,
             charge=charge,
+            origin=_service().charge_appointment(actor=request.user, charge_id=charge.sysid),
             patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
             payer_reading=finance_forms.ChargeForm(
                 initial={"payer_name": charge.payer_name, "payer_document": charge.payer_document}
@@ -638,6 +809,8 @@ def charge_view(
             desk_closed=receiving and session is None,
             can_open_desk=desk is not None and desk.writable,
             open_form=open_form or finance_forms.OpenSessionForm(),
+            # Who cancelled the charge (#214), beside when and why.
+            people=_people(request, (charge.cancelled_by_id,)) if charge.status == "cancelled" else {},
         ),
         status=status,
     )
@@ -665,10 +838,12 @@ def _describe_charge_action(request: HttpRequest, organization_id: UUID, charge_
         hidden={"revision": charge.revision},
         reason_label=gettext("Motivo do cancelamento"),
         reason_required=True,
+        # #214: "Cancelar a conta" and "Voltar", never two "Cancelar" of opposite meanings.
+        template=CONFIRM_TEMPLATE,
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_charge_action)
 @require_POST
 def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, action: str) -> HttpResponse:
@@ -686,15 +861,29 @@ def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, 
                     amount=form.cleaned_data["amount"],
                     installments=form.cleaned_data["installments"],
                     authorization_code=form.cleaned_data["authorization_code"],
+                    tendered_amount=form.cleaned_data["tendered_amount"],
                     expected_revision=revision,
                     idempotency_key=_key(request),
                 )
             ),
         ):
-            messages.success(request, gettext("Pagamento recebido e recibo emitido."))
+            from .templatetags.med_finance_format import brl
+
+            done = gettext("Pagamento recebido e recibo emitido.")
+            if received[0].tendered_amount is not None:
+                # #214: the payment is the amount; what was handed over and the change are said once.
+                done = gettext(
+                    "Pagamento de %(amount)s recebido e recibo emitido. Entregue %(tendered)s: troco de %(change)s."
+                ) % {
+                    "amount": brl(received[0].amount),
+                    "tendered": brl(received[0].tendered_amount),
+                    "change": brl(received[0].change),
+                }
+            messages.success(request, done)
             # #132: straight to the receipt, whose first action is printing it.
             receipt = _receipt_of(request, charge_id, received[0].sysid)
             if receipt is not None:
+                _mark_issued(request, receipt.sysid)
                 return redirect("med_finance:receipt", organization_id, receipt.sysid)
             return redirect("med_finance:charge", organization_id, charge_id)
         return charge_view(request, organization_id=organization_id, charge_id=charge_id, payment_form=form, status=400)
@@ -747,28 +936,49 @@ def _payment_of(request: HttpRequest, charge_id: UUID, payment_id: UUID) -> Any:
 
 
 def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> Confirmation:
+    """The reversal in one step (#214): the receipt of the payment is voided with the same reason."""
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl, finance_label
 
     charge_id = _uuid(request.GET.get("charge") or request.POST.get("charge", ""))
     payment = _payment_of(request, charge_id, payment_id)
+    try:
+        charge = _service().charge(actor=request.user, charge_id=charge_id).charge
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    receipt = _receipt_of(request, charge_id, payment_id)
+    patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
+    subject = f"{finance_label(payment.method, 'method')} · {brl(payment.amount)}"
+    if patient is not None:
+        subject = f"{patient.display_name} · {subject}"
+    if receipt is not None and not receipt.voided:
+        message = gettext(
+            "O recibo %(number)s é anulado e o pagamento estornado, com o mesmo motivo, de uma vez. O valor volta "
+            "a ficar em aberto na conta e sai do caixa em que foi recebido; o recibo e o pagamento continuam "
+            "guardados, marcados."
+        ) % {"number": receipt.number}
+    else:
+        message = gettext("O valor volta a ficar em aberto na conta e sai do caixa em que foi recebido.")
     return Confirmation(
         title=gettext("Estornar o pagamento"),
-        subject=f"{finance_label(payment.method, 'method')} · {brl(payment.amount)}",
-        message=gettext("O valor volta a ficar em aberto na conta e sai do caixa em que foi recebido."),
+        eyebrow=gettext("Conta %(code)s") % {"code": charge.code},
+        subject=subject,
+        message=message,
         submit_label=gettext("Estornar o pagamento"),
         cancel_url=reverse("med_finance:charge", args=(organization_id, charge_id)),
         hidden={"revision": payment.revision, "charge": charge_id},
         reason_label=gettext("Motivo do estorno"),
         reason_required=True,
+        template=CONFIRM_TEMPLATE,
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_reverse)
 @require_POST
 def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> HttpResponse:
+    """Reverse a payment from its line on the charge (#214): its receipt is voided in the same step."""
     form = finance_forms.ReasonForm(request.POST, limit=200)
     charge_id = _uuid(request.POST.get("charge", ""))
     if not form.is_valid():
@@ -781,19 +991,73 @@ def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUI
             payment_id=payment_id,
             reason=form.cleaned_data["reason"],
             expected_revision=_revision(request),
+            void_receipt=True,
         ),
         gettext("Pagamento estornado."),
     )
     return redirect("med_finance:charge", organization_id, charge_id)
 
 
-@require_POST
-@tenant_page()
-def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
-    """From an appointment ("Receber", a POST since #131): the charge of the appointment, created on first use.
+# Where "Cancelar" of the confirmation of "Receber" goes back to: a name, never an address the page was given.
+COLLECT_BACK = ("appointment", "desk", "new")
 
-    A GET answers 405 and creates nothing.
+
+def _collect_back(request: HttpRequest, organization_id: UUID, billing: Any) -> str:
+    from django.urls import reverse
+    from django.utils.http import urlencode
+
+    back = request.POST.get("back", "")
+    if back == "desk":
+        return reverse("med_finance:desk", args=(organization_id,))
+    if back == "new":
+        return (
+            f"{reverse('med_finance:charge_new', args=(organization_id,))}?{urlencode({'patient': billing.patient_id})}"
+        )
+    return reverse("med_scheduling:appointment", args=(organization_id, billing.appointment.appointment_id))
+
+
+@require_POST
+@clinic_page()
+def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
+    """ "Receber" of an appointment (a POST since #131), in two steps (#213): what it bills, then the charge.
+
+    The first POST shows the item and the price the charge will have and creates nothing; the
+    confirmation creates the charge linked to the appointment and says "Conta criada.". An
+    appointment with a live charge goes straight to it. A GET answers 405 and creates nothing.
     """
+    from .templatetags.med_finance_format import brl
+
+    try:
+        billing = _service().appointment_billing(actor=request.user, appointment_id=appointment_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if billing.charge_id is not None:
+        messages.info(request, gettext("Esta consulta já tem a conta %(code)s.") % {"code": billing.charge_code})
+        return redirect("med_finance:charge", organization_id, billing.charge_id)
+    back = _collect_back(request, organization_id, billing)
+    if request.POST.get("confirmed") != "1":
+        if billing.amount is None:
+            message = gettext(
+                "O código de cobrança %(code)s não tem preço ativo na tabela: inclua ou reative o item em Preços."
+            ) % {"code": billing.billing_code}
+            messages.error(request, message)
+            return redirect(back)
+        appointment = billing.appointment
+        patient = _patients(request, [billing.patient_id]).get(billing.patient_id)
+        confirmation = Confirmation(
+            title=gettext("Criar a conta da consulta"),
+            eyebrow=appointment.code,
+            subject=patient.display_name if patient else "",
+            message=gettext(
+                "A conta sai com 1x %(item)s, %(amount)s, ligada à consulta %(appointment)s. "
+                "Depois de criada, você recebe nela."
+            )
+            % {"item": billing.description, "amount": brl(billing.amount), "appointment": appointment.code},
+            submit_label=gettext("Criar a conta"),
+            cancel_url=back,
+            hidden={"confirmed": "1", "back": request.POST.get("back", "")},
+        )
+        return confirmation_page(request, confirmation)
     try:
         with transaction.atomic():
             detail = _service().charge_for_appointment(
@@ -803,10 +1067,11 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
         raise Http404 from None
     except InvalidInput as error:
         messages.error(request, _errors(error))
-        return redirect("med_scheduling:appointment", organization_id, appointment_id)
+        return redirect(back)
     except Conflict as error:
         messages.error(request, conflict_text(error))
-        return redirect("med_scheduling:appointment", organization_id, appointment_id)
+        return redirect(back)
+    messages.success(request, gettext("Conta criada."))
     return redirect("med_finance:charge", organization_id, detail.charge.sysid)
 
 
@@ -820,7 +1085,7 @@ def _receipt(request: HttpRequest, receipt_id: UUID) -> Any:
         raise Http404 from None
 
 
-@tenant_page()
+@clinic_page()
 def receipt_view(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
     receipt = _receipt(request, receipt_id)
     panels = _panels(request, organization_id, RECEIPT_PANELS, receipt_id=receipt.sysid)
@@ -847,13 +1112,81 @@ def _practice(request: HttpRequest) -> Any:
         return None
 
 
-@tenant_page()
+# The receipts issued in this browser session and not printed yet: their first print is the original (#215).
+ISSUED_KEY = "med_finance.issued_receipts"
+
+
+def _mark_issued(request: HttpRequest, receipt_id: UUID) -> None:
+    issued = [item for item in request.session.get(ISSUED_KEY, []) if item != str(receipt_id)][-19:]
+    request.session[ISSUED_KEY] = [*issued, str(receipt_id)]
+
+
+def _first_print(request: HttpRequest, receipt_id: UUID) -> bool:
+    """Whether this print is the original: the first one, by who issued it, in the session it was issued."""
+    issued = request.session.get(ISSUED_KEY, [])
+    if str(receipt_id) not in issued:
+        return False
+    request.session[ISSUED_KEY] = [item for item in issued if item != str(receipt_id)]
+    return True
+
+
+@clinic_page()
 def receipt_print(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
+    """The receipt to print: the first print after issuing it is the original; any other is the "2ª via" (#215)."""
+    from django.utils import timezone
+
     receipt = _receipt(request, receipt_id)
+    original = _first_print(request, receipt.sysid)
     return render(
         request,
         "med_finance/receipt_print.html",
-        _context(organization_id, receipt=receipt, practice=_practice(request)),
+        _context(
+            organization_id,
+            receipt=receipt,
+            # A receipt issued before the details (0.5.0) has no photograph of the address: today's one.
+            practice=None if receipt.issuer_address else _practice(request),
+            second_copy=not original,
+            printed_at=timezone.now(),
+        ),
+    )
+
+
+@clinic_page()
+def receipts_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The receipts, newest first; the search by number, patient or period goes by POST (#215)."""
+    import re
+
+    if not _service().desks(actor=request.user):
+        raise Http404
+    form = finance_forms.ReceiptSearchForm(request.POST if request.method == "POST" else None)
+    query, searched = "", {}
+    valid = True
+    if form.is_bound:
+        valid = form.is_valid()
+        if valid:
+            query = form.cleaned_data["q"]
+            searched = {"start": form.cleaned_data["issued_from"], "end": form.cleaned_data["issued_to"]}
+            found = re.fullmatch(RECEIPT_NUMBER, query) if query else None
+            if found:
+                searched["number"] = f"{found.group(1)}/{found.group(2).zfill(6)}"
+            elif query:
+                searched["patient_ids"] = _search_patients(request, query)
+    try:
+        page = _service().receipts(actor=request.user, page_size=50, **searched)
+    except InvalidInput:
+        raise Http404 from None
+    names = _patients(request, [item.patient_id for item in page.items if item.patient_id])
+    return render(
+        request,
+        "med_finance/receipts.html",
+        _context(
+            organization_id,
+            form=form,
+            searched=form.is_bound,
+            more_found=bool(page.next_cursor),
+            rows=[{"receipt": item, "patient": names.get(item.patient_id)} for item in page.items],
+        ),
+        status=200 if valid else 400,
     )
 
 
@@ -878,7 +1211,7 @@ def _describe_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_void)
 @require_POST
 def receipt_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
@@ -902,7 +1235,7 @@ def receipt_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) 
 # ------------------------------------------------------------------------------------ prices, patient, setup
 
 
-@tenant_page()
+@clinic_page()
 def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     try:
         lists = _service().price_lists(actor=request.user)
@@ -931,7 +1264,8 @@ def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except InvalidInput as error:
                 finance_forms.apply_service_errors(form, error)
             except Conflict as error:
-                form.add_error(None, conflict_text(error))
+                # The repeated code is told on its field, with the code (#212).
+                form.add_error("code" if error.code == "duplicate_code" else None, conflict_text(error))
             else:
                 messages.success(request, gettext("Item incluído."))
                 return redirect("med_finance:prices", organization_id)
@@ -943,30 +1277,90 @@ def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
+def _price_item(request: HttpRequest, item_id: UUID, *, write: bool = False) -> Any:
+    """The item and whether the actor changes its price list; 404 when unreadable, or not writable with ``write``."""
+    try:
+        item = _service().price_item(actor=request.user, item_id=item_id)
+        lists = _service().price_lists(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    writable = any(row.writable for row in lists if row.sysid == item.price_list_id)
+    if write and not writable:
+        raise Http404
+    return item, writable
+
+
+@clinic_page()
+def price_view(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+    """One item of the price list: its prices over time and, for who changes the list, "Alterar preço" (#212)."""
+    from django.utils import timezone
+
+    from .templatetags.med_finance_format import brl
+
+    item, writable = _price_item(request, item_id, write=request.method == "POST")
+    form = finance_forms.PriceChangeForm(request.POST or None, initial={"valid_from": timezone.localdate()})
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid() and _form_run(
+            form,
+            lambda: _service().change_price(
+                actor=request.user,
+                item_id=item_id,
+                amount=form.cleaned_data["amount"],
+                valid_from=form.cleaned_data["valid_from"],
+                idempotency_key=_key(request),
+            ),
+        ):
+            day = form.cleaned_data["valid_from"]
+            values = {"amount": brl(form.cleaned_data["amount"]), "day": day.strftime("%d/%m/%Y")}
+            if day > timezone.localdate():
+                messages.success(request, gettext("Preço de %(amount)s agendado a partir de %(day)s.") % values)
+            else:
+                messages.success(request, gettext("Preço alterado para %(amount)s a partir de %(day)s.") % values)
+            return redirect("med_finance:price", organization_id, item_id)
+    try:
+        history = _service().price_history(actor=request.user, item_id=item_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render(
+        request,
+        "med_finance/price.html",
+        _context(
+            organization_id,
+            item=item,
+            history=history,
+            writable=writable,
+            form=form,
+            today=timezone.localdate(),
+            idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
 def _describe_price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl
 
-    try:
-        lists = _service().price_lists(actor=request.user)
-        items = _service().price_items(actor=request.user, active_only=True)
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    item = next((row for row in items if row.sysid == item_id), None)
-    if item is None or not (lists and lists[0].writable):
+    item, _writable = _price_item(request, item_id, write=True)
+    if not item.is_active:
         raise Http404
     return Confirmation(
         title=gettext("Desativar o item"),
         subject=f"{item.code} · {item.description} · {brl(item.amount)}",
-        message=gettext("O item deixa de entrar em contas novas. As contas que já o têm não mudam."),
+        message=gettext(
+            "O item deixa de entrar em contas novas. As contas que já o têm não mudam. "
+            "O código continua do item: para voltar a cobrá-lo, reative-o."
+        ),
         submit_label=gettext("Desativar o item"),
         cancel_url=reverse("med_finance:prices", args=(organization_id,)),
         hidden={"revision": item.revision},
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_price_deactivate)
 @require_POST
 def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
@@ -981,7 +1375,44 @@ def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID)
     return redirect("med_finance:prices", organization_id)
 
 
-@tenant_page()
+def _describe_price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    from .templatetags.med_finance_format import brl
+
+    item, _writable = _price_item(request, item_id, write=True)
+    if item.is_active:
+        raise Http404
+    return Confirmation(
+        title=gettext("Reativar o item"),
+        subject=f"{item.code} · {item.description} · {brl(item.amount)}",
+        message=gettext(
+            "O item volta a entrar em contas novas, com o preço que vale hoje. Para mudar o valor, use "
+            "“Alterar preço” depois."
+        ),
+        submit_label=gettext("Reativar o item"),
+        cancel_url=reverse("med_finance:prices", args=(organization_id,)),
+        hidden={"revision": item.revision},
+    )
+
+
+@clinic_page()
+@confirmation_step(_describe_price_reactivate)
+@require_POST
+def price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+    """Bring a deactivated item back to new charges (#212): its code was never freed."""
+    _describe_price_reactivate(request, organization_id, item_id)
+    _run(
+        request,
+        lambda: _service().update_price_item(
+            actor=request.user, item_id=item_id, changes=(("is_active", True),), expected_revision=_revision(request)
+        ),
+        gettext("Item reativado."),
+    )
+    return redirect("med_finance:prices", organization_id)
+
+
+@clinic_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Financeiro" tab of the patient page."""
     from django.urls import NoReverseMatch, reverse
@@ -1041,13 +1472,17 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
-@tenant_page()
+@clinic_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
 
     if "access.manage" not in AccessService().capabilities(actor=request.user):
         raise Http404
+    if request.method != "POST" and _service().managed_desks(actor=request.user):
+        # #219: the first form only while nothing exists; afterwards the page of what exists.
+        messages.info(request, gettext("O financeiro já está configurado. Este é o caixa da clínica."))
+        return redirect("med_finance:desks", organization_id)
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = finance_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, finance_forms.SetupForm)
@@ -1075,19 +1510,126 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Financeiro configurado."))
-                return redirect("med_finance:desk", organization_id)
+                return _after_setup(request, organization_id, gettext("Financeiro configurado."), "med_finance:desk")
     return render(request, "med_finance/setup.html", _context(organization_id, form=form), status=status)
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
+    try:
+        progress = PatientService().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)
+
+
+def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[list[str], list[str]]:
+    """Who changes and who only reads a record, by name: groups, people and roles (#219)."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.identity import IdentityService
+    from skeleton.service_api.organizations import OrganizationService
+
+    grants = AccessService().record_grants(actor=request.user, table_key=table_key, record_id=record_id)
+    groups = {item.sysid: item.name for item in OrganizationService().groups(actor=request.user, page_size=100).items}
+    user_ids = tuple({item.membership_user_id for item in grants if item.membership_user_id is not None})
+    people = (
+        {item.sysid: item.display_name for item in IdentityService().people(actor=request.user, user_ids=user_ids)}
+        if user_ids
+        else {}
+    )
+
+    def name(grant: Any) -> str:
+        if grant.group_id is not None:
+            return groups.get(grant.group_id, gettext("Grupo indisponível"))
+        if grant.membership_user_id is not None:
+            return people.get(grant.membership_user_id, gettext("Pessoa indisponível"))
+        return gettext("Um papel")
+
+    by_action: dict[str, list[str]] = {"read": [], "update": []}
+    for grant in grants:
+        if grant.action in by_action and name(grant) not in by_action[grant.action]:
+            by_action[grant.action].append(name(grant))
+    writers = sorted(by_action["update"], key=str.casefold)
+    readers = sorted((item for item in by_action["read"] if item not in writers), key=str.casefold)
+    return writers, readers
+
+
+@never_cache
+@clinic_page()
+def desks_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The cash desks and price lists that exist (#219): who receives, who only reads, and the desk's name.
+
+    Only who manages the access (``managed_desks``); without a desk yet, the first form of the setup.
+    A POST renames one desk, with its revision as CAS.
+    """
+    try:
+        desks = _service().managed_desks(actor=request.user)
+    except Forbidden:
+        raise Http404 from None
+    if not desks:
+        return redirect("med_finance:setup", organization_id)
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                _service().rename_desk(
+                    actor=request.user,
+                    desk_id=_uuid_or_404(request.POST.get("desk") or ""),
+                    name=(request.POST.get("name") or "").strip(),
+                    expected_revision=_posted_revision(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        except Conflict as error:
+            messages.error(request, conflict_text(error))
+        else:
+            messages.success(request, gettext("Caixa renomeado."))
+        return redirect("med_finance:desks", organization_id)
+    lists = {item.sysid: item for item in _service().price_lists(actor=request.user)}
+    desk_rows = []
+    for desk in desks:
+        writers, readers = _grantees(request, "med_finance.cashdesk", desk.sysid)
+        price_list = lists.get(desk.price_list_id)
+        desk_rows.append(
+            {"desk": desk, "writers": writers, "readers": readers, "price_list": price_list.name if price_list else ""}
+        )
+    list_rows = [
+        {"price_list": item, "writers": _grantees(request, "med_finance.pricelist", item.sysid)[0]}
+        for item in lists.values()
+    ]
+    return render(request, "med_finance/desks.html", _context(organization_id, desks=desk_rows, price_lists=list_rows))
+
+
+def _uuid_or_404(value: Any) -> UUID:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError):
+        raise Http404 from None
+
+
+def _posted_revision(request: HttpRequest) -> int:
+    try:
+        return int(request.POST.get("expected_revision") or "")
+    except ValueError:
+        return 0
 
 
 @require_GET
 def desks_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The setup of the cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
+    """The cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
 
     The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
+    own authorization and the app's activation, so declaring the screen changes no page. Since #219
+    it opens what exists (``desks``), which sends to the first form only while nothing exists.
     """
-    return redirect("med_finance:setup", organization_id)
+    return redirect("med_finance:desks", organization_id)
 
 
 @require_GET
@@ -1103,7 +1645,7 @@ def prices_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 # ------------------------------------------------------------------------------------ reports
 
 
-@tenant_page()
+@clinic_page()
 def daily_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """One day of the desks, with the day before and the day after (#132); printed without the navigation."""
     from datetime import timedelta
@@ -1127,7 +1669,172 @@ def daily_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@tenant_page()
+def _month(day: Any, back: int = 0) -> tuple[Any, Any]:
+    """The first and the last day of the month of ``day``, ``back`` months before."""
+    from datetime import timedelta
+
+    first = day.replace(day=1)
+    for _step in range(back):
+        first = (first - timedelta(days=1)).replace(day=1)
+    following = (first + timedelta(days=32)).replace(day=1)
+    return first, following - timedelta(days=1)
+
+
+def _report_period(request: HttpRequest) -> tuple[Any, Any, Any]:
+    """The form of the period and its dates (this month when none is asked); dates only in the query string."""
+    from django.utils import timezone
+
+    this_month = _month(timezone.localdate())
+    if not request.GET:
+        form = finance_forms.ReportPeriodForm(initial={"start": this_month[0], "end": this_month[1]}, auto_id="%s")
+        return form, *this_month
+    form = finance_forms.ReportPeriodForm(request.GET, auto_id="%s")
+    if not form.is_valid():
+        return form, None, None
+    return form, form.cleaned_data["start"], form.cleaned_data["end"]
+
+
+def _receipts_report(request: HttpRequest, start: Any, end: Any) -> Any:
+    """The receipts report by the service; 404 for who reads no cash desk (#216)."""
+    if not _service().desks(actor=request.user):
+        raise Http404
+    try:
+        return _service().receipts_report(actor=request.user, start=start, end=end)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+
+
+@clinic_page()
+def receipts_report_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The receipts of a period (#216): gross, reversed and net, by method, professional and kind, and the lines.
+
+    The period travels in the query string (dates only); this month without one. Who reads a cash
+    desk opens it, as the daily summary: the reception and the finance team in the default setup.
+    """
+    from django.utils import timezone
+    from django.utils.http import urlencode
+
+    if not _service().desks(actor=request.user):
+        raise Http404
+    form, start, end = _report_period(request)
+    report = _receipts_report(request, start, end) if start is not None else None
+    today = timezone.localdate()
+    shortcuts = []
+    for label, (first, last) in (
+        (gettext("Este mês"), _month(today)),
+        (gettext("Mês passado"), _month(today, back=1)),
+    ):
+        shortcuts.append(
+            {
+                "label": label,
+                "query": urlencode({"start": first.isoformat(), "end": last.isoformat()}),
+                "current": report is not None and (report.start, report.end) == (first, last),
+            }
+        )
+    query = urlencode({"start": start.isoformat(), "end": end.isoformat()}) if report is not None else ""
+    return render(
+        request,
+        "med_finance/receipts_report.html",
+        _context(organization_id, form=form, report=report, shortcuts=shortcuts, query=query),
+        status=200 if report is not None else 400,
+    )
+
+
+# The columns of the CSV of the receipts report (#216): the charge's code, never the patient.
+CSV_COLUMNS = (
+    gettext_lazy("Data"),
+    gettext_lazy("Hora"),
+    gettext_lazy("Conta"),
+    gettext_lazy("Forma de pagamento"),
+    gettext_lazy("Situação"),
+    gettext_lazy("Profissional"),
+    gettext_lazy("Tipo de atendimento"),
+    gettext_lazy("Valor"),
+)
+# A cell starting with one of these is read as a formula by a spreadsheet: it goes with a quote before.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(value: Any) -> str:
+    text = str(value)
+    return "'" + text if text.startswith(FORMULA_START) else text
+
+
+def _reais(amount: int) -> str:
+    """Centavos as the number a Brazilian spreadsheet reads: "1234,56", with no sign of the currency."""
+    sign = "-" if amount < 0 else ""
+    return f"{sign}{abs(amount) // 100},{abs(amount) % 100:02d}"
+
+
+@clinic_page()
+def receipts_report_csv(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The receipts report as CSV (#216): the same lines and totals as the page, no patient data.
+
+    Separated by semicolons, amounts with a decimal comma, UTF-8 with the mark a spreadsheet looks for.
+    The name of the file has the period only. A wrong period answers 400, as the page.
+    """
+    import csv
+    import io
+
+    from django.utils import timezone
+
+    from .templatetags.med_finance_format import finance_label
+
+    if not _service().desks(actor=request.user):
+        raise Http404
+    form, start, end = _report_period(request)
+    if start is None:
+        return receipts_report_view(request, organization_id=organization_id)
+    report = _receipts_report(request, start, end)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
+    writer.writerow([str(column) for column in CSV_COLUMNS])
+    for line in report.lines:
+        local = timezone.localtime(line.received_at)
+        writer.writerow(
+            [
+                local.strftime("%d/%m/%Y"),
+                local.strftime("%H:%M"),
+                _cell(line.charge_code),
+                finance_label(line.method, "method"),
+                finance_label(line.status, "payment_status"),
+                _cell(line.professional),
+                _cell(line.kind),
+                _reais(line.amount),
+            ]
+        )
+    writer.writerow([])
+    for label, amount in (
+        (gettext("Recebido (bruto)"), report.gross),
+        (gettext("Estornado"), report.reversed),
+        (gettext("Líquido"), report.net),
+    ):
+        writer.writerow([label, _reais(amount)])
+    for title, rows in (
+        (
+            gettext("Por forma de pagamento"),
+            [(finance_label(item.method, "method"), item) for item in report.by_method],
+        ),
+        (gettext("Por profissional"), [(_cell(item.label), item) for item in report.by_professional]),
+        (gettext("Por tipo de atendimento"), [(_cell(item.label), item) for item in report.by_kind]),
+    ):
+        writer.writerow([])
+        writer.writerow([title, gettext("Pagamentos"), gettext("Líquido")])
+        for label, item in rows:
+            writer.writerow([label, item.count, _reais(item.amount)])
+    writer.writerow([])
+    writer.writerow([gettext("Contas emitidas"), report.charges_issued, _reais(report.charged)])
+    writer.writerow([gettext("Contas canceladas"), report.cancelled, _reais(report.cancelled_total)])
+    if report.truncated:
+        writer.writerow([])
+        writer.writerow([gettext("Linhas limitadas às primeiras; os totais contam todos os pagamentos.")])
+    response = HttpResponse("\ufeff" + buffer.getvalue(), content_type="text/csv; charset=utf-8")
+    # Only the period in the name of the file: no patient, no professional (AGENTS.md).
+    response["Content-Disposition"] = f'attachment; filename="recebimentos-{start.isoformat()}-a-{end.isoformat()}.csv"'
+    return response
+
+
+@clinic_page()
 def receivables_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The receivables by days overdue; each bucket links to its charges on the charges page (#132)."""
     if not _service().desks(actor=request.user):

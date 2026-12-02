@@ -68,7 +68,8 @@ def test_reception_flow(ready):
         url(ready, "create"),
         {"full_name": "João Teste", "cpf": "52998224725", "sex": "male", "contact_preference": "phone"},
     )
-    assert duplicate.status_code == 200 and "Possível paciente já cadastrado" in duplicate.content.decode()
+    # The same CPF is blocked before saving and names whose it is (#220, ADR-005).
+    assert duplicate.status_code == 400 and f"Mesmo CPF de {summary.code}" in duplicate.content.decode()
 
     edit = client.post(
         url(ready, "edit", summary.sysid),

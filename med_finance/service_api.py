@@ -46,6 +46,7 @@ from .models import (
     Charge,
     ChargeItem,
     Payment,
+    PriceChange,
     PriceItem,
     PriceList,
     Receipt,
@@ -62,6 +63,9 @@ MAX_AMOUNT = 10**11  # R$ 1 bilhão em centavos: a sanity bound, not a business 
 
 __all__ = [
     "ReceivablesReport",
+    "ReceiptsReport",
+    "ReportLine",
+    "ReportTotal",
     "DailySummary",
     "AgingRow",
     "ReceiptInfo",
@@ -73,18 +77,24 @@ __all__ = [
     "ChargeItemInput",
     "ChargeOrigin",
     "register_charge_origin",
+    "ChargeAppointmentInfo",
+    "AppointmentBilling",
+    "UnbilledAppointment",
     "ChargePanel",
     "ReceiptPanel",
     "PanelInfo",
     "register_charge_panel",
     "register_receipt_panel",
     "MethodTotal",
+    "MethodCount",
+    "ClosingCheck",
     "MovementInfo",
     "SessionInfo",
     "SessionReport",
     "APP_ID",
     "DeskInfo",
     "FinanceService",
+    "PriceChangeInfo",
     "PriceItemInfo",
     "PriceListInfo",
 ]
@@ -127,6 +137,12 @@ def price_list_info(row: PriceList, *, writable: bool = False) -> PriceListInfo:
 
 @dataclass(frozen=True, slots=True)
 class PriceItemInfo:
+    """An item of a price list with the amount in force today (#212).
+
+    ``valid_from`` is the day that amount took effect (``None``: the amount the item was created
+    with); ``next_amount`` and ``next_valid_from`` are the nearest change already scheduled.
+    """
+
     sysid: UUID
     price_list_id: UUID
     code: str
@@ -134,10 +150,122 @@ class PriceItemInfo:
     amount: int
     is_active: bool
     revision: int
+    valid_from: date | None = None
+    next_amount: int | None = None
+    next_valid_from: date | None = None
 
 
-def price_item_info(row: PriceItem) -> PriceItemInfo:
-    return PriceItemInfo(row.pk, row.price_list_id, row.code, row.description, row.amount, row.is_active, row.revision)
+@dataclass(frozen=True, slots=True)
+class PriceChangeInfo:
+    """One price of an item in its history (#212); ``valid_from`` ``None`` is the amount it was created with."""
+
+    sysid: UUID
+    item_id: UUID
+    amount: int
+    valid_from: date | None
+    changed_by_id: UUID | None
+    recorded_at: datetime
+    in_force: bool = False
+
+
+def _price_changes(items: Any) -> dict[UUID, list[PriceChange]]:
+    """The price changes of the items, oldest first by date and then by record (the newest of a day wins)."""
+    found: dict[UUID, list[PriceChange]] = {}
+    ids = [row.pk for row in items]
+    if ids:
+        for change in PriceChange.objects.filter(item_id__in=ids).order_by("valid_from", "created_at", "sysid"):
+            found.setdefault(change.item_id, []).append(change)
+    return found
+
+
+def _price_on(item: PriceItem, changes: list[PriceChange], day: date) -> tuple[int, date | None, PriceChange | None]:
+    """The amount of the item on the day, the day it took effect and the nearest change after the day."""
+    amount, since, upcoming = item.amount, None, None
+    for change in changes:
+        if change.valid_from <= day:
+            amount, since = change.amount, change.valid_from
+        elif upcoming is None or change.valid_from == upcoming.valid_from:
+            upcoming = change
+    return amount, since, upcoming
+
+
+def _today(actor: Any) -> date:
+    """Today on the clinic's clock (#217): a page, the REST API and an event handler agree on the day."""
+    from applications.med_patients.service_api import clinic_today
+
+    return clinic_today(actor=actor)
+
+
+def _zone(actor: Any) -> Any:
+    """The zone of the clinic's clock (#217): the bounds of its days in the reports."""
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    return ZoneInfo(clinic_timezone(actor=actor).name)
+
+
+def price_item_info(row: PriceItem, changes: list[PriceChange] | None = None, *, day: date) -> PriceItemInfo:
+    """The item with the amount in force on ``day`` (the clinic's today, ``_today``) and the next change."""
+    if changes is None:
+        changes = _price_changes((row,)).get(row.pk, [])
+    amount, since, upcoming = _price_on(row, changes, day)
+    return PriceItemInfo(
+        row.pk,
+        row.price_list_id,
+        row.code,
+        row.description,
+        amount,
+        row.is_active,
+        row.revision,
+        since,
+        upcoming.amount if upcoming else None,
+        upcoming.valid_from if upcoming else None,
+    )
+
+
+def _price_item_infos(rows: Any, day: date) -> tuple[PriceItemInfo, ...]:
+    rows = list(rows)
+    changes = _price_changes(rows)
+    return tuple(price_item_info(row, changes.get(row.pk, []), day=day) for row in rows)
+
+
+@dataclass(frozen=True, slots=True)
+class MethodCount:
+    """One line of the check of a cash session (#214): what the method should have, what was informed, the gap.
+
+    ``counted`` ``None``: the method was not informed (not checked), and ``difference`` is ``None`` too.
+    The cash line's expected is the cash in the drawer (opening, cash payments, supplies, withdrawals).
+    """
+
+    method: str
+    expected: int
+    counted: int | None
+    difference: int | None
+
+
+# The methods the closing checks besides cash, always offered (#214); any other received is checked too.
+CHECKED_METHODS = ("pix", "debit_card", "credit_card")
+
+
+def _conference(
+    expected_cash: int, counted_cash: int | None, expected: dict[str, int], counted: dict[str, int]
+) -> tuple[MethodCount, ...]:
+    """The check by method: cash first, then each other method received or informed, in the order of the methods."""
+    rows = [
+        MethodCount(
+            Payment.Method.CASH.value,
+            expected_cash,
+            counted_cash,
+            None if counted_cash is None else counted_cash - expected_cash,
+        )
+    ]
+    for method in Payment.Method.values:
+        if method == Payment.Method.CASH or (method not in expected and method not in counted):
+            continue
+        should, told = int(expected.get(method, 0)), counted.get(method)
+        rows.append(MethodCount(method, should, told, None if told is None else told - should))
+    return tuple(rows)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,9 +283,16 @@ class SessionInfo:
     difference: int | None
     note: str
     revision: int
+    # The check recorded at closing (#214): cash and each other method; only cash on a session closed before.
+    conference: tuple[MethodCount, ...] = ()
 
 
 def session_info(row: CashSession) -> SessionInfo:
+    conference: tuple[MethodCount, ...] = ()
+    if row.status == CashSession.Status.CLOSED and row.expected_amount is not None:
+        conference = _conference(
+            row.expected_amount, row.counted_amount, row.expected_by_method or {}, row.counted_by_method or {}
+        )
     return SessionInfo(
         row.pk,
         row.desk_id,
@@ -172,6 +307,7 @@ def session_info(row: CashSession) -> SessionInfo:
         row.difference,
         row.note,
         row.revision,
+        conference,
     )
 
 
@@ -207,6 +343,19 @@ class SessionReport:
     movements: tuple[MovementInfo, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class ClosingCheck:
+    """What closing the session would record (#214), before closing it.
+
+    ``conference`` is the check by method with what was informed; ``open_charges`` the charges of
+    the desk with a balance to receive due today or before, which stay open after the closing.
+    """
+
+    session: SessionInfo
+    conference: tuple[MethodCount, ...]
+    open_charges: int
+
+
 def _payments_by_method(actor: Any, session: CashSession) -> tuple[MethodTotal, ...]:
     """Registered (not reversed) payments of the session, by method."""
     from django.db.models import Count, Sum
@@ -221,6 +370,46 @@ def _payments_by_method(actor: Any, session: CashSession) -> tuple[MethodTotal, 
         .order_by("method")
     )
     return tuple(MethodTotal(row["method"], row["total"] or 0, row["count"]) for row in rows)
+
+
+def _expected_by_method(session: CashSession) -> dict[str, int]:
+    """The registered (not reversed) payments of the session by method, without cash (#214)."""
+    from django.db.models import Sum
+
+    rows = (
+        Payment.objects.filter(session=session, status="registered")
+        .exclude(method=Payment.Method.CASH)
+        .values("method")
+        .annotate(total=Sum("amount"))
+        .order_by("method")
+    )
+    return {row["method"]: int(row["total"] or 0) for row in rows}
+
+
+def _counted_by_method(value: object) -> dict[str, int]:
+    """The amounts informed at closing for the methods other than cash, as ``((method, amount), ...)``."""
+    if not isinstance(value, tuple) or len(value) > len(Payment.Method.values):
+        raise InvalidInput({"counted_by_method": [gettext("Informe pares de forma de pagamento e valor.")]})
+    counted: dict[str, int] = {}
+    for pair in value:
+        if not isinstance(pair, tuple) or len(pair) != 2:
+            raise InvalidInput({"counted_by_method": [gettext("Informe pares de forma de pagamento e valor.")]})
+        method, amount = pair
+        if method not in Payment.Method.values or method == Payment.Method.CASH or method in counted:
+            raise InvalidInput(
+                {"counted_by_method": [gettext("Forma de pagamento desconhecida, repetida ou em dinheiro.")]}
+            )
+        counted[method] = _amount(amount, f"counted_{method}")
+    return counted
+
+
+def _open_charges(desk_id: UUID, today: date) -> int:
+    """The charges of the desk with a balance to receive due ``today`` or before (the desk's list)."""
+    return Charge.objects.filter(
+        desk_id=desk_id,
+        status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID),
+        due_date__lte=today,
+    ).count()
 
 
 def _cash_payments(session: CashSession) -> int:
@@ -306,6 +495,8 @@ class ChargeInfo:
     cancelled_at: datetime | None
     cancel_reason: str
     revision: int
+    # Who cancelled the charge (#214); ``None`` before 0.5.0 or when it was not cancelled.
+    cancelled_by_id: UUID | None = None
 
 
 def charge_info(row: Charge) -> ChargeInfo:
@@ -330,6 +521,7 @@ def charge_info(row: Charge) -> ChargeInfo:
         as_utc(row.cancelled_at) if row.cancelled_at else None,
         row.cancel_reason,
         row.revision,
+        row.cancelled_by_id,
     )
 
 
@@ -338,6 +530,112 @@ class ChargeDetail:
     charge: ChargeInfo
     items: tuple[ChargeItemInfo, ...]
     writable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChargeAppointmentInfo:
+    """The appointment a charge came from, read through the scheduling service as the actor reads it (#213).
+
+    The charge keeps only the appointment's ``sysid``. ``readable`` false: the actor does not read
+    the schedule (or the agenda is off), and the rest is empty.
+    """
+
+    appointment_id: UUID
+    readable: bool
+    code: str = ""
+    starts_at: datetime | None = None
+    status: str = ""
+    professional_id: UUID | None = None
+    professional_name: str = ""
+    professional_council: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AppointmentBilling:
+    """What "Receber" of an appointment would bill (#213): the item of its billing code and the charge it has.
+
+    ``amount`` is the price in force today (``None`` without an active item the actor reads);
+    ``charge_id`` and ``charge_code`` are the active charge of the appointment, when it has one.
+    """
+
+    appointment: ChargeAppointmentInfo
+    patient_id: UUID
+    payment_kind: str
+    billing_code: str
+    description: str
+    amount: int | None
+    charge_id: UUID | None
+    charge_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class UnbilledAppointment:
+    """A completed private appointment with no active charge (#213), with the item its charge would have."""
+
+    appointment_id: UUID
+    code: str
+    patient_id: UUID
+    starts_at: datetime
+    professional_name: str
+    billing_code: str
+    description: str
+    amount: int | None
+
+
+# "Atendimentos realizados": the appointments that were seen; cancelled ones and no-shows never bill.
+BILLABLE_STATUS = "completed"
+UNBILLED_SCAN = 1000
+
+
+def _active_charge(appointment_id: UUID) -> Charge | None:
+    """The live charge of an appointment, in any desk: one appointment has at most one (#213)."""
+    return (
+        Charge.objects.filter(appointment_id=appointment_id)
+        .exclude(status=Charge.Status.CANCELLED)
+        .order_by("created_at", "sysid")
+        .first()
+    )
+
+
+def _appointment_of(actor: Any, appointment_id: UUID) -> ChargeAppointmentInfo:
+    """The appointment as the actor reads it through the scheduling service; unreadable, only its sysid."""
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api import Unavailable
+
+    scheduling = SchedulingService()
+    try:
+        appointment = scheduling.appointment(actor=actor, appointment_id=appointment_id).appointment
+    except (NotFound, Forbidden, Unavailable):
+        return ChargeAppointmentInfo(appointment_id, False)
+    name, council = "", ""
+    if appointment.professional_id is not None:
+        try:
+            professional = scheduling.professional(actor=actor, professional_id=appointment.professional_id)
+            name, council = professional.display_name, professional.council_label
+        except (NotFound, Forbidden):
+            pass
+    return ChargeAppointmentInfo(
+        appointment.sysid,
+        True,
+        appointment.code,
+        appointment.starts_at,
+        appointment.status,
+        appointment.professional_id,
+        name,
+        council,
+    )
+
+
+def _prices_by_code(actor: Any) -> dict[str, PriceItemInfo]:
+    """The active items of the default price list the actor reads, by code (empty when it reads none)."""
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        prices = _default(actor, PriceList, None, field="price_list_id")
+    except NotFound:
+        return {}
+    rows = authorized_queryset(PriceItem, user=actor, action="read").filter(price_list=prices, is_active=True)
+    return {item.code: item for item in _price_item_infos(rows.order_by("code", "sysid")[:500], _today(actor))}
 
 
 CHARGE_EVENT_PAYLOAD = ("code", "desk", "patient", "status", "total", "origin_app", "origin_key")
@@ -383,6 +681,9 @@ class PaymentInfo:
     reverse_reason: str
     ledger_settlement_id: UUID | None
     revision: int
+    # Cash handed over and the change given back (#214); ``None`` and 0 when no change was asked.
+    tendered_amount: int | None = None
+    change: int = 0
 
 
 def payment_info(row: Payment) -> PaymentInfo:
@@ -401,6 +702,8 @@ def payment_info(row: Payment) -> PaymentInfo:
         row.reverse_reason,
         row.ledger_settlement,
         row.revision,
+        row.tendered_amount,
+        row.tendered_amount - row.amount if row.tendered_amount is not None else 0,
     )
 
 
@@ -438,9 +741,21 @@ class ReceiptInfo:
     void_reason: str
     voided_at: datetime | None
     revision: int
+    # What the receipt photographed besides the columns (#215); empty on a receipt issued before 0.5.0.
+    issuer_address: str = ""
+    issuer_phone: str = ""
+    charge_code: str = ""
+    charge_total: int | None = None
+    balance: int | None = None
+    installments: int = 1
+    appointment_code: str = ""
+    service_at: datetime | None = None
+    patient_id: UUID | None = None
 
 
-def receipt_info(row: Receipt, void: ReceiptVoid | None = None) -> ReceiptInfo:
+def receipt_info(row: Receipt, void: ReceiptVoid | None = None, *, patient_id: UUID | None = None) -> ReceiptInfo:
+    details = row.details or {}
+    service_at = details.get("service_at")
     return ReceiptInfo(
         row.pk,
         row.charge_id,
@@ -463,6 +778,15 @@ def receipt_info(row: Receipt, void: ReceiptVoid | None = None) -> ReceiptInfo:
         void.reason if void is not None else "",
         as_utc(void.voided_at) if void is not None else None,
         row.revision,
+        str(details.get("issuer_address", "")),
+        str(details.get("issuer_phone", "")),
+        str(details.get("charge_code", "")),
+        details.get("charge_total"),
+        details.get("balance"),
+        int(details.get("installments", 1)),
+        str(details.get("appointment_code", "")),
+        datetime.fromisoformat(service_at) if service_at else None,
+        patient_id,
     )
 
 
@@ -503,12 +827,27 @@ class PaymentFiscalData:
 
 
 def receipt_extra(receipt: Receipt) -> dict[str, Any]:
-    """What the seal digest covers besides the frozen columns: the immutable references."""
-    return {"references": {"charge": receipt.charge_id, "payment": receipt.payment_id}}
+    """What the seal digest covers besides the frozen columns: the immutable references and the details.
+
+    The details (#215) enter only when the receipt has them: a receipt sealed before them keeps its digest.
+    """
+    extra: dict[str, Any] = {"references": {"charge": receipt.charge_id, "payment": receipt.payment_id}}
+    if receipt.details:
+        extra["details"] = receipt.details
+    return extra
 
 
 def _receipt_with_void(row: Receipt) -> ReceiptInfo:
-    return receipt_info(row, ReceiptVoid.objects.filter(receipt=row).first())
+    patient_id = Charge.objects.filter(pk=row.charge_id).values_list("patient_id", flat=True).first()
+    return receipt_info(row, ReceiptVoid.objects.filter(receipt=row).first(), patient_id=patient_id)
+
+
+def _practice_address(practice: Any) -> str:
+    """The address of the practice in one line, as the receipt prints it."""
+    if practice is None:
+        return ""
+    place = "/".join(part for part in (practice.city, practice.state) if part)
+    return " · ".join(part for part in (practice.address, place) if part)
 
 
 def _has_live_receipt(payment: Payment) -> bool:
@@ -557,10 +896,24 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
     if payment.status != Payment.Status.REGISTERED:
         raise Conflict("reversed", gettext("Pagamento estornado não recebe recibo."))
     charge = payment.charge
-    patient = PatientService().summary(actor=actor, patient_id=charge.patient_id)
+    patient = PatientService().get(actor=actor, patient_id=charge.patient_id)
     practice, professional = _parties(actor, charge)
     issuer_name, issuer_document = (practice.legal_name or practice.name, practice.tax_id) if practice else ("", "")
     description = _description(charge)
+    # What the patient asks for a refund or the income tax (#215), photographed with the seal.
+    details: dict[str, Any] = {
+        "issuer_address": _practice_address(practice),
+        "issuer_phone": practice.phone if practice else "",
+        "charge_code": charge.code,
+        "charge_total": charge.total,
+        "balance": max(charge.total - charge.paid_total, 0),
+        "installments": payment.installments,
+    }
+    if charge.appointment_id is not None:
+        appointment = _appointment_of(actor, charge.appointment_id)
+        if appointment.readable:
+            details["appointment_code"] = appointment.code
+            details["service_at"] = appointment.starts_at.isoformat()
     issued_at = timezone.now()
     require_parent_action(Receipt, charge, user=actor, action="create")
     number = SequenceService().next_number(actor=actor, key=RECEIPT_SEQUENCE, at=issued_at)
@@ -574,7 +927,8 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         amount=payment.amount,
         method=payment.method,
         payer_name=charge.payer_name or patient.display_name,
-        payer_document=charge.payer_document,
+        # The patient who pays is the payer: the CPF goes too (#215).
+        payer_document=charge.payer_document if charge.payer_name else (charge.payer_document or patient.cpf),
         patient_name=patient.display_name,
         description=description or gettext("Atendimento"),
         issuer_name=issuer_name or gettext("Consultório"),
@@ -582,6 +936,7 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         professional_name=professional.display_name if professional else "",
         professional_council=professional.council_label if professional else "",
         professional_tax_id=professional.tax_id if professional else "",
+        details=details,
     )
     receipt.save()
     sealed = seal_record(receipt, user=actor, expected_revision=receipt.revision, extra=receipt_extra(receipt))
@@ -599,6 +954,32 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         ),
     )
     return sealed
+
+
+def _void(actor: Any, receipt: Receipt, reason: str) -> None:
+    """Record the voiding of a live receipt and publish ``receipt_voided``; the receipt stays intact."""
+    from skeleton.access.policies import require_parent_action
+    from skeleton.service_api.events import EventService
+
+    require_parent_action(ReceiptVoid, receipt, user=actor, action="create")
+    ReceiptVoid(
+        organization_id=receipt.organization_id,
+        receipt=receipt,
+        reason=reason,
+        voided_at=timezone.now(),
+        voided_by_id=actor.pk,
+    ).save()
+    EventService().publish(
+        actor=actor,
+        event_type="med_finance.receipt_voided",
+        record_id=receipt.pk,
+        data=(
+            ("number", receipt.number),
+            ("charge", str(receipt.charge_id)),
+            ("amount", receipt.amount),
+            ("seal_digest", receipt.seal_digest),
+        ),
+    )
 
 
 def _clean_payer(name: object, document: object) -> tuple[str, str]:
@@ -622,10 +1003,10 @@ def _item_rows(actor: Any, charge: Charge, desk: CashDesk, items: object, *, key
     """The rows of the items; with ``keyed``, an error names its item: ``items.<index>.<field>`` (#158)."""
     if not isinstance(items, tuple) or not 1 <= len(items) <= 50:
         raise InvalidInput({"items": [gettext("Informe de 1 a 50 itens.")]})
-    rows = []
+    rows, today = [], _today(actor)
     for index, item in enumerate(items):
         try:
-            rows.append(_item_row(actor, charge, desk, item))
+            rows.append(_item_row(actor, charge, desk, item, today))
         except InvalidInput as error:
             if not keyed:
                 raise
@@ -633,7 +1014,7 @@ def _item_rows(actor: Any, charge: Charge, desk: CashDesk, items: object, *, key
     return rows
 
 
-def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object) -> ChargeItem:
+def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object, today: date) -> ChargeItem:
     from skeleton.access.policies import authorized_queryset
 
     if not isinstance(item, ChargeItemInput):
@@ -651,7 +1032,9 @@ def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object) -> Charg
         )
         if price is None and item.unit_amount is None:
             raise InvalidInput({"code": [gettext("Código sem preço ativo na tabela do caixa.")]})
-    unit = _amount(item.unit_amount if item.unit_amount is not None else price.amount, "unit_amount")
+    # The amount in force on the charge's day (#212); the line keeps it, whatever the list says later.
+    listed = price_item_info(price, day=today).amount if price is not None else None
+    unit = _amount(item.unit_amount if item.unit_amount is not None else listed, "unit_amount")
     discount = _amount(item.discount_amount, "discount_amount")
     if discount > unit * item.quantity:
         raise InvalidInput({"discount_amount": [gettext("O desconto passa o valor do item.")]})
@@ -706,6 +1089,13 @@ def _charge(actor: Any, charge_id: object, *, write: bool = False, lock: bool = 
 
 @dataclass(frozen=True, slots=True)
 class DailySummary:
+    """One local day: ``received`` is the net (payments not reversed), ``gross`` all the payments received
+    that day and ``reversed`` those of them reversed since (#216): gross − reversed = received.
+
+    ``charges_created`` and ``charged`` leave the cancelled charges out; ``cancelled`` and
+    ``cancelled_total`` are the charges issued that day and cancelled (#216).
+    """
+
     date: date
     by_method: tuple[MethodTotal, ...]
     received: int
@@ -713,6 +1103,152 @@ class DailySummary:
     charges_created: int
     charged: int
     open_due: int
+    gross: int = 0
+    cancelled: int = 0
+    cancelled_total: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ReportTotal:
+    """One row of a breakdown of the receipts report (#216): the net received of a professional or a kind.
+
+    ``key`` is the professional's ``sysid`` or the price item's code; "" is "Sem atendimento" (a
+    charge with no appointment) or "Item fora da tabela" (a line typed by hand), and "hidden" is an
+    appointment of a schedule the actor does not read. ``count`` is the number of payments in it.
+    """
+
+    key: str
+    label: str
+    amount: int
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReportLine:
+    """One payment received in the period (#216), with no patient data: the charge's code only."""
+
+    payment_id: UUID
+    received_at: datetime
+    charge_id: UUID
+    charge_code: str
+    method: str
+    status: str
+    amount: int
+    professional: str
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptsReport:
+    """The payments received in a period of local days (#216), with the breakdowns of the net.
+
+    ``gross`` is every payment received in the period, ``reversed`` those of them reversed since and
+    ``net`` = gross − reversed; ``by_method``, ``by_professional`` and ``by_kind`` each add up to
+    ``net``. ``charges_issued`` and ``charged`` are the charges issued in the period that are not
+    cancelled; ``cancelled`` and ``cancelled_total``, those cancelled, apart. ``lines`` are the
+    payments, oldest first, at most ``REPORT_MAX_LINES`` (``truncated`` says there were more; the
+    totals count them all).
+    """
+
+    start: date
+    end: date
+    gross: int
+    reversed: int
+    net: int
+    by_method: tuple[MethodTotal, ...]
+    by_professional: tuple[ReportTotal, ...]
+    by_kind: tuple[ReportTotal, ...]
+    charges_issued: int
+    charged: int
+    cancelled: int
+    cancelled_total: int
+    lines: tuple[ReportLine, ...]
+    truncated: bool
+
+
+# The longest period of the receipts report, in days, and the most lines it lists (#216).
+REPORT_MAX_DAYS = 366
+REPORT_MAX_LINES = 5000
+
+
+def _report_period(actor: Any, start: object, end: object) -> tuple[datetime, datetime]:
+    """The instants of a period of local days, both included, in the clinic's time zone (#217)."""
+    from datetime import time, timedelta
+
+    for value, name in ((start, "start"), (end, "end")):
+        if not isinstance(value, date) or isinstance(value, datetime):
+            raise InvalidInput({name: [gettext("Informe uma data.")]})
+    if end < start:
+        raise InvalidInput({"end": [gettext("Use uma data igual ou depois do início do período.")]})
+    if (end - start).days + 1 > REPORT_MAX_DAYS:
+        raise InvalidInput({"end": [gettext("Use um período de até %(days)s dias.") % {"days": REPORT_MAX_DAYS}]})
+    zone = _zone(actor)
+    return datetime.combine(start, time(0), tzinfo=zone), datetime.combine(
+        end + timedelta(days=1), time(0), tzinfo=zone
+    )
+
+
+def _allocate(amount: int, weights: list[int]) -> list[int]:
+    """Split an amount by the weights in whole centavos, the remainder to the largest fractions (they add up)."""
+    total = sum(weights)
+    if total <= 0:
+        return [amount] + [0] * (len(weights) - 1)
+    shares = [amount * weight // total for weight in weights]
+    rest = amount - sum(shares)
+    order = sorted(range(len(weights)), key=lambda index: (-(amount * weights[index] % total), index))
+    for index in order[:rest]:
+        shares[index] += 1
+    return shares
+
+
+def _charge_kinds(actor: Any, charge_ids: list[UUID]) -> dict[UUID, list[tuple[str, str, int]]]:
+    """The lines of each charge as ``(code, label, total)``: a line typed by hand has no code (#216).
+
+    The label of a code is its description; a line without code is "Item fora da tabela", never what
+    was typed (it may name someone).
+    """
+    from skeleton.access.policies import authorized_queryset
+
+    found: dict[UUID, list[tuple[str, str, int]]] = {}
+    rows = (
+        authorized_queryset(ChargeItem, user=actor, action="read")
+        .filter(charge_id__in=charge_ids)
+        .order_by("created_at", "sysid")
+        .values_list("charge_id", "code", "description", "total")
+    )
+    outside = gettext("Item fora da tabela")
+    for charge_id, code, description, total in rows:
+        found.setdefault(charge_id, []).append((code, description if code else outside, int(total)))
+    return found
+
+
+def _appointment_professionals(actor: Any, appointment_ids: set[UUID]) -> dict[UUID, tuple[str, str]]:
+    """The professional of each appointment as ``(key, name)``, read by the scheduling service as the actor reads it.
+
+    An appointment the actor does not read (or the agenda off) is ``("hidden", ...)``.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api import Unavailable
+
+    scheduling = SchedulingService()
+    hidden = ("hidden", gettext("Consulta de agenda que você não vê"))
+    try:
+        names = {item.sysid: item.display_name for item in scheduling.professionals(actor=actor, active_only=False)}
+    except (NotFound, Forbidden, Unavailable):
+        return dict.fromkeys(appointment_ids, hidden)
+    found: dict[UUID, tuple[str, str]] = {}
+    for appointment_id in appointment_ids:
+        try:
+            appointment = scheduling.appointment(actor=actor, appointment_id=appointment_id).appointment
+        except (NotFound, Forbidden, Unavailable):
+            found[appointment_id] = hidden
+            continue
+        if appointment.professional_id is None:
+            found[appointment_id] = ("", gettext("Sem profissional"))
+        else:
+            professional = appointment.professional_id
+            found[appointment_id] = (str(professional), names.get(professional, gettext("Profissional")))
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -899,6 +1435,42 @@ def _clean_price(values: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
+def _add_price_change(actor: Any, item: PriceItem, amount: int, valid_from: date, *, sysid: UUID | None = None) -> None:
+    """Record a new price of the item from a day on; never before the latest one it has (#212)."""
+    from skeleton.access.policies import require_parent_action
+
+    latest = PriceChange.objects.filter(item=item).order_by("-valid_from", "-created_at").first()
+    if latest is not None and valid_from < latest.valid_from:
+        raise InvalidInput(
+            {
+                "valid_from": [
+                    gettext("Use uma data igual ou depois da última vigência, de %(day)s.")
+                    % {"day": latest.valid_from.strftime("%d/%m/%Y")}
+                ]
+            }
+        )
+    require_parent_action(PriceChange, item.price_list, user=actor, action="create")
+    change = PriceChange(
+        organization_id=item.organization_id,
+        price_list_id=item.price_list_id,
+        item=item,
+        amount=amount,
+        valid_from=valid_from,
+        changed_by_id=actor.pk,
+    )
+    if sysid is not None:
+        change.sysid = sysid
+    change.save()
+    # The item's revision moves with its price: a page opened before the change does not save over it.
+    item.save(update_fields={"updated_at"})
+
+
+def _patient_ids(value: object) -> tuple[UUID, ...]:
+    if not isinstance(value, tuple) or len(value) > 200:
+        raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
+    return tuple(as_uuid(item, field="patient_ids") for item in value)
+
+
 def _grant(actor: Any, table: str, record_id: UUID, groups: tuple[UUID, ...], actions: tuple[str, ...]) -> None:
     from skeleton.service_api.access import AccessService
 
@@ -1045,6 +1617,35 @@ class FinanceService(ServiceAPI):
         common.apply_changes(desk, {"fiscal_issuer": fiscal_issuer})
         return desk_info(desk, writable=True)
 
+    @service_method(read_only=True, since="0.5.0")
+    def managed_desks(self, *, actor: Any) -> tuple[DeskInfo, ...]:
+        """The cash desks of the organization for whom manages their access (#219), the default first.
+
+        For the page of what exists, which the card "Caixa e livro contábil" opens once the finance is
+        set up, instead of the first form.
+        Autorização: a capacidade ``access.manage`` e leitura de cada caixa.
+        Erros: Forbidden sem a capacidade.
+        Efeitos: nenhum.
+        """
+        common.require_access_manager(actor)
+        return self.desks(actor=actor)
+
+    @service_method(read_only=False, since="0.5.0")
+    def rename_desk(self, *, actor: Any, desk_id: UUID, name: str, expected_revision: int) -> DeskInfo:
+        """Rename a cash desk, with CAS (#219); its book, accounts and access stay as they are.
+
+        Autorização: a capacidade ``access.manage`` e alteração do caixa.
+        Erros: Forbidden; NotFound para caixa inexistente, de outra organização ou ilegível; InvalidInput
+        para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+        Efeitos: grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+        """
+        clean = _name(name)
+        common.require_access_manager(actor)
+        desk = _container(actor, CashDesk, desk_id, field="desk_id", write=True, lock=True)
+        common.check_revision(desk, expected_revision)
+        common.apply_changes(desk, {"name": clean})
+        return desk_info(desk, writable=True)
+
     @service_method(read_only=True, since="0.1.0")
     def price_lists(self, *, actor: Any) -> tuple[PriceListInfo, ...]:
         """The price lists the actor reads, the default first.
@@ -1065,7 +1666,7 @@ class FinanceService(ServiceAPI):
     def price_items(
         self, *, actor: Any, price_list_id: UUID | None = None, query: str = "", active_only: bool = True
     ) -> tuple[PriceItemInfo, ...]:
-        """Items of a price list (the default one when not informed), by code.
+        """Items of a price list (the default one when not informed), by code, with the amount in force today.
 
         Autorização: leitura da tabela de preços.
         Erros: NotFound para tabela ilegível ou sem tabela padrão; InvalidInput para busca longa demais.
@@ -1083,11 +1684,62 @@ class FinanceService(ServiceAPI):
             rows = rows.filter(is_active=True)
         if query.strip():
             rows = rows.filter(Q(code__icontains=query.strip()) | Q(description__icontains=query.strip()))
-        return tuple(price_item_info(row) for row in rows.order_by("code", "sysid")[:500])
+        return _price_item_infos(rows.order_by("code", "sysid")[:500], _today(actor))
+
+    @service_method(read_only=True, since="0.5.0")
+    def price_item(self, *, actor: Any, item_id: UUID) -> PriceItemInfo:
+        """One item of a price list, active or not, with the amount in force today and the next change.
+
+        Autorização: leitura da tabela de preços.
+        Erros: NotFound para item inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        return price_item_info(common.row(actor, PriceItem, item_id, field="item_id", write=False), day=_today(actor))
+
+    @service_method(read_only=True, since="0.5.0")
+    def price_history(self, *, actor: Any, item_id: UUID) -> tuple[PriceChangeInfo, ...]:
+        """The prices of an item, newest first, down to the amount it was created with (#212).
+
+        ``in_force`` marks the one that holds today; a change dated after today is scheduled.
+        Autorização: leitura da tabela de preços.
+        Erros: NotFound para item inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        item = common.row(actor, PriceItem, item_id, field="item_id", write=False)
+        today = _today(actor)
+        changes = list(
+            authorized_queryset(PriceChange, user=actor, action="read")
+            .filter(item=item)
+            .order_by("valid_from", "created_at", "sysid")
+        )
+        current = item.pk
+        for change in changes:
+            if change.valid_from <= today:
+                current = change.pk
+        rows = [
+            PriceChangeInfo(
+                item.pk, item.pk, item.amount, None, item.created_by, as_utc(item.created_at), current == item.pk
+            )
+        ]
+        rows += [
+            PriceChangeInfo(
+                row.pk,
+                item.pk,
+                row.amount,
+                row.valid_from,
+                row.changed_by_id,
+                as_utc(row.created_at),
+                row.pk == current,
+            )
+            for row in changes
+        ]
+        return tuple(reversed(rows))
 
     @service_method(read_only=True, since="0.1.0")
     def price_for(self, *, actor: Any, code: str, price_list_id: UUID | None = None) -> PriceItemInfo | None:
-        """The active item of a code (the appointment type's billing code), or ``None``.
+        """The active item of a code (the appointment type's billing code) with its amount today, or ``None``.
 
         Autorização: leitura da tabela de preços.
         Erros: NotFound para tabela ilegível ou sem tabela padrão.
@@ -1101,7 +1753,7 @@ class FinanceService(ServiceAPI):
             .filter(price_list=prices, code=str(code), is_active=True)
             .first()
         )
-        return price_item_info(row) if row is not None else None
+        return price_item_info(row, day=_today(actor)) if row is not None else None
 
     @service_method(read_only=False, since="0.1.0")
     def add_price_item(
@@ -1116,9 +1768,10 @@ class FinanceService(ServiceAPI):
     ) -> PriceItemInfo:
         """Add an item to a price list (the default one when not informed).
 
+        An item is never removed: one deactivated keeps its code, and reactivating it brings it back.
         Autorização: alteração na tabela de preços.
-        Erros: NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("integrity_conflict")
-        para código repetido na tabela.
+        Erros: NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("duplicate_code") para
+        código que a tabela já tem, ativo ou não, com a mensagem que diz o código.
         Efeitos: grava o item. A mesma chave devolve o já gravado.
         """
         from skeleton.access.policies import require_parent_action
@@ -1128,30 +1781,64 @@ class FinanceService(ServiceAPI):
         sysid = common.deterministic_id("price-item", actor, key)
         existing = PriceItem.objects.filter(pk=sysid).first()
         if existing is not None:
-            return price_item_info(existing)
+            return price_item_info(existing, day=_today(actor))
         prices = _default(actor, PriceList, price_list_id, field="price_list_id", write=True)
         require_parent_action(PriceItem, prices, user=actor, action="create")
+        if PriceItem.objects.filter(price_list=prices, code=values["code"]).exists():
+            raise Conflict(
+                "duplicate_code", gettext("Já existe um item com o código %(code)s.") % {"code": values["code"]}
+            )
         row = PriceItem(sysid=sysid, organization_id=prices.organization_id, price_list=prices, **values)
         row.save()
-        return price_item_info(row)
+        return price_item_info(row, [], day=_today(actor))
 
     @service_method(read_only=False, since="0.1.0")
     def update_price_item(
         self, *, actor: Any, item_id: UUID, changes: tuple[tuple[str, Any], ...], expected_revision: int
     ) -> PriceItemInfo:
-        """Change the description, amount or activity of a price item, with CAS (the code never changes).
+        """Change the description or activity of a price item, with CAS (the code never changes).
 
+        ``is_active`` false deactivates the item (it leaves new charges) and true reactivates it.
+        An ``amount`` is a new price from today on, as ``change_price`` (#212).
         Autorização: alteração na tabela de preços.
         Erros: NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("stale_revision").
-        Efeitos: grava só os campos que mudaram; contas já confirmadas não mudam.
+        Efeitos: grava só os campos que mudaram; contas já criadas não mudam.
         """
         values = common.changes_dict(changes)
         common.refuse_unknown(values, ("description", "amount", "is_active"))
         clean = _clean_price(values)
         row = common.row(actor, PriceItem, item_id, field="item_id", write=True, lock=True)
         common.check_revision(row, expected_revision)
+        amount = clean.pop("amount", None)
+        today = _today(actor)
+        if amount is not None and amount != price_item_info(row, day=today).amount:
+            _add_price_change(actor, row, amount, today)
         common.apply_changes(row, clean)
-        return price_item_info(row)
+        return price_item_info(row, day=today)
+
+    @service_method(read_only=False, since="0.5.0")
+    def change_price(
+        self, *, actor: Any, item_id: UUID, amount: int, valid_from: date, idempotency_key: str
+    ) -> PriceItemInfo:
+        """Give a price item a new amount from a day on (#212); the price before it keeps its days.
+
+        A charge takes the amount in force on the day it is created and keeps it: charges already
+        created never change. A day in the future schedules the change. Several changes on the same
+        day: the last one recorded holds.
+        Autorização: alteração na tabela de preços.
+        Erros: NotFound; Forbidden; InvalidInput para valor negativo ou acima do limite, ou para
+        vigência que não é data ou que vem antes da última vigência do item.
+        Efeitos: grava a vigência no histórico do item. A mesma chave devolve o item sem gravar de novo.
+        """
+        key = common.key(idempotency_key)
+        value = _amount(amount)
+        if not isinstance(valid_from, date) or isinstance(valid_from, datetime):
+            raise InvalidInput({"valid_from": [gettext("Informe a data a partir da qual o preço vale.")]})
+        row = common.row(actor, PriceItem, item_id, field="item_id", write=True, lock=True)
+        sysid = common.deterministic_id("price-change", actor, key)
+        if not PriceChange.objects.filter(pk=sysid).exists():
+            _add_price_change(actor, row, value, valid_from, sysid=sysid)
+        return price_item_info(row, day=_today(actor))
 
     # ------------------------------------------------------------------ cash sessions
 
@@ -1260,36 +1947,38 @@ class FinanceService(ServiceAPI):
 
     @service_method(read_only=False, since="0.1.0")
     def close_session(
-        self, *, actor: Any, session_id: UUID, counted_amount: int, expected_revision: int, note: str = ""
+        self,
+        *,
+        actor: Any,
+        session_id: UUID,
+        counted_amount: int,
+        expected_revision: int,
+        note: str = "",
+        counted_by_method: tuple[tuple[str, int], ...] = (),
     ) -> SessionInfo:
-        """Close a session with the counted cash; the difference to the expected cash is recorded.
+        """Close a session with the counted cash and the amounts of the other methods; the differences are recorded.
 
-        Autorização: alteração no caixa, e ser quem abriu a sessão ou ter a gestão de acesso do caixa.
-        Erros: NotFound; Forbidden; InvalidInput; Conflict("session_closed") ou Conflict("stale_revision").
-        Efeitos: grava valor contado, esperado e diferença; a sessão fechada não recebe pagamento nem movimento.
+        Who receives at the desk closes it, whoever opened the session (#196): the finance team
+        checks and closes the session the reception opened. ``closed_by`` is who closed it.
+        ``counted_by_method`` (#214) is what the statement or the card machine says for the methods
+        other than cash, as ``(("pix", 20000), ...)``; a method left out is not checked. The session
+        records, by method, what it received (registered payments) and what was informed:
+        ``SessionInfo.conference`` gives expected, informed and difference of each one.
+        Autorização: alteração no caixa.
+        Erros: NotFound; Forbidden para quem só lê o caixa; InvalidInput para valor, observação ou
+        forma inválida, repetida ou em dinheiro em ``counted_by_method``; Conflict("session_closed") ou
+        Conflict("stale_revision").
+        Efeitos: grava quem fechou, quando, valor contado, esperado e diferença do dinheiro e o esperado e
+        o informado das outras formas; a sessão fechada não recebe pagamento nem movimento.
         """
-        from django.core.exceptions import PermissionDenied
-
-        from skeleton.access.policies import authorized_queryset
-
         counted = _amount(counted_amount, "counted_amount")
+        others = _counted_by_method(counted_by_method)
         if not isinstance(note, str) or len(note) > 300:
             raise InvalidInput({"note": [gettext("Use até 300 caracteres.")]})
         session = common.row(actor, CashSession, session_id, field="session_id", write=True, lock=True)
         common.check_revision(session, expected_revision)
         if session.status != CashSession.Status.OPEN:
             raise Conflict("session_closed", gettext("A sessão do caixa já está fechada."))
-        if session.opened_by_id != actor.pk:
-            try:
-                manages = (
-                    authorized_queryset(CashDesk, user=actor, action="manage_access")
-                    .filter(pk=session.desk_id)
-                    .exists()
-                )
-            except PermissionDenied:
-                manages = False
-            if not manages:
-                raise Forbidden(gettext("Fecha o caixa quem o abriu ou quem gere o acesso dele."))
         expected = _expected_cash(session)
         common.apply_changes(
             session,
@@ -1301,9 +1990,37 @@ class FinanceService(ServiceAPI):
                 "expected_amount": expected,
                 "difference": counted - expected,
                 "note": note.strip(),
+                "expected_by_method": _expected_by_method(session),
+                "counted_by_method": others,
             },
         )
         return session_info(session)
+
+    @service_method(read_only=True, since="0.5.0")
+    def closing_check(
+        self,
+        *,
+        actor: Any,
+        session_id: UUID,
+        counted_amount: int,
+        counted_by_method: tuple[tuple[str, int], ...] = (),
+    ) -> ClosingCheck:
+        """What closing the session with these amounts would record, without closing it (#214).
+
+        The check by method (cash and each other method received or informed: expected, informed,
+        difference) and the number of charges of the desk still open, due today or before.
+        Autorização: leitura do caixa.
+        Erros: NotFound para sessão ilegível; InvalidInput como em ``close_session``.
+        Efeitos: nenhum.
+        """
+        counted = _amount(counted_amount, "counted_amount")
+        others = _counted_by_method(counted_by_method)
+        session = common.row(actor, CashSession, session_id, field="session_id", write=False)
+        return ClosingCheck(
+            session_info(session),
+            _conference(_expected_cash(session), counted, _expected_by_method(session), others),
+            _open_charges(session.desk_id, _today(actor)),
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def session_report(self, *, actor: Any, session_id: UUID) -> SessionReport:
@@ -1387,9 +2104,13 @@ class FinanceService(ServiceAPI):
 
         With ``origin_app`` (a registered charge origin) and ``origin_key``, the same origin returns
         the same charge.
+        With ``appointment_id``, the charge is the appointment's: one appointment has at most one
+        live (not cancelled) charge (#213).
         Autorização: alteração no caixa e leitura do paciente (e da consulta, quando informada).
         Erros: NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada,
-        consulta de outro paciente ou total zero ao confirmar; Conflict("ledger_rejected").
+        consulta de outro paciente, cancelada ou com falta, ou total zero ao confirmar;
+        Conflict("appointment_charged") para consulta que já tem conta viva, com a mensagem que diz a
+        conta; Conflict("ledger_rejected").
         Efeitos: grava a conta e os itens; ao confirmar, cria o título no livro (sem nome nem
         documento do paciente, só ``party_ref``) e publica ``charge_confirmed``. A mesma chave
         devolve a já criada.
@@ -1433,6 +2154,17 @@ class FinanceService(ServiceAPI):
             )
             if appointment.patient_id != patient.sysid:
                 raise InvalidInput({"appointment_id": [gettext("A consulta é de outro paciente.")]})
+            if appointment.status in ("cancelled", "no_show"):
+                raise InvalidInput({"appointment_id": [gettext("A consulta foi cancelada ou o paciente faltou.")]})
+            # One live charge per appointment (#213): the desk is locked, so two tabs do not both create one.
+            _container(actor, CashDesk, desk.pk, field="desk_id", write=True, lock=True)
+            taken = _active_charge(appointment.sysid)
+            if taken is not None:
+                raise Conflict(
+                    "appointment_charged",
+                    gettext("A consulta %(appointment)s já tem a conta %(charge)s.")
+                    % {"appointment": appointment.code, "charge": taken.code},
+                )
         number = SequenceService().next_number(actor=actor, key=CHARGE_SEQUENCE)
         charge = Charge(
             sysid=sysid,
@@ -1442,7 +2174,7 @@ class FinanceService(ServiceAPI):
             patient_id=patient.sysid,
             payer_name=name,
             payer_document=document,
-            due_date=due_date or timezone.localdate(),
+            due_date=due_date or _today(actor),
             origin_app=origin_app,
             origin_key=origin_key,
             appointment_id=appointment.sysid if appointment else None,
@@ -1515,7 +2247,8 @@ class FinanceService(ServiceAPI):
         Autorização: alteração no caixa.
         Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"),
         Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
-        Efeitos: grava a situação e o motivo, cancela o título no livro e publica ``charge_cancelled``.
+        Efeitos: grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica
+        ``charge_cancelled``.
         """
         from . import ledger_bridge
 
@@ -1532,7 +2265,12 @@ class FinanceService(ServiceAPI):
                 ledger_bridge.cancel_title(actor, title_id=charge.ledger_title, reason=reason.strip())
         common.apply_changes(
             charge,
-            {"status": Charge.Status.CANCELLED, "cancelled_at": timezone.now(), "cancel_reason": reason.strip()},
+            {
+                "status": Charge.Status.CANCELLED,
+                "cancelled_at": timezone.now(),
+                "cancel_reason": reason.strip(),
+                "cancelled_by_id": actor.pk,
+            },
         )
         _publish_charge(actor, "cancelled", charge)
         return _charge_detail(actor, charge)
@@ -1560,13 +2298,17 @@ class FinanceService(ServiceAPI):
         outstanding: bool = False,
         cursor: str | None = None,
         page_size: int = 50,
+        patient_ids: tuple[UUID, ...] | None = None,
+        code: str = "",
     ) -> Page[ChargeInfo]:
         """Charges of the desks the actor reads, newest first, by patient, status, desk, due date or balance to receive.
 
         ``outstanding`` keeps only the charges with a balance to receive (open or partially paid);
-        ``start`` and ``end`` bound the due date, both included.
+        ``start`` and ``end`` bound the due date, both included. ``patient_ids`` (up to 200) keeps the
+        charges of those patients, as a patient search found them, and ``code`` the charge of that
+        number (#215).
         Autorização: leitura de cada caixa.
-        Erros: InvalidInput para situação, datas, ``outstanding``, cursor ou tamanho inválidos.
+        Erros: InvalidInput para situação, datas, ``outstanding``, pacientes, número, cursor ou tamanho inválidos.
         Efeitos: nenhum.
         """
         from skeleton.access.policies import authorized_queryset
@@ -1574,6 +2316,12 @@ class FinanceService(ServiceAPI):
         rows = authorized_queryset(Charge, user=actor, action="read")
         if patient_id is not None:
             rows = rows.filter(patient_id=as_uuid(patient_id, field="patient_id"))
+        if patient_ids is not None:
+            rows = rows.filter(patient_id__in=_patient_ids(patient_ids))
+        if not isinstance(code, str) or len(code) > 20:
+            raise InvalidInput({"code": [gettext("Use até 20 caracteres.")]})
+        if code:
+            rows = rows.filter(code=code.strip().upper())
         if desk_id is not None:
             rows = rows.filter(desk_id=as_uuid(desk_id, field="desk_id"))
         if status is not None:
@@ -1644,12 +2392,17 @@ class FinanceService(ServiceAPI):
         installments: int = 1,
         authorization_code: str = "",
         issue_receipt: bool = True,
+        tendered_amount: int | None = None,
     ) -> PaymentInfo:
         """Receive a payment of a charge in the open session of its desk and settle the title in the ledger.
 
+        ``tendered_amount`` (#214) is the cash the patient handed over, when it is more than the
+        amount: the payment, the settlement and the receipt are the amount, and ``PaymentInfo.change``
+        the difference given back. Only cash has change.
         Autorização: alteração no caixa da conta.
         Erros: NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de
-        uma só no crédito) ou código de autorização inválidos; Conflict("not_open") para conta em
+        uma só no crédito), código de autorização inválido, ou valor entregue em forma que não é
+        dinheiro ou menor que o valor; Conflict("not_open") para conta em
         rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a
         revisão da conta; Conflict("ledger_rejected").
         Efeitos: grava o pagamento, a baixa no livro, o total pago e a situação da conta; publica
@@ -1670,6 +2423,12 @@ class FinanceService(ServiceAPI):
             raise InvalidInput({"installments": [gettext("Só o cartão de crédito é parcelado.")]})
         if not isinstance(authorization_code, str) or len(authorization_code) > 40:
             raise InvalidInput({"authorization_code": [gettext("Use até 40 caracteres.")]})
+        if tendered_amount is not None:
+            tendered = _amount(tendered_amount, "tendered_amount", positive=True)
+            if method != Payment.Method.CASH:
+                raise InvalidInput({"tendered_amount": [gettext("Só o pagamento em dinheiro tem troco.")]})
+            if tendered < value:
+                raise InvalidInput({"tendered_amount": [gettext("O valor entregue é menor que o valor recebido.")]})
         sysid = common.deterministic_id("payment", actor, key)
         existing = Payment.objects.filter(pk=sysid).first()
         if existing is not None:
@@ -1695,6 +2454,7 @@ class FinanceService(ServiceAPI):
             installments=installments,
             authorization_code=authorization_code.strip(),
             received_by_id=actor.pk,
+            tendered_amount=tendered_amount,
         )
         payment.save()
         with _ledger_errors():
@@ -1704,7 +2464,7 @@ class FinanceService(ServiceAPI):
                 desk=charge.desk,
                 method=method,
                 amount=value,
-                on=timezone.localdate(),
+                on=_today(actor),
                 idempotency_key=f"med_finance:payment:{payment.pk}",
             )
         payment.save(update_fields={"ledger_settlement"})
@@ -1719,33 +2479,42 @@ class FinanceService(ServiceAPI):
         return payment_info(payment)
 
     @service_method(read_only=False, since="0.1.0")
-    def reverse_payment(self, *, actor: Any, payment_id: UUID, reason: str, expected_revision: int) -> PaymentInfo:
+    def reverse_payment(
+        self, *, actor: Any, payment_id: UUID, reason: str, expected_revision: int, void_receipt: bool = False
+    ) -> PaymentInfo:
         """Reverse a payment: the settlement is reversed in the ledger and the charge is open again.
 
+        With ``void_receipt`` (#214), the live receipt of the payment is voided with the same reason in
+        the same transaction, so the charge never stays paid with a voided receipt; both records stay.
         Autorização: alteração no caixa da conta.
         Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"),
-        Conflict("receipt_not_voided") com recibo vivo, Conflict("stale_revision") com a revisão do
-        pagamento, Conflict("ledger_rejected").
-        Efeitos: grava o estorno, estorna a baixa, recalcula a conta e publica ``payment_reversed``.
+        Conflict("receipt_not_voided") com recibo vivo e sem ``void_receipt``, Conflict("stale_revision")
+        com a revisão do pagamento, Conflict("ledger_rejected"). Recusado, nada muda.
+        Efeitos: grava o estorno (e, com ``void_receipt``, a anulação do recibo, publicando
+        ``receipt_voided``), estorna a baixa, recalcula a conta e publica ``payment_reversed``.
         Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
         """
         from . import ledger_bridge
 
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
             raise InvalidInput({"reason": [gettext("Informe o motivo (até 200 caracteres).")]})
+        if type(void_receipt) is not bool:
+            raise InvalidInput({"void_receipt": [gettext("Informe verdadeiro ou falso.")]})
         payment = common.row(actor, Payment, payment_id, field="payment_id", write=True, lock=True)
         common.check_revision(payment, expected_revision)
         if payment.status != Payment.Status.REGISTERED:
             raise Conflict("reversed", gettext("O pagamento já foi estornado."))
         if _has_live_receipt(payment):
-            raise Conflict("receipt_not_voided", gettext("Anule o recibo antes de estornar o pagamento."))
+            if not void_receipt:
+                raise Conflict("receipt_not_voided", gettext("Anule o recibo antes de estornar o pagamento."))
+            _void(actor, Receipt.objects.select_for_update().get(payment=payment), reason.strip())
         charge = Charge.objects.select_for_update().get(pk=payment.charge_id)
         with _ledger_errors():
             ledger_bridge.reverse_settlement(
                 actor,
                 title_id=charge.ledger_title,
                 settlement_id=payment.ledger_settlement,
-                on=timezone.localdate(),
+                on=_today(actor),
                 reason=reason.strip(),
             )
         common.apply_changes(
@@ -1892,11 +2661,17 @@ class FinanceService(ServiceAPI):
         year: int | None = None,
         cursor: str | None = None,
         page_size: int = 50,
+        number: str = "",
+        patient_ids: tuple[UUID, ...] | None = None,
+        start: date | None = None,
+        end: date | None = None,
     ) -> Page[ReceiptInfo]:
-        """Receipts of the desks the actor reads, newest first, by charge or year.
+        """Receipts of the desks the actor reads, newest first, by charge, year, number, patients or period (#215).
 
+        ``number`` is the receipt's ("2026/000003"); ``patient_ids`` (up to 200) keeps the receipts of
+        those patients' charges; ``start`` and ``end`` bound the local day of issue, both included.
         Autorização: leitura de cada caixa.
-        Erros: InvalidInput para ano, cursor ou tamanho inválidos.
+        Erros: InvalidInput para ano, número, pacientes, datas, cursor ou tamanho inválidos.
         Efeitos: nenhum.
         """
         from skeleton.access.policies import authorized_queryset
@@ -1908,6 +2683,17 @@ class FinanceService(ServiceAPI):
             if type(year) is not int or not 2000 <= year <= 2200:
                 raise InvalidInput({"year": [gettext("Informe um ano.")]})
             rows = rows.filter(issued_at__year=year)
+        if not isinstance(number, str) or len(number) > 20:
+            raise InvalidInput({"number": [gettext("Use até 20 caracteres.")]})
+        if number:
+            rows = rows.filter(number=number.strip())
+        if patient_ids is not None:
+            rows = rows.filter(charge__patient_id__in=_patient_ids(patient_ids))
+        for value, name, lookup in ((start, "start", "issued_at__date__gte"), (end, "end", "issued_at__date__lte")):
+            if value is not None:
+                if not isinstance(value, date) or isinstance(value, datetime):
+                    raise InvalidInput({name: [gettext("Informe uma data.")]})
+                rows = rows.filter(**{lookup: value})
         return paginate(
             rows.order_by("-issued_at", "-sysid"),
             convert=_receipt_with_void,
@@ -1924,34 +2710,13 @@ class FinanceService(ServiceAPI):
         Erros: NotFound; Forbidden; InvalidInput sem motivo.
         Efeitos: grava a anulação e publica ``receipt_voided``. Repetir devolve o mesmo recibo anulado.
         """
-        from skeleton.access.policies import require_parent_action
-        from skeleton.service_api.events import EventService
-
         common.key(idempotency_key)
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 300:
             raise InvalidInput({"reason": [gettext("Informe o motivo (até 300 caracteres).")]})
         receipt = common.row(actor, Receipt, receipt_id, field="receipt_id", write=True, lock=True)
         if ReceiptVoid.objects.filter(receipt=receipt).exists():
             return _receipt_with_void(receipt)
-        require_parent_action(ReceiptVoid, receipt, user=actor, action="create")
-        ReceiptVoid(
-            organization_id=receipt.organization_id,
-            receipt=receipt,
-            reason=reason.strip(),
-            voided_at=timezone.now(),
-            voided_by_id=actor.pk,
-        ).save()
-        EventService().publish(
-            actor=actor,
-            event_type="med_finance.receipt_voided",
-            record_id=receipt.pk,
-            data=(
-                ("number", receipt.number),
-                ("charge", str(receipt.charge_id)),
-                ("amount", receipt.amount),
-                ("seal_digest", receipt.seal_digest),
-            ),
-        )
+        _void(actor, receipt, reason.strip())
         return _receipt_with_void(receipt)
 
     @service_method(read_only=True, since="0.1.0")
@@ -1975,7 +2740,9 @@ class FinanceService(ServiceAPI):
     ) -> ChargeDetail:
         """The charge of a private appointment, created on first use from its billing code and the desk's price list.
 
-        The same appointment always returns the same charge (origin ``med_scheduling``).
+        The appointment's live charge comes back, whatever desk or page created it (#213). The first
+        one has the origin ``med_scheduling``; after it is cancelled, a new one is created linked to
+        the appointment, without the origin.
         Autorização: leitura da consulta e do paciente; alteração no caixa padrão.
         Erros: NotFound; Forbidden; InvalidInput("not_private") para convênio ou cortesia,
         InvalidInput para consulta cancelada ou sem preço ativo para o código de cobrança.
@@ -1989,22 +2756,151 @@ class FinanceService(ServiceAPI):
             .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
             .appointment
         )
-        existing = Charge.objects.filter(origin_app="med_scheduling", origin_key=str(appointment.sysid)).first()
-        if existing is not None:
-            return _charge_detail(actor, _charge(actor, existing.pk))
+        live = _active_charge(appointment.sysid)
+        if live is not None:
+            return _charge_detail(actor, _charge(actor, live.pk))
         if appointment.payment_kind != "private":
             raise InvalidInput({"appointment_id": [gettext("Consulta de convênio ou cortesia não gera conta.")]})
         if appointment.status in ("cancelled", "no_show"):
             raise InvalidInput({"appointment_id": [gettext("A consulta foi cancelada ou o paciente faltou.")]})
+        origin_key = str(appointment.sysid)
+        cancelled = Charge.objects.filter(appointment_id=appointment.sysid).order_by("-created_at", "-sysid").first()
+        origin_free = not Charge.objects.filter(origin_app="med_scheduling", origin_key=origin_key).exists()
         return self.create_charge(
             actor=actor,
             patient_id=appointment.patient_id,
             items=(ChargeItemInput(code=appointment.billing_code),),
             appointment_id=appointment.sysid,
-            origin_app="med_scheduling",
-            origin_key=str(appointment.sysid),
+            origin_app="med_scheduling" if origin_free else "",
+            origin_key=origin_key if origin_free else "",
             confirm=confirm,
-            idempotency_key=key,
+            # After a cancelled charge the same page key would bring it back: the new one has its own.
+            idempotency_key=key if cancelled is None else f"{key}:{cancelled.pk}",
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def appointment_billing(self, *, actor: Any, appointment_id: UUID) -> AppointmentBilling:
+        """What "Receber" of the appointment would bill, before billing it (#213).
+
+        The appointment and its professional as the actor reads them, the item of its billing code
+        with the price in force today in the default price list, and the live charge it already has.
+        Autorização: leitura da consulta (a agenda) e de um caixa.
+        Erros: NotFound para consulta ilegível ou para quem não lê caixa nenhum.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.access.policies import authorized_queryset
+
+        if not authorized_queryset(CashDesk, user=actor, action="read").exists():
+            raise NotFound()
+        appointment = (
+            SchedulingService()
+            .appointment(actor=actor, appointment_id=as_uuid(appointment_id, field="appointment_id"))
+            .appointment
+        )
+        price = _prices_by_code(actor).get(appointment.billing_code)
+        live = _active_charge(appointment.sysid)
+        return AppointmentBilling(
+            _appointment_of(actor, appointment.sysid),
+            appointment.patient_id,
+            appointment.payment_kind,
+            appointment.billing_code,
+            price.description if price else "",
+            price.amount if price else None,
+            live.pk if live is not None else None,
+            live.code if live is not None else "",
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def charge_appointment(self, *, actor: Any, charge_id: UUID) -> ChargeAppointmentInfo | None:
+        """The appointment the charge came from, with its date and professional, or ``None`` (#213).
+
+        Read through the scheduling service as the actor reads it: who reads the desk but not the
+        schedule gets ``readable`` false and only the sysid.
+        Autorização: leitura do caixa (e a da agenda para o que vem dela).
+        Erros: NotFound para conta inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        charge = _charge(actor, charge_id)
+        if charge.appointment_id is None:
+            return None
+        return _appointment_of(actor, charge.appointment_id)
+
+    @service_method(read_only=True, since="0.5.0")
+    def unbilled_appointments(
+        self,
+        *,
+        actor: Any,
+        patient_id: UUID | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 50,
+    ) -> tuple[UnbilledAppointment, ...]:
+        """The private appointments seen ("Realizada") with no live charge, newest first (#213).
+
+        By patient and by period of the appointment (``start`` and ``end`` with time zone). Cancelled
+        appointments, no-shows, health plan and courtesy appointments never show; an appointment
+        whose charge was cancelled shows again. Read through the scheduling service: only the
+        schedules the actor reads, of the current organization; the agenda off gives nothing.
+        Autorização: leitura de um caixa e, de cada consulta, a da agenda dela.
+        Erros: NotFound para quem não lê caixa nenhum; InvalidInput para datas sem fuso ou limite fora de 1 a 200.
+        Efeitos: nenhum.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.access.policies import authorized_queryset
+        from skeleton.service_api import Unavailable
+
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Use de 1 a 200.")]})
+        if not authorized_queryset(CashDesk, user=actor, action="read").exists():
+            raise NotFound()
+        scheduling = SchedulingService()
+        seen = []
+        cursor = None
+        try:
+            while len(seen) < UNBILLED_SCAN:
+                page = scheduling.appointments(
+                    actor=actor,
+                    patient_id=patient_id,
+                    start=start,
+                    end=end,
+                    status=BILLABLE_STATUS,
+                    cursor=cursor,
+                    page_size=100,
+                )
+                seen += [item for item in page.items if item.payment_kind == "private"]
+                cursor = page.next_cursor
+                if not cursor:
+                    break
+        except Unavailable:
+            return ()
+        try:
+            professionals = {
+                item.sysid: item.display_name for item in scheduling.professionals(actor=actor, active_only=False)
+            }
+        except (NotFound, Forbidden):
+            professionals = {}
+        charged = set(
+            Charge.objects.filter(appointment_id__in=[item.sysid for item in seen])
+            .exclude(status=Charge.Status.CANCELLED)
+            .values_list("appointment_id", flat=True)
+        )
+        prices = _prices_by_code(actor)
+        rows = sorted(
+            (item for item in seen if item.sysid not in charged), key=lambda item: item.starts_at, reverse=True
+        )
+        return tuple(
+            UnbilledAppointment(
+                item.sysid,
+                item.code,
+                item.patient_id,
+                item.starts_at,
+                professionals.get(item.professional_id, ""),
+                item.billing_code,
+                prices[item.billing_code].description if item.billing_code in prices else "",
+                prices[item.billing_code].amount if item.billing_code in prices else None,
+            )
+            for item in rows[:limit]
         )
 
     # ------------------------------------------------------------------ reports
@@ -2013,6 +2909,9 @@ class FinanceService(ServiceAPI):
     def daily_summary(self, *, actor: Any, date: date, desk_id: UUID | None = None) -> DailySummary:
         """One local day of the desks the actor reads: received by method, reversals, charges created and open.
 
+        ``received`` is the net of the day; ``gross`` adds back the payments of the day reversed since
+        (``reversed``), so gross − reversed = received (#216). The cancelled charges of the day are
+        apart (``cancelled``, ``cancelled_total``), out of ``charges_created`` and ``charged``.
         Consultas agregadas no banco: o número de consultas não cresce com o de contas.
         Autorização: leitura de cada caixa.
         Erros: InvalidInput para data inválida; NotFound para caixa ilegível.
@@ -2027,7 +2926,7 @@ class FinanceService(ServiceAPI):
 
         if not isinstance(date, type(timezone.localdate())):
             raise InvalidInput({"date": [gettext("Informe uma data.")]})
-        zone = timezone.get_current_timezone()
+        zone = _zone(actor)  # The clinic's day (#217), in a page or in the REST API.
         start = moment.combine(date, time(0), tzinfo=zone)
         end = start + timedelta(days=1)
         payments = authorized_queryset(Payment, user=actor, action="read").filter(
@@ -2046,16 +2945,128 @@ class FinanceService(ServiceAPI):
         )
         reversed_total = payments.filter(status="reversed").aggregate(total=Sum("amount"))["total"] or 0
         created = charges.filter(created_at__gte=start, created_at__lt=end).exclude(status="draft")
+        # The cancelled charges go apart (#216): "Contas emitidas" counts only the ones that stand.
+        issued = created.exclude(status="cancelled")
+        cancelled = created.filter(status="cancelled")
         open_rows = charges.filter(due_date=date, status__in=("open", "partially_paid"))
         by_method = tuple(MethodTotal(row["method"], row["total"] or 0, row["count"]) for row in received)
+        net = sum(item.amount for item in by_method)
         return DailySummary(
             date,
             by_method,
-            sum(item.amount for item in by_method),
+            net,
             int(reversed_total),
-            created.count(),
-            int(created.aggregate(total=Sum("total"))["total"] or 0),
+            issued.count(),
+            int(issued.aggregate(total=Sum("total"))["total"] or 0),
             open_rows.count(),
+            net + int(reversed_total),
+            cancelled.count(),
+            int(cancelled.aggregate(total=Sum("total"))["total"] or 0),
+        )
+
+    @service_method(read_only=True, since="0.5.0")
+    def receipts_report(self, *, actor: Any, start: date, end: date, desk_id: UUID | None = None) -> ReceiptsReport:
+        """The payments received in a period of local days, with gross, reversed and net and their breakdowns (#216).
+
+        The days are the clinic's (the current time zone), both included, up to 366 days. A payment
+        counts on the day it was received; one reversed since is in ``gross`` and ``reversed`` (as in
+        the daily summary, so a month adds up to its days). The net is broken down by method, by
+        professional and by kind of service: the professional comes from the appointment of the
+        charge, read by the scheduling service as the actor reads it ("Sem atendimento" without one);
+        the kind is the price list item of the charge's lines, a payment split by the lines' totals
+        in whole centavos ("Item fora da tabela" for a line typed by hand). No patient data: the
+        lines carry the charge's code.
+        Autorização: leitura de cada caixa (e da agenda, para o profissional).
+        Erros: NotFound para quem não lê caixa nenhum ou caixa ilegível; InvalidInput para data
+        inválida, fim antes do início ou período acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Sum
+
+        from skeleton.access.policies import authorized_queryset
+
+        low, high = _report_period(actor, start, end)
+        if not authorized_queryset(CashDesk, user=actor, action="read").exists():
+            raise NotFound()
+        payments = authorized_queryset(Payment, user=actor, action="read").filter(
+            received_at__gte=low, received_at__lt=high
+        )
+        charges = authorized_queryset(Charge, user=actor, action="read")
+        if desk_id is not None:
+            desk = _container(actor, CashDesk, desk_id, field="desk_id")
+            payments = payments.filter(charge__desk=desk)
+            charges = charges.filter(desk=desk)
+        rows = list(
+            payments.order_by("received_at", "sysid").values_list(
+                "sysid", "received_at", "charge_id", "method", "status", "amount"
+            )
+        )
+        charge_ids = list(dict.fromkeys(row[2] for row in rows))
+        heads = {
+            pk: (code, appointment)
+            for pk, code, appointment in charges.filter(pk__in=charge_ids).values_list(
+                "sysid", "code", "appointment_id"
+            )
+        }
+        kinds = _charge_kinds(actor, charge_ids)
+        people = _appointment_professionals(actor, {item[1] for item in heads.values() if item[1] is not None})
+        nobody = ("", gettext("Sem atendimento"))
+        gross = reversed_total = 0
+        methods: dict[str, list[int]] = {}
+        professionals: dict[str, list[Any]] = {}
+        kinds_total: dict[str, list[Any]] = {}
+        lines = []
+        for sysid, received_at, charge_id, method, status, amount in rows:
+            code, appointment = heads.get(charge_id, ("", None))
+            key, name = people.get(appointment, nobody) if appointment is not None else nobody
+            parts = kinds.get(charge_id) or [("", gettext("Item fora da tabela"), 1)]
+            if len(lines) < REPORT_MAX_LINES:
+                labels = " + ".join(dict.fromkeys(label for _code, label, _total in parts))
+                lines.append(
+                    ReportLine(sysid, as_utc(received_at), charge_id, code, method, status, amount, name, labels)
+                )
+            gross += amount
+            if status != Payment.Status.REGISTERED:
+                reversed_total += amount
+                continue
+            by_method = methods.setdefault(method, [0, 0])
+            by_method[0] += amount
+            by_method[1] += 1
+            entry = professionals.setdefault(key, [name, 0, 0])
+            entry[1] += amount
+            entry[2] += 1
+            touched = set()
+            for (item_code, label, _total), share in zip(
+                parts, _allocate(amount, [total for _code, _label, total in parts]), strict=True
+            ):
+                entry = kinds_total.setdefault(item_code, [label, 0, 0])
+                entry[1] += share
+                if item_code not in touched:
+                    entry[2] += 1
+                    touched.add(item_code)
+        period_charges = charges.filter(created_at__gte=low, created_at__lt=high).exclude(status="draft")
+        issued = period_charges.exclude(status="cancelled")
+        cancelled = period_charges.filter(status="cancelled")
+
+        def totals(found: dict[str, list[Any]]) -> tuple[ReportTotal, ...]:
+            ordered = sorted(found.items(), key=lambda item: (-item[1][1], str(item[1][0]), item[0]))
+            return tuple(ReportTotal(key, str(label), amount, count) for key, (label, amount, count) in ordered)
+
+        return ReceiptsReport(
+            start,
+            end,
+            gross,
+            reversed_total,
+            gross - reversed_total,
+            tuple(MethodTotal(method, *methods[method]) for method in Payment.Method.values if method in methods),
+            totals(professionals),
+            totals(kinds_total),
+            issued.count(),
+            int(issued.aggregate(total=Sum("total"))["total"] or 0),
+            cancelled.count(),
+            int(cancelled.aggregate(total=Sum("total"))["total"] or 0),
+            tuple(lines),
+            len(rows) > REPORT_MAX_LINES,
         )
 
     @service_method(read_only=True, since="0.1.0")
@@ -2075,7 +3086,7 @@ class FinanceService(ServiceAPI):
 
         from skeleton.access.policies import authorized_queryset
 
-        day = as_of or timezone.localdate()
+        day = as_of or _today(actor)
         if not isinstance(day, type(timezone.localdate())):
             raise InvalidInput({"as_of": [gettext("Informe uma data.")]})
         bucket = Case(

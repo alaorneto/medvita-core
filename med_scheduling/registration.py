@@ -59,6 +59,7 @@ def register_practice_tables() -> None:
                 "council",
                 "council_number",
                 "council_state",
+                "council_region",
                 "specialty",
                 "rqe",
                 "tax_id",
@@ -244,7 +245,7 @@ def register_appointments() -> None:
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.registry import TableSpec, register
 
-    from .models import Appointment
+    from .models import Appointment, AppointmentMove
 
     register(
         TableSpec(
@@ -267,6 +268,7 @@ def register_appointments() -> None:
                 "payment_kind",
                 "notes",
                 "confirmed_at",
+                "confirmed_by",
                 "arrived_at",
                 "started_at",
                 "completed_at",
@@ -280,12 +282,26 @@ def register_appointments() -> None:
                 "is_priority",
                 "modality",
                 "booked_online",
+                "coverage_id",
             ),
             write_fields=(),
             # The priority mark lets one infer age, pregnancy or disability: it never leaves in an event.
             sensitive_fields=("notes", "cancel_note", "is_priority"),
             expose_api=False,
             access_parent="schedule",
+        )
+    )
+    register(
+        TableSpec(
+            model=AppointmentMove,
+            description=_("Remarcações de cada consulta: a agenda e o horário de antes (#206)."),
+            label=_("Remarcações"),
+            scope="organization",
+            read_fields=("appointment", "from_schedule", "from_starts_at", "from_ends_at", "from_mode", "moved_at"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="appointment",
         )
     )
     register_sequence(
@@ -305,17 +321,41 @@ def register_appointments() -> None:
 ARRIVAL_NOTIFICATION = "med_scheduling.patient_arrived"
 
 
+def arrival_link(user, row) -> str | None:
+    """Where the arrival notice leads (#208): the appointment page.
+
+    The appointment is a derived table without a generic page of the core, which calls this only
+    after it re-authorized the person's read of the appointment; the link takes just the
+    organization and the ``sysid``.
+    """
+    from django.urls import reverse
+
+    if not row.target_sysid:
+        return None
+    return reverse("med_scheduling:appointment", args=(row.organization_id, row.target_sysid))
+
+
 def register_notifications() -> None:
-    from skeleton.notifications.registry import NotificationType, register_notification_type
+    from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
 
     register_notification_type(
         NotificationType(
             code=ARRIVAL_NOTIFICATION,
             label="Paciente chegou",  # A plain string: the core inbox returns it as is.
-            payload_fields=("code", "starts_at"),
+            # The code, the hour on the practice's clock and the state (#208), never the patient.
+            payload_fields=("code", "starts_at", "time", "status"),
             target_table_key="med_scheduling.appointment",
             owner_app=APP_LABEL,
             group_key="arrived:{target}",
+            open_url=arrival_link,
+            description=_("Quando a recepção registra a chegada do paciente numa consulta da agenda do profissional."),
+            fields=(
+                NotificationField("code", _("Código da consulta")),
+                NotificationField("time", _("Hora da consulta")),
+                NotificationField("status", _("Situação")),
+            ),
+            title=_("Paciente chegou: consulta {code} das {time}"),
+            body=_("A consulta {code}, das {time}, está com a situação “{status}”."),
         )
     )
 
@@ -362,6 +402,38 @@ def register_waitlist() -> None:
         JobType(code=EXPIRE_WAITLIST_JOB, handler=jobs.expire_waitlist, run_as="system", owner_app=APP_LABEL)
     )
     register_periodic(EXPIRE_WAITLIST_JOB, EXPIRE_WAITLIST_JOB, daily_at=time(6, 17))
+
+
+def register_returns() -> None:
+    """The returns asked for at an appointment (#203): derived from the schedule; the note is sensitive."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import ReturnRequest
+
+    register(
+        TableSpec(
+            model=ReturnRequest,
+            description=_("Retornos pedidos numa consulta, para quem marca na agenda; o recado é sensível."),
+            label=_("Retornos a marcar"),
+            scope="organization",
+            read_fields=(
+                "schedule",
+                "origin",
+                "patient",
+                "appointment_type",
+                "days",
+                "target_date",
+                "note",
+                "status",
+                "booked_appointment",
+                "dismiss_reason",
+            ),
+            write_fields=(),
+            sensitive_fields=("note", "dismiss_reason"),
+            expose_api=False,
+            access_parent="schedule",
+        )
+    )
 
 
 def register_quota_metrics() -> None:

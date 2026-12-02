@@ -30,10 +30,10 @@ from skeleton.api.openapi import Operation, results
 from skeleton.api.views import request_fields
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
 
 from . import forms as patient_forms
 from .api_support import SCOPE_READ, SCOPE_WRITE, ScopedAPI, cursor_page, dto_schema
+from .clock import clinic_page
 from .models import Patient
 from .service_api import (
     CoverageInfo,
@@ -228,13 +228,14 @@ def with_patient(url: str, patient_id: UUID) -> str:
 # ------------------------------------------------------------------------------------- pages
 
 
-@tenant_page()
+@clinic_page()
 def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The registry's patients; the search goes by POST, marked ``form=search`` (#147).
 
     A name or a CPF never lands in the URL, the history or a server log: with a term, the next
     page is a form that sends it back; without one, the status filter and the pages are links.
-    A ``q`` in the query string is ignored.
+    A ``q`` in the query string is ignored. Each row brings the end of a phone and, found by a
+    guardian's name, that guardian (#220).
     """
     searching = request.method == "POST" and request.POST.get("form") == "search"
     source = request.POST if searching else request.GET
@@ -242,7 +243,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     status = source.get("status") or None
     try:
         registries = _service().registries(actor=request.user)
-        page = _service().search(
+        found = _service().lookup(
             actor=request.user,
             query=query,
             status=status,
@@ -253,6 +254,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         return _bad_request(request, organization_id, gettext("Filtro ou página inválida."))
     except (Forbidden, NotFound):
         raise Http404 from None
+    page = found.page
     kept = {"status": status} if status else {}
     next_url = "?" + urlencode({**kept, "cursor": page.next_cursor}) if page.next_cursor and not query else ""
     return render(
@@ -264,6 +266,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "next_url": next_url,
             "next_cursor": page.next_cursor if query else "",
             "query": query,
+            "short_phone": found.kind == "short_phone",
             "status": status or "",
             "statuses": Patient.Status.choices,
             "can_create": any(registry.writable for registry in registries),
@@ -280,23 +283,35 @@ def _manages_access(request: HttpRequest) -> bool:
     return "access.manage" in AccessService().capabilities(actor=request.user)
 
 
-@tenant_page()
+@clinic_page()
 def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     form = patient_forms.PatientForm(request.POST or None)
     next_url = booking_return(request, organization_id)
     duplicates: tuple[Any, ...] = ()
+    same_cpf = False
     status = 200
     if request.method == "POST":
         status = 400
         if form.is_valid():
             data = form.cleaned_data
             try:
-                if not request.POST.get("confirm_duplicates"):
+                # The same CPF is never a second patient (it is unique among the living, ADR-005):
+                # the page names whose it is and offers no "mesmo assim" (#220).
+                if data["cpf"]:
+                    duplicates = _service().find_duplicates(actor=request.user, cpf=data["cpf"])
+                    same_cpf = bool(duplicates)
+                if same_cpf:
+                    form.add_error(
+                        "cpf",
+                        gettext("Mesmo CPF de %(code)s. Abra esse cadastro ou corrija o CPF.")
+                        % {"code": duplicates[0].code},
+                    )
+                elif not request.POST.get("confirm_duplicates"):
                     duplicates = _service().find_duplicates(
-                        actor=request.user, cpf=data["cpf"], full_name=data["full_name"], birth_date=data["birth_date"]
+                        actor=request.user, full_name=data["full_name"], birth_date=data["birth_date"]
                     )
                 if duplicates:
-                    status = 200
+                    status = 400 if same_cpf else 200
                 else:
                     with transaction.atomic():
                         patient = _service().create(
@@ -319,6 +334,7 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "organization_id": organization_id,
             "form": form,
             "duplicates": duplicates,
+            "same_cpf": same_cpf,
             "heading": gettext("Novo paciente"),
             "idempotency_key": _key(request),
             "next_url": next_url,
@@ -327,7 +343,7 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@tenant_page()
+@clinic_page()
 def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Resumo" tab, where the patient opens (#136): the panels of the active apps the actor sees.
 
@@ -382,7 +398,7 @@ def _slot_panel_html(request: HttpRequest, organization_id: UUID, patient_id: UU
         return None
 
 
-@tenant_page()
+@clinic_page()
 def patient_detail(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     """The "Cadastro" tab: the registration data and, behind a disclosure, the status change."""
     patient = _patient_or_404(request, patient_id)
@@ -425,7 +441,7 @@ def _detail_page(
     return render(request, "med_patients/detail.html", context, status=status)
 
 
-@tenant_page()
+@clinic_page()
 def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     patient = _patient_or_404(request, patient_id)
     if not patient.writable:
@@ -464,7 +480,7 @@ def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def patient_status(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     form = patient_forms.StatusForm(request.POST)
     if form.is_valid() and form.cleaned_data["status"] == "deceased" and not form.cleaned_data["deceased_on"]:
@@ -531,8 +547,12 @@ def _child_page(
     rows: Any,
     template: str,
     extra: dict[str, Any] | None = None,
+    after: Any = None,
 ) -> HttpResponse:
-    """The pattern of the guardians, coverages and consents tabs: a list and an add form."""
+    """The pattern of the guardians, coverages and consents tabs: a list and an add form.
+
+    ``after`` is called with what ``add`` returned, once it is saved: the coverage warns there (#211).
+    """
     patient = _patient_or_404(request, patient_id)
     status = 200
     if request.method == "POST":
@@ -540,7 +560,7 @@ def _child_page(
         if form.is_valid():
             try:
                 with transaction.atomic():
-                    add(form.cleaned_data)
+                    added = add(form.cleaned_data)
             except (Forbidden, NotFound):
                 raise Http404 from None
             except InvalidInput as error:
@@ -549,13 +569,15 @@ def _child_page(
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, done)
+                if after is not None:
+                    after(added)
                 return redirect(f"med_patients:{tab}", organization_id, patient_id)
     context = patient_context(request, organization_id, patient, tab)
     context.update({"rows": rows(), "form": form, "idempotency_key": _key(request), **(extra or {})})
     return render(request, template, context, status=status)
 
 
-@tenant_page()
+@clinic_page()
 def patient_guardians(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     def add(data: dict[str, Any]) -> Any:
         return _service().add_guardian(
@@ -575,7 +597,7 @@ def patient_guardians(request: HttpRequest, organization_id: UUID, patient_id: U
     )
 
 
-@tenant_page()
+@clinic_page()
 def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     def add(data: dict[str, Any]) -> Any:
         return _service().add_coverage(
@@ -592,7 +614,103 @@ def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: U
         done=gettext("Convênio incluído."),
         rows=lambda: _service().coverages(actor=request.user, patient_id=patient_id),
         template="med_patients/coverages.html",
+        after=lambda coverage: _warn_expired(request, coverage),
     )
+
+
+def _warn_expired(request: HttpRequest, coverage: Any) -> None:
+    """A coverage saved with a validity already past is kept, with a warning (#211): it shows as "Vencido"."""
+    from django.utils import timezone as dj_timezone
+
+    if coverage.valid_until is not None and coverage.valid_until < dj_timezone.localdate():
+        messages.warning(
+            request,
+            gettext("A validade da carteirinha já passou: o convênio foi salvo e aparece como vencido."),
+        )
+
+
+# The edit page of each row of the guardians and coverages tabs (#211): its form, input, service call and texts.
+ROW_EDITS = {
+    "guardians": {
+        "form": patient_forms.GuardianForm,
+        "input": GuardianInput,
+        "heading": gettext_noop("Alterar o responsável"),
+        "done": gettext_noop("Responsável salvo."),
+    },
+    "coverages": {
+        "form": patient_forms.CoverageForm,
+        "input": CoverageInput,
+        "heading": gettext_noop("Alterar o convênio"),
+        "done": gettext_noop("Convênio salvo."),
+    },
+}
+
+
+def _row_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID, tab: str) -> HttpResponse:
+    """Change a guardian or a coverage of a patient (#211), with CAS; only who changes the patient opens it."""
+    patient = _patient_or_404(request, patient_id)
+    if not patient.writable or getattr(patient, "anonymized_at", None):
+        raise Http404
+    spec = ROW_EDITS[tab]
+    try:
+        rows = (
+            _service().guardians(actor=request.user, patient_id=patient_id)
+            if tab == "guardians"
+            else _service().coverages(actor=request.user, patient_id=patient_id)
+        )
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    row = next((item for item in rows if item.sysid == row_id), None)
+    if row is None:
+        raise Http404
+    form_class = spec["form"]
+    form = form_class(request.POST or None, initial={name: getattr(row, name) for name in form_class.base_fields})
+    here = reverse(f"med_patients:{tab[:-1]}-edit", args=(organization_id, patient_id, row_id))
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            data = spec["input"](**form.cleaned_data)
+            try:
+                with transaction.atomic():
+                    if tab == "guardians":
+                        saved = _service().update_guardian(
+                            actor=request.user, guardian_id=row_id, data=data, expected_revision=_revision(request)
+                        )
+                    else:
+                        saved = _service().update_coverage(
+                            actor=request.user, coverage_id=row_id, data=data, expected_revision=_revision(request)
+                        )
+            except (Forbidden, NotFound):
+                raise Http404 from None
+            except InvalidInput as error:
+                patient_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                if error.code != "stale_revision":
+                    form.add_error(None, conflict_text(error))
+                else:
+                    # On purpose: the page reopens with the row as it is now, so nobody saves over what they did not see.
+                    messages.error(request, conflict_text(error))
+                    return redirect(here)
+            else:
+                messages.success(request, gettext(spec["done"]))
+                if tab == "coverages":
+                    _warn_expired(request, saved)
+                return redirect(f"med_patients:{tab}", organization_id, patient_id)
+    context = patient_context(request, organization_id, patient, tab)
+    back = reverse(f"med_patients:{tab}", args=(organization_id, patient_id))
+    context.update({"row": row, "form": form, "heading": gettext(spec["heading"]), "back_url": back})
+    return render(request, "med_patients/row_edit.html", context, status=status)
+
+
+@clinic_page()
+def guardian_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
+    return _row_edit(request, organization_id, patient_id, row_id, "guardians")
+
+
+@clinic_page()
+def coverage_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
+    return _row_edit(request, organization_id, patient_id, row_id, "coverages")
 
 
 def _consent_rows(request: HttpRequest, patient_id: UUID) -> list[dict[str, Any]]:
@@ -610,7 +728,7 @@ def _consent_rows(request: HttpRequest, patient_id: UUID) -> list[dict[str, Any]
     ]
 
 
-@tenant_page()
+@clinic_page()
 def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     purposes = _service().consent_purposes(actor=request.user)
 
@@ -726,7 +844,7 @@ def _remove(
     return redirect(f"med_patients:{tab}", organization_id, patient_id)
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_guardian_remove)
 @require_POST
 def guardian_remove(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
@@ -742,7 +860,7 @@ def guardian_remove(request: HttpRequest, organization_id: UUID, patient_id: UUI
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_coverage_remove)
 @require_POST
 def coverage_remove(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
@@ -758,7 +876,7 @@ def coverage_remove(request: HttpRequest, organization_id: UUID, patient_id: UUI
     )
 
 
-@tenant_page()
+@clinic_page()
 @confirmation_step(_describe_consent_revoke)
 @require_POST
 def consent_revoke(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
@@ -775,7 +893,7 @@ def consent_revoke(request: HttpRequest, organization_id: UUID, patient_id: UUID
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def consent_term(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
     from skeleton.service_api.files import FileService
 
@@ -825,7 +943,7 @@ def _term_refused(
     return render(request, "med_patients/consents.html", context, status=400)
 
 
-@tenant_page()
+@clinic_page()
 def attachment_download(request: HttpRequest, organization_id: UUID, attachment_id: UUID) -> HttpResponse:
     from skeleton.service_api.files import FileService
 
@@ -835,7 +953,7 @@ def attachment_download(request: HttpRequest, organization_id: UUID, attachment_
         raise Http404 from None
 
 
-@tenant_page()
+@clinic_page()
 def patient_timeline(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     patient = _patient_or_404(request, patient_id)
     try:
@@ -876,7 +994,7 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
-@tenant_page()
+@clinic_page()
 def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     from skeleton.service_api.organizations import OrganizationService
 
@@ -907,8 +1025,9 @@ def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Cadastro de pacientes configurado."))
-                return redirect("med_patients:list", organization_id)
+                return _after_setup(
+                    request, organization_id, gettext("Cadastro de pacientes configurado."), "med_patients:list"
+                )
     return render(request, "med_patients/setup.html", {"organization_id": organization_id, "form": form}, status=status)
 
 
@@ -1081,7 +1200,7 @@ IMPORT_FIELDS = (
 )
 
 
-@tenant_page()
+@clinic_page()
 def imports(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     form = patient_forms.ImportUploadForm(request.POST or None, request.FILES or None)
     status = 200
@@ -1120,7 +1239,7 @@ def _import_processed(batch: Any) -> int:
     return batch.applied_rows if batch.status in ("importing", "completed") else 0
 
 
-@tenant_page()
+@clinic_page()
 def import_detail(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> HttpResponse:
     try:
         batch = _service().import_status(actor=request.user, batch_id=batch_id)
@@ -1166,7 +1285,7 @@ def import_detail(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def import_apply(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> HttpResponse:
     try:
         with transaction.atomic():
@@ -1180,7 +1299,7 @@ def import_apply(request: HttpRequest, organization_id: UUID, batch_id: UUID) ->
     return redirect("med_patients:import", organization_id, batch_id)
 
 
-@tenant_page()
+@clinic_page()
 def import_report(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> HttpResponse:
     import csv
 
@@ -1202,7 +1321,7 @@ def import_report(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
 # ----------------------------------------------------------------------------------- privacy
 
 
-@tenant_page()
+@clinic_page()
 def patient_privacy(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     return _privacy_page(request, organization_id, patient_id)
 
@@ -1234,7 +1353,7 @@ def _privacy_page(
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def patient_restrict(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     try:
         with transaction.atomic():
@@ -1254,7 +1373,7 @@ def patient_restrict(request: HttpRequest, organization_id: UUID, patient_id: UU
 
 
 @require_POST
-@tenant_page()
+@clinic_page()
 def patient_anonymize(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     patient = _patient_or_404(request, patient_id)
     form = patient_forms.AnonymizeForm(request.POST, code=patient.code)
@@ -1275,25 +1394,62 @@ def patient_anonymize(request: HttpRequest, organization_id: UUID, patient_id: U
     return redirect("med_patients:privacy", organization_id, patient_id)
 
 
-@tenant_page()
+@clinic_page()
 def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The clinic setup list: each step is the setup page of the app that owns it (administrators only)."""
+    """The clinic setup list: each step is the setup page of the app that owns it (administrators only).
+
+    #219: the count of what is done, the first pending step as the main button ("Próximo passo") and
+    the others as buttons too; a done step opens what exists (its setup page leads to the management
+    of it). The Medvita brand is a reminder below the steps while the instance shows another brand:
+    the platform's administrator turns the theme on, never the clinic.
+    """
     try:
         steps = _service().setup_steps(actor=request.user)
     except Forbidden:
         raise Http404 from None
+    following = next((step.code for step in steps if not step.done), "")
     rows = []
     for step in steps:
         try:
             url = reverse(step.url_name, args=(organization_id,))
         except NoReverseMatch:
             url = ""
-        rows.append({"step": step, "url": url})
+        rows.append({"step": step, "url": url, "next": step.code == following})
     return render(
         request,
         "med_patients/clinic_setup.html",
-        {"organization_id": organization_id, "rows": rows, "done": all(row["step"].done for row in rows)},
+        {
+            "organization_id": organization_id,
+            "rows": rows,
+            "done": all(row["step"].done for row in rows),
+            "done_count": sum(1 for row in rows if row["step"].done),
+            "next_row": next((row for row in rows if row["next"]), None),
+            "brand_name": MEDVITA_BRAND,
+        },
     )
+
+
+# The product name the Medvita theme gives the instance (themes/medvita/theme.json, "brand").
+MEDVITA_BRAND = "Medvita"
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After a step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``.
+
+    Who sent a setup page manages the access, so the progress answers; the last step says the
+    setup is complete and goes, as before, to the app's own page.
+    """
+    try:
+        progress = _service().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)
 
 
 @require_GET

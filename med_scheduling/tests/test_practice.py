@@ -158,3 +158,132 @@ def test_professionals_rooms_and_types(ready, subtests):
         entries = AuditService().history(actor=admin, table_key="med_scheduling.professional", record_id=doctor.sysid)
         values = {str(change.new) for entry in entries.items for change in entry.changes}
         assert "Dra. Ana" not in values and "123456" not in values
+
+
+def test_a_council_by_region_takes_its_region_not_the_uf(ready, subtests):
+    """#210: CRN, CREFITO, CRP and CRFa are by numbered region ("CRN-3 54321"); CRM, CRO, COREN by UF."""
+    from ..models import REGIONAL_COUNCILS
+    from ..services import clean_professional
+
+    with subtests.test("the label of each kind of council"):
+        assert REGIONAL_COUNCILS == {"crn", "crefito", "crp", "crfa"}
+        for council, place, label in (
+            ("crn", {"council_region": 3}, "CRN-3 54321"),
+            ("crefito", {"council_region": "3"}, "CREFITO-3 54321"),
+            ("crm", {"council_state": "sp"}, "CRM-SP 54321"),
+            ("cro", {"council_state": "RJ", "council_region": 5}, "CRO-RJ 54321"),
+        ):
+            clean = clean_professional(
+                {"display_name": "X", "council": council, "council_number": "54321", **place}, partial=False
+            )
+            row = Professional(**clean)
+            assert (row.council_label, row.council_needs_region) == (label, False), council
+    with as_admin(ready) as admin:
+        with subtests.test("CRN with region 3"):
+            nutri = service().register_professional(
+                actor=admin,
+                display_name="Nutricionista",
+                council="crn",
+                council_number="54321",
+                council_region=3,
+                idempotency_key="nutri",
+            )
+            assert (nutri.council_label, nutri.council_region, nutri.council_state) == ("CRN-3 54321", 3, "")
+        with subtests.test("CRM with UF SP is as before"):
+            doctor = service().register_professional(
+                actor=admin, display_name="Médica", council="crm", council_number="123456", council_state="SP"
+            )
+            assert (doctor.council_label, doctor.council_region) == ("CRM-SP 123456", None)
+        with subtests.test("CRN with UF and no region is refused, on the region"):
+            with pytest.raises(InvalidInput) as error:
+                service().register_professional(
+                    actor=admin, display_name="Errada", council="crn", council_number="1", council_state="SP"
+                )
+            assert set(error.value.errors) == {"council_region"}
+            assert "região" in error.value.errors["council_region"][0]
+        with subtests.test("a region out of 1 to 99 is refused"):
+            for region in (0, 100, -1, "x"):
+                with pytest.raises(InvalidInput) as error:
+                    service().register_professional(
+                        actor=admin, display_name="Fora", council="crn", council_number="1", council_region=region
+                    )
+                assert set(error.value.errors) == {"council_region"}, region
+        with subtests.test("the database refuses a region out of range too"):
+            from django.core.exceptions import ValidationError
+
+            row = Professional.objects.get(pk=nutri.sysid)
+            row.council_region = 100
+            with pytest.raises(ValidationError):
+                row.save()
+    with subtests.test("an old CRN-SP stays listed and asks for its region"):
+        # As registered before #210: a UF in a council by region.
+        with as_admin(ready) as admin:
+            old = service().register_professional(actor=admin, display_name="Antiga", council="crn")
+            row = Professional.objects.get(pk=old.sysid)
+            row.council_number, row.council_state = "54321", "SP"
+            row.save()
+        with as_admin(ready) as admin:
+            listed = {item.sysid: item for item in service().professionals(actor=admin)}[old.sysid]
+            assert (listed.council_label, listed.council_needs_region) == ("CRN-SP 54321", True)
+            renamed = service().update_professional(
+                actor=admin,
+                professional_id=old.sysid,
+                changes=(("display_name", "Antiga renomeada"),),
+                expected_revision=listed.revision,
+            )
+            assert renamed.council_needs_region  # A change that leaves the council alone keeps it valid.
+            with pytest.raises(InvalidInput) as error:
+                service().update_professional(
+                    actor=admin,
+                    professional_id=old.sysid,
+                    changes=(("council_number", "54322"),),
+                    expected_revision=renamed.revision,
+                )
+            assert set(error.value.errors) == {"council_region"}
+            fixed = service().update_professional(
+                actor=admin,
+                professional_id=old.sysid,
+                changes=(("council_region", 3),),
+                expected_revision=renamed.revision,
+            )
+            assert (fixed.council_label, fixed.council_state, fixed.council_needs_region) == (
+                "CRN-3 54321",
+                "",
+                False,
+            )
+
+
+def test_an_active_room_never_takes_the_name_of_another(ready, subtests):
+    """#211: "consultório 1 " is "Consultório 1"; an inactive room frees its name."""
+    from ..services import room_key
+
+    with subtests.test("the name of a room as two names compare"):
+        assert room_key(" consultório   1 ") == room_key("Consultório 1") == "consultório 1"
+        assert room_key("Consultório 1") != room_key("Consultório 2")
+    with as_admin(ready) as admin:
+        first = service().add_room(actor=admin, name="Consultório 1", idempotency_key="one")
+        with subtests.test("a second active room with the same name is refused, on the name"):
+            with pytest.raises(InvalidInput) as error:
+                service().add_room(actor=admin, name="consultório 1 ")
+            assert set(error.value.errors) == {"name"}
+            assert service().add_room(actor=admin, name="Consultório 1", idempotency_key="one").sysid == first.sysid
+        second = service().add_room(actor=admin, name="Consultório 2")
+        with subtests.test("renaming onto another active room is refused"):
+            with pytest.raises(InvalidInput) as error:
+                service().update_room(
+                    actor=admin, room_id=second.sysid, changes=(("name", "CONSULTÓRIO 1"),), expected_revision=1
+                )
+            assert set(error.value.errors) == {"name"}
+        with subtests.test("an inactive room frees its name, and cannot come back over it"):
+            off = service().update_room(
+                actor=admin, room_id=first.sysid, changes=(("is_active", False),), expected_revision=first.revision
+            )
+            assert [room.sysid for room in service().rooms(actor=admin)] == [second.sysid]
+            renamed = service().update_room(
+                actor=admin, room_id=second.sysid, changes=(("name", "Consultório  1"),), expected_revision=1
+            )
+            assert renamed.name == "Consultório 1"
+            with pytest.raises(InvalidInput):
+                service().update_room(
+                    actor=admin, room_id=first.sysid, changes=(("is_active", True),), expected_revision=off.revision
+                )

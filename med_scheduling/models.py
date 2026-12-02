@@ -80,8 +80,17 @@ class Practice(SecuredRecord):
         return self.name
 
 
+# The councils organized by numbered region, not by UF (#210): CRN-3 covers SP and MS, CREFITO-3 SP.
+REGIONAL_COUNCILS = frozenset({"crn", "crefito", "crp", "crfa"})
+
+
 class Professional(OrganizationRecord):
-    """A health professional of the practice, optionally linked to a member of the organization."""
+    """A health professional of the practice, optionally linked to a member of the organization.
+
+    A council by UF (CRM, CRO, COREN) takes ``council_state``; one by region (``REGIONAL_COUNCILS``)
+    takes ``council_region``, 1 to 99. A professional registered before the region existed keeps
+    the UF it had in a regional council and is still valid: ``council_needs_region`` asks for it.
+    """
 
     class Council(models.TextChoices):
         CRM = "crm", "CRM"
@@ -99,6 +108,7 @@ class Professional(OrganizationRecord):
     council = models.CharField(max_length=10, choices=Council.choices, default=Council.CRM)
     council_number = models.CharField(max_length=20, blank=True)
     council_state = models.CharField(max_length=2, blank=True)
+    council_region = models.PositiveSmallIntegerField(null=True, blank=True)
     specialty = models.CharField(max_length=120, blank=True)
     rqe = models.CharField(max_length=20, blank=True)
     tax_id = models.CharField(max_length=11, blank=True)
@@ -116,16 +126,28 @@ class Professional(OrganizationRecord):
             models.CheckConstraint(
                 condition=Q(tax_id__regex=r"^([0-9]{11})?$"), name="med_scheduling_professional_tax_id"
             ),
+            models.CheckConstraint(
+                condition=Q(council_region__isnull=True) | Q(council_region__gte=1, council_region__lte=99),
+                name="med_scheduling_professional_council_region",
+            ),
         ]
         ordering = ("display_name", "sysid")
 
     @property
     def council_label(self) -> str:
-        """``CRM-SP 123456``: what documents and receipts print."""
+        """``CRM-SP 123456`` or ``CRN-3 54321``: what documents and receipts print."""
         if not self.council_number:
             return ""
-        state = f"-{self.council_state}" if self.council_state else ""
-        return f"{self.get_council_display()}{state} {self.council_number}"
+        if self.council in REGIONAL_COUNCILS and self.council_region:
+            place = f"-{self.council_region}"
+        else:
+            place = f"-{self.council_state}" if self.council_state else ""
+        return f"{self.get_council_display()}{place} {self.council_number}"
+
+    @property
+    def council_needs_region(self) -> bool:
+        """A council by region with a number and no region (registered by UF before #210): to be corrected."""
+        return self.council in REGIONAL_COUNCILS and bool(self.council_number) and not self.council_region
 
 
 class Room(OrganizationRecord):
@@ -409,6 +431,10 @@ class Appointment(OrganizationRecord):
     payment_kind = models.CharField(max_length=12, choices=PaymentKind.choices, default=PaymentKind.PRIVATE)
     notes = models.TextField(blank=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    # Who confirmed (#205): shown on the appointment with the time; empty before the column existed.
+    confirmed_by = models.ForeignKey(
+        "sk_accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     arrived_at = models.DateTimeField(null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -424,6 +450,10 @@ class Appointment(OrganizationRecord):
     modality = models.CharField(max_length=10, choices=Modality.choices, default=Modality.IN_PERSON)
     # Booked by the patient in the portal (``book_external``), not by the reception.
     booked_online = models.BooleanField(default=False)
+    # The ``sysid`` of the patient's health plan card it is paid by (#207); empty: as ``payment_kind``
+    # says. Only the id, read by the patients app's service: a relation would keep the patient from
+    # ever removing a card some appointment used.
+    coverage_id = models.UUIDField(null=True, blank=True)
     immutable_fields = ("schedule_id", "code", "patient_id", "rescheduled_from_id", "booked_online")
 
     class Meta(OrganizationRecord.Meta):
@@ -476,6 +506,33 @@ class Appointment(OrganizationRecord):
         return self.code
 
 
+class AppointmentMove(OrganizationRecord):
+    """Where and when an appointment was before a reschedule (#206): a line per move, never edited.
+
+    Derived from the appointment (two hops from its schedule). A move in the same schedule is a line
+    of the appointment itself; a move to another schedule cancels the appointment and books a new
+    one (``rescheduled_from``), which gets the lines of the old one and the line of this move.
+    """
+
+    appointment = models.ForeignKey(Appointment, on_delete=models.PROTECT, related_name="+")
+    from_schedule = models.ForeignKey(Schedule, on_delete=models.PROTECT, related_name="+")
+    from_starts_at = models.DateTimeField()
+    from_ends_at = models.DateTimeField()
+    from_mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.BOOKED)
+    moved_at = models.DateTimeField()
+    immutable_fields = ("appointment_id", "from_schedule_id", "from_starts_at", "from_ends_at", "from_mode", "moved_at")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(from_starts_at__lt=models.F("from_ends_at")), name="med_scheduling_move_window"
+            ),
+            models.CheckConstraint(condition=Q(from_mode__in=("booked", "walk_in")), name="med_scheduling_move_mode"),
+        ]
+        indexes = [models.Index(fields=("appointment", "moved_at"), name="med_sched_move_appointment")]
+        ordering = ("moved_at", "sysid")
+
+
 class WaitlistEntry(OrganizationRecord):
     """A patient waiting for a slot; the reception books from here, nobody is booked automatically."""
 
@@ -526,3 +583,52 @@ class WaitlistEntry(OrganizationRecord):
             ),
         ]
         ordering = ("created_at", "sysid")
+
+
+class ReturnRequest(OrganizationRecord):
+    """A return the professional asked for at an appointment (#203), for whoever books in its schedule.
+
+    Derived from the schedule of the appointment it came from: the professional who owns the
+    schedule asks for it, and the reception that books there sees it in "Retornos a marcar" and
+    books from it (``booked_appointment``) or dismisses it with a reason. Administrative only: the
+    note to the reception is short and sensitive, and nothing of the record goes in it.
+    """
+
+    class Status(models.TextChoices):
+        OPEN = "open", gettext_lazy("A marcar")
+        BOOKED = "booked", gettext_lazy("Marcado")
+        DISMISSED = "dismissed", gettext_lazy("Dispensado")
+
+    schedule = models.ForeignKey(Schedule, on_delete=models.PROTECT, related_name="+")
+    origin = models.ForeignKey(Appointment, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    appointment_type = models.ForeignKey(
+        AppointmentType, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    days = models.PositiveSmallIntegerField()
+    target_date = models.DateField()
+    note = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    booked_appointment = models.ForeignKey(
+        Appointment, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    dismiss_reason = models.CharField(max_length=200, blank=True)
+    immutable_fields = ("schedule_id", "origin_id", "patient_id", "days", "target_date")
+
+    class Meta(OrganizationRecord.Meta):
+        db_table = "med_scheduling_return"
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(condition=Q(days__gte=1, days__lte=365), name="med_scheduling_return_days"),
+            models.CheckConstraint(
+                condition=Q(status__in=("open", "booked", "dismissed")), name="med_scheduling_return_status"
+            ),
+            # One open request per appointment: asking again is a mistake the service names.
+            models.UniqueConstraint(
+                fields=("origin",),
+                condition=Q(status="open", deleted_at__isnull=True),
+                name="med_scheduling_return_one_open",
+                violation_error_code="unique",
+            ),
+        ]
+        indexes = [models.Index(fields=("schedule", "status", "target_date"), name="med_sched_return_queue")]
+        ordering = ("target_date", "sysid")

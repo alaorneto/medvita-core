@@ -8,6 +8,7 @@ urlpatterns = [
     path("setup/", views.setup_view, name="setup"),
     # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
     # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
+    path("archives/", views.archives_view, name="archives"),
     path("screens/archives/", views.archives_screen, name="screen_archives"),
     path("screens/labs/", views.lab_catalog_screen, name="screen_lab_catalog"),
     path("templates/", views.templates_view, name="templates"),
@@ -27,9 +28,12 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/lab-markers/<uuid:marker_id>/", views.lab_marker_chart, name="lab_marker_chart"),
     path("attachments/<uuid:attachment_id>/", views.attachment_download, name="attachment"),
     path("appointments/<uuid:appointment_id>/attend/", views.attend, name="attend"),
+    path("appointments/<uuid:appointment_id>/draft/", views.appointment_draft, name="appointment_draft"),
+    path("encounters/<uuid:encounter_id>/return/", views.encounter_return, name="encounter_return"),
     path("encounters/<uuid:encounter_id>/", views.encounter_view, name="encounter"),
     path("encounters/<uuid:encounter_id>/edit/", views.encounter_edit, name="encounter_edit"),
     path("encounters/<uuid:encounter_id>/sign/", views.encounter_sign, name="encounter_sign"),
+    path("encounters/<uuid:encounter_id>/attach/", views.encounter_attach, name="encounter_attach"),
     path("encounters/<uuid:encounter_id>/discard/", views.encounter_discard, name="encounter_discard"),
     path(
         "encounters/<uuid:encounter_id>/sections/<uuid:section_id>/remove/",
@@ -51,6 +55,7 @@ urlpatterns = [
     path("lab-orders/<uuid:order_id>/", views.lab_order_view, name="lab_order"),
     path("lab-orders/<uuid:order_id>/edit/", views.lab_order_edit, name="lab_order_edit"),
     path("lab-orders/<uuid:order_id>/issue/", views.lab_order_issue, name="lab_order_issue"),
+    path("lab-orders/<uuid:order_id>/discard/", views.lab_order_discard, name="lab_order_discard"),
     path("lab-orders/<uuid:order_id>/print/", views.lab_order_print, name="lab_order_print"),
     path("lab-results/<uuid:result_set_id>/", views.lab_results_view, name="lab_results"),
     path("lab-results/<uuid:result_set_id>/edit/", views.lab_results_edit, name="lab_results_edit"),

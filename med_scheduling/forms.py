@@ -12,8 +12,11 @@ from django import forms
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from skeleton.web.form_widgets import show_when
+
 from .models import (
     COLORS,
+    REGIONAL_COUNCILS,
     Appointment,
     Modality,
     Mode,
@@ -124,6 +127,11 @@ WEEKDAYS = (
 )
 
 
+def payment_label(kind: str) -> str:
+    """The pt-BR name of a way of paying ("Particular", "Convênio", "Cortesia")."""
+    return str(dict(PaymentKind.choices).get(kind, kind))
+
+
 def status_label(status: str) -> str:
     """The pt-BR name of a state of an appointment ("Agendada", "Confirmada"...)."""
     return str(dict(Appointment.Status.choices).get(status, status))
@@ -221,6 +229,13 @@ class BookForm(forms.Form):
     )
     # Not shown: the appointment is paid for as its kind says. Kept for whoever posts it.
     payment_kind = forms.ChoiceField(label=_("Forma de pagamento"), choices=PaymentKind.choices, required=False)
+    # The kind's way (first, empty) or a health plan card of the patient valid on the day (#207); the
+    # page sets the choices once it knows the patient and the day.
+    coverage = forms.ChoiceField(
+        label=_("Pagamento"),
+        required=False,
+        help_text=_("Os convênios do cadastro do paciente válidos no dia da consulta."),
+    )
     modality = forms.ChoiceField(
         label=_("Modalidade"),
         choices=[("", _("A do tipo de atendimento")), *Modality.choices],
@@ -323,6 +338,13 @@ class ProfessionalForm(forms.Form):
     council = forms.ChoiceField(label=_("Conselho"), choices=Professional.Council.choices)
     council_number = forms.CharField(label=_("Número no conselho"), max_length=20, required=False)
     council_state = state_field(_("UF do conselho"))
+    council_region = forms.IntegerField(
+        label=_("Região do conselho"),
+        min_value=1,
+        max_value=99,
+        required=False,
+        help_text=_("Para CRN, CREFITO, CRP e CRFa, o número da região: 3 em CRN-3. Os demais conselhos usam a UF."),
+    )
     specialty = forms.CharField(label=_("Especialidade"), max_length=120, required=False)
     member = forms.ChoiceField(label=_("Pessoa da organização"), required=False)
     create_schedule = forms.BooleanField(
@@ -330,14 +352,15 @@ class ProfessionalForm(forms.Form):
         required=False,
         initial=True,
         help_text=_(
-            "A agenda nasce com o nome do profissional e ele como dono. "
-            "A grade, os tipos e quem mais acessa são definidos na página dela."
+            "A agenda nasce com o nome do profissional e ele como dono, e com o acesso sugerido em Nova agenda: "
+            "a Recepção marca; Médico, Profissional de saúde, Financeiro e Administrador da clínica consultam. "
+            "A grade, os tipos e o acesso mudam na página dela."
         ),
     )
 
     sections = (
         (_("Identificação"), (("display_name", 6), ("specialty", 6))),
-        (_("Conselho"), (("council", 6), ("council_number", 4), ("council_state", 2))),
+        (_("Conselho"), (("council", 6), ("council_number", 6), ("council_state", 6), ("council_region", 6))),
         (_("Pessoa e agenda"), (("member", 12), ("create_schedule", 12))),
     )
 
@@ -347,6 +370,43 @@ class ProfessionalForm(forms.Form):
         if not with_schedule:
             # Only who manages access creates a schedule: for anyone else the option does not exist.
             del self.fields["create_schedule"]
+        council_place_fields(self)
+
+
+def council_place_fields(form: forms.Form) -> None:
+    """Show the UF or the region of the council as the council chosen asks (#210); without script, both show."""
+    controller = form.add_prefix("council")
+    regional = sorted(REGIONAL_COUNCILS)
+    by_state = [code for code in Professional.Council.values if code not in REGIONAL_COUNCILS]
+    show_when(form.fields["council_region"], controller, *regional)
+    show_when(form.fields["council_state"], controller, *by_state)
+
+
+class ProfessionalEditForm(forms.Form):
+    """A professional that already exists (#211): the person linked never changes, and inactive leaves the lists."""
+
+    display_name = ProfessionalForm.base_fields["display_name"]
+    council = ProfessionalForm.base_fields["council"]
+    council_number = ProfessionalForm.base_fields["council_number"]
+    council_state = ProfessionalForm.base_fields["council_state"]
+    council_region = ProfessionalForm.base_fields["council_region"]
+    specialty = ProfessionalForm.base_fields["specialty"]
+    is_active = forms.BooleanField(
+        label=_("Ativo"),
+        required=False,
+        help_text=_(
+            "Um profissional inativo sai das listas e não recebe agenda nova. As consultas já marcadas não mudam."
+        ),
+    )
+
+    sections = (
+        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("is_active", 12))),
+        ProfessionalForm.sections[1],
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        council_place_fields(self)
 
 
 class RoomForm(forms.Form):
@@ -356,14 +416,38 @@ class RoomForm(forms.Form):
     sections = ((_("Sala ou equipamento"), (("name", 12), ("kind", 12))),)
 
 
+class RoomEditForm(RoomForm):
+    """A room that already exists (#211); inactive leaves the choices, and what was booked in it keeps it."""
+
+    is_active = forms.BooleanField(
+        label=_("Ativa"),
+        required=False,
+        help_text=_("Uma sala inativa deixa de ser oferecida. As consultas já marcadas continuam com ela."),
+    )
+
+    sections = ((_("Sala ou equipamento"), (("name", 8), ("is_active", 4), ("kind", 12))),)
+
+
 CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")
+
+
+# #219: the two codes of a kind, apart. The kind's code names it in the agenda; the billing code is the
+# code of the item of the price list (Financeiro, Preços) that the appointment charges.
+TYPE_CODE_HELP = _(
+    "Identifica o tipo na agenda e nos relatórios; não tem ligação com o preço. "
+    "Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços."
+)
+BILLING_CODE_HELP = _(
+    "O código do item da tabela de preços (Financeiro, Preços) que esta consulta cobra: o preço vem de lá. "
+    'Crie o item com o mesmo código; sem ele, "Receber" não acha o preço da consulta.'
+)
 
 
 class TypeForm(forms.Form):
     code = forms.SlugField(
         label=_("Código"),
         max_length=40,
-        help_text=CODE_HELP,
+        help_text=TYPE_CODE_HELP,
         error_messages={"invalid": CODE_HELP},
         widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "retorno-30"}),
     )
@@ -385,7 +469,9 @@ class TypeForm(forms.Form):
         help_text=_("A consulta marcada com este tipo nasce presencial ou por teleconsulta; muda até o início."),
     )
     color = forms.ChoiceField(label=_("Cor"), choices=[(color, COLOR_LABELS[color]) for color in COLORS])
-    billing_code = forms.CharField(label=_("Código de cobrança"), max_length=40, required=False)
+    billing_code = forms.CharField(
+        label=_("Código de cobrança"), max_length=40, required=False, help_text=BILLING_CODE_HELP
+    )
     requires_room = forms.BooleanField(label=_("Exige sala"), required=False)
     online_booking = forms.BooleanField(
         label=_("Oferecer no agendamento online"),
@@ -550,11 +636,30 @@ class ScheduleTypesForm(forms.Form):
         ]
 
 
+# The groups of the suite's access profiles a new schedule comes with (#195): the form "Nova agenda" comes
+# with them checked, and the schedule created with its professional gets them. One list for both.
+SCHEDULE_PROFILE_GROUPS = {
+    "writer_groups": ("med_patients.reception",),
+    "reader_groups": (
+        "med_patients.physician",
+        "med_patients.health_professional",
+        "med_finance.finance",
+        "med_patients.clinic_admin",
+    ),
+}
+
+
 class ScheduleForm(forms.Form):
     name = forms.CharField(label=_("Nome da agenda"), max_length=120)
     professional = forms.ChoiceField(label=_("Profissional"), required=False)
     room = forms.ChoiceField(label=_("Sala"), required=False)
-    slot_minutes = forms.IntegerField(label=_("Intervalo (minutos)"), min_value=5, max_value=120, initial=30)
+    slot_minutes = forms.IntegerField(
+        label=_("Duração do horário (minutos)"),
+        min_value=5,
+        max_value=60,
+        initial=30,
+        help_text=_("De quanto em quanto tempo a agenda oferece horário. Muda depois, na aba Grade."),
+    )
     writer_groups = forms.MultipleChoiceField(label=_("Grupos que marcam"), required=False, widget=Boxes)
     reader_groups = forms.MultipleChoiceField(label=_("Grupos que só consultam"), required=False, widget=Boxes)
 
@@ -563,6 +668,8 @@ class ScheduleForm(forms.Form):
         (_("De quem é a agenda"), (("professional", 6), ("room", 6))),
         (_("Acesso"), (("writer_groups", 12), ("reader_groups", 12))),
     )
+
+    profile_defaults = SCHEDULE_PROFILE_GROUPS
 
     def __init__(self, *args, professionals=(), rooms=(), groups=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -574,6 +681,48 @@ class ScheduleForm(forms.Form):
         group_choices = [(str(group.sysid), group.name) for group in groups]
         self.fields["writer_groups"].choices = group_choices
         self.fields["reader_groups"].choices = group_choices
+
+
+class SlotForm(forms.Form):
+    """The duration of the times a schedule offers (#209), on its tab Grade."""
+
+    slot_minutes = forms.IntegerField(
+        label=_("Duração do horário (minutos)"),
+        min_value=5,
+        max_value=60,
+        help_text=_(
+            "A duração do horário define os horários oferecidos: com 15 minutos, 08:00, 08:15, 08:30. "
+            "O tipo de atendimento define quanto a consulta ocupa: uma consulta de 45 minutos às 10:00 "
+            "ocupa os horários de 10:00 e 10:30. As consultas já marcadas não mudam."
+        ),
+    )
+
+    sections = ((None, (("slot_minutes", 4),)),)
+
+
+class ScheduleAccessForm(forms.Form):
+    """Who books in a schedule and who only reads it; the schedule and its calendar change together (#195)."""
+
+    writer_groups = forms.MultipleChoiceField(
+        label=_("Grupos que marcam"),
+        required=False,
+        widget=Boxes,
+        help_text=_("Leem a agenda, marcam, remarcam e registram a chegada; também mudam a grade e os bloqueios."),
+    )
+    reader_groups = forms.MultipleChoiceField(
+        label=_("Grupos que só consultam"),
+        required=False,
+        widget=Boxes,
+        help_text=_("Veem as consultas e os horários, sem marcar. Um grupo que marca já consulta."),
+    )
+
+    sections = ((_("Acesso"), (("writer_groups", 12), ("reader_groups", 12))),)
+
+    def __init__(self, *args, groups=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        choices = [(str(group.sysid), group.name) for group in groups]
+        self.fields["writer_groups"].choices = choices
+        self.fields["reader_groups"].choices = choices
 
 
 def clock(minutes: int) -> str:
@@ -1026,6 +1175,12 @@ class WaitlistForm(forms.Form):
 
     patient = forms.CharField(required=False, widget=forms.HiddenInput)
     appointment_type = forms.ChoiceField(label=_("Tipo de atendimento"), required=False)
+    # The professional asked for (#206): the entry is offered only in the cancellations of that schedule.
+    schedule = forms.ChoiceField(
+        label=_("Agenda"),
+        required=False,
+        help_text=_("Para esperar um profissional: a vaga é oferecida só quando abre na agenda dele."),
+    )
     preferred_period = forms.ChoiceField(
         label=_("Período"), choices=WaitlistEntry.Period.choices, initial=WaitlistEntry.Period.ANY, widget=Radios
     )
@@ -1044,8 +1199,9 @@ class WaitlistForm(forms.Form):
             _("Pedido"),
             (
                 ("appointment_type", 6),
-                ("earliest_date", 3),
-                ("latest_date", 3),
+                ("schedule", 6),
+                ("earliest_date", 6),
+                ("latest_date", 6),
                 ("preferred_period", 12),
                 ("priority", 12),
                 ("note", 12),
@@ -1053,9 +1209,43 @@ class WaitlistForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args, types=(), **kwargs):
+    def __init__(self, *args, types=(), schedules=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["appointment_type"].choices = [("", "—"), *((str(item.sysid), item.name) for item in types)]
+        self.fields["schedule"].choices = [
+            ("", gettext("Qualquer agenda")),
+            *((str(item.sysid), item.name) for item in schedules),
+        ]
+
+
+class ReturnForm(forms.Form):
+    """ "Retorno em N dias" at the conclusion of an appointment (#203); empty days ask for no return."""
+
+    return_days = forms.IntegerField(
+        label=_("Retorno em (dias)"),
+        required=False,
+        min_value=1,
+        max_value=365,
+        help_text=_("Deixe em branco para não pedir retorno. De 1 a 365 dias."),
+        widget=forms.NumberInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+    )
+    return_type = forms.ChoiceField(label=_("Tipo de atendimento do retorno"), required=False)
+    return_note = forms.CharField(
+        label=_("Recado para a recepção"),
+        max_length=120,
+        required=False,
+        help_text=_('Só o que a recepção precisa para marcar, como "trazer os exames". Nada do prontuário.'),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+
+    sections = ((_("Retorno"), (("return_days", 4), ("return_type", 8), ("return_note", 12))),)
+
+    def __init__(self, *args, types=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["return_type"].choices = [
+            ("", gettext("O mesmo desta consulta")),
+            *((str(item.sysid), item.name) for item in types),
+        ]
 
 
 class SetupForm(forms.Form):
@@ -1106,6 +1296,8 @@ SERVICE_KEYS = {
     "reader_group_ids": "reader_groups",
     "manager_group_ids": "manager_groups",
 }
+# The keys of ``request_return`` on the return fields of the conclusion (#203).
+RETURN_KEYS = {"days": "return_days", "note": "return_note", "appointment_type_id": "return_type"}
 
 
 def apply_service_errors(form: forms.Form, error, aliases: dict[str, str] | None = None) -> None:

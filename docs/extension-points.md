@@ -19,6 +19,8 @@ O roteiro está em [Como criar um add-on](#como-criar-um-add-on), e a app de ref
 
 `PatientService`, `SchedulingService`, `RecordsService` e `FinanceService`, com o contrato do núcleo: métodos keyword-only com `actor`, DTO congelado, `expected_revision` nas alterações e `idempotency_key` nas criações repetíveis. A referência de cada uma está no `docs/service-api.md` do pacote (por exemplo, [a do prontuário](../med_records/docs/service-api.md)). Uma app só importa de outra o `service_api` (o check `skeleton.E019` recusa o resto e a importação de app que não está em `dependencies`) e, do núcleo, só as superfícies públicas (`skeleton.W019`).
 
+Uma ação de tela que mexe no dado de outra app chama o serviço dela, não um encaixe: o "Pedir retorno" do editor do atendimento (#203) é uma página do prontuário que chama `SchedulingService().request_return(...)` com a consulta do rascunho, os dias, o tipo e o recado à recepção, nunca o texto clínico; um add-on que queira pedir retorno (de uma avaliação nutricional, por exemplo) faz o mesmo, com a agenda em `dependencies`.
+
 ## Eventos de domínio
 
 As apps publicam pelo `EventService` do núcleo; quem consome registra `register_consumer("<tipo>", "<app>.<nome>", handler, owner_app="<app>")` no `ready()`.
@@ -45,7 +47,7 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 
 ## Encaixes de interface
 
-Um encaixe é um lugar que a app dona reserva nas próprias telas para outras preencherem ([encaixes de interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#encaixes-de-interface)). O add-on registra no `ready()` uma `SlotContribution` com o nome do encaixe; o núcleo filtra (apps ativas, porta, `visible`), roda cada `context` isolado no contexto da requisição e desenha com os componentes dele. Nome, tipo e sujeito de cada encaixe são contrato público da app dona: renomear exige depreciação e versão *major*.
+Um encaixe é um lugar que a app dona reserva nas próprias telas para outras preencherem ([encaixes de interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#encaixes-de-interface)). O add-on registra no `ready()` uma `SlotContribution` com o nome do encaixe; o núcleo filtra (apps ativas, porta, `visible`), roda cada `context` isolado no contexto da requisição e desenha com os componentes dele. Nome, tipo e sujeito de cada encaixe são contrato público da app dona: renomear exige depreciação e versão *major*.
 
 ### Os encaixes da suíte
 
@@ -57,12 +59,12 @@ Todos são `audience="member"` (telas da organização). O sujeito é só `sysid
 | `med_patients.notices` | `notice` | `patient_id` | 6 | Logo abaixo do cabeçalho do paciente, antes das abas, em todas as abas | `<app>.<nome>` | — |
 | `med_patients.summary` | `panel` | `patient_id` | 12 | Aba Resumo, por `order` | `<app>.<nome>_panel` (código na página: `<app>.<nome>`) | Consultas (`med_scheduling.appointments`, 10), Alergias e medicamentos (`med_records.allergies`, 20), Financeiro (`med_finance.balance`, 30), Convênio (`med_patients.coverage`, 40) |
 | `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas: Resumo primeiro; `order` até 49 fica antes de Cadastro (50), Linha do tempo (54) e Privacidade (55), acima de 55 depois delas | `<app>.<nome>_tab` (código na página: `<app>.<nome>`) | Consultas (`med_scheduling.appointments_tab`, 20), Prontuário (`med_records.chart`, 30), Exames (`med_records.labs`, 34), Financeiro (`med_finance.account`, 40) |
-| `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | 6 | Faixa clínica, depois das alergias: editor e página do atendimento, editor do documento, alergias e medicamentos; nunca na impressão | `<app>.<nome>` | Fora da faixa (`med_records.labs_out_of_range`, 50: quantos resultados do último conjunto confirmado estão fora da faixa, sem nomear exame nem valor) |
+| `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | 6 | Faixa clínica, depois das alergias: editor e página do atendimento, editor do documento, alergias e medicamentos; nunca na impressão | `<app>.<nome>` | Fora da faixa (`med_records.labs_out_of_range`, 50: quantos exames têm o valor confirmado mais recente, de qualquer conjunto em uso, fora da faixa (#197), sem nomear exame nem valor) |
 | `med_records.chart_overview` | `panel` | `patient_id`, `chart_id` | 6 | Aba Prontuário, acima da lista de atendimentos, com o prontuário aberto no arquivo escolhido | `<app>.<nome>` | — |
 | `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | 6 | Barra do editor do atendimento em rascunho, só para o autor | `<app>.<nome>` | — |
 | `med_records.encounter_panels` | `panel` | `encounter_id` | 12 | Página do atendimento assinado, por `order` (rascunho não tem) | `<app>.<nome>` | — |
 | `med_records.document_panels` | `panel` | `document_id` | 12 | Página do documento emitido, por `order` | `<app>.<nome>` | — |
-| `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra da página da consulta (a primeira habilitada é a principal) e linha da consulta no quadro da Recepção, da chegada até realizada | `<app>.<nome>` | Atender (`med_records.attend`, 10: chegou e em atendimento), Receber (`med_finance.collect`, 20: da chegada até realizada) |
+| `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra da página da consulta (a primeira habilitada é a principal) e linha da consulta no quadro da Recepção, da chegada até realizada | `<app>.<nome>` | Atender (`med_records.attend`, 10: chegou e em atendimento, sem rascunho do ator), Continuar atendimento (`med_records.resume`, 10: o mesmo, com o rascunho do ator, #199), Receber (`med_finance.collect`, 20: da chegada até realizada) |
 | `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Fim da página da conta | `<app>.<nome>` | — |
 | `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Fim da página do recibo; nunca na impressão | `<app>.<nome>` | — |
 
@@ -110,7 +112,7 @@ contribute(
 
 ### Contribuir sem depender
 
-A contribuição cita o encaixe só como texto: o add-on não importa a app dona nem a declara em `dependencies` para contribuir ([contribuir para uma app que pode não estar instalada](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada)).
+A contribuição cita o encaixe só como texto: o add-on não importa a app dona nem a declara em `dependencies` para contribuir ([contribuir para uma app que pode não estar instalada](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada)).
 
 - **Dona ausente:** sem nenhuma app instalada que declare o encaixe, a contribuição fica registrada e **inerte** (`skeleton_slots` a marca assim); ela aparece no dia em que a dona for instalada e ativada na organização, sem versão nova do add-on.
 - **Dona ou add-on desativado:** na organização em que uma das duas apps não está ativa, a contribuição não aparece.
@@ -136,7 +138,7 @@ A contribuição do núcleo não tem ícone. As abas e os painéis da suíte na 
 ### Diagnosticar e testar
 
 - `python -m django skeleton_slots [--app <label>] [--json]` lista cada encaixe com dono, tipo, sujeito e limite e as contribuições em ordem de desenho, com as inertes marcadas. Não roda `context` nem `visible`.
-- Prove cada contribuição com o kit do núcleo, `skeleton.testing.slots.assert_slot_contract` ([testar contribuições em encaixes](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/testing.md#testar-contribuições-em-encaixes)): checks, quem vê, default deny, apps desativadas, isolamento A/B, `context` que falha e links só com `sysid`. Ele pede uma pessoa que veja a contribuição nas organizações A e B, como a `shared_person` do `clinic` (`tests/support.py`). Como as abas e as ações são montadas pela suíte, prove-as também na página que as desenha, como `test_the_tab_keeps_the_slot_contract_on_the_patient_page` e `test_the_action_keeps_the_slot_contract_on_the_appointment_page` em `tests/apps/med_example/tests/test_extension_points.py`.
+- Prove cada contribuição com o kit do núcleo, `skeleton.testing.slots.assert_slot_contract` ([testar contribuições em encaixes](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/testing.md#testar-contribuições-em-encaixes)): checks, quem vê, default deny, apps desativadas, isolamento A/B, `context` que falha e links só com `sysid`. Ele pede uma pessoa que veja a contribuição nas organizações A e B, como a `shared_person` do `clinic` (`tests/support.py`). Como as abas e as ações são montadas pela suíte, prove-as também na página que as desenha, como `test_the_tab_keeps_the_slot_contract_on_the_patient_page` e `test_the_action_keeps_the_slot_contract_on_the_appointment_page` em `tests/apps/med_example/tests/test_extension_points.py`.
 
 ## Registries de regra
 
@@ -149,12 +151,14 @@ Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` do ad
 | `med_patients` | `register_retention_guard(code, guard)` | Veto à anonimização ou exclusão de paciente; `guard(patient_id=...)` devolve o motivo ou `None`, e uma guarda que falha também veta |
 | `med_patients` | `register_patient_data_provider(code, provider)` | Seção do relatório "dados do titular": `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
 | `med_patients` | `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo da lista "Configuração da clínica" ([configurações](#configurações)) |
+| `med_patients` | `register_clinic_timezone(code, provider)` | O fuso do relógio da clínica em que as páginas da suíte mostram as horas (#217): `provider(*, actor)` devolve o nome IANA, lido pelo serviço da app, ou `None`; vale o primeiro provedor de app ativa, depois o padrão da organização e o da instância. A agenda registra o do consultório |
 | `med_patients` | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age: `resolver(*, actor, access_id)` devolve os `sysid` que a app ligou àquele acesso; só os da app que admitiu a pessoa são consultados, e a agenda marca pelo portal só para eles (`SchedulingService.book_external`) |
 | `med_records` | `register_section_type(SectionType(code, label, fields, version, has_text))` | Tipo de seção estruturada do atendimento; `fields` são `SectionField(name, label, kind, required, unit, min, max, choices)` com `kind` em `text`, `long_text`, `integer`, `decimal`, `boolean`, `choice`, `date`, `icd10_list`. Uma `version` nova convive com as antigas: o formulário usa a maior, a seção gravada guarda a dela |
 | `med_records` | `register_document_kind(DocumentKind(code, label, default_body, notice))` | Tipo de documento clínico; o texto padrão aceita só `{{patient_name}}`, `{{date}}` e `{{professional_name}}`, trocados literalmente. O código é o `kind` que `document_issued` publica |
 | `med_records` | `register_consumable_provider(code, provider)` | Itens que o atendimento registra como consumidos (estoque, vacinas): `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher; a assinatura publica `items_consumed` com a referência, sem a descrição nem o paciente |
 | `med_records` | `register_lab_scope(code, scope)` | Quem pode pedir quais exames (#187): `scope(*, actor)` decide pelo serviço do add-on (o conselho do ator, o que a clínica liberou) e devolve `LabScope(markers, panels)`, `frozenset` de códigos de marcador e de painel ou `None` (tudo). Vale ao acrescentar itens ao pedido e de novo na emissão, com `Forbidden("lab_scope")` fora dele; com mais de uma regra ativa vale a interseção, e uma regra que falha não deixa pedir nada. Sem regra, só o conselho na ficha restringe |
 | `med_records` | `register_pregnancy_status_provider(code, provider)` | A gestação ativa de um paciente para os resultados de exames (#188): `provider(*, actor, patient_id, on)` autoriza pelo serviço do add-on e devolve o trimestre na data da coleta (`"t1"`, `"t2"`, `"t3"`) ou `None`. A resposta é fotografada no conjunto de resultados e escolhe as faixas de gestante; vence o que o profissional informaria, e sem provedor ativo a página pergunta o trimestre. Um provedor que falha é ignorado (vale o informado); no sexo masculino a gestação é sempre `none` |
+| `med_scheduling` | `register_completion_warning(code, provider)` | O que avisar antes de concluir uma consulta (#199): `provider(*, actor, appointment_id)` autoriza pelo serviço do add-on e devolve `CompletionWarning(message, url_name, link_label)` ou `None`; a confirmação de "Concluir a consulta" mostra os avisos e a conclusão continua possível. Só situação, nunca conteúdo clínico: o prontuário avisa do atendimento em rascunho |
 | `med_finance` | `register_charge_origin(ChargeOrigin(app_label, label))` | App que cria contas por `FinanceService.create_charge(origin_app=..., origin_key=...)`; a mesma origem devolve a mesma conta |
 
 Um pacote de especialidade registra os próprios tipos de seção (por exemplo, `<app>.ophthalmic_exam` com acuidade visual e pressão intraocular) e de documento; o prontuário os valida e mostra como os básicos.
@@ -182,7 +186,7 @@ Para migrar, troque a chamada pela `contribute` do encaixe da tabela, com o `vis
 
 ## Perfis de acesso
 
-A suíte declara os perfis da clínica ([perfis da suíte](access-model.md#perfis-da-suíte), [perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/access-control.md#perfis-de-acesso-das-apps)). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo geridos por perfil; o administrador só põe e tira pessoas do grupo.
+A suíte declara os perfis da clínica ([perfis da suíte](access-model.md#perfis-da-suíte), [perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/access-control.md#perfis-de-acesso-das-apps)). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo geridos por perfil; o administrador só põe e tira pessoas do grupo.
 
 | Perfil (`id`) | Grupo | Oferecido por |
 |---|---|---|
@@ -192,7 +196,7 @@ A suíte declara os perfis da clínica ([perfis da suíte](access-model.md#perfi
 | `med_patients.clinic_admin` | Administrador da clínica | `med_patients` |
 | `med_finance.finance` | Financeiro | `med_finance` |
 
-Um add-on com contêineres próprios não pede ao administrador que monte papéis à mão: ele soma as permissões de tabela deles a esses perfis em `runtime.access_profile_contributions` do manifesto, pelo `id`, e pode oferecer perfis próprios em `runtime.access_profiles` ([perfis de acesso no manifesto do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/extending.md#manifest-ativação-e-superfícies-próprias)). Um add-on de nutrição, por exemplo (nomes ilustrativos):
+Um add-on com contêineres próprios não pede ao administrador que monte papéis à mão: ele soma as permissões de tabela deles a esses perfis em `runtime.access_profile_contributions` do manifesto, pelo `id`, e pode oferecer perfis próprios em `runtime.access_profiles` ([perfis de acesso no manifesto do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#manifest-ativação-e-superfícies-próprias)). Um add-on de nutrição, por exemplo (nomes ilustrativos):
 
 ```json
 "access_profiles": [
@@ -216,7 +220,7 @@ Um add-on com contêineres próprios não pede ao administrador que monte papéi
 
 As páginas de configuração das apps aparecem como cartões no grupo **Apps** da área de configuração da organização (`/o/<org>/admin/`), enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
 
-- Declare em `runtime.administration.screens` uma tela `scope: "organization"`, `kind: "custom"`, `organization_admin_only: true`, com `section_id`, `label`, `order` e `url_name` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.15.0/docs/application-admin-ui-plan.md)).
+- Declare em `runtime.administration.screens` uma tela `scope: "organization"`, `kind: "custom"`, `organization_admin_only: true`, com `section_id`, `label`, `order` e `url_name` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/application-admin-ui-plan.md)).
 - O núcleo exige `apps.manage` na rota declarada como tela. Se a página também serve a quem trabalha nela sem administrar (como o consultório para a Recepção e a tabela de preços para o Financeiro), declare uma rota de entrada própria que só redireciona (`<sua_app>:screen_<nome>`, em `screens/<nome>/`, como `med_scheduling:screen_practice`), e a página mantém a autorização e a ativação dela.
 - Um passo na lista "Configuração da clínica" (o `setup` inicial que o administrador segue em ordem) vai por `register_setup_step` ([registries de regra](#registries-de-regra)); `is_done(actor=...)` diz se está concluído.
 

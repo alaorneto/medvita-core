@@ -51,5 +51,5 @@ def test_the_session_reads_its_opening_in_the_field_of_the_form(ready):
         session = FinanceService().open_session(actor=actor, opening_amount=5000, idempotency_key="session")
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "session", session.sysid)))
     assert '<h2 class="form-section-title">Abertura</h2>' in html
-    assert "<dt>Dinheiro na gaveta</dt><dd>R$ 50,00</dd>" in html
+    assert "<dt>Fundo de troco</dt><dd>R$ 50,00</dd>" in html
     assert "Fechamento" not in html

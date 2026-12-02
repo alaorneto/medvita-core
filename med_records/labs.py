@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import csv
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -491,3 +491,25 @@ def lab_order_text(lines: Sequence[OrderLine], *, indication: str = "") -> str:
     if text:
         parts += ["", gettext("Indicação clínica:"), text]
     return "\n".join(parts) + "\n"
+
+
+def day_columns(sets: Sequence[tuple[Any, Any]], exams: Mapping[Any, set[Any]]) -> list[list[Any]]:
+    """The columns of the exams table (#201): the sets, oldest first, as ``(sysid, day)``; ``exams`` by set.
+
+    A set joins the last column of its day when they have no exam in common, so two reports of the
+    same collection read as one column; a repeated exam opens another column of the same day, and no
+    value is hidden. Each column is the list of its sets, in order.
+    """
+    columns: list[list[Any]] = []
+    days: list[Any] = []
+    held: list[set[Any]] = []
+    for sysid, day in sets:
+        mine = set(exams.get(sysid, ()))
+        if columns and days[-1] == day and not (held[-1] & mine):
+            columns[-1].append(sysid)
+            held[-1] |= mine
+            continue
+        columns.append([sysid])
+        days.append(day)
+        held.append(mine)
+    return columns

@@ -9,14 +9,17 @@ from skeleton.testing.sealing import assert_sealed_contract
 
 from ..models import ClinicalDocument
 from ..service_api import RecordsService, TemplateSectionInput, document_extra
-from .helpers import new_patient, open_chart, prepare, start
+from .helpers import grant_admin_reading, new_patient, open_chart, prepare, start
 
 BODY = "Paciente com quadro gripal, afastamento de 2 dias."
 
 
 @pytest.fixture
 def ready(clinic):
-    return prepare(clinic)
+    prepare(clinic)
+    # The administrator plays another professional of the archive here: she reads it once granted (#218).
+    grant_admin_reading(clinic)
+    return clinic
 
 
 @pytest.fixture
@@ -176,3 +179,20 @@ def test_templates(ready, chart):
         )
         assert not off.is_active
         assert [item.sysid for item in service().templates(actor=doctor)] == [mine.sysid]
+
+
+def test_a_document_prints_the_council_by_region(ready, chart):
+    """#210: a nutritionist of CRN-3 signs "CRN-3 123456"; the label comes from the scheduling service."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    with ready.as_user(ready.a.doctor) as doctor:
+        mine = SchedulingService().my_professional(actor=doctor)
+    with ready.as_user(ready.a.admin) as admin:
+        SchedulingService().update_professional(
+            actor=admin,
+            professional_id=mine.sysid,
+            changes=(("council", "crn"), ("council_region", 3)),
+            expected_revision=mine.revision,
+        )
+    issued = issue(ready, draft(ready, chart, key="crn"))
+    assert issued.header.author_council == "CRN-3 123456"

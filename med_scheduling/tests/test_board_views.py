@@ -11,7 +11,7 @@ from django.test import Client
 from django.urls import reverse
 
 from ..service_api import AvailabilityRuleInput, SchedulingService
-from .booking import SP, at, book, prepare
+from .booking import SP, at, book, prepare, second_schedule
 
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
 UNSAFE = re.compile(r"\sstyle=|\son[a-z]+=", re.IGNORECASE)
@@ -176,7 +176,9 @@ def test_a_fit_in_and_a_walk_in_period_show_on_the_board(ready):
     assert 'class="board-axis bs-33"' in html
     board = items(html)
     appointments = [(row, span, rest) for kind, row, span, rest, _markup in board if kind == "appointment"]
-    assert appointments == [(5, 2, ["bl-1"]), (6, 2, ["bl-2"])]
+    # The fit-in (09:15–09:45) covers the time 09:30 too, so its card reaches 10:00 (#209).
+    assert appointments == [(5, 2, ["bl-1"]), (6, 3, ["bl-2"])]
+    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>09:30</time></span>', html)
     assert 'class="board-items lanes-2"' in html and "Encaixe" in html
     (session,) = [(row, span, markup) for kind, row, span, _rest, markup in board if kind == "session"]
     assert session[:2] == (25, 8) and "Ordem de chegada · 14:00–16:00" in session[2] and "0 de 5 vagas" in session[2]
@@ -222,6 +224,36 @@ def test_a_day_without_periods_and_who_only_reads(ready):
     html = day_page(ready, reader)
     assert free_links(html) == [] and html.count('class="board-free-text"') == 8
     assert "Bloquear este dia" not in html and "Alterar este dia" not in html
+
+
+def test_the_professional_opens_the_day_on_their_own_schedule(ready, subtests):
+    """#208: "Minha agenda" by default for the person of a schedule; "Ver todas" and the days keep the choice."""
+    doctor = client_for(ready.a.doctor)
+    day = url(ready, "day")
+    monday = ready.monday.isoformat()
+    with subtests.test("a professional who reads only their own schedule has no choice to make"):
+        html = day_page(ready, doctor)
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and 'class="segmented"' not in html
+    other = second_schedule(ready)
+    with subtests.test("the professional sees their column only, with the choice"):
+        html = day_page(ready, doctor)
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' not in html
+        assert f'href="{day}?date={monday}&amp;agendas=mine" aria-current="true">Minha agenda</a>' in html
+        assert f'href="{day}?date={monday}&amp;agendas=all">Ver todas</a>' in html
+        following = (ready.monday + timedelta(days=1)).isoformat()
+        assert f'href="?date={following}&amp;agendas=mine"' in html
+    with subtests.test("Ver todas: every schedule the professional reads"):
+        html = safe(doctor.get(day, {"date": monday, "agendas": "all"}))
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' in html
+        assert 'aria-current="true">Ver todas</a>' in html
+    with subtests.test("who has no schedule of their own: every schedule, no choice"):
+        html = day_page(ready)
+        assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' in html
+        assert 'class="segmented"' not in html
+    with subtests.test("Ver todas never widens the access: the other organization sees nothing of A"):
+        outsider = client_for(ready.b.doctor)
+        response = outsider.get(url(ready, "day", organization=ready.org_b), {"agendas": "all"})
+        assert str(ready.schedule.sysid) not in response.content.decode()
 
 
 def test_the_board_at_both_widths(ready):
@@ -411,3 +443,99 @@ def test_the_time_zone_and_the_uf_are_chosen_from_the_lists(ready, subtests):
         with ready.as_user(ready.a.reception) as actor:
             practice = SchedulingService().practice(actor=actor)
         assert (practice.timezone, practice.state) == ("America/Recife", "PE")
+
+
+# ---------------------------------------------------------------------- #209 the duration of the times
+
+
+def test_an_appointment_longer_than_the_time_holds_every_time_it_covers(ready):
+    """A 45-minute appointment at 10:00 on a grid of 30 minutes: 10:00 and 10:30 taken, 11:00 free."""
+    appointment = book(ready, 10, duration_minutes=45, key="long")
+    html = day_page(ready)
+    board = items(html)
+    (card,) = [entry for entry in board if entry[0] == "appointment"]
+    # The axis is by 15 minutes from 08:00: the card starts at 10:00 (row 9) and reaches 11:00 (4 rows).
+    assert (card[1], card[2]) == (9, 4) and str(appointment.sysid) in card[4]
+    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>10:30</time></span>', card[4])
+    free = [unescape(markup) for kind, _row, _span, _rest, markup in board if kind == "free"]
+    assert any("11:00" in markup for markup in free)
+    assert not any("10:30" in markup for markup in free)
+
+
+def slot_fields(ready, minutes, revision=None):
+    if revision is None:
+        with ready.as_user(ready.a.reception) as actor:
+            revision = SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).revision
+    return {"form": "slot", "revision": revision, "slot-slot_minutes": minutes}
+
+
+def offered_times(ready):
+    with ready.as_user(ready.a.reception) as actor:
+        slots = SchedulingService().available_slots(
+            actor=actor,
+            schedule_id=ready.schedule.sysid,
+            appointment_type_id=ready.kind.sysid,
+            start_date=ready.monday,
+            end_date=ready.monday,
+            duration_minutes=15,
+        )
+    return [slot.starts_at.astimezone(SP).strftime("%H:%M") for slot in slots]
+
+
+def test_the_duration_of_the_times_changes_on_the_grid_tab(ready, subtests):
+    client = client_for(ready.a.reception)
+    grid = url(ready, "schedule", ready.schedule.sysid)
+    booked = book(ready, 9)
+    with subtests.test("the field, with what it changes"):
+        html = safe(client.get(grid))
+        field = re.search(r'<input[^>]*name="slot-slot_minutes"[^>]*>', html).group(0)
+        assert 'value="30"' in field and 'min="5"' in field and 'max="60"' in field
+        assert "O tipo de atendimento define quanto a consulta ocupa" in html
+    with subtests.test("15 minutes offers times 15 minutes apart"):
+        response = client.post(grid, slot_fields(ready, 15))
+        assert response.status_code == 302 and response["Location"] == grid
+        assert offered_times(ready)[:4] == ["08:00", "08:15", "08:30", "08:45"]
+        assert "Horários de 15 minutos." in safe(client.get(grid))
+    with subtests.test("the appointments booked before keep their time"):
+        with ready.as_user(ready.a.reception) as actor:
+            again = SchedulingService().appointment(actor=actor, appointment_id=booked.sysid).appointment
+        assert (again.starts_at, again.ends_at) == (booked.starts_at, booked.ends_at)
+        assert "09:00" not in offered_times(ready) and "09:15" not in offered_times(ready)
+    for minutes in (4, 61):
+        with subtests.test("out of 5 to 60 is refused on the field", minutes=minutes):
+            response = client.post(grid, slot_fields(ready, minutes))
+            assert response.status_code == 400 and 'href="#id_slot-slot_minutes"' in response.content.decode()
+            with ready.as_user(ready.a.reception) as actor:
+                assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 15
+    with subtests.test("a stale revision is refused and saves nothing"):
+        response = client.post(grid, slot_fields(ready, 20, revision=1), follow=True)
+        assert "A agenda mudou desde que a página abriu" in response.content.decode()
+        with ready.as_user(ready.a.reception) as actor:
+            assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 15
+
+
+def test_who_does_not_manage_the_schedule_neither_sees_nor_changes_the_duration(ready, subtests):
+    grid = url(ready, "schedule", ready.schedule.sysid)
+    reader = let_finance_read(ready)
+    with subtests.test("who only reads"):
+        assert 'name="slot-slot_minutes"' not in safe(reader.get(grid))
+        assert reader.post(grid, slot_fields(ready, 15)).status_code == 404
+    with subtests.test("organization B"):
+        other = client_for(ready.b.admin)
+        address = url(ready, "schedule", ready.schedule.sysid, organization=ready.org_b)
+        assert other.post(address, slot_fields(ready, 15)).status_code == 404
+    with ready.as_user(ready.a.reception) as actor:
+        assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 30
+
+
+def test_on_a_phone_the_day_jumps_to_each_schedule(ready):
+    """#221: the schedules of the day come one under the other on a phone; a list above opens each one."""
+    assert "board-jump" not in day_page(ready)  # One schedule: nothing to jump to.
+    second_schedule(ready)
+    html = day_page(ready)
+    jump = html.split('<nav class="board-jump', 1)[1].split("</nav>", 1)[0]
+    targets = re.findall(r'href="#(schedule-[0-9a-f-]+)"', jump)
+    assert len(targets) == 2 and all(f'id="{target}"' in html for target in targets)
+    # From 640 px the schedules stand side by side and the list leaves; no script either way.
+    css = CSS.read_text(encoding="utf-8")
+    assert ".board-jump { display: none; }" in css.split("@media (min-width: 40rem) {")[-1]

@@ -7,7 +7,6 @@ from datetime import timedelta
 import pytest
 from django.test import Client
 from django.urls import reverse
-from django.utils import timezone
 
 from applications.med_finance.service_api import ChargeItemInput, FinanceService
 from applications.med_patients.service_api import CoverageInput, PatientService
@@ -45,7 +44,8 @@ def ready(clinic):
     a = set_up(clinic, clinic.a)
     set_up(clinic, clinic.b)
     # Two months past the tenth birthday: "10 anos" whatever the timezone a page uses (UTC or the clinic's).
-    born = timezone.localdate().replace(year=timezone.localdate().year - 10, day=1) - timedelta(days=60)
+    today = clinic.today()  # The clinic's day (#217), the one the panels count from.
+    born = today.replace(year=today.year - 10, day=1) - timedelta(days=60)
     patient = new_patient(clinic, clinic.a, full_name="Paciente do Resumo", birth_date=born, sex="female")
     with clinic.as_user(clinic.a.reception) as actor:
         appointment = SchedulingService().book(
@@ -66,7 +66,7 @@ def ready(clinic):
                 insurer_name="Plano Resumo",
                 card_number="4321",
                 is_primary=True,
-                valid_until=timezone.localdate() + timedelta(days=10),
+                valid_until=today + timedelta(days=10),
             ),
         )
     with clinic.as_user(clinic.a.doctor) as doctor:
@@ -117,10 +117,9 @@ def test_the_patient_opens_on_the_summary_with_the_panels_of_each_role(ready, su
         assert "Nova conta" not in html and "Saldo em aberto" not in html
     with subtests.test("finance: balance and coverage; no schedule, no chart"):
         assert panel_codes(ready, ready.a.finance) == ["med_finance.balance", "med_patients.coverage"]
-    with subtests.test("admin reads everything"):
+    with subtests.test("admin reads everything but the chart (#218)"):
         assert panel_codes(ready, ready.a.admin) == [
             "med_scheduling.appointments",
-            "med_records.allergies",
             "med_finance.balance",
             "med_patients.coverage",
         ]
@@ -157,16 +156,18 @@ def test_a_disabled_app_leaves_the_summary(ready, subtests):
 def test_tabs_go_by_use(ready):
     with ready.as_user(ready.a.admin) as actor:
         tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
+    # The administrator reads no chart without a grant (#218): no "Prontuário" nor "Exames".
     assert tabs == [
         "summary",
         "med_scheduling.appointments",
-        "med_records.chart",
-        "med_records.labs",
         "med_finance.account",
         "registration",
         "timeline",
         "privacy",
     ]
+    with ready.as_user(ready.a.doctor) as actor:
+        tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
+    assert tabs[:4] == ["summary", "med_scheduling.appointments", "med_records.chart", "med_records.labs"]
 
 
 def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, subtests):
@@ -185,7 +186,7 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
             )
             main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Cadastro"]
-            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 8
+            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 6  # No chart tabs (#218).
             sub = re.search(r'<nav class="link-tabs patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
             assert re.findall(r">([^<>]+)</a>", sub) == list(names.values())

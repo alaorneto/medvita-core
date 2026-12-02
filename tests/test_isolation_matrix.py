@@ -79,8 +79,10 @@ READS = {
 EXPECTED = {
     "reception": {"patient", "appointment", "queue", "charge"},
     "doctor": {"patient", "appointment", "queue", "chart", "encounter"},
-    "finance": {"patient", "charge"},
-    "admin": {"patient", "appointment", "queue", "chart", "encounter", "charge"},
+    # The finance reads the agenda (#213), never the chart.
+    "finance": {"patient", "appointment", "queue", "charge"},
+    # The administrator manages who reads the chart and reads it only once granted (#218).
+    "admin": {"patient", "appointment", "queue", "charge"},
 }
 
 
@@ -122,16 +124,42 @@ def test_writes_follow_the_containers(ready):
         with pytest.raises(NotFound):
             FinanceService().open_session(actor=doctor, idempotency_key="x")
     with ready.as_user(ready.a.finance) as actor:
-        current = SchedulingService().schedules(actor=actor)
-        assert current == ()
+        # The finance reads the schedule and never books, moves nor cancels in it (#213).
+        (current,) = SchedulingService().schedules(actor=actor)
+        appointment = SchedulingService().appointment(actor=actor, appointment_id=ready.ids["appointment"])
+        assert appointment.writable is False
+        with pytest.raises((Forbidden, NotFound)):
+            SchedulingService().book(
+                actor=actor,
+                schedule_id=current.sysid,
+                patient_id=ready.ids["patient"],
+                appointment_type_id=appointment.appointment.appointment_type_id,
+                starts_at=monday_at(10),
+                idempotency_key="finance-book",
+            )
+        with pytest.raises((Forbidden, NotFound)):
+            SchedulingService().reschedule(
+                actor=actor,
+                appointment_id=ready.ids["appointment"],
+                starts_at=monday_at(11),
+                expected_revision=appointment.appointment.revision,
+            )
+        with pytest.raises((Forbidden, NotFound)):
+            SchedulingService().cancel(
+                actor=actor,
+                appointment_id=ready.ids["appointment"],
+                reason="patient",
+                expected_revision=appointment.appointment.revision,
+            )
     with ready.as_user(ready.a.reception) as actor:
         FinanceService().open_session(actor=actor, idempotency_key="open")
     with ready.as_user(ready.a.finance) as actor:
+        # Who changes the desk closes the session the reception opened (#196).
         session = FinanceService().current_session(actor=actor)
-        with pytest.raises(Forbidden):
-            FinanceService().close_session(
-                actor=actor, session_id=session.sysid, counted_amount=0, expected_revision=session.revision
-            )
+        closed = FinanceService().close_session(
+            actor=actor, session_id=session.sysid, counted_amount=0, expected_revision=session.revision
+        )
+        assert (closed.status, closed.closed_by_id) == ("closed", ready.a.finance.pk)
 
 
 def test_turning_apps_off(ready, subtests):
@@ -155,3 +183,33 @@ def test_a_patient_with_records_is_not_deleted(ready):
         with pytest.raises(Conflict) as error:
             PatientService().delete(actor=actor, patient_id=patient.sysid, expected_revision=patient.revision)
     assert error.value.code in ("live_references", "retention")
+
+
+def test_the_administrator_reads_the_chart_only_once_granted(ready):
+    """#218: the role of organization administrator and the ownership of the clinic archive open no chart.
+
+    She still manages the archive (it is listed to her, without content) and, granting herself the
+    archive, reads it like any professional; organization B's administrator reads nothing of A.
+    """
+    records = RecordsService()
+    with ready.as_user(ready.a.admin) as admin:
+        assert records.archives(actor=admin) == ()
+        (archive,) = records.managed_archives(actor=admin)
+        assert records.charts_for_patient(actor=admin, patient_id=ready.ids["patient"]) == ()
+        with pytest.raises(NotFound):
+            records.chart_summary(actor=admin, chart_id=ready.ids["chart"])
+        with pytest.raises(Forbidden):
+            records.open_chart(actor=admin, patient_id=ready.ids["patient"])
+        AccessService().grant_record_access(
+            actor=admin,
+            table_key="med_records.archive",
+            record_id=archive.sysid,
+            action="read",
+            membership_user_id=admin.pk,
+        )
+        assert [item.sysid for item in records.archives(actor=admin)] == [archive.sysid]
+        records.encounter(actor=admin, encounter_id=ready.ids["encounter"])
+    with ready.as_user(ready.b.admin, ready.org_b) as admin:
+        assert archive.sysid not in {item.sysid for item in records.managed_archives(actor=admin)}
+        with pytest.raises(NotFound):
+            records.chart(actor=admin, chart_id=ready.ids["chart"])

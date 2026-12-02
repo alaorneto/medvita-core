@@ -130,7 +130,12 @@ class SetupForm(forms.Form):
 
 
 class OpenSessionForm(forms.Form):
-    opening_amount = MoneyField(label=_("Dinheiro na gaveta"), required=False)
+    # The cash left in the drawer for change at opening (#214): not the cash in the drawer later on.
+    opening_amount = MoneyField(
+        label=_("Fundo de troco"),
+        required=False,
+        help_text=_("O dinheiro deixado na gaveta para troco ao abrir. Em reais, como 1.250,00."),
+    )
 
     sections = ((None, (("opening_amount", 12),)),)
 
@@ -149,11 +154,65 @@ class MovementForm(forms.Form):
     sections = ((None, (("kind", 12), ("amount", 3), ("reason", 9))),)
 
 
+# The methods the closing checks besides cash, always offered (#214); the service's CHECKED_METHODS.
+CHECKED_METHODS = ("pix", "debit_card", "credit_card")
+
+
 class CloseSessionForm(forms.Form):
+    """The cash counted and, for each other method (#214), the total of the statement or the card machine.
+
+    ``methods`` are the methods other than cash to check: Pix and the cards always, and any other the
+    session received. A method left blank is not checked; cash is always counted.
+    """
+
     counted_amount = MoneyField(label=_("Dinheiro contado"))
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
 
     sections = ((None, (("counted_amount", 3), ("note", 9))),)
+
+    def __init__(self, *args: Any, methods: Any = CHECKED_METHODS, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        labels = dict(Payment.Method.choices)
+        self.methods = tuple(method for method in methods if method in labels and method != Payment.Method.CASH)
+        for method in self.methods:
+            self.fields[f"counted_{method}"] = MoneyField(
+                label=_("%(method)s informado") % {"method": labels[method]},
+                required=False,
+                help_text=_("O total do extrato ou da maquininha; em branco, não é conferido."),
+            )
+        # The note goes last; the amounts share the rows of the 12-column grid.
+        self.fields["note"] = self.fields.pop("note")
+        names = ["counted_amount", *(f"counted_{method}" for method in self.methods)]
+        spans = {4: [3, 3, 3, 3], 5: [4, 4, 4, 6, 6], 6: [4, 4, 4, 4, 4, 4]}.get(len(names))
+        if spans is None:
+            spans = [12 // len(names)] * len(names) if 12 % len(names) == 0 else [12] * len(names)
+        self.sections = ((None, (*zip(names, spans, strict=True), ("note", 12))),)
+
+    def counted_by_method(self) -> tuple[tuple[str, int], ...]:
+        """The amounts informed for the other methods, as the service takes them; blank ones are left out."""
+        return tuple(
+            (method, self.cleaned_data[f"counted_{method}"])
+            for method in self.methods
+            if self.cleaned_data.get(f"counted_{method}") is not None
+        )
+
+
+class AppointmentField(forms.ChoiceField):
+    """The appointment a new charge bills (#213): any appointment id goes to the service, which decides.
+
+    The list shows the patient's appointments seen and not billed; one billed meanwhile, in another tab,
+    comes back from the service with the charge it has, not with "escolha inválida".
+    """
+
+    def validate(self, value: Any) -> None:
+        import uuid
+
+        forms.Field.validate(self, value)
+        if value:
+            try:
+                uuid.UUID(str(value))
+            except ValueError:
+                raise ValidationError(_("Escolha uma consulta da lista.")) from None
 
 
 class ChargeForm(forms.Form):
@@ -182,7 +241,34 @@ class ChargeForm(forms.Form):
         ),
     )
 
-    sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
+    appointment = AppointmentField(
+        label=_("Consulta"),
+        required=False,
+        help_text=_("A consulta realizada que esta conta cobra; em branco, a conta fica sem consulta."),
+    )
+
+    sections = (
+        (_("Pagador"), (("payer_name", 8), ("payer_document", 4))),
+        (_("Origem"), (("appointment", 12),)),
+    )
+
+    def __init__(self, *args: Any, appointments: Any = (), **kwargs: Any) -> None:
+        from django.utils import timezone
+
+        super().__init__(*args, **kwargs)
+        choices = [("", _("Sem consulta"))]
+        for item in appointments:
+            local = timezone.localtime(item.starts_at)
+            label = f"{item.code} · {local:%d/%m/%Y %H:%M}"
+            if item.professional_name:
+                label += f" · {item.professional_name}"
+            choices.append((str(item.appointment_id), label))
+        self.fields["appointment"].choices = choices
+        if len(choices) == 1 and not (self.is_bound and self.data.get("appointment")):
+            # No appointment to choose: the field leaves the page (and the reading of the charge). One
+            # posted stays, so the service says why it does not bill it (billed meanwhile, #213).
+            del self.fields["appointment"]
+            self.sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
 
 
 # The most lines of one charge, as FinanceService.create_charge accepts them.
@@ -257,7 +343,34 @@ class PaymentForm(forms.Form):
         ),
     )
 
-    sections = ((None, (("method", 6), ("amount", 3), ("installments", 3), ("authorization_code", 12))),)
+    # The change (#214): what the patient handed over in cash; the payment is the amount above.
+    tendered_amount = MoneyField(
+        label=_("Valor entregue"),
+        required=False,
+        min_amount=1,
+        help_text=_("Só no dinheiro: o que o paciente entregou. O troco sai na confirmação."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "decimal",
+                "autocomplete": "off",
+                "placeholder": "0,00",
+                "data-payment-only": Payment.Method.CASH.value,
+            }
+        ),
+    )
+
+    sections = (
+        (
+            None,
+            (
+                ("method", 6),
+                ("amount", 3),
+                ("installments", 3),
+                ("tendered_amount", 6),
+                ("authorization_code", 6),
+            ),
+        ),
+    )
 
     def clean_installments(self) -> int:
         # Not sent when the script folds the field away: a single installment.
@@ -297,6 +410,71 @@ class ChargesFilterForm(forms.Form):
         return self.cleaned_data.get(name) if name not in self.errors else None
 
 
+class ReportPeriodForm(forms.Form):
+    """The period of the receipts report (#216), in the query string: two dates, nothing about a patient.
+
+    A wrong date, an end before the start or more than 366 days is told on the field, with status 400.
+    """
+
+    start = forms.DateField(
+        label=_("De"),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida."), "required": _("Informe o início do período.")},
+    )
+    end = forms.DateField(
+        label=_("Até"),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida."), "required": _("Informe o fim do período.")},
+    )
+
+    # The service's REPORT_MAX_DAYS.
+    MAX_DAYS = 366
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        first, last = data.get("start"), data.get("end")
+        if first and last:
+            if last < first:
+                self.add_error("end", _("Use uma data igual ou depois de “De”."))
+            elif (last - first).days + 1 > self.MAX_DAYS:
+                self.add_error("end", _("Use um período de até %(days)s dias.") % {"days": self.MAX_DAYS})
+        return data
+
+
+class ReceiptSearchForm(forms.Form):
+    """The search of receipts (#215), sent by POST: the patient's name or CPF never lands in the URL."""
+
+    q = forms.CharField(
+        label=_("Número do recibo ou paciente"),
+        max_length=100,
+        required=False,
+        help_text=_("O número, como 2026/000003, ou o nome, o CPF, o código ou o telefone do paciente."),
+        widget=forms.TextInput(attrs={"type": "search", "autocomplete": "off", "spellcheck": "false"}),
+    )
+    issued_from = forms.DateField(
+        label=_("Emitido de"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+    issued_to = forms.DateField(
+        label=_("Emitido até"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+
+    def clean_q(self) -> str:
+        return self.cleaned_data["q"].strip()
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        first, last = data.get("issued_from"), data.get("issued_to")
+        if first and last and first > last:
+            self.add_error("issued_to", _("Use uma data igual ou depois de “Emitido de”."))
+        return data
+
+
 class ReasonForm(forms.Form):
     """The reason of a confirmation, as long as the service takes for that action (#158)."""
 
@@ -320,10 +498,27 @@ class PriceForm(forms.Form):
     code = forms.CharField(
         label=_("Código"),
         max_length=40,
-        help_text=_("O código da cobrança, como no tipo de atendimento da agenda."),
-        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "CONS-01"}),
+        help_text=_(
+            "O código de cobrança do tipo de atendimento da agenda, como consulta. Não muda depois e não se repete "
+            "na tabela."
+        ),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none", "placeholder": "consulta"}),
     )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))
 
     sections = ((None, (("code", 3), ("description", 6), ("amount", 3))),)
+
+
+class PriceChangeForm(forms.Form):
+    """A new price of an item from a day on (#212); the charges already created keep theirs."""
+
+    amount = MoneyField(label=_("Novo valor"))
+    valid_from = forms.DateField(
+        label=_("Vale a partir de"),
+        help_text=_("As contas criadas antes desta data ficam com o preço que tinham."),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        error_messages={"invalid": _("Informe uma data válida.")},
+    )
+
+    sections = ((None, (("amount", 6), ("valid_from", 6))),)

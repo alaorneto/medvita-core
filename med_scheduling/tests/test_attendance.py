@@ -15,7 +15,8 @@ from skeleton.testing.slots import isolated_slots
 from ..extension import AppointmentAction
 from ..interface_slots import action_contribution, declare_slots
 from ..service_api import SchedulingService, register_appointment_action
-from .booking import book, prepare
+from .booking import at, book, prepare, second_schedule
+from .helpers import arrival_clock
 
 
 def service():
@@ -28,7 +29,7 @@ def ready(clinic):
 
 
 def step(ready, name, appointment, user=None):
-    with ready.as_user(user or ready.a.reception) as actor:
+    with ready.as_user(user or ready.a.reception) as actor, arrival_clock(name, appointment):
         return getattr(service(), name)(
             actor=actor, appointment_id=appointment.sysid, expected_revision=appointment.revision
         )
@@ -82,7 +83,9 @@ def test_no_show_only_after_the_start(ready):
     assert step(ready, "mark_no_show", past).status == "no_show"
 
 
-def test_arrival_notifies_the_professional_once(ready):
+def test_arrival_notifies_the_professional_once(ready, monkeypatch):
+    # Monday morning: the arrival is of the day (#205), and the inbox shows what was sent until now.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8, 50))
     appointment = book(ready, 9)
     arrived = step(ready, "check_in", appointment)
     run_pending_jobs()
@@ -94,6 +97,51 @@ def test_arrival_notifies_the_professional_once(ready):
     with ready.as_user(ready.a.reception) as actor:
         assert NotificationService().inbox(actor=actor).items == ()
     assert arrived.status == "arrived"
+
+
+def test_the_arrival_notice_says_the_code_the_hour_and_the_state_and_opens_the_appointment(ready, monkeypatch):
+    from django.test import Client
+    from django.urls import reverse
+
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8, 50))
+    appointment = book(ready, 9)
+    step(ready, "check_in", appointment)
+    run_pending_jobs()
+    with ready.as_user(ready.a.doctor) as actor:
+        (notice,) = NotificationService().inbox(actor=actor).items
+    # The hour on the practice's clock, the code and the state (#208); never the patient.
+    assert notice.title == f"Paciente chegou: consulta {appointment.code} das 09:00"
+    assert notice.body == f"A consulta {appointment.code}, das 09:00, está com a situação “Paciente chegou”."
+    values = {value.name: value.value for value in notice.payload}
+    assert values["time"] == "09:00" and values["status"] == "Paciente chegou"
+    shown = " ".join((notice.title, notice.body, str(notice.snapshot), str(notice.payload)))
+    assert "Maria" not in shown and "Secreta" not in shown and str(ready.patient.sysid) not in shown
+    client = Client()
+    client.force_login(ready.a.doctor)
+    response = client.get(reverse("notifications:open", args=(ready.org_a.pk, notice.sysid)))
+    assert response.status_code == 302
+    assert response["Location"] == reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid))
+
+
+def test_an_arrival_in_a_schedule_without_a_linked_person_tells_nobody(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8, 50))
+    schedule = second_schedule(ready)
+    appointment = book(ready, 9, schedule_id=schedule.sysid, key="bruno-9")
+    arrived = step(ready, "check_in", appointment)
+    run_pending_jobs()
+    assert arrived.status == "arrived"
+    for person in (ready.a.doctor, ready.a.reception, ready.a.admin):
+        with ready.as_user(person) as actor:
+            items = NotificationService().inbox(actor=actor).items
+        assert [item for item in items if item.type_code == "med_scheduling.patient_arrived"] == []
+
+
+def test_the_arrival_notice_stays_in_the_organization(ready, monkeypatch):
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at(ready, 8, 50))
+    step(ready, "check_in", book(ready, 9))
+    run_pending_jobs()
+    with ready.as_user(ready.b.doctor, ready.org_b) as actor:
+        assert NotificationService().inbox(actor=actor).items == ()
 
 
 def test_actions_of_active_apps_for_the_state(ready):
@@ -186,7 +234,7 @@ def test_an_arrival_is_not_undone_after_the_window(ready, monkeypatch):
     from ..service_api import CHECK_IN_UNDO_MINUTES
 
     arrived = step(ready, "check_in", book(ready, 9))
-    later = timezone.now() + timedelta(minutes=CHECK_IN_UNDO_MINUTES, seconds=1)
+    later = arrived.arrived_at + timedelta(minutes=CHECK_IN_UNDO_MINUTES, seconds=1)
     monkeypatch.setattr("django.utils.timezone.now", lambda: later)
     with pytest.raises(Conflict) as error:
         step(ready, "undo_check_in", arrived)
