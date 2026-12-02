@@ -159,7 +159,7 @@ def test_collect_and_patient_tab(ready):
         assert not FinanceService().charges(actor=actor, patient_id=patient.sysid).items
     response = client.post(url(ready, "collect", appointment.sysid), {"confirmed": "1"})
     assert response.status_code == 302 and "/charges/" in response["Location"]
-    assert "Conta criada." in client.get(response["Location"]).content.decode()
+    assert "Conta a receber criada." in client.get(response["Location"]).content.decode()
     # With its charge, "Receber" goes straight to it, saying so.
     again = client.post(url(ready, "collect", appointment.sysid))
     assert again["Location"] == response["Location"]

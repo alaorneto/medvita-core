@@ -10,6 +10,7 @@
 | `med_records` | `Archive` | Um arquivo clínico: da clínica inteira ou de um profissional | Profissionais do arquivo | Profissionais do arquivo |
 | `med_finance` | `CashDesk` | Um caixa (ponto de recebimento) | Recepção, Financeiro | Recepção, Financeiro |
 | `med_finance` | `PriceList` | Uma tabela de preços | Recepção, Financeiro, Profissionais | Financeiro |
+| `med_finance` | `PayableWallet` | As contas a pagar da clínica: fornecedores, contas, pagamentos e recorrentes (#230) | Financeiro | Financeiro |
 
 ## Consequências
 
@@ -42,6 +43,8 @@ O calendário de uma agenda é **gerenciado** pela agenda médica: o núcleo gua
 
 O link de assinatura de um calendário é do núcleo e segue o mesmo acesso: é um por pessoa e calendário, e a autorização é relida a cada pedido. Quem sai da agenda por `set_schedule_access` deixa de receber os eventos pelo link no pedido seguinte, sem revogar nada à mão; se voltar a ler, o link volta a responder.
 
+A carteira de contas a pagar (`PayableWallet`) segue a mesma regra: o livro autoriza o título a pagar e a baixa pela conta a pagar desta app, e a carteira guarda as contas do livro de onde se paga (banco e cartão de crédito da clínica). Pagar em dinheiro do caixa exige a alteração na carteira e no caixa (ADR-006 do financeiro).
+
 O caixa (`CashDesk`) **não** tem espelho: o livro contábil autoriza títulos, baixas e lançamentos de regra pelo registro de origem do financeiro (a conta, o pagamento, o movimento), e o caixa guarda as contas do livro de cada forma de pagamento, resolvidas no `setup` (ADR-002 do financeiro).
 
 A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolation_matrix.py`, com as pessoas só nos grupos dos perfis e as quatro páginas de `setup` enviadas como vêm: recepção lê paciente, consulta e conta; profissional lê paciente, consulta, prontuário e atendimento; financeiro lê paciente, consulta e conta e não marca, remarca nem cancela (#213); administrador lê paciente, consulta e conta, e não lê prontuário nem atendimento sem concessão (#218); ninguém da organização B lê nada da A. Os perfis e as permissões deles são conferidos por `tests/test_access_profiles.py`.
@@ -50,13 +53,13 @@ A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolat
 
 As apps declaram no manifesto os perfis de acesso da clínica ([perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/access-control.md#perfis-de-acesso-das-apps), #181). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo **geridos** por perfil, com o nome do perfil: o administrador só põe e tira pessoas dos grupos na tela de acesso (`/o/<org>/access/`) e não altera o papel nem as permissões dele. Cada app soma ao perfil as permissões de tabela dos próprios contêineres (`runtime.access_profile_contributions`), e a reconciliação acompanha a ativação: desativar o prontuário retira dos perfis a permissão do `Archive` na mesma transação, e o grupo e as pessoas ficam para a reativação.
 
-| Perfil (`id`) | Grupo | Oferecido por | `PatientRegistry` | `Practice` | `Schedule` | `Archive` | `CashDesk` | `PriceList` |
-|---|---|---|---|---|---|---|---|---|
-| `med_patients.reception` | Recepção | `med_patients` | lê e altera | lê e altera | lê e altera | — | lê e altera | lê |
-| `med_patients.health_professional` | Profissional de saúde | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê |
-| `med_patients.physician` | Médico | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê |
-| `med_finance.finance` | Financeiro | `med_finance` | lê | lê | lê | — | lê e altera | lê e altera |
-| `med_patients.clinic_admin` | Administrador da clínica | `med_patients` | lê | lê | — | — | — | lê |
+| Perfil (`id`) | Grupo | Oferecido por | `PatientRegistry` | `Practice` | `Schedule` | `Archive` | `CashDesk` | `PriceList` | `PayableWallet` |
+|---|---|---|---|---|---|---|---|---|---|
+| `med_patients.reception` | Recepção | `med_patients` | lê e altera | lê e altera | lê e altera | — | lê e altera | lê | — |
+| `med_patients.health_professional` | Profissional de saúde | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê | — |
+| `med_patients.physician` | Médico | `med_patients` | lê e altera | lê | lê e altera | lê e altera | — | lê | — |
+| `med_finance.finance` | Financeiro | `med_finance` | lê | lê | lê | — | lê e altera | lê e altera | lê e altera |
+| `med_patients.clinic_admin` | Administrador da clínica | `med_patients` | lê | lê | — | — | — | lê | — |
 
 - **Perfil é permissão de tabela, nunca capacidade.** Pôr alguém num grupo de perfil não dá `access.manage` nem nada de administração: administrar continua sendo do papel interno `organization_admin`, inclusive para quem está no grupo Administrador da clínica.
 - **Permissão de tabela não é acesso a registro.** Quem lê um cadastro, uma agenda, um arquivo clínico ou um caixa continua sendo decidido pelas concessões por registro do `setup` de cada app e da criação de cada agenda. O `setup` dá também ao papel `member` a permissão de tabela do contêiner, como antes: os perfis não mudam quem já tinha acesso.
@@ -84,6 +87,7 @@ A Recepção gere a configuração da agenda (grade, bloqueios, tipos atendidos)
 | Agenda médica | gestão / leitura | Recepção / Profissional de saúde, Médico, Financeiro, Administrador da clínica |
 | Prontuário | leem e escrevem (prontuário da clínica) | Profissional de saúde, Médico |
 | Financeiro | recebem no caixa / só consultam / alteram os preços | Recepção, Financeiro / nenhum / Financeiro |
+| Contas a pagar | lançam e pagam / só consultam | Financeiro / nenhum |
 
 Um grupo da organização com o mesmo nome de um perfil (criado à mão antes da 0.15.0 do núcleo) nunca é tomado: o grupo gerido recebe o sufixo " (app)" e o da organização fica como está, com as concessões que já tinha. Um add-on contribui para estes perfis com as tabelas dele, pelo `id` ([pontos de extensão](extension-points.md#perfis-de-acesso)).
 
@@ -98,6 +102,7 @@ Um grupo da organização com o mesmo nome de um perfil (criado à mão antes da
 | Arquivo clínico da Dra. Ana | — | lê e altera | — | — |
 | Arquivo clínico do Dr. Bruno | — | — | lê e altera | — |
 | Caixa da recepção | lê, altera e fecha | — | — | lê, altera e fecha |
+| Contas a pagar | — | — | — | lê, lança e paga |
 | Tabela de preços | lê | lê | lê | lê e altera |
 
 Com um prontuário único, os dois médicos dividem um `Archive` e ganham `update` nele pelo grupo Médico (ou Profissional de saúde), que o `setup` do prontuário já traz marcado.

@@ -53,11 +53,24 @@ def ready(clinic):
     with clinic.as_user(clinic.a.doctor) as doctor:
         chart = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
         encounter = RecordsService().start_encounter(actor=doctor, chart_id=chart.sysid, idempotency_key="e")
+    with clinic.as_user(clinic.a.finance) as actor:
+        supplier = FinanceService().add_supplier(actor=actor, name="Fornecedor da Matriz", idempotency_key="sup")
+        (bill,) = FinanceService().create_bill(
+            actor=actor,
+            supplier_id=supplier.sysid,
+            description="Aluguel",
+            category="med_finance.expense_rent",
+            amount=300000,
+            due_date=monday_at(9).date(),
+            idempotency_key="bill",
+        )
     ids = {
         "patient": patient.sysid,
         "schedule": a.schedule.sysid,
         "appointment": appointment.sysid,
         "charge": charge.sysid,
+        "supplier": supplier.sysid,
+        "bill": bill.sysid,
         "chart": chart.sysid,
         "encounter": encounter.header.sysid,
     }
@@ -74,15 +87,17 @@ READS = {
     "chart": lambda actor, ids: RecordsService().chart(actor=actor, chart_id=ids["chart"]),
     "encounter": lambda actor, ids: RecordsService().encounter(actor=actor, encounter_id=ids["encounter"]),
     "charge": lambda actor, ids: FinanceService().charge(actor=actor, charge_id=ids["charge"]),
+    "supplier": lambda actor, ids: FinanceService().supplier(actor=actor, supplier_id=ids["supplier"]),
+    "bill": lambda actor, ids: FinanceService().bill(actor=actor, bill_id=ids["bill"]),
 }
 # Who of organization A reads each record (docs/access-model.md).
 EXPECTED = {
     "reception": {"patient", "appointment", "queue", "charge"},
     "doctor": {"patient", "appointment", "queue", "chart", "encounter"},
-    # The finance reads the agenda (#213), never the chart.
-    "finance": {"patient", "appointment", "queue", "charge"},
+    # The finance reads the agenda (#213), never the chart; only it (and the admin owner) reads payables (#230).
+    "finance": {"patient", "appointment", "queue", "charge", "supplier", "bill"},
     # The administrator manages who reads the chart and reads it only once granted (#218).
-    "admin": {"patient", "appointment", "queue", "charge"},
+    "admin": {"patient", "appointment", "queue", "charge", "supplier", "bill"},
 }
 
 
@@ -118,8 +133,22 @@ def test_organization_b_sees_nothing_of_a(ready, subtests):
 
 
 def test_writes_follow_the_containers(ready):
-    with ready.as_user(ready.a.reception) as actor, pytest.raises(Forbidden):
-        RecordsService().open_chart(actor=actor, patient_id=ready.ids["patient"])
+    with ready.as_user(ready.a.reception) as actor:
+        with pytest.raises(Forbidden):
+            RecordsService().open_chart(actor=actor, patient_id=ready.ids["patient"])
+        # The reception works at the desk and never creates suppliers or bills (#230).
+        with pytest.raises((Forbidden, NotFound)):
+            FinanceService().add_supplier(actor=actor, name="Outro", idempotency_key="rec-sup")
+        with pytest.raises((Forbidden, NotFound)):
+            FinanceService().create_bill(
+                actor=actor,
+                supplier_id=ready.ids["supplier"],
+                description="Aluguel",
+                category="med_finance.expense_rent",
+                amount=1000,
+                due_date=monday_at(9).date(),
+                idempotency_key="rec-bill",
+            )
     with ready.as_user(ready.a.doctor) as doctor:
         with pytest.raises(NotFound):
             FinanceService().open_session(actor=doctor, idempotency_key="x")

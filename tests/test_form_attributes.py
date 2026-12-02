@@ -23,6 +23,8 @@ import pytest
         ("med_finance.forms:PaymentForm", "amount", {"inputmode": "decimal", "autocomplete": "off"}),
         ("med_finance.forms:CloseSessionForm", "counted_amount", {"inputmode": "decimal"}),
         ("med_finance.forms:PaymentForm", "authorization_code", {"spellcheck": "false"}),
+        ("med_finance.forms:SupplierForm", "document", {"inputmode": "numeric", "autocomplete": "off"}),
+        ("med_finance.forms:SupplierForm", "phone", {"type": "tel", "autocomplete": "off"}),
         ("med_scheduling.forms:PracticeForm", "phone", {"type": "tel"}),
     ],
 )
@@ -54,6 +56,7 @@ PRIVATE_FORMS = (
     "med_records.forms:DocumentForm",
     "med_records.forms:TemplateForm",
     "med_finance.forms:ChargeForm",
+    "med_finance.forms:SupplierForm",
 )
 
 

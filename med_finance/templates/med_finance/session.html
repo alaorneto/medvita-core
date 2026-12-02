@@ -10,7 +10,7 @@
 <dt>{% translate "Aberto por" %}</dt><dd>{{ report.session.opened_by_id|person:people }}</dd>
 {% if report.session.status == "closed" %}<dt>{% translate "Fechado por" %}</dt><dd>{{ report.session.closed_by_id|person:people }}</dd>{% endif %}
 {% for item in report.by_method %}<dt>{{ item.method|finance_label:"method" }} ({{ item.count }})</dt><dd class="amount">{{ item.amount|brl }}</dd>{% endfor %}
-<dt>{% translate "Suprimentos" %}</dt><dd class="amount">{{ report.supplies|brl }}</dd><dt>{% translate "Sangrias" %}</dt><dd class="amount">{{ report.withdrawals|brl }}</dd>
+<dt>{% translate "Suprimentos" %}</dt><dd class="amount">{{ report.supplies|brl }}</dd><dt>{% translate "Sangrias" %}</dt><dd class="amount">{{ report.withdrawals|brl }}</dd>{% if report.bills_paid_cash %}<dt>{% translate "Contas pagas em dinheiro" %}</dt><dd class="amount">{{ report.bills_paid_cash|brl }}</dd>{% endif %}
 <dt>{% translate "Dinheiro esperado" %}</dt><dd class="amount">{{ report.expected_cash|brl }}</dd>
 {% if report.session.status == "closed" %}<dt>{% translate "Diferença" %}</dt><dd class="amount"><strong>{{ report.session.difference|brl }}</strong></dd>{% endif %}</dl>
 {# The check recorded at closing (#214): a session closed before it has only the cash line. #}

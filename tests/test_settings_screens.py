@@ -19,6 +19,7 @@ from .journey import set_up
 SCREENS = (
     ("med_finance", "desks", "Caixa e livro contábil", "med_finance:desks"),
     ("med_finance", "prices", "Tabela de preços", "med_finance:prices"),
+    ("med_finance", "payables", "Contas a pagar", "med_finance:bills"),
     ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
     ("med_records", "archives", "Arquivos clínicos", "med_records:archives"),
     ("med_records", "labs", "Catálogo de exames", "med_records:lab_catalog"),

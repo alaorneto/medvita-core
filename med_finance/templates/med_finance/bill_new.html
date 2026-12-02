@@ -1,0 +1,12 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% translate "Nova conta a pagar" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:bills' organization_id %}">{% translate "Contas a pagar" %}</a></p><h1>{% translate "Nova conta a pagar" %}</h1><p class="page-description">{% translate "Uma conta, ou o total dividido em parcelas mensais. O boleto ou a nota é anexado na conta, depois de lançada." %}</p></div></div>
+{% with section="payables" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% if not has_suppliers %}{% url 'med_finance:suppliers' organization_id as suppliers_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum fornecedor ativo.") hint=_("Cadastre o fornecedor antes de lançar a conta.") action_url=suppliers_url action_label=_("Cadastrar fornecedor") %}
+{% else %}
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "bill" "size-4" %}{% translate "Lançar a conta" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:bills' organization_id %}">{% translate "Voltar" %}</a></div></form>
+{% endif %}
+{% endblock %}

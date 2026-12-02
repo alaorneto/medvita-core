@@ -257,3 +257,98 @@ def test_desk_tables_follow_the_desk(skeleton_db, table):
     assert_derived_access_contract(
         child_model=model, make_anchor=desk_maker(), make_child=CHILDREN[table], scenario=scenario
     )
+
+
+def wallet_maker():
+    from applications.med_finance.models import PayableWallet
+
+    def make_wallet(*, organization, owner):
+        row = PayableWallet(
+            organization=organization,
+            owner=owner,
+            visibility="private",
+            name=f"Carteira {next(NUMBERS)}",
+            book=_book(organization, owner),
+        )
+        row.save()
+        return row
+
+    return make_wallet
+
+
+def make_supplier(wallet):
+    from applications.med_finance.models import Supplier
+
+    row = Supplier(organization=wallet.organization, wallet=wallet, name=f"Fornecedor {next(NUMBERS)}")
+    row.save()
+    return row
+
+
+def make_bill(wallet):
+    from applications.med_finance.models import Bill
+
+    row = Bill(
+        organization=wallet.organization,
+        wallet=wallet,
+        code=f"P{next(NUMBERS):08d}",
+        supplier=make_supplier(wallet),
+        description="Aluguel",
+        category="med_finance.expense_rent",
+        amount=10000,
+        issue_date=date(2026, 1, 1),
+        due_date=date(2026, 1, 10),
+    )
+    row.save()
+    return row
+
+
+def make_bill_payment(wallet):
+    from applications.med_finance.models import BillPayment
+
+    row = BillPayment(
+        organization=wallet.organization,
+        bill=make_bill(wallet),
+        method="pix",
+        amount=10000,
+        paid_on=date(2026, 1, 5),
+        paid_at=datetime(2026, 1, 5, 12, tzinfo=UTC),
+        paid_by=wallet.owner,
+    )
+    row.save()
+    return row
+
+
+def make_bill_recurrence(wallet):
+    from applications.med_finance.models import BillRecurrence
+
+    row = BillRecurrence(
+        organization=wallet.organization,
+        wallet=wallet,
+        supplier=make_supplier(wallet),
+        description="Internet",
+        category="med_finance.expense_utilities",
+        amount=12990,
+        day_of_month=10,
+        start_date=date(2026, 1, 1),
+    )
+    row.save()
+    return row
+
+
+WALLET_CHILDREN = {
+    "supplier": make_supplier,
+    "bill": make_bill,
+    "billpayment": make_bill_payment,
+    "billrecurrence": make_bill_recurrence,
+}
+
+
+@pytest.mark.parametrize("table", ["supplier", "bill", "billpayment", "billrecurrence"])
+def test_wallet_tables_follow_the_wallet(skeleton_db, table):
+    for label in APPS:
+        open_app(label)
+    model = _model(table)
+    scenario = build_service_scenario(model, slug=f"derived-{table}")
+    assert_derived_access_contract(
+        child_model=model, make_anchor=wallet_maker(), make_child=WALLET_CHILDREN[table], scenario=scenario
+    )

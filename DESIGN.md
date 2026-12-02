@@ -337,7 +337,7 @@ The theme ships no font (`tokens.font: "default"`, `fonts: []`); the scale is th
 
 The shell is the core's: a sticky header, a left rail with the apps (sticky from 1024 px, a collapsible card below), and content on a 4 px grid in a container of up to 1280 px with 16 / 24 / 32 px gutters. Every screen uses the full width of the grid; reading width is limited in the text, not in the card.
 
-A page opens with the core's page header: a location line (the area, or a trail such as "Contas · code", or the day written out), the `h1`, a one-sentence description, and the actions on the right on desktop and below on phones; 32 px (24 px on phones) to the content.
+A page opens with the core's page header: a location line (the area, or a trail such as "Contas a receber · code", or the day written out), the `h1`, a one-sentence description, and the actions on the right on desktop and below on phones; 32 px (24 px on phones) to the content.
 
 Within an app, columns of cards use `auto-fit` grids: day columns at `minmax(16rem, 1fr)` with 16 px gaps (reception, the finance day, the records day), the week grid at `minmax(11rem, 1fr)` with 12 px gaps. Cards pad 20 px on phones and 24 px from 640 px; table cells pad 12 px vertically and 16 px (20 px from 640 px) horizontally. Frequent actions get 44 px targets (time slots are `min-height: 2.75rem`). The records draft editor keeps its actions in a sticky bar at the bottom, on the ground colour with a top line. A table inside a card is part of the card: it drops its own border, corners and shadow.
 

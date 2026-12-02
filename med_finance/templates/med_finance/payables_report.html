@@ -1,0 +1,11 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format %}{% block title %}{% translate "A pagar por vencimento" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:bills' organization_id %}">{% translate "Contas a pagar" %}</a></p><h1>{% translate "A pagar por vencimento" %}</h1><p class="page-description">{% blocktranslate with day=report.as_of|moment:"date" %}Saldos em aberto em {{ day }}: as vencidas pelo atraso e as que vão vencer.{% endblocktranslate %}</p></div></div>
+{% with section="payables" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% with current="payables_report" %}{% include "med_finance/_payables_nav.html" %}{% endwith %}
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "A pagar por vencimento" %}</caption>
+<thead><tr><th scope="col">{% translate "Vencimento" %}</th><th scope="col" class="amount col-num">{% translate "Contas" %}</th><th scope="col" class="amount col-num">{% translate "Saldo" %}</th></tr></thead>
+<tbody>{% for item in buckets %}<tr><td data-label="{% translate "Vencimento" %}">{% with label=item.bucket.name|finance_label:"due" %}{% if item.bucket.count %}<a class="cell-primary" href="{% url 'med_finance:bills' organization_id %}?{{ item.query }}">{{ label }}<span class="sr-only"> · {% translate "ver as contas" %}</span></a>{% else %}{{ label }}{% endif %}{% endwith %}</td><td class="amount col-num" data-label="{% translate "Contas" %}">{{ item.bucket.count }}</td><td class="amount col-num" data-label="{% translate "Saldo" %}">{{ item.bucket.amount|brl }}</td></tr>{% endfor %}</tbody>
+<tfoot><tr><th scope="row" colspan="2">{% translate "Total" %}</th><td class="amount col-num" data-label="{% translate "Saldo" %}"><strong>{{ report.total|brl }}</strong></td></tr></tfoot></table></div>
+{% endblock %}

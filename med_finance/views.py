@@ -257,6 +257,10 @@ def desk_view(
 
     desks = _service().desks(actor=request.user)
     if not desks:
+        # Who reads no desk but the accounts payable (the Financeiro of a clinic without a desk, #230)
+        # lands on the bills: the menu "Financeiro" leads here.
+        if _service().wallets(actor=request.user):
+            return redirect("med_finance:bills", organization_id)
         manager = "access.manage" in AccessService().capabilities(actor=request.user)
         return render(request, "med_finance/empty.html", _context(organization_id, manager=manager))
     desk = desks[0]
@@ -698,7 +702,7 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 # A second live charge of the appointment names the one it has, on the field (#213).
                 form.add_error("appointment" if error.code == "appointment_charged" else None, conflict_text(error))
             else:
-                messages.success(request, gettext("Conta criada."))
+                messages.success(request, gettext("Conta a receber criada."))
                 return redirect("med_finance:charge", organization_id, detail.charge.sysid)
         if not filled:
             item_errors.append(gettext("Informe ao menos um item."))
@@ -891,7 +895,7 @@ def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, 
         _run(
             request,
             lambda: _service().confirm_charge(actor=request.user, charge_id=charge_id, expected_revision=revision),
-            gettext("Conta confirmada."),
+            gettext("Conta a receber confirmada."),
         )
     elif action == "cancel":
         form = finance_forms.ReasonForm(request.POST, limit=200)
@@ -908,7 +912,7 @@ def charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, 
                 reason=form.cleaned_data["reason"],
                 expected_revision=revision,
             ),
-            gettext("Conta cancelada."),
+            gettext("Conta a receber cancelada."),
         )
     else:
         raise Http404
@@ -962,7 +966,7 @@ def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: U
         message = gettext("O valor volta a ficar em aberto na conta e sai do caixa em que foi recebido.")
     return Confirmation(
         title=gettext("Estornar o pagamento"),
-        eyebrow=gettext("Conta %(code)s") % {"code": charge.code},
+        eyebrow=gettext("Conta a receber %(code)s") % {"code": charge.code},
         subject=subject,
         message=message,
         submit_label=gettext("Estornar o pagamento"),
@@ -1022,7 +1026,7 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
     """ "Receber" of an appointment (a POST since #131), in two steps (#213): what it bills, then the charge.
 
     The first POST shows the item and the price the charge will have and creates nothing; the
-    confirmation creates the charge linked to the appointment and says "Conta criada.". An
+    confirmation creates the charge linked to the appointment and says "Conta a receber criada.". An
     appointment with a live charge goes straight to it. A GET answers 405 and creates nothing.
     """
     from .templatetags.med_finance_format import brl
@@ -1071,7 +1075,7 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
     except Conflict as error:
         messages.error(request, conflict_text(error))
         return redirect(back)
-    messages.success(request, gettext("Conta criada."))
+    messages.success(request, gettext("Conta a receber criada."))
     return redirect("med_finance:charge", organization_id, detail.charge.sysid)
 
 
@@ -1444,7 +1448,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
             patient=patient,
             patient_header=patient,
             header_actions=[
-                {"label": gettext("Nova conta"), "url": new_charge, "primary": True, "action_icon": "plus"}
+                {"label": gettext("Nova conta a receber"), "url": new_charge, "primary": True, "action_icon": "plus"}
             ],
             tabs=navigation,
             charges=_service().charges(actor=request.user, patient_id=patient_id, page_size=100).items,

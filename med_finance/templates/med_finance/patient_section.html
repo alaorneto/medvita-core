@@ -2,7 +2,7 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
 {% block content %}
 {% blocktranslate with amount=balance|brl asvar balance_line %}Saldo em aberto: {{ amount }}{% endblocktranslate %}{% include "med_patients/_patient_header.html" with header_description=balance_line %}
-<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Contas do paciente" %}</caption>
+<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Contas a receber do paciente" %}</caption>
 <thead><tr><th scope="col">{% translate "Conta" %}</th><th scope="col" class="col-date">{% translate "Vencimento" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="amount col-num">{% translate "Total" %}</th><th scope="col" class="amount col-num">{% translate "Saldo" %}</th></tr></thead>
 <tbody>{% for item in charges %}<tr><td data-label="{% translate "Conta" %}"><a class="cell-primary" href="{% url 'med_finance:charge' organization_id item.sysid %}">{{ item.code }}</a></td><td class="col-date" data-label="{% translate "Vencimento" %}">{{ item.due_date|moment:"date" }}</td><td data-label="{% translate "Situação" %}">{% with label=item.status|finance_label:"charge_status" %}{{ item.status|finance_state:"charge_status"|status_badge:label }}{% endwith %}</td><td class="amount col-num" data-label="{% translate "Total" %}">{{ item.total|brl }}</td><td class="amount col-num" data-label="{% translate "Saldo" %}">{{ item.balance|brl }}</td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma conta.") %}{% endfor %}</tbody></table></div>

@@ -1,6 +1,6 @@
 # Financeiro
 
-A frente de caixa do consultório: tabela de preços, conta do paciente, recebimento particular (dinheiro, Pix, cartão, transferência), caixa com abertura e fechamento e recibos numerados. A contabilidade (títulos, baixas, lançamentos, relatórios, contas a pagar) fica no livro contábil do núcleo (`skeleton_ledger`). A app **não** faz TISS, NFS-e, repasse, maquininha integrada nem cobrança recorrente.
+A frente de caixa do consultório: tabela de preços, conta a receber do paciente, recebimento particular (dinheiro, Pix, cartão, transferência), caixa com abertura e fechamento e recibos numerados; e as contas a pagar da clínica (#228): fornecedores, despesas com parcelas e recorrência, pagamento pelo banco, pelo cartão de crédito da clínica ou em dinheiro do caixa, boleto e nota anexados e os relatórios de vencimento e de pagamentos. A contabilidade (títulos, baixas, lançamentos, relatórios contábeis) fica no livro contábil do núcleo (`skeleton_ledger`), onde a conta a receber vira título a receber e a conta a pagar vira título a pagar. A app **não** faz TISS, NFS-e, repasse, maquininha integrada, cobrança recorrente de paciente nem conciliação bancária.
 
 ## Contract
 
@@ -10,14 +10,17 @@ Depende de `io.medvita.patients` (o paciente de cada conta), de `io.medvita.sche
 
 ### Acesso
 
-Dois contêineres (`SecuredRecord` expostos):
+Três contêineres (`SecuredRecord` expostos):
 
 - `PriceList`: uma tabela de preços; os itens derivam dela.
-- `CashDesk`: um caixa, ligado a um livro contábil; sessões, movimentos, contas, pagamentos e recibos derivam dele.
+- `CashDesk`: um caixa, ligado a um livro contábil; sessões, movimentos, contas a receber, pagamentos e recibos derivam dele.
+- `PayableWallet` (#230): as contas a pagar da clínica, ligadas a um livro contábil; fornecedores, contas a pagar, pagamentos delas e contas recorrentes derivam dela.
 
 O `setup` (capacidade `access.manage` e gestão do livro padrão) prepara o livro (cria o padrão se faltar, aplica o plano de serviços, cria as contas de Pix, cartões e aportes, vincula as chaves `med_finance.*`), cria a tabela de preços e o caixa padrão, privados e do administrador, dá ao papel `member` leitura e alteração das duas tabelas e concede: leitura do caixa e da tabela aos grupos de leitura, leitura e alteração do caixa aos de escrita, alteração da tabela de preços aos gestores de preço. A página vem com os grupos dos perfis da suíte marcados (#181): Recepção e Financeiro recebem no caixa, o Financeiro altera os preços e nenhum grupo vem só consultando (quem só consulta lê também o caixa).
 
-O livro autoriza títulos, baixas e lançamentos de regra pelo registro de origem (a conta, o movimento): quem trabalha no caixa não precisa de acesso ao livro. O caixa guarda as contas do livro de cada forma de pagamento (`payment_accounts`), resolvidas no `setup` por quem gere o livro.
+O passo "Contas a pagar" da configuração da clínica (`setup_payables`, #230; mesma exigência do `setup`) prepara o mesmo livro (as contas 2.2 Cartão de crédito da clínica e 5.5 a 5.11 de despesas, vinculadas às chaves `med_finance.company_card` e `med_finance.expense_*`), cria a carteira padrão, privada e do administrador, dá ao papel `member` leitura e alteração da tabela e concede leitura e alteração aos grupos de escrita e leitura aos de leitura. A página vem só com o Financeiro marcado: a Recepção, que trabalha no caixa, não vê as despesas da clínica. Uma instalação anterior à 0.6.0 vê o passo pendente. Pagar em dinheiro exige também a alteração no caixa (ADR-006).
+
+O livro autoriza títulos, baixas e lançamentos de regra pelo registro de origem (a conta a receber, a conta a pagar, o movimento): quem trabalha no caixa ou nas contas a pagar não precisa de acesso ao livro. O caixa guarda as contas do livro de cada forma de pagamento (`payment_accounts`), resolvidas no `setup` por quem gere o livro.
 
 ### Modelo de dados
 
@@ -44,6 +47,16 @@ Valores sempre em inteiros de centavos.
 **`Receipt`** (derivada da conta, selável, um por pagamento): `number` (`<ano>/<6 dígitos>`, sequência `med_finance.receipt` sem lacunas, reiniciada a cada ano), `issued_at`, `amount`, `method`, e as fotografias da emissão: `payer_name` e `payer_document`, `patient_name`, `description` (itens da conta), `issuer_name` e `issuer_document` (o consultório), `professional_name`, `professional_council` e `professional_tax_id` (o profissional da consulta), e `details` (#215, imutável): endereço e telefone da clínica, número, total e saldo da conta depois do pagamento, parcelas, código e data da consulta. Os campos pessoais estão em `personal_fields`.
 
 **`ReceiptVoid`** (derivada do recibo, imutável, uma por recibo): `reason`, `voided_at`, `voided_by`.
+
+**`PayableWallet`** (contêiner, #230): `name`, `book` (o livro, imutável), `payment_accounts` (as contas do livro de onde se paga: `bank` e `company_card`), `is_default` (uma padrão por organização).
+
+**`Supplier`** (derivada da carteira): `name`, `document` (CPF ou CNPJ válido, opcional, só dígitos; único por carteira entre os vivos), `pix_key`, `phone`, `email`, `note`, `is_active`. Nome, documento, chave Pix, telefone e e-mail são `personal_fields` (o fornecedor pode ser pessoa física). Nunca apagado: desativado, não recebe conta nova.
+
+**`Bill`** (derivada da carteira, #231): `code` (`P` + 8 dígitos da sequência `med_finance.bill`), `supplier`, `description`, `category` (a chave de despesa do livro), `amount`, `paid_total` (o principal pago), `issue_date`, `due_date`, `status` (em aberto, parcialmente paga, paga, cancelada), `document_number` (o número da nota ou do boleto), `barcode` (a linha digitável, só dígitos), `series`, `installment_number` e `installment_count` (#232), `recurrence`, `origin_app` e `origin_key` (uma conta por origem), `ledger_title` (o título a pagar), `note`, `cancelled_at`, `cancel_reason`, `cancelled_by`. Carteira, código, fornecedor, categoria, valor, datas, série e origem são imutáveis: o título do livro não muda, e corrigir é cancelar e lançar de novo. Anexos (#233): PDF, PNG ou JPEG de até 10 MB, conferidos pelo conteúdo.
+
+**`BillPayment`** (derivada da conta a pagar): `method` (Pix, boleto, transferência, débito em conta, cartão de crédito da clínica, dinheiro do caixa, outro), `amount` (o principal), `interest_amount` (juros e multa), `discount_amount`, `paid_on`, `paid_at`, `session` (a sessão aberta do caixa; só e sempre no dinheiro), `paid_by`, `status` (registrado, estornado), `reversed_at`, `reversed_by`, `reverse_reason`, `ledger_settlement` (a baixa no livro). Imutável salvo o estorno.
+
+**`BillRecurrence`** (derivada da carteira, #232): `supplier`, `description`, `category`, `amount`, `day_of_month` (1 a 31; nos meses mais curtos, o último dia), `interval_months` (1 a 12), `start_date`, `end_date` e `max_occurrences` (opcionais), `status` (ativa, pausada, encerrada), `generated_until`. Uma conta por recorrência e vencimento.
 
 ### Preços
 
@@ -107,6 +120,14 @@ O financeiro não emite documento fiscal: as apps de Receita Saúde (Medvita Pro
 - Aba "Financeiro" (`med_finance.account`, ordem 40), visível só para quem lê algum caixa; linha do tempo "Conta emitida" e "Pagamento recebido", sem valores; relatório do titular com contas (código, vencimento, total, situação) e recibos (número, valor).
 - Guarda de retenção `med_finance.retention`: veta excluir ou anonimizar o paciente com conta dos últimos 5 anos (guarda fiscal; confirme o prazo com o contador).
 
+### Contas a pagar
+
+- **Lançar (#231).** `create_bill` grava a conta e cria o título a pagar no livro com `party_ref` = `sysid` do fornecedor e `party_kind` = `med_finance.supplier`, sem nome nem documento (invariante 5). Com `installments` N (2 a 120, #232), o total vira N contas da mesma série, uma por mês a partir do vencimento, a sobra dos centavos na última, com "(n/N)" na descrição. A mesma chave devolve as mesmas contas; uma origem registrada (`register_bill_origin`) devolve as da origem.
+- **Pagar.** `pay_bill` exige a revisão da conta (CAS); o principal vai até o saldo, com juros e multa e desconto (menor que o valor pago). Pix, boleto, transferência, débito e outro saem da conta de bancos da carteira; o cartão de crédito da clínica, da conta 2.2 (passivo); o dinheiro, do caixa aberto, que precisa usar o mesmo livro, e o esperado da sessão cai do valor saído (`SessionReport.bills_paid_cash`); sem caixa aberto, `Conflict("no_open_session")`; acima do esperado, `Conflict("insufficient_cash")`. O livro é de regime de caixa: a despesa entra no pagamento. Quitada, a conta publica `bill_paid`.
+- **Estornar e cancelar.** O estorno (motivo obrigatório) estorna a baixa no livro, devolve o saldo e, no dinheiro, o esperado da sessão. Cancelar exige o motivo e nenhum pagamento ativo, e cancela o título.
+- **Recorrência (#232).** Incluir a recorrência gera as contas que vencem nos próximos 30 dias; "Gerar as próximas" na lista gera as que faltam, sem repetir as que existem. Não há geração automática: o consumidor do núcleo roda sem ator e não numera (alaorneto/skeleton#577). A lista avisa quantas faltam. Pausada, não gera; encerrada, não volta.
+- **Relatórios (#234).** `payables(as_of)` soma o saldo em aberto por faixa: vencidas há mais de 90, 61–90, 31–60 e 1–30 dias, vencem em até 7 dias e depois; cada faixa diz os vencimentos, que a lista filtra. `bill_payments_report(start, end)` soma os pagamentos de um período de até 366 dias pelo dia pago: principal, juros, descontos, saída, estornado e saída líquida, quebrada por categoria, forma e fornecedor, com as linhas (até 5.000).
+
 ### Relatórios
 
 - `daily_summary(date)`: num dia local, o recebido por forma de pagamento, os estornos, as contas emitidas (quantidade e total) e as contas do dia em aberto; os totais em dinheiro batem com o saldo da conta de dinheiro no livro. Desde a #216, o resumo traz "Recebido (bruto)" (`gross`: todos os pagamentos recebidos no dia), "Estornado" (`reversed`: os deles estornados depois) e "Líquido" (`received` = bruto − estornado, que as formas somam), e as contas canceladas à parte (`cancelled`, `cancelled_total`), fora de "Contas emitidas".
@@ -134,18 +155,24 @@ Em `/o/<org>/apps/med_finance/` (nomes `med_finance:<nome>`); toda leitura e esc
 | `desk` | Caixa do dia: abrir com o fundo de troco, o "Fundo de troco" (a abertura; o dinheiro na gaveta agora é o "Dinheiro esperado"), totais por forma de pagamento, suprimento e sangria, fechar com o dinheiro contado e o informado de Pix, cartão de débito e de crédito (#214), contas em aberto até hoje. Os formulários de abrir, movimentar e fechar só aparecem para quem altera o caixa (`DeskInfo.writable`); quem só lê lê que isso é de quem recebe no caixa, a Recepção e o Financeiro na configuração padrão (#196) |
 | `session_close` | Só POST, em dois passos (#119): a conferência por forma, o aviso das contas em aberto e a observação (#214), e o fechamento. Quem só lê o caixa recebe 404 nos dois passos, e nada fecha; a sessão já fechada volta à página dela com "Este caixa já foi fechado. Nada foi alterado." |
 | `session` | Relatório da sessão (imprimível): abertura, quem abriu e quem fechou (#196), formas de pagamento, movimentos, contado e diferença, e a "Conferência do fechamento" por forma (#214) |
-| `charges`, `charge_new`, `charge` | Contas com filtro de situação (e "A receber") e vencimento; nova conta (busca de paciente por POST, sem o termo na URL, #147; item da tabela ou descrição livre, vários itens, pagador); a conta com itens, pagamentos, recibos, receber, estornar, confirmar e cancelar. Com o caixa da conta fechado, a conta não mostra o formulário de recebimento: diz "O caixa está fechado." e, para quem escreve no caixa, oferece "Abrir o caixa" com o fundo de troco, que abre o caixa da conta e volta a ela (#148; o retorno é só o `sysid` da conta, lido pelo serviço) |
+| `charges`, `charge_new`, `charge` | Contas a receber (#229: a aba, os títulos e as mensagens dizem "conta a receber"; "Nova conta a receber" é a ação da lista) com filtro de situação (e "A receber") e vencimento; nova conta (busca de paciente por POST, sem o termo na URL, #147; item da tabela ou descrição livre, vários itens, pagador); a conta com itens, pagamentos, recibos, receber, estornar, confirmar e cancelar. Com o caixa da conta fechado, a conta não mostra o formulário de recebimento: diz "O caixa está fechado." e, para quem escreve no caixa, oferece "Abrir o caixa" com o fundo de troco, que abre o caixa da conta e volta a ela (#148; o retorno é só o `sysid` da conta, lido pelo serviço) |
 | `collect` | Entrada pela consulta ("Receber" e "Gerar a conta", só POST), em dois passos (#213): a confirmação com o item e o preço, e a conta ligada à consulta com "Conta criada."; a consulta com conta vai direto a ela |
 | `receipt`, `receipt_print` | Recibo com o valor por extenso, os dados da clínica, do pagador e do atendimento, as parcelas e o saldo de um pagamento parcial (#215), o resumo do selo, o aviso fiscal e "ANULADO" quando for o caso; imprimir (a ação principal; a reimpressão sai "2ª via"); anular |
 | `receipts` | Recibos (#215): os mais novos e a busca por número, paciente e período, por POST |
 | `prices` | Tabela de preços: itens com o valor de hoje e o reajuste agendado, incluir (o exemplo do código é o de cobrança, `consulta`), "Alterar preço", desativar e reativar; as ações só para quem altera a tabela |
 | `price` | Um item (#212): o histórico de preços (vale hoje, agendado, anterior) e, para quem altera a tabela, "Alterar preço" com o valor novo e "Vale a partir de" (hoje, por padrão); o item inativo oferece "Reativar". Quem só lê a tabela lê o histórico, sem as ações, e recebe 404 no envio |
 | `price_deactivate`, `price_reactivate` | Desativar e reativar um item, com confirmação; quem só lê a tabela recebe 404 |
-| `daily`, `receivables` | Resumo do dia (dia anterior e seguinte, imprimível; "Recebido (bruto)", "Estornado" e "Líquido" e as contas canceladas à parte, #216) e contas a receber por atraso (cada faixa leva às contas dela) |
+| `daily`, `receivables` | Resumo do dia (dia anterior e seguinte, imprimível; "Recebido (bruto)", "Estornado" e "Líquido" e as contas canceladas à parte, #216) e "A receber por atraso" (cada faixa leva às contas a receber dela; #229) |
 | `receipts_report`, `receipts_report_csv` | Recebimentos por período (#216): "De" e "Até" no endereço (só datas, nada do paciente; este mês sem período), os atalhos "Este mês" e "Mês passado", bruto, estornado e líquido, as quebras por forma, profissional e tipo de atendimento, as contas emitidas e as canceladas, e os pagamentos do período (data, conta, forma, situação, profissional, tipo, valor; imprimível). "Exportar CSV" baixa as mesmas linhas e totais, separados por ponto e vírgula, com vírgula decimal e UTF-8 com BOM, sem nome nem CPF do paciente (o código da conta identifica a linha), com o nome de arquivo `recebimentos-<início>-a-<fim>.csv`; uma célula que começaria uma fórmula vai com apóstrofo. Período inválido: o erro no campo e status 400, também no CSV |
 | `patient_section` | Aba "Financeiro" do paciente: contas e saldo |
 | `setup` | Configuração inicial (administradores), só enquanto não há caixa: com o caixa criado, o `GET` leva a `desks`, e o envio repetido é recusado (`Conflict("already_set_up")`), sem segundo caixa (#219). Enviada, volta à lista "Configuração da clínica" com o próximo passo, ou ao caixa quando era o último |
 | `desks` | Os caixas e as tabelas de preços que existem (#219): quem recebe e quem só consulta cada caixa (pelas concessões do registro, com o nome do grupo ou da pessoa), a tabela que ele usa, quem altera os preços e "Renomear" (`rename_desk`, com CAS); só quem tem `access.manage` (`managed_desks`), os outros recebem 404; sem caixa, leva a `setup` |
+| `bills`, `bills_generate`, `bill_new`, `bill` | Contas a pagar (#231): filtro de situação ("A pagar", em aberto ou parcial), vencimento e categoria no endereço, atalhos "Vencidas" e "Vencem em 7 dias", busca pelo número por POST, o aviso das recorrentes a gerar com "Gerar as próximas" (só POST); nova conta com fornecedor, categoria, valor total, vencimento, parcelas, emissão, número do documento e linha digitável; a conta com as parcelas da série, os pagamentos (estornar na linha), pagar, o boleto e a nota (anexar e baixar) e cancelar com confirmação e motivo. O arquivo é guardado como `conta-<código>.<extensão>`, nunca com o nome enviado (#233). Quem não lê a carteira recebe 404 em todas |
+| `suppliers`, `supplier` | Fornecedores: lista, busca por nome, CPF ou CNPJ por POST, cadastro; o fornecedor com as contas dele, alterar, desativar e reativar |
+| `recurrences`, `recurrence` | Contas recorrentes: lista e inclusão; a recorrente com as contas geradas, pausar, retomar e encerrar |
+| `payables_report` | A pagar por vencimento (#234): cada faixa leva às contas dela |
+| `bill_payments_report`, `bill_payments_report_csv` | Pagamentos por período (#234), no formato dos recebimentos: atalhos de mês, totais, quebras e linhas; CSV `pagamentos-<início>-a-<fim>.csv` |
+| `payables_setup`, `screen_payables` | O passo "Contas a pagar" da configuração (administradores) e o cartão de Configurações → Apps |
 | `screen_desks`, `screen_prices` | Entradas dos cartões "Caixa e livro contábil" e "Tabela de preços" em Configurações → Apps (#182): o núcleo exige `apps.manage` e as rotas só redirecionam para `desks` (#219) e `prices`, que continuam com a autorização delas (só `GET`) |
 
 **Formulários e leitura (#162).** A configuração e o pagador da conta nova têm seções com título; os formulários de cartão (abrir, movimentar e fechar o caixa, receber, item de preço, linhas da conta) têm um grupo sem título na grade de 12 colunas, porque o cartão já os nomeia. A conta lê o pagador e o CPF ou CNPJ dele na seção Pagador, com "—" no vazio; cada pagamento com cartão mostra o código de autorização. A sessão de caixa lê a abertura e o fechamento nos campos dos formulários e mantém o resumo de valores embaixo.
@@ -162,10 +189,15 @@ Em `/api/v1/o/<org>/apps/med_finance/`, valores em centavos:
 | `GET charges/<id>/` | A conta com os itens, com `ETag` | `finance:read` |
 | `GET charges/<id>/payments/`, `POST charges/<id>/payments/` | Pagamentos; receber exige `Idempotency-Key` e `If-Match` com a revisão da conta (`method`, `amount`, `installments`, `authorization_code`) | `finance:read`; `finance:write` |
 | `GET receipts/<id>/` | O recibo | `finance:read` |
+| `GET bills/?status=&outstanding=&due_from=&due_to=&supplier=&category=&cursor=&page_size=` | Contas a pagar (`BillInfo`, #235) | `finance:read` |
+| `POST bills/` | Lança uma conta a pagar, ou as parcelas (`results`); exige `Idempotency-Key`; campos `supplier`, `description`, `category`, `amount`, `due_date`, `issue_date`, `installments`, `document_number`, `barcode`, `note` | `finance:write` |
+| `GET bills/<id>/` | A conta a pagar com os pagamentos, com `ETag` | `finance:read` |
+| `GET bills/<id>/payments/`, `POST bills/<id>/payments/` | Pagamentos; pagar exige `Idempotency-Key` e `If-Match` com a revisão da conta (`method`, `amount`, `interest_amount`, `discount_amount`, `paid_on`) | `finance:read`; `finance:write` |
+| `GET suppliers/?active=` | Fornecedores (a busca por nome ou documento fica nas páginas) | `finance:read` |
 
-Toda rota aceita a sessão do navegador e o token de um cliente fora dele (o access token OIDC de um cliente nativo, como o Medvita Desktop, ou um token `skt_`) nos métodos da coluna "Token", com as mesmas respostas, filtros, `ETag`, `If-Match` e `Idempotency-Key` da sessão. O escopo só restringe: o serviço autoriza o papel da pessoa como para a sessão, e um token com o escopo continua sem ver o que o papel não alcança. O token amplo (`openid profile email`) leva todos os escopos; um cliente que o operador limitou (`native_client register --scope`) precisa do escopo da coluna e do escopo de tabela do contêiner que o serviço autoriza (`med_finance.pricelist:read` e `med_finance.cashdesk:read`, e as ações de escrita do caixa para cobrar e receber). Sem o escopo, a resposta é 403 `permission_denied` ("O token não tem o escopo exigido."); método fora da coluna é 403 `token_not_allowed`. Cada operação aparece no `/api/v1/openapi.json` só para quem pode chamá-la.
+Toda rota aceita a sessão do navegador e o token de um cliente fora dele (o access token OIDC de um cliente nativo, como o Medvita Desktop, ou um token `skt_`) nos métodos da coluna "Token", com as mesmas respostas, filtros, `ETag`, `If-Match` e `Idempotency-Key` da sessão. O escopo só restringe: o serviço autoriza o papel da pessoa como para a sessão, e um token com o escopo continua sem ver o que o papel não alcança. O token amplo (`openid profile email`) leva todos os escopos; um cliente que o operador limitou (`native_client register --scope`) precisa do escopo da coluna e do escopo de tabela do contêiner que o serviço autoriza (`med_finance.pricelist:read` e `med_finance.cashdesk:read`, e as ações de escrita do caixa para cobrar e receber; `med_finance.payablewallet:read` e as de escrita dela nas contas a pagar). Sem o escopo, a resposta é 403 `permission_denied` ("O token não tem o escopo exigido."); método fora da coluna é 403 `token_not_allowed`. Cada operação aparece no `/api/v1/openapi.json` só para quem pode chamá-la.
 
-Campo fora da lista é 400; conta ou recibo sem acesso ou de outra organização é 404.
+Campo fora da lista é 400; conta, conta a pagar ou recibo sem acesso ou de outra organização é 404.
 
 ## Acceptance
 
@@ -187,3 +219,13 @@ Campo fora da lista é 400; conta ou recibo sem acesso ou de outra organização
 - O Financeiro lê a agenda, não marca, remarca nem cancela, e vê os atendimentos realizados sem conta (sem canceladas, faltas, convênio nem outra organização); "Gerar a conta" cria a conta ligada.
 - Pelas páginas, a recepção abre o caixa, cria a conta, recebe em dois meios, imprime o recibo, faz sangria e fecha o caixa com diferença.
 - Um pagamento Pix de paciente com CPF devolve emitente, profissional, pagador, beneficiário e descrição por `fiscal_data`; com o caixa do profissional, o emitente é o CPF do profissional; quem não lê o caixa e a organização B recebem `NotFound`; o estorno aparece marcado; o payload dos eventos não ganha dado.
+- As páginas, a aba e os títulos do lado do paciente dizem "Contas a receber" e "conta a receber"; o relatório de atraso é "A receber por atraso"; "Nova conta a receber" é ação da lista; endereços, API, modelo e eventos não mudam (#229).
+- O passo "Contas a pagar" cria a carteira com as contas de despesa e do cartão de crédito no livro, é idempotente e só o administrador o faz; o Financeiro lê e lança, a Recepção, o profissional e a organização B não veem a carteira, a aba nem as páginas (404).
+- O fornecedor com CPF ou CNPJ inválido ou já cadastrado é recusado; desativado, não recebe conta nova.
+- A conta a pagar vira título a pagar sem nome nem documento do fornecedor; três parcelas de R$ 1.000,00 saem R$ 333,33, R$ 333,33 e R$ 333,34, mês a mês, e a do dia 31 cai no último dia de fevereiro.
+- Um pagamento parcial pelo Pix com juros baixa o título com os juros; o estorno reabre; a conta com pagamento não se cancela; cancelar exige o motivo e cancela o título.
+- O pagamento em dinheiro exige o caixa aberto, recusa acima do esperado, reduz o esperado da sessão e o estorno o devolve.
+- A recorrência gera as contas dos próximos 30 dias uma vez só; pausada ou encerrada, não gera.
+- O boleto em PDF é anexado com o código da conta no nome e baixado por quem lê a carteira; tipo errado é recusado.
+- As faixas de "A pagar por vencimento" levam às contas delas; os pagamentos por período somam principal, juros, desconto e estorno, as quebras somam a saída líquida e o CSV traz as mesmas linhas.
+- Os eventos das contas a pagar levam só identificadores, código, situação e valores.

@@ -1,0 +1,13 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Fornecedor" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:suppliers' organization_id %}">{% translate "Fornecedores" %}</a></p><h1>{{ supplier.name }}</h1><p class="page-description">{% if supplier.is_active %}{{ "active"|finance_state:"supplier_status"|status_badge:_("Ativo") }}{% else %}{{ "inactive"|finance_state:"supplier_status"|status_badge:_("Inativo") }}{% endif %}{% if supplier.document %} · <span translate="no">{{ supplier.document }}</span>{% endif %}</p></div>
+{% if writable and supplier.is_active %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_finance:bill_new' organization_id %}?supplier={{ supplier.sysid }}">{% med_action_icon "plus" "size-4" %}{% translate "Nova conta a pagar" %}</a></nav>{% endif %}</div>
+{% with section="payables" %}{% include "med_finance/_nav.html" %}{% endwith %}
+<h2 class="section-heading">{% translate "Contas a pagar" %}</h2>
+{% with bills=bills empty_message=_("Nenhuma conta deste fornecedor.") %}{% include "med_finance/_bill_rows.html" %}{% endwith %}
+{% if writable %}
+<section class="card max-w-3xl mb-6" aria-labelledby="edit-heading"><h2 class="section-heading" id="edit-heading">{% translate "Dados do fornecedor" %}</h2><p class="helptext mb-4">{% translate "As contas já lançadas não mudam." %}</p><form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ supplier.revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar o fornecedor" %}</button></div></form></section>
+<form method="post" class="mb-6">{% csrf_token %}<input type="hidden" name="revision" value="{{ supplier.revision }}">{% if supplier.is_active %}<input type="hidden" name="active" value="0"><p class="helptext mb-2">{% translate "Um fornecedor desativado não recebe conta nova; as já lançadas continuam." %}</p><button type="submit" class="btn btn-danger-outline">{% translate "Desativar o fornecedor" %}</button>{% else %}<input type="hidden" name="active" value="1"><button type="submit" class="btn btn-secondary">{% translate "Reativar o fornecedor" %}</button>{% endif %}</form>
+{% else %}{% include "skeleton/web/components/value-grid.html" with form=form %}{% endif %}
+{% endblock %}
