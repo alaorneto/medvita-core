@@ -537,7 +537,8 @@ def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, 
         tuesday = ready.monday + timedelta(days=1)
         current = detail(ready, appointment).appointment
         tuesday_session = "walk_in:" + at(ready, 8, day=tuesday).isoformat()
-        html = assert_safe(client.get(page, {"day": tuesday.isoformat()}))
+        reschedule = url(ready, "reschedule", appointment.sysid)
+        html = assert_safe(client.get(reschedule, {"day": tuesday.isoformat()}))
         sessions = re.findall(r'name="slot" value="walk_in:([^"]+)"', html)
         # The walk-in period is a choice of the same picker.
         assert [datetime.fromisoformat(value) for value in sessions] == [at(ready, 8, day=tuesday)]
@@ -572,6 +573,6 @@ def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, 
         response = client.post(url(ready, "transition", appointment.sysid, "check_in"), {"revision": current.revision})
         assert response.status_code == 302 and response["Location"] == page
         html = assert_safe(client.get(page))
-        assert "Chegada registrada: chegada nº 1." in html and "reschedule-heading" not in html
+        assert "Chegada registrada: chegada nº 1." in html and url(ready, "reschedule", appointment.sysid) not in html
         assert re.search(r"<dt>Chegada nº</dt><dd>1</dd>", html) and "Tirar a prioridade" in html
         assert mark(False).status_code == 302 and not detail(ready, appointment).is_priority
