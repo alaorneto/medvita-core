@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.5.1](https://github.com/alaorneto/medvita-core/compare/v0.5.0...v0.5.1) — 2026-12-02
+
+### Correções
+
+- Esconder o nome ao lado do logo do tema Medvita também com esquema de cores forçado ([#226](https://github.com/alaorneto/medvita-core/issues/226)) — PR [#227](https://github.com/alaorneto/medvita-core/pull/227)
+
 ## [0.5.0](https://github.com/alaorneto/medvita-core/compare/v0.4.0...v0.5.0) — 2026-12-02
 
 ### ⚠ Mudanças incompatíveis
