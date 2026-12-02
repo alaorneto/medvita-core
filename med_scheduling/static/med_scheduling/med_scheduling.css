@@ -184,3 +184,24 @@
 .patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
 .patient-highlights .stat { padding: 0.5rem 0.75rem; }
 .patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
+
+/* #221: a row of tabs wider than the screen says there is more: a shadow at the edge where a tab is
+   hidden, on either side, and none when every tab fits. The covers scroll with the tabs (local) and
+   hide the shadows (scroll) at the ends; no script, any browser, with or without the Medvita theme. */
+.link-tabs {
+  background:
+    linear-gradient(to right, var(--color-canvas) 40%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-canvas) 40%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) left center / 1rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) right center / 1rem 100% no-repeat scroll;
+}
+/* #221: on a phone the schedules of the day come one under the other; the jump list above them opens
+   each one (anchor links, no script). From 640 px they stand side by side and the list leaves. */
+.board-jump { margin: 0 0 1rem; }
+.board-jump ul { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.board-jump a { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 0.875rem; border: 1px solid var(--color-default-medium); border-radius: 999px; text-decoration: none; }
+.board-jump a:focus-visible { outline: 2px solid var(--color-focus, var(--color-brand)); outline-offset: 2px; }
+.board-head h2 { scroll-margin-top: 6rem; } /* Clear of the sticky header of the core. */
+@media (min-width: 40rem) {
+  .board-jump { display: none; }
+}

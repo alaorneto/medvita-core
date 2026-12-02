@@ -526,3 +526,16 @@ def test_who_does_not_manage_the_schedule_neither_sees_nor_changes_the_duration(
         assert other.post(address, slot_fields(ready, 15)).status_code == 404
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 30
+
+
+def test_on_a_phone_the_day_jumps_to_each_schedule(ready):
+    """#221: the schedules of the day come one under the other on a phone; a list above opens each one."""
+    assert "board-jump" not in day_page(ready)  # One schedule: nothing to jump to.
+    second_schedule(ready)
+    html = day_page(ready)
+    jump = html.split('<nav class="board-jump', 1)[1].split("</nav>", 1)[0]
+    targets = re.findall(r'href="#(schedule-[0-9a-f-]+)"', jump)
+    assert len(targets) == 2 and all(f'id="{target}"' in html for target in targets)
+    # From 640 px the schedules stand side by side and the list leaves; no script either way.
+    css = CSS.read_text(encoding="utf-8")
+    assert ".board-jump { display: none; }" in css.split("@media (min-width: 40rem) {")[-1]

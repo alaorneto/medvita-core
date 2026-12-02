@@ -163,3 +163,78 @@ def test_each_rule_catches_what_it_is_for():
     assert searches_in_the_address('<form method="get"><select name="status"></select></form>') == []
     assert hard_colours(".x { color: #dc2626; } /* #124 */") == ["#dc2626"]
     assert hard_colours(".x { color: var(--color-fg-danger); } /* issue #124 */") == []
+
+
+# ------------------------------------------------------------------ narrow screens (#221)
+
+
+def header_order(html: str) -> list[str]:
+    head = html.split("<thead>", 1)[1].split("</thead>", 1)[0]
+    return [
+        re.sub(r"\{%\s*translate\s*\"([^\"]+)\"\s*%\}", r"\1", cell)
+        for cell in re.findall(r"<th[^>]*>(.*?)</th>", head)
+    ]
+
+
+def css_block(css: str, selector: str) -> str:
+    """The declarations of the first rule whose selector is exactly ``selector``."""
+    match = re.search(re.escape(selector) + r"\s*\{(?P<body>[^}]*)\}", COMMENT.sub("", css))
+    return match.group("body") if match else ""
+
+
+@pytest.mark.parametrize("app", APPS)
+def test_a_row_of_tabs_says_there_are_more_past_the_edge(app):
+    """At 375 px the tabs of every app show a shadow where a tab is hidden, with or without the theme."""
+    css = (ROOT / app / "static" / app / f"{app}.css").read_text(encoding="utf-8")
+    tabs = css_block(css, ".link-tabs")
+    # The covers scroll with the tabs and the shadows stay at the edges: a shadow only where a tab hides.
+    assert tabs.count("no-repeat local") == 2 and tabs.count("no-repeat scroll") == 2
+    assert "var(--color-canvas)" in tabs and hard_colours(tabs) == []
+
+
+def test_the_column_that_matters_comes_before_the_ones_that_can_scroll():
+    """At ~800 px the situation of a result and the balance of a charge are never the columns cut off."""
+    results = (ROOT / "med_records/templates/med_records/_lab_results_rows.html").read_text(encoding="utf-8")
+    assert header_order(results) == ["Marcador", "Resultado", "Situação", "Faixa de referência"]
+    entry = (ROOT / "med_records/templates/med_records/lab_results_edit.html").read_text(encoding="utf-8")
+    assert header_order(entry) == ["Marcador", "Valor", "Qualitativo ou observação", "Situação", "Faixa de referência"]
+    charges = (ROOT / "med_finance/templates/med_finance/_charge_rows.html").read_text(encoding="utf-8")
+    assert header_order(charges) == ["Conta", "Paciente", "Situação", "Saldo", "Total", "Vencimento"]
+    # Each cell keeps the label it shows on a phone, in the order of the head.
+    for html in (results, entry, charges):
+        labels = re.findall(r'<t[dh][^>]*data-label="\{% translate "([^"]+)" %\}"', html.split("<tbody>", 1)[1])
+        assert labels == header_order(html)
+
+
+def test_the_closing_of_the_desk_keeps_whole_words_below_1024_px():
+    desk = (ROOT / "med_finance/templates/med_finance/desk.html").read_text(encoding="utf-8")
+    assert re.search(r"<form [^>]*session_close[^>]*class=\"card mb-6 desk-close\"", desk)
+    css = COMMENT.sub("", (ROOT / "med_finance/static/med_finance/med_finance.css").read_text(encoding="utf-8"))
+    narrow = css.split("@media (max-width: 63.99rem) {", 1)[1].split("}", 1)[0]
+    assert ".desk-close .form-grid" in narrow and "span 6 / span 6" in narrow
+    assert "overflow-wrap: normal" in css_block(css, ".desk-close label, .desk-close .form-field-note")
+
+
+def test_the_setup_steps_are_a_list_at_any_width():
+    """At 375 px the steps of the clinic setup come one under the other, never a row that scrolls."""
+    page = (ROOT / "med_patients/templates/med_patients/clinic_setup.html").read_text(encoding="utf-8")
+    assert '<ol class="setup-steps' in page and "link-tabs" not in page
+    css = (ROOT / "med_patients/static/med_patients/med_patients.css").read_text(encoding="utf-8")
+    assert "list-style: none" in css_block(css, ".setup-steps")
+    assert "flex-wrap: wrap" in css_block(css, ".setup-steps > li")
+
+
+def test_nothing_new_asks_for_a_script():
+    """The jump list of the day, the tabs' shadows and the orders above are markup and CSS only."""
+    for path in (
+        "med_scheduling/templates/med_scheduling/day.html",
+        "med_finance/templates/med_finance/desk.html",
+        "med_finance/templates/med_finance/_charge_rows.html",
+        "med_records/templates/med_records/_lab_results_rows.html",
+        "med_patients/templates/med_patients/list.html",
+    ):
+        assert "<script" not in (ROOT / path).read_text(encoding="utf-8"), path
+    day = (ROOT / "med_scheduling/templates/med_scheduling/day.html").read_text(encoding="utf-8")
+    assert (
+        '<a href="#schedule-{{ column.schedule.sysid }}">' in day and 'id="schedule-{{ column.schedule.sysid }}"' in day
+    )

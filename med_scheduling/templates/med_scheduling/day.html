@@ -7,6 +7,7 @@
 {% if scope.options %}<div class="mb-4">{% include "skeleton/web/components/segmented.html" with label=_("Agendas mostradas") options=scope.options %}</div>{% endif %}
 {% if not columns %}{% url 'med_scheduling:schedules' organization_id as schedules_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhuma agenda para mostrar.") action_url=schedules_url action_label=_("Ver as agendas") %}{% else %}
 {% comment %}The board (#135): the rows are steps of the day (``board.step`` minutes) shared by every column; each item takes its rows by class (br-<first row>, bs-<rows>), computed in views._board. On a phone each column is a list in the order of the rows.{% endcomment %}
+{% if columns|length > 1 %}<nav class="board-jump med-scheduling-no-print" aria-label="{% translate "Ir para a agenda" %}"><p class="helptext">{% translate "Ir para a agenda:" %}</p><ul>{% for column in columns %}<li><a href="#schedule-{{ column.schedule.sysid }}">{{ column.schedule.name }}</a></li>{% endfor %}</ul></nav>{% endif %}
 <div class="board-scroll"><div class="day-board board-step-{{ board.step|default:15 }}">
 {% if board.rows %}<div class="board-axis bs-{{ board.span }}" aria-hidden="true">{% for hour in board.hours %}<span class="board-hour br-{{ hour.row }} bs-{{ hour.span }}">{{ hour.label }}</span>{% endfor %}</div>{% endif %}
 {% for column in columns %}<section class="board-column bs-{{ board.span }}" aria-labelledby="schedule-{{ column.schedule.sysid }}">

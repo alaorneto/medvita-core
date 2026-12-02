@@ -47,3 +47,14 @@
 .patient-highlights .stat { padding: 0.5rem 0.75rem; }
 .patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
 .setup-step-action { margin-inline-start: auto; }
+
+/* #221: a row of tabs wider than the screen says there is more: a shadow at the edge where a tab is
+   hidden, on either side, and none when every tab fits. The covers scroll with the tabs (local) and
+   hide the shadows (scroll) at the ends; no script, any browser, with or without the Medvita theme. */
+.link-tabs {
+  background:
+    linear-gradient(to right, var(--color-canvas) 40%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-canvas) 40%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) left center / 1rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) right center / 1rem 100% no-repeat scroll;
+}
