@@ -37,7 +37,7 @@ O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do
 
 **`Room`** (derivada do consultório): `name`, `kind` (`room`, `equipment`), `is_active`. Duas salas ativas do consultório não têm o mesmo nome, sem diferença de caixa e com os espaços juntados (`services.room_key`: "consultório 1 " é "Consultório 1"); `add_room` e `update_room` recusam no campo `name`, com o consultório travado, e a sala inativa libera o nome (reativá-la sobre o de outra ativa é recusado) (#211).
 
-**`AppointmentType`** (derivada do consultório): `code` (minúsculas, único no consultório entre os vivos, imutável), `name`, `duration_minutes` (5 a 480, a duração padrão), `payment_kind` (`private`, `insurance`, `courtesy`; padrão `private`), `modality` (`in_person`, presencial, ou `telehealth`, teleconsulta; padrão `in_person`), `color` (uma de oito chaves fixas, pintada pelo CSS da app), `billing_code`, `requires_room`, `is_active`. "Particular", "Unimed" e "Retorno Unimed" são tipos: o tipo diz como a consulta é paga e quanto dura; não há cadastro de convênios à parte.
+**`AppointmentType`** (derivada do consultório): `code` (minúsculas, único no consultório entre os vivos, imutável), `name`, `duration_minutes` (5 a 480, a duração padrão), `payment_kind` (`private`, `insurance`, `courtesy`; padrão `private`), `modality` (`in_person`, presencial, ou `telehealth`, teleconsulta; padrão `in_person`), `color` (uma de oito chaves fixas, pintada pelo CSS da app), `billing_code`, `requires_room`, `is_active`. O formulário explica os dois códigos (#219): `code` identifica o tipo na agenda e não tem ligação com o preço; `billing_code` é o código do item da tabela de preços do financeiro que a consulta cobra. "Particular", "Unimed" e "Retorno Unimed" são tipos: o tipo diz como a consulta é paga e quanto dura; não há cadastro de convênios à parte.
 
 **`Schedule`** (contêiner): `practice`, `name`, `professional` ou `room` (pelo menos um), `calendar` (o calendário compartilhado do `skeleton_calendar` que projeta a agenda; imutável), `slot_minutes` (5 a 120), `booking_horizon_days` (1 a 730), `is_active`, e os grupos e pessoas com que a agenda foi compartilhada (`writer_groups`, `reader_groups`, `writer_users`).
 
@@ -203,7 +203,7 @@ Em `/o/<org>/apps/med_scheduling/` (nomes `med_scheduling:<nome>`); toda leitura
 | `calendar-subscribe` | `calendars/<id>/subscribe/` (só `GET`): leva à página do núcleo em que a pessoa cria o link de assinatura só daquele calendário; 404 para quem não o lê |
 | `period-edit`, `period-remove` | Alterar um período da grade semanal; tirá-lo da grade (só `POST`) |
 | `day-exception` | Alterar um dia de uma agenda (`schedules/<id>/day/?date=<AAAA-MM-DD>`): os períodos daquele dia, a conferência das consultas que mudam e a volta à grade semanal |
-| `setup` | Configuração inicial (administradores) |
+| `setup` | Configuração inicial (administradores); enviada, volta à lista "Configuração da clínica" com o próximo passo, ou à configuração da agenda quando era o último (#219) |
 | `screen_practice` | Entrada do cartão "Consultório" em Configurações → Apps (#182): o núcleo exige `apps.manage` e a rota só redireciona para `settings`, que continua aberta a quem lê o consultório (só `GET`) |
 | `patient_section` | Aba "Consultas" da página do paciente |
 

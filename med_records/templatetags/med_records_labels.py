@@ -9,6 +9,7 @@ from django import template
 from ..models import (
     AccessLog,
     Allergy,
+    Archive,
     Encounter,
     EntryTemplate,
     LabCategory,
@@ -27,6 +28,7 @@ CHOICES = {
     "allergy_status": Allergy.Status,
     "medication_status": Medication.Status,
     "access_action": AccessLog.Action,
+    "archive_kind": Archive.Kind,
     "template_kind": EntryTemplate.Kind,
     "encounter_kind": Encounter.Kind,
     "lab_category": LabCategory,

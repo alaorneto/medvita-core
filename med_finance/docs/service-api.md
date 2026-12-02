@@ -184,6 +184,14 @@ Issue the receipt of a payment (one per payment), numbered per year without gaps
 - **Erros:** NotFound; Forbidden; Conflict("reversed") para pagamento estornado.
 - **Efeitos:** grava o recibo, pede o número depois de validar tudo, sela e publica ``receipt_issued`` (sem nome nem documento). Repetir devolve o mesmo recibo.
 
+#### `managed_desks(*, actor) -> tuple[DeskInfo, ...]`
+
+The cash desks of the organization for whom manages their access (#219), the default first.
+
+- **Autorização:** a capacidade ``access.manage`` e leitura de cada caixa.
+- **Erros:** Forbidden sem a capacidade.
+- **Efeitos:** nenhum.
+
 #### `open_session(*, actor, desk_id=None, opening_amount=0, idempotency_key) -> SessionInfo`
 
 Open a session of the cash desk with the cash in the drawer.
@@ -303,6 +311,14 @@ Remove a line of a draft charge, with CAS on the charge.
 - **Autorização:** alteração no caixa.
 - **Erros:** NotFound; Forbidden; Conflict("not_draft") ou Conflict("stale_revision").
 - **Efeitos:** exclusão lógica do item e novo total.
+
+#### `rename_desk(*, actor, desk_id, name, expected_revision) -> DeskInfo`
+
+Rename a cash desk, with CAS (#219); its book, accounts and access stay as they are.
+
+- **Autorização:** a capacidade ``access.manage`` e alteração do caixa.
+- **Erros:** Forbidden; NotFound para caixa inexistente, de outra organização ou ilegível; InvalidInput para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+- **Efeitos:** grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
 
 #### `reverse_payment(*, actor, payment_id, reason, expected_revision, void_receipt=False) -> PaymentInfo`
 

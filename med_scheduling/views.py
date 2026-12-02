@@ -3841,8 +3841,7 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Agenda configurada."))
-                return redirect("med_scheduling:settings", organization_id)
+                return _after_setup(request, organization_id, gettext("Agenda configurada."), "med_scheduling:settings")
     return render(
         request, "med_scheduling/setup.html", _context(request, organization_id, "settings", form=form), status=status
     )
@@ -3910,3 +3909,18 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
             ],
         ),
     )
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
+    try:
+        progress = PatientService().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)

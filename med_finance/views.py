@@ -16,6 +16,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext, gettext_lazy
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
@@ -1478,6 +1479,10 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     if "access.manage" not in AccessService().capabilities(actor=request.user):
         raise Http404
+    if request.method != "POST" and _service().managed_desks(actor=request.user):
+        # #219: the first form only while nothing exists; afterwards the page of what exists.
+        messages.info(request, gettext("O financeiro já está configurado. Este é o caixa da clínica."))
+        return redirect("med_finance:desks", organization_id)
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = finance_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, finance_forms.SetupForm)
@@ -1505,19 +1510,126 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Financeiro configurado."))
-                return redirect("med_finance:desk", organization_id)
+                return _after_setup(request, organization_id, gettext("Financeiro configurado."), "med_finance:desk")
     return render(request, "med_finance/setup.html", _context(organization_id, form=form), status=status)
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
+    try:
+        progress = PatientService().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)
+
+
+def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[list[str], list[str]]:
+    """Who changes and who only reads a record, by name: groups, people and roles (#219)."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.identity import IdentityService
+    from skeleton.service_api.organizations import OrganizationService
+
+    grants = AccessService().record_grants(actor=request.user, table_key=table_key, record_id=record_id)
+    groups = {item.sysid: item.name for item in OrganizationService().groups(actor=request.user, page_size=100).items}
+    user_ids = tuple({item.membership_user_id for item in grants if item.membership_user_id is not None})
+    people = (
+        {item.sysid: item.display_name for item in IdentityService().people(actor=request.user, user_ids=user_ids)}
+        if user_ids
+        else {}
+    )
+
+    def name(grant: Any) -> str:
+        if grant.group_id is not None:
+            return groups.get(grant.group_id, gettext("Grupo indisponível"))
+        if grant.membership_user_id is not None:
+            return people.get(grant.membership_user_id, gettext("Pessoa indisponível"))
+        return gettext("Um papel")
+
+    by_action: dict[str, list[str]] = {"read": [], "update": []}
+    for grant in grants:
+        if grant.action in by_action and name(grant) not in by_action[grant.action]:
+            by_action[grant.action].append(name(grant))
+    writers = sorted(by_action["update"], key=str.casefold)
+    readers = sorted((item for item in by_action["read"] if item not in writers), key=str.casefold)
+    return writers, readers
+
+
+@never_cache
+@clinic_page()
+def desks_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The cash desks and price lists that exist (#219): who receives, who only reads, and the desk's name.
+
+    Only who manages the access (``managed_desks``); without a desk yet, the first form of the setup.
+    A POST renames one desk, with its revision as CAS.
+    """
+    try:
+        desks = _service().managed_desks(actor=request.user)
+    except Forbidden:
+        raise Http404 from None
+    if not desks:
+        return redirect("med_finance:setup", organization_id)
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                _service().rename_desk(
+                    actor=request.user,
+                    desk_id=_uuid_or_404(request.POST.get("desk") or ""),
+                    name=(request.POST.get("name") or "").strip(),
+                    expected_revision=_posted_revision(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        except Conflict as error:
+            messages.error(request, conflict_text(error))
+        else:
+            messages.success(request, gettext("Caixa renomeado."))
+        return redirect("med_finance:desks", organization_id)
+    lists = {item.sysid: item for item in _service().price_lists(actor=request.user)}
+    desk_rows = []
+    for desk in desks:
+        writers, readers = _grantees(request, "med_finance.cashdesk", desk.sysid)
+        price_list = lists.get(desk.price_list_id)
+        desk_rows.append(
+            {"desk": desk, "writers": writers, "readers": readers, "price_list": price_list.name if price_list else ""}
+        )
+    list_rows = [
+        {"price_list": item, "writers": _grantees(request, "med_finance.pricelist", item.sysid)[0]}
+        for item in lists.values()
+    ]
+    return render(request, "med_finance/desks.html", _context(organization_id, desks=desk_rows, price_lists=list_rows))
+
+
+def _uuid_or_404(value: Any) -> UUID:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError):
+        raise Http404 from None
+
+
+def _posted_revision(request: HttpRequest) -> int:
+    try:
+        return int(request.POST.get("expected_revision") or "")
+    except ValueError:
+        return 0
 
 
 @require_GET
 def desks_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The setup of the cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
+    """The cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
 
     The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
+    own authorization and the app's activation, so declaring the screen changes no page. Since #219
+    it opens what exists (``desks``), which sends to the first form only while nothing exists.
     """
-    return redirect("med_finance:setup", organization_id)
+    return redirect("med_finance:desks", organization_id)
 
 
 @require_GET

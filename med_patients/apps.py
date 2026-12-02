@@ -41,3 +41,6 @@ class MedPatientsConfig(AppConfig):
         from .registration import register_token_scopes
 
         register_token_scopes()
+        from .widgets import register_widgets
+
+        register_widgets()

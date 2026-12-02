@@ -2746,6 +2746,23 @@ class RecordsService(ServiceAPI):
             writable = set()
         return tuple(archive_info(row, writable=row.pk in writable) for row in rows[:200])
 
+    @service_method(read_only=False, since="0.5.0")
+    def rename_archive(self, *, actor: Any, archive_id: UUID, name: str, expected_revision: int) -> ArchiveInfo:
+        """Rename a clinical archive, with CAS (#219): the page of the archives that exist.
+
+        Only the archive's name, never a chart; the access stays as it is.
+        Autorização: a capacidade ``access.manage`` e alteração do arquivo.
+        Erros: Forbidden; NotFound para arquivo inexistente, de outra organização ou ilegível;
+        InvalidInput para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+        Efeitos: grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+        """
+        clean = _name(name)
+        common.require_access_manager(actor)
+        archive = _archive(actor, archive_id, write=True)
+        common.check_revision(archive, expected_revision)
+        common.apply_changes(archive, {"name": clean})
+        return archive_info(archive, writable=True)
+
     # ------------------------------------------------------------------ charts
 
     @service_method(read_only=False, since="0.1.0")

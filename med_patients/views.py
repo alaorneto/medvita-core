@@ -1009,8 +1009,9 @@ def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Cadastro de pacientes configurado."))
-                return redirect("med_patients:list", organization_id)
+                return _after_setup(
+                    request, organization_id, gettext("Cadastro de pacientes configurado."), "med_patients:list"
+                )
     return render(request, "med_patients/setup.html", {"organization_id": organization_id, "form": form}, status=status)
 
 
@@ -1379,23 +1380,60 @@ def patient_anonymize(request: HttpRequest, organization_id: UUID, patient_id: U
 
 @clinic_page()
 def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The clinic setup list: each step is the setup page of the app that owns it (administrators only)."""
+    """The clinic setup list: each step is the setup page of the app that owns it (administrators only).
+
+    #219: the count of what is done, the first pending step as the main button ("Próximo passo") and
+    the others as buttons too; a done step opens what exists (its setup page leads to the management
+    of it). The Medvita brand is a reminder below the steps while the instance shows another brand:
+    the platform's administrator turns the theme on, never the clinic.
+    """
     try:
         steps = _service().setup_steps(actor=request.user)
     except Forbidden:
         raise Http404 from None
+    following = next((step.code for step in steps if not step.done), "")
     rows = []
     for step in steps:
         try:
             url = reverse(step.url_name, args=(organization_id,))
         except NoReverseMatch:
             url = ""
-        rows.append({"step": step, "url": url})
+        rows.append({"step": step, "url": url, "next": step.code == following})
     return render(
         request,
         "med_patients/clinic_setup.html",
-        {"organization_id": organization_id, "rows": rows, "done": all(row["step"].done for row in rows)},
+        {
+            "organization_id": organization_id,
+            "rows": rows,
+            "done": all(row["step"].done for row in rows),
+            "done_count": sum(1 for row in rows if row["step"].done),
+            "next_row": next((row for row in rows if row["next"]), None),
+            "brand_name": MEDVITA_BRAND,
+        },
     )
+
+
+# The product name the Medvita theme gives the instance (themes/medvita/theme.json, "brand").
+MEDVITA_BRAND = "Medvita"
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After a step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``.
+
+    Who sent a setup page manages the access, so the progress answers; the last step says the
+    setup is complete and goes, as before, to the app's own page.
+    """
+    try:
+        progress = _service().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)
 
 
 @require_GET

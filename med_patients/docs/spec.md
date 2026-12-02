@@ -12,6 +12,10 @@ O paciente é um registro da organização, nunca um usuário. Esta app guarda i
 
 Por ser a app que toda instalação da suíte tem, `med_patients` carrega o tema Medvita da instância em `themes/medvita/` (`runtime.instance_themes`, `id` `io.medvita.patients.theme.medvita`). É dado estático validado pelo núcleo, sem código da app: aparece em `/platform/appearance/` como tema da app, o administrador da plataforma o ativa, e a desinstalação da app o tira do catálogo. `tests/test_theme.py` roda `assert_app_themes_valid` e confere que o CSS não fixa token de marca, para a cor de uma clínica continuar vencendo. O `README.md` do diretório diz a origem de cada arquivo.
 
+### Configuração da clínica (#219)
+
+A lista "Configuração da clínica" junta os passos que as apps ativas registram (`register_setup_step`), em ordem. `setup_steps` diz o estado de cada um e `setup_progress` quantos estão feitos e o primeiro pendente (capacidade `access.manage`). Cada app, ao terminar a própria configuração inicial, volta à lista com "<Passo> configurado. Próximo passo: <nome>."; o último passo diz que a configuração está completa e leva à página da app. O quadro `med_patients.clinic_setup` (`register_dashboard_widget`, porta `access.manage`) mostra "Configuração da clínica: 2 de 4" e o próximo passo no início interno da organização, quando o administrador o inclui na página inicial (o início padrão do núcleo não traz quadros de app). A marca Medvita não é passo contado, porque o tema é da instância e quem o ativa é o administrador da plataforma: a lista mostra o lembrete "Ativar a marca Medvita", com o link para a aparência da plataforma, enquanto o nome do produto não é "Medvita".
+
 ### Acesso
 
 O único contêiner é o `PatientRegistry` (o cadastro de pacientes da clínica, `SecuredRecord` exposto). Toda outra tabela é derivada dele (`TableSpec.access_parent`): ler um paciente exige `read` no cadastro, criar, alterar, excluir ou restaurar exige `update` nele. Operações de privacidade exigem `manage_access` no cadastro. O modelo completo está em `docs/access-model.md` da raiz do repositório.
@@ -135,8 +139,8 @@ Todas em `/o/<org>/apps/med_patients/`, pelo `PatientService`; paciente inexiste
 | `med_patients:timeline` | Linha do tempo das apps ativas |
 | `med_patients:imports`, `:import` | Envio, mapeamento das colunas, conferência, aplicação e relatório da importação. Conferindo ou importando, a página mostra o andamento (linhas processadas de N, numa barra `<progress>`) e o link "Atualizar"; o JS opcional atualiza a região de andamento sozinho e recarrega a página quando o lote sai dessas etapas (sem `meta refresh`). O botão diz "Importar N pacientes" com as linhas válidas da conferência; o relatório mostra até 200 linhas e diz "Mostrando 200 de N" |
 | `med_patients:privacy` | Relatório do titular, restrição de tratamento e anonimização (quem gere o acesso do cadastro) |
-| `med_patients:setup` | Configuração inicial (administradores) |
-| `med_patients:clinic_setup` | "Configuração da clínica": os passos numerados das apps ativas, cada um com feito ou pendente (só quem tem `access.manage`; os outros recebem 404) |
+| `med_patients:setup` | Configuração inicial (administradores); enviada, volta à lista "Configuração da clínica" com o próximo passo (#219) |
+| `med_patients:clinic_setup` | "Configuração da clínica": os passos numerados das apps ativas, cada um com feito ou pendente e um botão ("Configurar" ou "Ver o que existe"), a contagem do que foi feito e o primeiro pendente como "Próximo passo" (#219), e o lembrete "Ativar a marca Medvita" enquanto a instância mostra outra marca, com o link para a aparência da plataforma (só quem tem `access.manage`; os outros recebem 404) |
 | `med_patients:screen_clinic_setup` | Entrada do cartão "Configuração da clínica" em Configurações → Apps (#182): o núcleo exige `apps.manage` e a rota só redireciona para `clinic_setup` (só `GET`) |
 
 O formulário do paciente vem em quatro grupos (`fieldset` com `legend`): Identificação, Contato, Endereço e Observações; os nomes dos campos não mudam. CPF, telefones e CEP levam `data-mask`, que o `static/med_patients/med_patients.js` opcional usa só para formatar enquanto se digita; sem JS o formulário funciona igual e o servidor normaliza e valida (o erro cita o campo, nunca o valor).

@@ -17,10 +17,10 @@ from .journey import set_up
 # (app, screen, label, the page the entry leads to), in the order the core lists them: the apps by
 # label (``all_apps``), then each app's screens by ``order``.
 SCREENS = (
-    ("med_finance", "desks", "Caixa e livro contábil", "med_finance:setup"),
+    ("med_finance", "desks", "Caixa e livro contábil", "med_finance:desks"),
     ("med_finance", "prices", "Tabela de preços", "med_finance:prices"),
     ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
-    ("med_records", "archives", "Arquivos clínicos", "med_records:setup"),
+    ("med_records", "archives", "Arquivos clínicos", "med_records:archives"),
     ("med_records", "labs", "Catálogo de exames", "med_records:lab_catalog"),
     ("med_scheduling", "practice", "Consultório", "med_scheduling:settings"),
 )

@@ -86,6 +86,7 @@ __all__ = [
     "PatientSectionInfo",
     "RegistryInfo",
     "SetupStep",
+    "SetupProgress",
     "SetupStepInfo",
     "SummaryPanel",
     "SummaryPanelInfo",
@@ -437,6 +438,24 @@ class SetupStepInfo:
     url_name: str
     order: int
     done: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SetupProgress:
+    """How far the clinic setup is (#219): ``done`` of ``total`` steps and the first pending one.
+
+    ``next_code``, ``next_label`` and ``next_url_name`` are empty once every step is done.
+    """
+
+    done: int
+    total: int
+    next_code: str = ""
+    next_label: str = ""
+    next_url_name: str = ""
+
+    @property
+    def pending(self) -> bool:
+        return self.done < self.total
 
 
 @dataclass(frozen=True, slots=True)
@@ -1582,6 +1601,22 @@ class PatientService(ServiceAPI):
             ok, done = call_safely(step.code, step.is_done, actor=actor)
             result.append(SetupStepInfo(step.code, str(step.label), step.url_name, step.order, bool(ok and done)))
         return tuple(result)
+
+    @service_method(read_only=True, since="0.5.0")
+    def setup_progress(self, *, actor: Any) -> SetupProgress:
+        """How many steps of the clinic setup list are done, and the first pending one, in order (#219).
+
+        For the card on the organization's home and the message after each step ("Próximo passo").
+        Autorização: a capacidade ``access.manage`` (administrador da organização).
+        Erros: Forbidden sem a capacidade.
+        Efeitos: nenhum.
+        """
+        steps = self.setup_steps(actor=actor)
+        following = next((step for step in steps if not step.done), None)
+        if following is None:
+            return SetupProgress(len(steps), len(steps))
+        done = sum(1 for step in steps if step.done)
+        return SetupProgress(done, len(steps), following.code, following.label, following.url_name)
 
     # ------------------------------------------------------------------ CSV import
 

@@ -274,6 +274,14 @@ Create the organization's default patient registry and share it with groups.
 - **Erros:** Forbidden sem a capacidade ou a permissão de tabela; InvalidInput para nome vazio, chave inválida, mais de 20 grupos ou grupo de outra organização; Conflict("already_set_up") quando a organização já tem um cadastro padrão criado com outra chave.
 - **Efeitos:** cria o cadastro (privado, dono o ator), dá ao papel ``member`` leitura e alteração da tabela do cadastro, concede leitura e alteração aos grupos de escrita e leitura aos de leitura; tudo na transação do chamador. A mesma chave do mesmo ator devolve o cadastro já criado, sem repetir concessões.
 
+#### `setup_progress(*, actor) -> SetupProgress`
+
+How many steps of the clinic setup list are done, and the first pending one, in order (#219).
+
+- **Autorização:** a capacidade ``access.manage`` (administrador da organização).
+- **Erros:** Forbidden sem a capacidade.
+- **Efeitos:** nenhum.
+
 #### `setup_steps(*, actor) -> tuple[SetupStepInfo, ...]`
 
 The steps of the clinic setup list contributed by the active apps, in order, with their state.
@@ -626,6 +634,18 @@ One section of the data subject report: a title and (label, value) lines.
 | `title` | `str` |
 | `lines` | `tuple[tuple[str, str], ...]` |
 | `available` | `bool` |
+
+### `SetupProgress`
+
+How far the clinic setup is (#219): ``done`` of ``total`` steps and the first pending one.
+
+| Campo | Tipo |
+|---|---|
+| `done` | `int` |
+| `total` | `int` |
+| `next_code` | `str` |
+| `next_label` | `str` |
+| `next_url_name` | `str` |
 
 ### `SetupStep`
 

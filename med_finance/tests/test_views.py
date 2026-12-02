@@ -186,7 +186,12 @@ def test_who_sees_what(ready):
     outsider = client_for(ready.b.reception)
     assert outsider.get(url(ready, "charge", charge.sysid, organization=ready.org_b)).status_code == 404
     assert client_for(ready.a.reception).get(url(ready, "setup")).status_code == 404
-    assert_safe(client_for(ready.a.admin).get(url(ready, "setup")))
+    # #219: once the desk exists, the first form leads to the page of what exists.
+    admin = client_for(ready.a.admin)
+    response = admin.get(url(ready, "setup"))
+    assert response.status_code == 302 and response["Location"] == url(ready, "desks")
+    assert_safe(admin.get(url(ready, "desks")))
+    assert client_for(ready.a.reception).get(url(ready, "desks")).status_code == 404
 
 
 def test_api(ready):

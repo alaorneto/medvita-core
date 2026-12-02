@@ -1603,6 +1603,35 @@ class FinanceService(ServiceAPI):
         common.apply_changes(desk, {"fiscal_issuer": fiscal_issuer})
         return desk_info(desk, writable=True)
 
+    @service_method(read_only=True, since="0.5.0")
+    def managed_desks(self, *, actor: Any) -> tuple[DeskInfo, ...]:
+        """The cash desks of the organization for whom manages their access (#219), the default first.
+
+        For the page of what exists, which the card "Caixa e livro contábil" opens once the finance is
+        set up, instead of the first form.
+        Autorização: a capacidade ``access.manage`` e leitura de cada caixa.
+        Erros: Forbidden sem a capacidade.
+        Efeitos: nenhum.
+        """
+        common.require_access_manager(actor)
+        return self.desks(actor=actor)
+
+    @service_method(read_only=False, since="0.5.0")
+    def rename_desk(self, *, actor: Any, desk_id: UUID, name: str, expected_revision: int) -> DeskInfo:
+        """Rename a cash desk, with CAS (#219); its book, accounts and access stay as they are.
+
+        Autorização: a capacidade ``access.manage`` e alteração do caixa.
+        Erros: Forbidden; NotFound para caixa inexistente, de outra organização ou ilegível; InvalidInput
+        para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+        Efeitos: grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+        """
+        clean = _name(name)
+        common.require_access_manager(actor)
+        desk = _container(actor, CashDesk, desk_id, field="desk_id", write=True, lock=True)
+        common.check_revision(desk, expected_revision)
+        common.apply_changes(desk, {"name": clean})
+        return desk_info(desk, writable=True)
+
     @service_method(read_only=True, since="0.1.0")
     def price_lists(self, *, actor: Any) -> tuple[PriceListInfo, ...]:
         """The price lists the actor reads, the default first.

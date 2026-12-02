@@ -488,6 +488,14 @@ Remove one section of the actor's draft.
 - **Erros:** NotFound; Forbidden; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** exclusão lógica da seção e nova revisão do atendimento.
 
+#### `rename_archive(*, actor, archive_id, name, expected_revision) -> ArchiveInfo`
+
+Rename a clinical archive, with CAS (#219): the page of the archives that exist.
+
+- **Autorização:** a capacidade ``access.manage`` e alteração do arquivo.
+- **Erros:** Forbidden; NotFound para arquivo inexistente, de outra organização ou ilegível; InvalidInput para nome vazio ou com mais de 120 caracteres; Conflict("stale_revision").
+- **Efeitos:** grava o nome novo (auditado pelo núcleo); o mesmo nome não muda nada.
+
 #### `replace_document(*, actor, document_id, idempotency_key) -> DocumentInfo`
 
 Start a draft that replaces an issued document, with the same kind, title and text.

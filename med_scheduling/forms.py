@@ -431,11 +431,23 @@ class RoomEditForm(RoomForm):
 CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")
 
 
+# #219: the two codes of a kind, apart. The kind's code names it in the agenda; the billing code is the
+# code of the item of the price list (Financeiro, Preços) that the appointment charges.
+TYPE_CODE_HELP = _(
+    "Identifica o tipo na agenda e nos relatórios; não tem ligação com o preço. "
+    "Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços."
+)
+BILLING_CODE_HELP = _(
+    "O código do item da tabela de preços (Financeiro, Preços) que esta consulta cobra: o preço vem de lá. "
+    'Crie o item com o mesmo código; sem ele, "Receber" não acha o preço da consulta.'
+)
+
+
 class TypeForm(forms.Form):
     code = forms.SlugField(
         label=_("Código"),
         max_length=40,
-        help_text=CODE_HELP,
+        help_text=TYPE_CODE_HELP,
         error_messages={"invalid": CODE_HELP},
         widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "retorno-30"}),
     )
@@ -457,7 +469,9 @@ class TypeForm(forms.Form):
         help_text=_("A consulta marcada com este tipo nasce presencial ou por teleconsulta; muda até o início."),
     )
     color = forms.ChoiceField(label=_("Cor"), choices=[(color, COLOR_LABELS[color]) for color in COLORS])
-    billing_code = forms.CharField(label=_("Código de cobrança"), max_length=40, required=False)
+    billing_code = forms.CharField(
+        label=_("Código de cobrança"), max_length=40, required=False, help_text=BILLING_CODE_HELP
+    )
     requires_room = forms.BooleanField(label=_("Exige sala"), required=False)
     online_booking = forms.BooleanField(
         label=_("Oferecer no agendamento online"),

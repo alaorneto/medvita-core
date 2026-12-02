@@ -28,7 +28,7 @@ from skeleton.web.confirm import Confirmation, confirmation_step
 from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
 from .sections import derived_rows, shown_decimal
-from .service_api import ConsumptionInput, RecordsService, TemplateSectionInput
+from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput
 from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
 logger = logging.getLogger(__name__)
@@ -347,6 +347,10 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     if "access.manage" not in AccessService().capabilities(actor=request.user):
         raise Http404
+    if request.method != "POST" and _managed_archives(request):
+        # #219: the first form only while nothing exists; afterwards the page of what exists.
+        messages.info(request, gettext("O prontuário já está configurado. Estes são os arquivos clínicos da clínica."))
+        return redirect("med_records:archives", organization_id)
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = record_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, record_forms.SetupForm)
@@ -372,19 +376,116 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                messages.success(request, gettext("Prontuário configurado."))
-                return redirect("med_records:home", organization_id)
+                return _after_setup(
+                    request, organization_id, gettext("Prontuário configurado."), "med_records:archives"
+                )
     return render(request, "med_records/setup.html", _context(organization_id, form=form), status=status)
+
+
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
+    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
+    try:
+        progress = PatientService().setup_progress(actor=request.user)
+    except Forbidden:
+        progress = None
+    if progress is not None and progress.pending:
+        messages.success(
+            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
+        )
+        return redirect("med_patients:clinic_setup", organization_id)
+    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
+    return redirect(fallback, organization_id)
+
+
+def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[list[str], list[str]]:
+    """Who writes (reads and changes) and who only reads a record, by name: groups, people and roles (#219)."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.identity import IdentityService
+    from skeleton.service_api.organizations import OrganizationService
+
+    grants = AccessService().record_grants(actor=request.user, table_key=table_key, record_id=record_id)
+    groups = {item.sysid: item.name for item in OrganizationService().groups(actor=request.user, page_size=100).items}
+    user_ids = tuple({item.membership_user_id for item in grants if item.membership_user_id is not None})
+    people = (
+        {item.sysid: item.display_name for item in IdentityService().people(actor=request.user, user_ids=user_ids)}
+        if user_ids
+        else {}
+    )
+
+    def name(grant: Any) -> str:
+        if grant.group_id is not None:
+            return groups.get(grant.group_id, gettext("Grupo indisponível"))
+        if grant.membership_user_id is not None:
+            return people.get(grant.membership_user_id, gettext("Pessoa indisponível"))
+        return gettext("Um papel")
+
+    by_action: dict[str, list[str]] = {"read": [], "update": []}
+    for grant in grants:
+        if grant.action in by_action and name(grant) not in by_action[grant.action]:
+            by_action[grant.action].append(name(grant))
+    writers = sorted(by_action["update"], key=str.casefold)
+    readers = sorted((item for item in by_action["read"] if item not in writers), key=str.casefold)
+    return writers, readers
+
+
+@never_cache
+@clinic_page()
+def archives_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinical archives that exist (#219): who reads and writes each one, and its name.
+
+    Only who manages the access (``managed_archives``); never a chart or clinical content (#218).
+    Without an archive yet, the first form of the setup. A POST renames one archive, with its
+    revision as CAS.
+    """
+    archives = _managed_archives(request)
+    if not archives:
+        from skeleton.service_api.access import AccessService
+
+        if "access.manage" not in AccessService().capabilities(actor=request.user):
+            raise Http404
+        return redirect("med_records:setup", organization_id)
+    if request.method == "POST":
+        name = (request.POST.get("name") or "").strip()
+        try:
+            with transaction.atomic():
+                _service().rename_archive(
+                    actor=request.user,
+                    archive_id=_uuid(request.POST.get("archive") or ""),
+                    name=name,
+                    expected_revision=_revision_of(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as error:
+            messages.error(request, _errors(error))
+        except Conflict as error:
+            messages.error(request, conflict_text(error))
+        else:
+            messages.success(request, gettext("Arquivo clínico renomeado."))
+        return redirect("med_records:archives", organization_id)
+    rows = []
+    for archive in archives:
+        writers, readers = _grantees(request, ARCHIVE_TABLE, archive.sysid)
+        rows.append({"archive": archive, "writers": writers, "readers": readers})
+    return render(request, "med_records/archives.html", _context(organization_id, rows=rows))
+
+
+def _revision_of(request: HttpRequest) -> int:
+    try:
+        return int(request.POST.get("expected_revision") or "")
+    except ValueError:
+        return 0
 
 
 @require_GET
 def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The setup of the clinical archives: the entry of the card in Configurações → Apps (#182).
+    """The clinical archives: the entry of the card in Configurações → Apps (#182).
 
     The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
+    own authorization and the app's activation, so declaring the screen changes no page. Since #219
+    it opens what exists (``archives``), which sends to the first form only while nothing exists.
     """
-    return redirect("med_records:setup", organization_id)
+    return redirect("med_records:archives", organization_id)
 
 
 @require_GET
