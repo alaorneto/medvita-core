@@ -5,8 +5,6 @@ from __future__ import annotations
 import html as markup
 from datetime import timedelta
 
-from django.utils import timezone
-
 from ..service_api import ChargeItemInput, FinanceService
 from .helpers import new_patient
 from .test_views import assert_safe, client_for, ready, url
@@ -84,7 +82,7 @@ def test_payment_fields_without_script_and_server_validation(ready):
 
 def test_the_desk_lists_the_charges_open_until_today(ready):
     patient = new_patient(ready)
-    today = timezone.localdate()
+    today = ready.today()
     due_today = _charge(ready, patient, "today")
     overdue = _charge(ready, patient, "overdue", due_date=today - timedelta(days=3))
     later = _charge(ready, patient, "later", due_date=today + timedelta(days=5))
@@ -110,7 +108,7 @@ def test_the_desk_lists_the_charges_open_until_today(ready):
 
 def test_charges_filters_and_a_filter_without_result(ready):
     patient = new_patient(ready)
-    today = timezone.localdate()
+    today = ready.today()
     overdue = _charge(ready, patient, "overdue", due_date=today - timedelta(days=40))
     current = _charge(ready, patient, "current")
     draft = _charge(ready, patient, "draft", confirm=False)
@@ -136,7 +134,7 @@ def test_charges_filters_and_a_filter_without_result(ready):
 
 def test_receivables_buckets_link_to_their_charges(ready):
     patient = new_patient(ready)
-    today = timezone.localdate()
+    today = ready.today()
     overdue = _charge(ready, patient, "overdue", due_date=today - timedelta(days=40))
     current = _charge(ready, patient, "current")
     client = client_for(ready.a.reception)
@@ -154,7 +152,7 @@ def test_receivables_buckets_link_to_their_charges(ready):
 
 def test_daily_report_walks_day_by_day_and_prints_without_navigation(ready):
     client = client_for(ready.a.reception)
-    day = timezone.localdate() - timedelta(days=10)
+    day = ready.today() - timedelta(days=10)
     page = assert_safe(client.get(url(ready, "daily") + f"?date={day.isoformat()}"))
     assert f'href="?date={(day - timedelta(days=1)).isoformat()}" rel="prev"' in page
     assert f'href="?date={(day + timedelta(days=1)).isoformat()}" rel="next"' in page

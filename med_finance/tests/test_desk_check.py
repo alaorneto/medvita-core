@@ -341,6 +341,6 @@ def test_the_cancelled_charge_says_why_who_and_when(ready):
     )
     page = text(client.get(url(ready, "charge", charge.sysid)))
     block = page.split('id="charge-cancelled"', 1)[1].split("</dl>", 1)[0]
-    when = timezone.localtime(detail.cancelled_at).strftime("%d/%m/%Y")
+    when = timezone.localtime(detail.cancelled_at, ready.zone()).strftime("%d/%m/%Y")  # The clinic's day (#217).
     assert "Conta em duplicidade" in block and when in block and str(ready.a.finance.pk) in block
     assert brl(35000).replace(" ", " ") in page

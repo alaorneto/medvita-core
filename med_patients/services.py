@@ -85,10 +85,11 @@ def _date(value: object, field: str, errors: dict[str, list[str]]) -> date | Non
         return None
 
 
-def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
+def clean_patient_values(values: dict[str, Any], *, partial: bool, today: date | None = None) -> dict[str, Any]:
     """Normalize and validate patient fields; errors name the field, never echo its value.
 
     ``partial`` validates only the fields given (an update); otherwise ``full_name`` is required.
+    ``today`` is the clinic's (``clinic_today``, #217); the active zone's when not given (an import).
     """
     from skeleton.service_api import InvalidInput
 
@@ -102,7 +103,7 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool) -> dict[str, 
             continue
         if name == "birth_date":
             value = _date(raw, name, errors)
-            if value is not None and value > timezone.localdate():
+            if value is not None and value > (today or timezone.localdate()):
                 errors[name] = [gettext("A data de nascimento não pode ser futura.")]
             clean[name] = value
         elif name == "cpf":
@@ -286,7 +287,9 @@ def needs_guardian(patient: Patient, actor: Any) -> bool:
 
     if patient.birth_date is None:
         return False
-    today = timezone.localdate()
+    from .clock import clinic_today
+
+    today = clinic_today(actor=actor)
     born = patient.birth_date
     age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
     if age >= 18:

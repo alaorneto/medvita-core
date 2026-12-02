@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from functools import wraps
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -92,6 +93,15 @@ def instance_timezone() -> ClinicTimezone:
 def clinic_timezone(*, actor: Any) -> ClinicTimezone:
     """The zone of the clinic's clock for the actor's organization (context of the caller)."""
     return _from_providers(actor) or _from_organization(actor) or instance_timezone()
+
+
+def clinic_today(*, actor: Any) -> date:
+    """Today on the clinic's clock: the business day of a charge, a payment, a price or a collection.
+
+    The same date inside or outside a page (the REST API, a job, an event handler), whatever zone is
+    active; ``timezone.localdate()`` is the clinic's only while a ``clinic_page`` runs.
+    """
+    return timezone.now().astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).date()
 
 
 def on_clinic_clock(view: Callable[..., Any]) -> Callable[..., Any]:

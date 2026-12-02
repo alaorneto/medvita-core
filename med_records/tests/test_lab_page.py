@@ -4,6 +4,7 @@ import re
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.management import call_command
@@ -32,7 +33,8 @@ def service():
 
 
 def ago(days):
-    return timezone.localdate() - timedelta(days=days)
+    """``days`` before today at the clinic (A's practice in São Paulo, #217), not at the instance (UTC)."""
+    return timezone.localtime(timezone.now(), ZoneInfo("America/Sao_Paulo")).date() - timedelta(days=days)
 
 
 @pytest.fixture

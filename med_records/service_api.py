@@ -1739,9 +1739,7 @@ def _document_info(actor: Any, document: ClinicalDocument) -> DocumentInfo:
 
 
 def _placeholder_values(actor: Any, chart: PatientChart) -> dict[str, str]:
-    from zoneinfo import ZoneInfo
-
-    from applications.med_patients.service_api import PatientService, clinic_timezone
+    from applications.med_patients.service_api import PatientService, clinic_today
     from applications.med_scheduling.service_api import SchedulingService
 
     patient = PatientService().summary(actor=actor, patient_id=chart.patient_id)
@@ -1750,7 +1748,7 @@ def _placeholder_values(actor: Any, chart: PatientChart) -> dict[str, str]:
     if professional is not None:
         professional_name = professional.display_name
     # The date of the clinic's clock (#217), whatever the page's: the text is written once and kept.
-    today = timezone.now().astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).date()
+    today = clinic_today(actor=actor)
     return {
         "patient_name": patient.display_name,
         "date": today.strftime("%d/%m/%Y"),
@@ -2440,10 +2438,12 @@ def _touch_results(result_set: LabResultSet) -> None:
     _mark_entry(PatientChart.objects.get(pk=result_set.chart_id))
 
 
-def _collected_on(value: object) -> date:
+def _collected_on(actor: Any, value: object) -> date:
+    from applications.med_patients.service_api import clinic_today
+
     if type(value) is not date:
         raise InvalidInput({"collected_on": [gettext("Informe a data da coleta.")]})
-    if value > timezone.localdate():
+    if value > clinic_today(actor=actor):  # The clinic's day (#217), in a page or in the REST API.
         raise InvalidInput({"collected_on": [gettext("A data da coleta não pode ser futura.")]})
     return value
 
@@ -4665,7 +4665,7 @@ class RecordsService(ServiceAPI):
         existing = LabResultSet.objects.filter(pk=sysid).first()
         if existing is not None:
             return _lab_results_info(actor, existing)
-        collected = _collected_on(collected_on)
+        collected = _collected_on(actor, collected_on)
         name = _lab_name(lab_name)
         chart = _chart(actor, chart_id, write=True)
         order = _order_for_results(actor, chart, order_id)

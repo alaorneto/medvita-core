@@ -197,7 +197,7 @@ def test_a_new_price_holds_from_its_day_and_old_charges_keep_theirs(ready):
 
     patient = new_patient(ready)
     now = timezone.now()
-    today = timezone.localdate()
+    today = ready.today()  # The clinic's day (#217), the one a charge takes.
     with ready.as_user(ready.a.finance) as actor:
         item = service().add_price_item(
             actor=actor, code="consulta", description="Consulta médica", amount=35000, idempotency_key="consulta"
@@ -244,9 +244,7 @@ def test_a_new_price_holds_from_its_day_and_old_charges_keep_theirs(ready):
 def test_a_price_change_is_refused_when_wrong(ready):
     from datetime import timedelta
 
-    from django.utils import timezone
-
-    today = timezone.localdate()
+    today = ready.today()  # The clinic's day (#217), the one a charge takes.
     with ready.as_user(ready.a.finance) as actor:
         item = service().add_price_item(
             actor=actor, code="consulta", description="Consulta", amount=35000, idempotency_key="consulta"

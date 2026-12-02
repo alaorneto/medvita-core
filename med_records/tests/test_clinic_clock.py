@@ -13,7 +13,6 @@ import pytest
 from django.core.management import call_command
 from django.test import Client
 from django.urls import reverse
-from django.utils import timezone
 
 from applications.med_scheduling.service_api import SchedulingService
 
@@ -123,6 +122,7 @@ def test_the_confirmed_results_say_the_hour_of_the_clinic(ready, monkeypatch):
     call_command("load_lab_catalog", str(CATALOG), "--version", "v1", "--confirm")
     chart = open_chart(ready, new_patient(ready, full_name="Maria Resultado", sex="female"))
     service = RecordsService()
+    today = ready.today()  # The clinic's day (#217): the last a collection takes.
     with ready.as_user(ready.a.doctor) as doctor:
         (archive,) = service.archives(actor=doctor)
         (marker,) = [
@@ -131,7 +131,7 @@ def test_the_confirmed_results_say_the_hour_of_the_clinic(ready, monkeypatch):
             if item.code == "ferritin"
         ]
         info = service.draft_lab_results(
-            actor=doctor, chart_id=chart.sysid, collected_on=timezone.localdate(), idempotency_key="results"
+            actor=doctor, chart_id=chart.sysid, collected_on=today, idempotency_key="results"
         )
         info = service.set_lab_result(
             actor=doctor,

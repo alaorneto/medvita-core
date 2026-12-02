@@ -7,7 +7,6 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils import timezone
 
 from skeleton.contrib.ledger.service_api import LedgerService
 
@@ -59,7 +58,7 @@ def charge_and_pay(ready, key, amounts, due_date=None):
 def test_daily_summary_matches_the_payments_and_the_ledger(ready):
     charge_and_pay(ready, "a", [("cash", 10000), ("pix", 15000)])
     charge_and_pay(ready, "b", [("cash", 5000)])
-    today = timezone.localdate()
+    today = ready.today()
     with ready.as_user(ready.a.reception) as actor:
         summary = service().daily_summary(actor=actor, date=today)
     assert {(item.method, item.amount) for item in summary.by_method} == {("cash", 15000), ("pix", 15000)}
@@ -73,7 +72,7 @@ def test_daily_summary_matches_the_payments_and_the_ledger(ready):
 
 
 def test_receivables_by_days_overdue(ready):
-    today = timezone.localdate()
+    today = ready.today()
     charge_and_pay(ready, "now", [], due_date=today)
     charge_and_pay(ready, "late", [("cash", 5000)], due_date=today - timedelta(days=45))
     charge_and_pay(ready, "old", [], due_date=today - timedelta(days=120))
@@ -85,7 +84,7 @@ def test_receivables_by_days_overdue(ready):
 
 
 def test_query_count_does_not_grow_with_the_charges(ready):
-    today = timezone.localdate()
+    today = ready.today()
 
     def count():
         with ready.as_user(ready.a.reception) as actor, CaptureQueriesContext(connection) as context:

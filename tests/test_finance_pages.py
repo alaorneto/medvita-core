@@ -39,8 +39,6 @@ def page(client, address):
 
 def test_the_finance_changes_a_price_from_a_day_on_as_in_the_browser(ready):
     """E1: Consulta from R$ 350,00 to R$ 380,00 from today, on the item's page."""
-    from django.utils import timezone
-
     finance = client_for(ready.a.finance)
     with ready.as_user(ready.a.finance) as actor:
         item = FinanceService().add_price_item(
@@ -51,7 +49,7 @@ def test_the_finance_changes_a_price_from_a_day_on_as_in_the_browser(ready):
     assert 'placeholder="consulta"' in listing
     html = page(finance, url(ready, "price", item.sysid))
     assert "Histórico de preços" in html and "Inclusão do item" in html
-    today = timezone.localdate()
+    today = ready.today()  # The clinic's day (#217), the page's.
     done = submit(
         finance,
         url(ready, "price", item.sysid),

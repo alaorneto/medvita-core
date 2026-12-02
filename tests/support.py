@@ -148,6 +148,26 @@ class Clinic:
 
         return call
 
+    def today(self, organization: Any | None = None) -> Any:
+        """Today on the clock of ``organization``'s clinic (A by default, #217): the day a page, a charge
+        and a collection take, which is not ``timezone.localdate()`` of the instance (UTC) after 21h in
+        São Paulo."""
+        from applications.med_patients.service_api import clinic_today
+
+        side = self.side(organization or self.org_a)
+        with self.as_user(side.admin, side.organization) as actor:
+            return clinic_today(actor=actor)
+
+    def zone(self, organization: Any | None = None) -> Any:
+        """The ``ZoneInfo`` of the clock of ``organization``'s clinic (A by default), the pages' zone (#217)."""
+        from zoneinfo import ZoneInfo
+
+        from applications.med_patients.service_api import clinic_timezone
+
+        side = self.side(organization or self.org_a)
+        with self.as_user(side.admin, side.organization) as actor:
+            return ZoneInfo(clinic_timezone(actor=actor).name)
+
     @contextmanager
     def as_user(self, user: Any, organization: Any | None = None):
         """Request and tenant context of ``user`` in ``organization`` (A by default); yields the actor."""

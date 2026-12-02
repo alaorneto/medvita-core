@@ -99,7 +99,7 @@ def activity(ready):
 
 
 def test_the_month_adds_up_to_its_days_and_each_breakdown_to_the_net(ready, activity):
-    start, end = month(timezone.localdate())
+    start, end = month(ready.today())
     with ready.as_user(ready.a.reception) as actor:
         report = service().receipts_report(actor=actor, start=start, end=end)
         days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
@@ -131,8 +131,9 @@ def test_the_month_adds_up_to_its_days_and_each_breakdown_to_the_net(ready, acti
 
 
 def test_the_daily_summary_says_gross_reversed_and_net_and_puts_the_cancelled_apart(ready, activity):
+    today = ready.today()
     with ready.as_user(ready.a.reception) as actor:
-        summary = service().daily_summary(actor=actor, date=timezone.localdate())
+        summary = service().daily_summary(actor=actor, date=today)
     assert (summary.gross, summary.reversed, summary.received) == (90000, 25000, 65000)
     assert (summary.charges_created, summary.cancelled, summary.cancelled_total) == (3, 1, 12000)
     client = Client()
@@ -145,27 +146,26 @@ def test_the_daily_summary_says_gross_reversed_and_net_and_puts_the_cancelled_ap
 def test_the_period_is_of_the_clinics_days(ready):
     from ..service_api import _report_period
 
-    with timezone.override(SAO_PAULO):
-        low, high = _report_period(date(2026, 12, 1), date(2026, 12, 1))
-        assert (low.astimezone(UTC), high.astimezone(UTC)) == (
-            datetime(2026, 12, 1, 3, tzinfo=UTC),
-            datetime(2026, 12, 2, 3, tzinfo=UTC),
-        )
-        today = timezone.localdate()
-        late = datetime.combine(today + timedelta(days=1), datetime.min.time(), tzinfo=UTC) + timedelta(
-            hours=1, minutes=30
-        )
-        row = charge(ready, "late", (ChargeItemInput(code="C1"),))
-        with mock.patch("django.utils.timezone.now", return_value=late):
-            pay(ready, row, "pix", 25000, "late-pix")  # 22:30 of today in São Paulo, tomorrow in UTC.
-        with ready.as_user(ready.a.reception) as actor:
-            assert service().receipts_report(actor=actor, start=today, end=today).net == 25000
-            tomorrow = today + timedelta(days=1)
-            assert service().receipts_report(actor=actor, start=tomorrow, end=tomorrow).net == 0
+    # The bounds are the clinic's days whatever zone is active (the instance's here, UTC), as in the REST API.
+    with ready.as_user(ready.a.reception) as actor:
+        low, high = _report_period(actor, date(2026, 12, 1), date(2026, 12, 1))
+    assert (low.astimezone(UTC), high.astimezone(UTC)) == (
+        datetime(2026, 12, 1, 3, tzinfo=UTC),
+        datetime(2026, 12, 2, 3, tzinfo=UTC),
+    )
+    today = ready.today()
+    late = datetime.combine(today + timedelta(days=1), datetime.min.time(), tzinfo=UTC) + timedelta(hours=1, minutes=30)
+    row = charge(ready, "late", (ChargeItemInput(code="C1"),))
+    with mock.patch("django.utils.timezone.now", return_value=late):
+        pay(ready, row, "pix", 25000, "late-pix")  # 22:30 of today in São Paulo, tomorrow in UTC.
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().receipts_report(actor=actor, start=today, end=today).net == 25000
+        tomorrow = today + timedelta(days=1)
+        assert service().receipts_report(actor=actor, start=tomorrow, end=tomorrow).net == 0
 
 
 def test_a_wrong_period_is_refused(ready, subtests):
-    today = timezone.localdate()
+    today = ready.today()
     cases = {
         "end before start": (today, today - timedelta(days=1)),
         "367 days": (today - timedelta(days=366), today),
@@ -180,7 +180,7 @@ def test_a_wrong_period_is_refused(ready, subtests):
 
 
 def test_who_does_not_read_the_desk_does_not_open_the_report_and_b_sees_nothing_of_a(ready, activity):
-    today = timezone.localdate()
+    today = ready.today()
     with ready.as_user(ready.a.doctor) as doctor, pytest.raises(NotFound):
         service().receipts_report(actor=doctor, start=today, end=today)
     doctor = Client()
@@ -201,7 +201,7 @@ def rows_of(response):
 def test_the_page_and_the_csv_carry_the_same_lines_and_totals_and_no_patient(ready, activity):
     from ..templatetags.med_finance_format import brl
 
-    start, end = month(timezone.localdate())
+    start, end = month(ready.today())
     client = Client()
     client.force_login(ready.a.finance)
     query = {"start": start.isoformat(), "end": end.isoformat()}

@@ -7,7 +7,6 @@ from datetime import timedelta
 import pytest
 from django.test import Client
 from django.urls import reverse
-from django.utils import timezone
 
 from applications.med_finance.service_api import ChargeItemInput, FinanceService
 from applications.med_patients.service_api import CoverageInput, PatientService
@@ -45,7 +44,8 @@ def ready(clinic):
     a = set_up(clinic, clinic.a)
     set_up(clinic, clinic.b)
     # Two months past the tenth birthday: "10 anos" whatever the timezone a page uses (UTC or the clinic's).
-    born = timezone.localdate().replace(year=timezone.localdate().year - 10, day=1) - timedelta(days=60)
+    today = clinic.today()  # The clinic's day (#217), the one the panels count from.
+    born = today.replace(year=today.year - 10, day=1) - timedelta(days=60)
     patient = new_patient(clinic, clinic.a, full_name="Paciente do Resumo", birth_date=born, sex="female")
     with clinic.as_user(clinic.a.reception) as actor:
         appointment = SchedulingService().book(
@@ -66,7 +66,7 @@ def ready(clinic):
                 insurer_name="Plano Resumo",
                 card_number="4321",
                 is_primary=True,
-                valid_until=timezone.localdate() + timedelta(days=10),
+                valid_until=today + timedelta(days=10),
             ),
         )
     with clinic.as_user(clinic.a.doctor) as doctor:

@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.management import call_command
@@ -36,7 +37,11 @@ def service():
 
 
 def today():
-    return timezone.localdate()
+    """Today at the clinic (A's practice in São Paulo, #217): the last collection day its pages accept.
+
+    Not ``timezone.localdate()``, the instance's (UTC), which is already tomorrow after 21h there.
+    """
+    return timezone.localtime(timezone.now(), ZoneInfo("America/Sao_Paulo")).date()
 
 
 def years_ago(years):
@@ -581,7 +586,7 @@ def _calls(info, chart_id, ref):
             actor=actor, chart_id=chart_id, marker_ref=ref
         ),
         "draft_lab_results": lambda actor: service().draft_lab_results(
-            actor=actor, chart_id=chart_id, collected_on=timezone.localdate(), idempotency_key="x"
+            actor=actor, chart_id=chart_id, collected_on=today(), idempotency_key="x"
         ),
         "set_lab_result": lambda actor: service().set_lab_result(
             actor=actor,

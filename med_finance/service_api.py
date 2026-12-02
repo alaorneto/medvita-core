@@ -189,12 +189,27 @@ def _price_on(item: PriceItem, changes: list[PriceChange], day: date) -> tuple[i
     return amount, since, upcoming
 
 
-def price_item_info(
-    row: PriceItem, changes: list[PriceChange] | None = None, *, day: date | None = None
-) -> PriceItemInfo:
+def _today(actor: Any) -> date:
+    """Today on the clinic's clock (#217): a page, the REST API and an event handler agree on the day."""
+    from applications.med_patients.service_api import clinic_today
+
+    return clinic_today(actor=actor)
+
+
+def _zone(actor: Any) -> Any:
+    """The zone of the clinic's clock (#217): the bounds of its days in the reports."""
+    from zoneinfo import ZoneInfo
+
+    from applications.med_patients.service_api import clinic_timezone
+
+    return ZoneInfo(clinic_timezone(actor=actor).name)
+
+
+def price_item_info(row: PriceItem, changes: list[PriceChange] | None = None, *, day: date) -> PriceItemInfo:
+    """The item with the amount in force on ``day`` (the clinic's today, ``_today``) and the next change."""
     if changes is None:
         changes = _price_changes((row,)).get(row.pk, [])
-    amount, since, upcoming = _price_on(row, changes, day or timezone.localdate())
+    amount, since, upcoming = _price_on(row, changes, day)
     return PriceItemInfo(
         row.pk,
         row.price_list_id,
@@ -209,10 +224,9 @@ def price_item_info(
     )
 
 
-def _price_item_infos(rows: Any) -> tuple[PriceItemInfo, ...]:
+def _price_item_infos(rows: Any, day: date) -> tuple[PriceItemInfo, ...]:
     rows = list(rows)
     changes = _price_changes(rows)
-    day = timezone.localdate()
     return tuple(price_item_info(row, changes.get(row.pk, []), day=day) for row in rows)
 
 
@@ -389,12 +403,12 @@ def _counted_by_method(value: object) -> dict[str, int]:
     return counted
 
 
-def _open_charges(desk_id: UUID) -> int:
-    """The charges of the desk with a balance to receive due today or before (the desk's list)."""
+def _open_charges(desk_id: UUID, today: date) -> int:
+    """The charges of the desk with a balance to receive due ``today`` or before (the desk's list)."""
     return Charge.objects.filter(
         desk_id=desk_id,
         status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID),
-        due_date__lte=timezone.localdate(),
+        due_date__lte=today,
     ).count()
 
 
@@ -621,7 +635,7 @@ def _prices_by_code(actor: Any) -> dict[str, PriceItemInfo]:
     except NotFound:
         return {}
     rows = authorized_queryset(PriceItem, user=actor, action="read").filter(price_list=prices, is_active=True)
-    return {item.code: item for item in _price_item_infos(rows.order_by("code", "sysid")[:500])}
+    return {item.code: item for item in _price_item_infos(rows.order_by("code", "sysid")[:500], _today(actor))}
 
 
 CHARGE_EVENT_PAYLOAD = ("code", "desk", "patient", "status", "total", "origin_app", "origin_key")
@@ -989,10 +1003,10 @@ def _item_rows(actor: Any, charge: Charge, desk: CashDesk, items: object, *, key
     """The rows of the items; with ``keyed``, an error names its item: ``items.<index>.<field>`` (#158)."""
     if not isinstance(items, tuple) or not 1 <= len(items) <= 50:
         raise InvalidInput({"items": [gettext("Informe de 1 a 50 itens.")]})
-    rows = []
+    rows, today = [], _today(actor)
     for index, item in enumerate(items):
         try:
-            rows.append(_item_row(actor, charge, desk, item))
+            rows.append(_item_row(actor, charge, desk, item, today))
         except InvalidInput as error:
             if not keyed:
                 raise
@@ -1000,7 +1014,7 @@ def _item_rows(actor: Any, charge: Charge, desk: CashDesk, items: object, *, key
     return rows
 
 
-def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object) -> ChargeItem:
+def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object, today: date) -> ChargeItem:
     from skeleton.access.policies import authorized_queryset
 
     if not isinstance(item, ChargeItemInput):
@@ -1019,7 +1033,7 @@ def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object) -> Charg
         if price is None and item.unit_amount is None:
             raise InvalidInput({"code": [gettext("Código sem preço ativo na tabela do caixa.")]})
     # The amount in force on the charge's day (#212); the line keeps it, whatever the list says later.
-    listed = price_item_info(price).amount if price is not None else None
+    listed = price_item_info(price, day=today).amount if price is not None else None
     unit = _amount(item.unit_amount if item.unit_amount is not None else listed, "unit_amount")
     discount = _amount(item.discount_amount, "discount_amount")
     if discount > unit * item.quantity:
@@ -1157,8 +1171,8 @@ REPORT_MAX_DAYS = 366
 REPORT_MAX_LINES = 5000
 
 
-def _report_period(start: object, end: object) -> tuple[datetime, datetime]:
-    """The instants of a period of local days, both included, in the current (the clinic's) time zone."""
+def _report_period(actor: Any, start: object, end: object) -> tuple[datetime, datetime]:
+    """The instants of a period of local days, both included, in the clinic's time zone (#217)."""
     from datetime import time, timedelta
 
     for value, name in ((start, "start"), (end, "end")):
@@ -1168,7 +1182,7 @@ def _report_period(start: object, end: object) -> tuple[datetime, datetime]:
         raise InvalidInput({"end": [gettext("Use uma data igual ou depois do início do período.")]})
     if (end - start).days + 1 > REPORT_MAX_DAYS:
         raise InvalidInput({"end": [gettext("Use um período de até %(days)s dias.") % {"days": REPORT_MAX_DAYS}]})
-    zone = timezone.get_current_timezone()
+    zone = _zone(actor)
     return datetime.combine(start, time(0), tzinfo=zone), datetime.combine(
         end + timedelta(days=1), time(0), tzinfo=zone
     )
@@ -1670,7 +1684,7 @@ class FinanceService(ServiceAPI):
             rows = rows.filter(is_active=True)
         if query.strip():
             rows = rows.filter(Q(code__icontains=query.strip()) | Q(description__icontains=query.strip()))
-        return _price_item_infos(rows.order_by("code", "sysid")[:500])
+        return _price_item_infos(rows.order_by("code", "sysid")[:500], _today(actor))
 
     @service_method(read_only=True, since="0.5.0")
     def price_item(self, *, actor: Any, item_id: UUID) -> PriceItemInfo:
@@ -1680,7 +1694,7 @@ class FinanceService(ServiceAPI):
         Erros: NotFound para item inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        return price_item_info(common.row(actor, PriceItem, item_id, field="item_id", write=False))
+        return price_item_info(common.row(actor, PriceItem, item_id, field="item_id", write=False), day=_today(actor))
 
     @service_method(read_only=True, since="0.5.0")
     def price_history(self, *, actor: Any, item_id: UUID) -> tuple[PriceChangeInfo, ...]:
@@ -1694,6 +1708,7 @@ class FinanceService(ServiceAPI):
         from skeleton.access.policies import authorized_queryset
 
         item = common.row(actor, PriceItem, item_id, field="item_id", write=False)
+        today = _today(actor)
         changes = list(
             authorized_queryset(PriceChange, user=actor, action="read")
             .filter(item=item)
@@ -1701,7 +1716,7 @@ class FinanceService(ServiceAPI):
         )
         current = item.pk
         for change in changes:
-            if change.valid_from <= timezone.localdate():
+            if change.valid_from <= today:
                 current = change.pk
         rows = [
             PriceChangeInfo(
@@ -1738,7 +1753,7 @@ class FinanceService(ServiceAPI):
             .filter(price_list=prices, code=str(code), is_active=True)
             .first()
         )
-        return price_item_info(row) if row is not None else None
+        return price_item_info(row, day=_today(actor)) if row is not None else None
 
     @service_method(read_only=False, since="0.1.0")
     def add_price_item(
@@ -1766,7 +1781,7 @@ class FinanceService(ServiceAPI):
         sysid = common.deterministic_id("price-item", actor, key)
         existing = PriceItem.objects.filter(pk=sysid).first()
         if existing is not None:
-            return price_item_info(existing)
+            return price_item_info(existing, day=_today(actor))
         prices = _default(actor, PriceList, price_list_id, field="price_list_id", write=True)
         require_parent_action(PriceItem, prices, user=actor, action="create")
         if PriceItem.objects.filter(price_list=prices, code=values["code"]).exists():
@@ -1775,7 +1790,7 @@ class FinanceService(ServiceAPI):
             )
         row = PriceItem(sysid=sysid, organization_id=prices.organization_id, price_list=prices, **values)
         row.save()
-        return price_item_info(row, [])
+        return price_item_info(row, [], day=_today(actor))
 
     @service_method(read_only=False, since="0.1.0")
     def update_price_item(
@@ -1795,10 +1810,11 @@ class FinanceService(ServiceAPI):
         row = common.row(actor, PriceItem, item_id, field="item_id", write=True, lock=True)
         common.check_revision(row, expected_revision)
         amount = clean.pop("amount", None)
-        if amount is not None and amount != price_item_info(row).amount:
-            _add_price_change(actor, row, amount, timezone.localdate())
+        today = _today(actor)
+        if amount is not None and amount != price_item_info(row, day=today).amount:
+            _add_price_change(actor, row, amount, today)
         common.apply_changes(row, clean)
-        return price_item_info(row)
+        return price_item_info(row, day=today)
 
     @service_method(read_only=False, since="0.5.0")
     def change_price(
@@ -1822,7 +1838,7 @@ class FinanceService(ServiceAPI):
         sysid = common.deterministic_id("price-change", actor, key)
         if not PriceChange.objects.filter(pk=sysid).exists():
             _add_price_change(actor, row, value, valid_from, sysid=sysid)
-        return price_item_info(row)
+        return price_item_info(row, day=_today(actor))
 
     # ------------------------------------------------------------------ cash sessions
 
@@ -2003,7 +2019,7 @@ class FinanceService(ServiceAPI):
         return ClosingCheck(
             session_info(session),
             _conference(_expected_cash(session), counted, _expected_by_method(session), others),
-            _open_charges(session.desk_id),
+            _open_charges(session.desk_id, _today(actor)),
         )
 
     @service_method(read_only=True, since="0.1.0")
@@ -2158,7 +2174,7 @@ class FinanceService(ServiceAPI):
             patient_id=patient.sysid,
             payer_name=name,
             payer_document=document,
-            due_date=due_date or timezone.localdate(),
+            due_date=due_date or _today(actor),
             origin_app=origin_app,
             origin_key=origin_key,
             appointment_id=appointment.sysid if appointment else None,
@@ -2448,7 +2464,7 @@ class FinanceService(ServiceAPI):
                 desk=charge.desk,
                 method=method,
                 amount=value,
-                on=timezone.localdate(),
+                on=_today(actor),
                 idempotency_key=f"med_finance:payment:{payment.pk}",
             )
         payment.save(update_fields={"ledger_settlement"})
@@ -2498,7 +2514,7 @@ class FinanceService(ServiceAPI):
                 actor,
                 title_id=charge.ledger_title,
                 settlement_id=payment.ledger_settlement,
-                on=timezone.localdate(),
+                on=_today(actor),
                 reason=reason.strip(),
             )
         common.apply_changes(
@@ -2910,7 +2926,7 @@ class FinanceService(ServiceAPI):
 
         if not isinstance(date, type(timezone.localdate())):
             raise InvalidInput({"date": [gettext("Informe uma data.")]})
-        zone = timezone.get_current_timezone()
+        zone = _zone(actor)  # The clinic's day (#217), in a page or in the REST API.
         start = moment.combine(date, time(0), tzinfo=zone)
         end = start + timedelta(days=1)
         payments = authorized_queryset(Payment, user=actor, action="read").filter(
@@ -2969,7 +2985,7 @@ class FinanceService(ServiceAPI):
 
         from skeleton.access.policies import authorized_queryset
 
-        low, high = _report_period(start, end)
+        low, high = _report_period(actor, start, end)
         if not authorized_queryset(CashDesk, user=actor, action="read").exists():
             raise NotFound()
         payments = authorized_queryset(Payment, user=actor, action="read").filter(
@@ -3070,7 +3086,7 @@ class FinanceService(ServiceAPI):
 
         from skeleton.access.policies import authorized_queryset
 
-        day = as_of or timezone.localdate()
+        day = as_of or _today(actor)
         if not isinstance(day, type(timezone.localdate())):
             raise InvalidInput({"as_of": [gettext("Informe uma data.")]})
         bucket = Case(

@@ -32,7 +32,7 @@ from skeleton.service_api import (
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 
 from . import slots
-from .clock import ClinicTimezone, clinic_page, clinic_timezone
+from .clock import ClinicTimezone, clinic_page, clinic_timezone, clinic_today
 from .extension import (
     ConsentPurpose,
     PatientSection,
@@ -94,6 +94,7 @@ __all__ = [
     "TimelinePage",
     "clinic_page",
     "clinic_timezone",
+    "clinic_today",
     "register_clinic_timezone",
     "register_consent_purpose",
     "register_patient_data_provider",
@@ -933,7 +934,6 @@ class PatientService(ServiceAPI):
         Efeitos: nenhum.
         """
         from django.core.exceptions import PermissionDenied
-        from django.utils import timezone
 
         from .services import needs_guardian
 
@@ -949,7 +949,7 @@ class PatientService(ServiceAPI):
             full_name=patient.full_name,
             social_name=patient.social_name,
             birth_date=patient.birth_date,
-            age=age_on(patient.birth_date, timezone.localdate()),
+            age=age_on(patient.birth_date, clinic_today(actor=actor)),
             sex=patient.sex,
             status=patient.status,
             needs_guardian=needs_guardian(patient, actor),
@@ -1059,7 +1059,11 @@ class PatientService(ServiceAPI):
 
         if not isinstance(data, PatientInput):
             raise InvalidInput({"data": [gettext("Use PatientInput.")]})
-        values = clean_patient_values({field.name: getattr(data, field.name) for field in fields(data)}, partial=False)
+        values = clean_patient_values(
+            {field.name: getattr(data, field.name) for field in fields(data)},
+            partial=False,
+            today=clinic_today(actor=actor),
+        )
         registry = _default_writable_registry(actor, registry_id)
         sysid = None
         if idempotency_key is not None:
@@ -1096,7 +1100,7 @@ class PatientService(ServiceAPI):
 
         if not isinstance(changes, tuple) or not all(isinstance(item, tuple) and len(item) == 2 for item in changes):
             raise InvalidInput({"changes": [gettext("Use pares (campo, valor).")]})
-        values = clean_patient_values(dict(changes), partial=True)
+        values = clean_patient_values(dict(changes), partial=True, today=clinic_today(actor=actor))
         patient = _writable(actor, patient_id, lock=True)
         _check_revision(patient, expected_revision)
         _require_changeable(patient)
@@ -1129,12 +1133,10 @@ class PatientService(ServiceAPI):
         futura; Conflict("stale_revision", "anonymized").
         Efeitos: grava a situação e publica ``med_patients.patient_status_changed``.
         """
-        from django.utils import timezone
-
         if status not in Patient.Status.values:
             raise InvalidInput({"status": [gettext("Situação desconhecida.")]})
         if status == Patient.Status.DECEASED:
-            if not isinstance(deceased_on, date) or deceased_on > timezone.localdate():
+            if not isinstance(deceased_on, date) or deceased_on > clinic_today(actor=actor):
                 raise InvalidInput({"deceased_on": [gettext("Informe a data do óbito, que não pode ser futura.")]})
         else:
             deceased_on = None
