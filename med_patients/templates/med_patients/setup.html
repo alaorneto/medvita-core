@@ -1,7 +1,11 @@
-{% extends "skeleton/web/base.html" %}{% load i18n med_icons %}{% block title %}{% translate "Configurar o cadastro de pacientes" %} · {{ site_name }}{% endblock %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Pacientes" %}</p><h1>{% translate "Configurar o cadastro de pacientes" %}</h1><p class="page-description">{% translate "Crie o cadastro da clínica e escolha quais grupos cadastram e quais só consultam." %}</p></div></div>
-<form method="post" class="card max-w-3xl">{% csrf_token %}
+{% extends "med_patients/setup_step.html" %}{% load static i18n %}{% block title %}{% translate "Cadastro de pacientes" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
+{% block heading %}{% translate "Cadastro de pacientes" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O cadastro guarda os pacientes da clínica. Escolha quais grupos cadastram e quais só consultam." %}</p>{% endblock %}
+{% block body %}{% if registry %}<section class="card max-w-3xl mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ registry.name }}</h2><p>{% translate "O cadastro está criado. O nome e os grupos mudam depois em Configurações › Pacientes." %}</p></section>
+{% else %}<p class="helptext mb-4">{% translate "Antes, ponha as pessoas nos grupos Recepção, Profissional de saúde, Médico, Financeiro e Administrador da clínica em Configurações › Pessoas. Cada passo já vem com esses grupos marcados." %}</p>
+<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "configuration" "size-4" %}{% translate "Configurar o cadastro" %}</button></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
 {% endblock %}

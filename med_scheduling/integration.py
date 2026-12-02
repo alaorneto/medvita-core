@@ -88,6 +88,43 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
     )
 
 
+def has_professionals(*, actor: Any) -> bool:
+    """The step "Profissionais" is done once the practice has an active professional (#242)."""
+    from skeleton.service_api import Forbidden, NotFound
+
+    from .service_api import SchedulingService
+
+    try:
+        return bool(SchedulingService().professionals(actor=actor))
+    except (NotFound, Forbidden):
+        return False
+
+
+def has_appointment_types(*, actor: Any) -> bool:
+    """The step "Tipos de atendimento" is done once the practice has an active kind to book (#242)."""
+    from skeleton.service_api import Forbidden, NotFound
+
+    from .service_api import SchedulingService
+
+    try:
+        return bool(SchedulingService().appointment_types(actor=actor))
+    except (NotFound, Forbidden):
+        return False
+
+
+def has_open_schedule(*, actor: Any) -> bool:
+    """The step "Agendas e horários" is done once an active schedule has a period in its weekly grid (#242)."""
+    from skeleton.service_api import Forbidden, NotFound
+
+    from .service_api import SchedulingService
+
+    service = SchedulingService()
+    try:
+        return any(service.availability(actor=actor, schedule_id=item.sysid) for item in service.schedules(actor=actor))
+    except (NotFound, Forbidden):
+        return False
+
+
 def practice_is_set_up(*, actor: Any) -> bool:
     """The setup step is done once the organization has a practice the actor reads."""
     from skeleton.service_api import Forbidden, NotFound
@@ -202,12 +239,31 @@ def register() -> None:
     # The clinic's clock of every page of the suite is the practice's (#217).
     register_clinic_timezone("med_scheduling.practice", practice_timezone)
     register_patient_data_provider("med_scheduling.appointments", data_provider)
-    register_setup_step(
+    # The steps of the clinic setup assistant (#242): what booking needs, in the order it needs it.
+    for step in (
         SetupStep(
-            "med_scheduling.practice",
-            gettext_lazy("Agenda médica"),
-            "med_scheduling:setup",
-            practice_is_set_up,
-            order=20,
-        )
-    )
+            "med_scheduling.practice", gettext_lazy("Consultório"), "med_scheduling:setup", practice_is_set_up, 20
+        ),
+        SetupStep(
+            "med_scheduling.professionals",
+            gettext_lazy("Profissionais"),
+            "med_scheduling:setup-professionals",
+            has_professionals,
+            22,
+        ),
+        SetupStep(
+            "med_scheduling.types",
+            gettext_lazy("Tipos de atendimento"),
+            "med_scheduling:setup-types",
+            has_appointment_types,
+            24,
+        ),
+        SetupStep(
+            "med_scheduling.schedules",
+            gettext_lazy("Agendas e horários"),
+            "med_scheduling:setup-schedules",
+            has_open_schedule,
+            26,
+        ),
+    ):
+        register_setup_step(step)

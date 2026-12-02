@@ -89,7 +89,7 @@ def test_the_periods_of_a_day_are_changed_on_its_page(ready, subtests):
         assert "Alterar este dia" in html and page(ready).replace("&", "&amp;") in html
         week = assert_safe(client.get(url(ready, "week", ready.schedule.sysid), {"start": ready.monday.isoformat()}))
         assert week.count("Alterar este dia") == 7 and "Dia alterado" not in week
-        schedule = assert_safe(client.get(url(ready, "schedule-days", ready.schedule.sysid)))
+        schedule = assert_safe(client.get(url(ready, "schedule", ready.schedule.sysid)))
         assert "Nenhum dia alterado daqui para a frente." in schedule
         assert f'action="{url(ready, "day-exception", ready.schedule.sysid)}"' in schedule
     with subtests.test("what the form refuses is told on the field"):
@@ -127,7 +127,7 @@ def test_the_periods_of_a_day_are_changed_on_its_page(ready, subtests):
         assert re.search(r'name="mode_2" value="walk_in"[^>]*checked', html)
         week = assert_safe(client.get(url(ready, "week", ready.schedule.sysid), {"start": ready.monday.isoformat()}))
         assert week.count("Dia alterado") == 1
-        schedule = assert_safe(client.get(url(ready, "schedule-days", ready.schedule.sysid)))
+        schedule = assert_safe(client.get(url(ready, "schedule", ready.schedule.sysid)))
         assert (
             f"{ready.monday:%d/%m/%Y}" in schedule
             and "14:00–16:00 Hora marcada; 16:00–18:00 Ordem de chegada" in schedule
@@ -236,7 +236,7 @@ def test_who_does_not_write_the_schedule_does_not_change_its_days(ready, subtest
         assert "Agenda da Dra. Ana" in day and "Alterar este dia" not in day
         week = assert_safe(reader.get(url(ready, "week", ready.schedule.sysid), {"start": ready.monday.isoformat()}))
         assert "Alterar este dia" not in week
-        schedule = assert_safe(reader.get(url(ready, "schedule-days", ready.schedule.sysid)))
+        schedule = assert_safe(reader.get(url(ready, "schedule", ready.schedule.sysid)))
         assert "Dias alterados" in schedule and "day-exception" not in schedule and 'name="date"' not in schedule
     with subtests.test("another organization"):
         outsider = client_for(ready.b.reception)
@@ -266,7 +266,7 @@ def test_the_grid_offers_a_later_validity_when_a_mode_changes_under_appointments
     timed = book(ready, 9, key="timed")
     with ready.as_user(ready.a.reception) as actor:
         monday_rule, _tuesday = service().availability(actor=actor, schedule_id=ready.schedule.sysid)
-    edit = url(ready, "period-edit", ready.schedule.sysid, monday_rule.sysid)
+    edit = url(ready, "settings-period", ready.schedule.sysid, monday_rule.sysid)
     values = {"weekday": "0", "start": "08:00", "end": "12:00", "valid_from": "2026-01-01", "mode": "walk_in"}
     following = ready.monday + timedelta(days=1)
     with subtests.test("refused, with the day from which the change holds"):
@@ -293,7 +293,7 @@ def test_the_grid_offers_a_later_validity_when_a_mode_changes_under_appointments
         assert plan(ready, ready.monday + timedelta(days=7)) == [(480, 720, "walk_in", None, False)]
     with subtests.test("a day that is not a day changes the period as typed"):
         ended = next(rule for rule in rules if rule.valid_until == ready.monday)
-        edit = url(ready, "period-edit", ready.schedule.sysid, ended.sysid)
+        edit = url(ready, "settings-period", ready.schedule.sysid, ended.sysid)
         response = client.post(
             edit, {**values, "mode": "booked", "revision": schedule_revision(ready), "split_from": "amanha"}
         )

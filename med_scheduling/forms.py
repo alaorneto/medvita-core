@@ -949,6 +949,21 @@ class PeriodsForm(PeriodBase):
         return data
 
 
+class SetupScheduleForm(PeriodsForm):
+    """The schedule of one professional and its weekly hours, in one step of the clinic setup (#242).
+
+    The schedule is named after the professional and takes every kind of the practice; its access
+    is the one the form "Nova agenda" comes with (the reception books).
+    """
+
+    professional = forms.ChoiceField(label=_("Profissional"))
+    field_order = ("professional", *PeriodsForm.field_order)
+
+    def __init__(self, *args, professionals=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["professional"].choices = [(str(item.sysid), item.display_name) for item in professionals]
+
+
 class PeriodForm(PeriodBase):
     """One period of the weekly grid that already exists."""
 

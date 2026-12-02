@@ -144,3 +144,20 @@ def book(
         # The arrival is registered only on the day of the appointment (#205): the clock is Monday's.
         with mock.patch("django.utils.timezone.now", return_value=booked.starts_at - timedelta(minutes=10)):
             return scheduling.check_in(actor=actor, appointment_id=booked.sysid, expected_revision=booked.revision)
+
+
+def open_setup_flow() -> Any:
+    """Open this app's step of the clinic setup assistant without the steps of the other apps before it.
+
+    The assistant keeps the order (#242); a test of this app's setup form patches the flow so the
+    step is not blocked, keeping its authorization (who does not manage the access still gets 404).
+    """
+    from applications.med_patients.service_api import SetupFlow
+
+    original = PatientService.setup_flow
+
+    def unblocked(self: Any, *, actor: Any, current: str = "") -> Any:
+        flow = original(self, actor=actor, current=current)
+        return SetupFlow(flow.steps, None, flow.pending)
+
+    return mock.patch.object(PatientService, "setup_flow", unblocked)

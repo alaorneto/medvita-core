@@ -2,7 +2,7 @@
 
     python tools/demo_data.py --org <slug> --as <email of an administrator> --confirm
 
-The four apps must be configured in the organization (the clinic setup list) and it must have no
+The four apps must be configured in the organization (the clinic setup assistant) and it must have no
 patient yet. The administrator becomes the first professional, grants herself the clinic archive (#218)
 and signs the encounters. The script
 refuses to run outside the development and test settings (``DEBUG`` or a test settings module).

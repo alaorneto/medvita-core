@@ -93,11 +93,12 @@ def booking_query(ready, **values):
 
 def test_the_grid_editor_takes_the_mode_and_the_capacity_of_a_period(ready, subtests):
     client = client_for(ready.a.reception)
-    page = url(ready, "schedule", ready.schedule.sysid)
+    page = url(ready, "settings-schedule", ready.schedule.sysid)
+    periods = url(ready, "settings-schedule-periods", ready.schedule.sysid)
 
     def add(**fields):
         fields = {f"periods-{name}": value for name, value in {"valid_from": "2026-01-01", **fields}.items()}
-        return client.post(page, {"form": "periods", "revision": schedule_revision(ready), **fields})
+        return client.post(periods, {"revision": schedule_revision(ready), **fields})
 
     def modes():
         return {(rule.weekday, rule.start_minute): (rule.mode, rule.capacity) for rule in grid(ready)}
@@ -105,7 +106,8 @@ def test_the_grid_editor_takes_the_mode_and_the_capacity_of_a_period(ready, subt
     with subtests.test("the cards of the week say the mode and the places"):
         html = assert_safe(client.get(page))
         assert re.search(r"<p>Ordem de chegada · 15 vagas</p>", html) and "<p>Hora marcada</p>" in html
-        assert "data-period-mode" in html and "data-walk-in-only" in html
+        form = assert_safe(client.get(periods))
+        assert "data-period-mode" in form and "data-walk-in-only" in form
     with subtests.test("a walk-in period with places, on two weekdays at once"):
         response = add(weekdays=["2", "3"], start_1="08:00", end_1="12:00", mode="walk_in", capacity="1")
         assert response.status_code == 302
@@ -129,13 +131,13 @@ def test_the_grid_editor_takes_the_mode_and_the_capacity_of_a_period(ready, subt
         html = response.content.decode()
         assert response.status_code == 400 and "A agenda não atende por ordem de chegada: Consulta." in html
         assert 'href="#id_periods-kinds_0"' in html
-        types = url(ready, "schedule-types", ready.schedule.sysid)  # The sub-tab "Tipos" (#138).
+        types = url(ready, "settings-schedule-types", ready.schedule.sysid)  # The sub-tab "Tipos" (#138).
         assert "só com hora marcada" in assert_safe(client.get(types))
         take(ready)
     assert modes() == saved
     with subtests.test("a period changes its mode on its own page and keeps its row"):
         afternoon = next(rule for rule in grid(ready) if rule.start_minute == 840)
-        address = url(ready, "period-edit", ready.schedule.sysid, afternoon.sysid)
+        address = url(ready, "settings-period", ready.schedule.sysid, afternoon.sysid)
         html = assert_safe(client.get(address))
         assert re.search(r'value="booked"[^>]*checked', html) and "data-walk-in-only" in html
         fields = {"weekday": "0", "start": "14:00", "end": "18:00", "valid_from": "2026-01-01"}
@@ -160,15 +162,13 @@ def test_the_grid_editor_takes_the_mode_and_the_capacity_of_a_period(ready, subt
 def test_the_kinds_of_a_schedule_say_how_they_are_taken(ready, subtests):
     insured = add_kind(ready)
     client = client_for(ready.a.reception)
-    page = url(ready, "schedule-types", ready.schedule.sysid)  # The sub-tab "Tipos" (#138).
+    page = url(ready, "settings-schedule-types", ready.schedule.sysid)  # The sub-tab "Tipos" (#138).
 
     def name(prefix, kind):
         return f"types-{prefix}_{kind.sysid.hex}"
 
     def save(**fields):
-        return client.post(
-            page, {"form": "types", "revision": schedule_revision(ready), "types-scope": "chosen", **fields}
-        )
+        return client.post(page, {"revision": schedule_revision(ready), "types-scope": "chosen", **fields})
 
     def taken():
         with ready.as_user(ready.a.reception) as actor:

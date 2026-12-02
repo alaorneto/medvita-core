@@ -1,0 +1,12 @@
+{% extends "med_records/settings_page.html" %}{% load i18n skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Painéis próprios" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Catálogo de exames" %}{% endblock %}
+{% block description %}{% include "med_records/_settings_lab_description.html" %}{% endblock %}
+{% block actions %}{% if archive.writable %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_records:settings_lab_panel_new' organization_id %}?archive={{ archive.sysid }}">{% med_action_icon "plus" "size-4" %}{% translate "Novo painel" %}</a></nav>{% endif %}{% endblock %}
+{% block body %}{% include "med_records/_settings_lab_nav.html" %}
+{% translate "Ativo" as active_label %}{% translate "Desativado" as inactive_label %}
+<h2 id="panels-heading" class="section-heading">{% translate "Painéis próprios" %}</h2>
+<div class="table-scroll table-stack mb-4"><table aria-labelledby="panels-heading">
+<thead><tr><th scope="col">{% translate "Nome" %}</th><th scope="col">{% translate "Marcadores" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for row in panels %}<tr><td data-label="{% translate "Nome" %}"><span class="cell-primary">{{ row.item.name }}</span>{% if row.item.personal %} {% translate "Pessoal" as personal_label %}{{ "neutral"|records_marker|marker:personal_label }}{% endif %}<span class="cell-secondary" translate="no">{{ row.item.code }}</span></td><td data-label="{% translate "Marcadores" %}">{{ row.markers|default:"—" }}</td><td data-label="{% translate "Situação" %}">{% if row.item.is_active %}{{ "True"|records_state:"lab_item"|status_badge:active_label }}{% else %}{{ "False"|records_state:"lab_item"|status_badge:inactive_label }}{% endif %}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum painel próprio.") hint=_("Os painéis do catálogo de referência já estão disponíveis no pedido de exames.") %}{% endfor %}</tbody></table></div>
+{% endblock %}

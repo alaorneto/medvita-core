@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from ..service_api import FinanceService
-from .helpers import prepare
+from .helpers import open_setup_flow, prepare
 from .test_payables import new_bill, new_supplier, setup_payables
 from .test_views import INLINE_SCRIPT, UNSAFE, client_for, url
 
@@ -24,16 +24,17 @@ def ready(clinic):
 def test_setup_step_creates_the_wallet_for_the_finance(clinic):
     prepare(clinic)
     admin = client_for(clinic.a.admin)
-    page = admin.get(url(clinic, "payables_setup"))
-    assert page.status_code == 200 and "Configurar as contas a pagar" in page.content.decode()
-    finance_group = str(clinic.a.groups["finance"])
-    assert re.search(rf'value="{finance_group}"[^>]*checked', page.content.decode())
-    response = admin.post(url(clinic, "payables_setup"), {"wallet_name": "", "writer_groups": [finance_group]})
-    assert response.status_code == 302
-    with clinic.as_user(clinic.a.finance) as actor:
-        (wallet,) = FinanceService().wallets(actor=actor)
-    assert wallet.name == "Contas a pagar" and wallet.writable
-    assert client_for(clinic.a.reception).get(url(clinic, "payables_setup")).status_code == 404
+    with open_setup_flow():
+        page = admin.get(url(clinic, "payables_setup"))
+        assert page.status_code == 200 and "Contas a pagar" in page.content.decode()
+        finance_group = str(clinic.a.groups["finance"])
+        assert re.search(rf'value="{finance_group}"[^>]*checked', page.content.decode())
+        response = admin.post(url(clinic, "payables_setup"), {"wallet_name": "", "writer_groups": [finance_group]})
+        assert response.status_code == 302
+        with clinic.as_user(clinic.a.finance) as actor:
+            (wallet,) = FinanceService().wallets(actor=actor)
+        assert wallet.name == "Contas a pagar" and wallet.writable
+        assert client_for(clinic.a.reception).get(url(clinic, "payables_setup")).status_code == 404
 
 
 def test_only_who_reads_the_wallet_sees_the_tab_and_the_pages(ready):

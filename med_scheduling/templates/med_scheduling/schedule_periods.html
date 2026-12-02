@@ -1,0 +1,16 @@
+{% extends "med_scheduling/settings_page.html" %}{% load i18n med_icons %}{% block title %}{% translate "Adicionar períodos" %} · {{ schedule.name }} · {{ site_name }}{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_scheduling:settings-schedules' organization_id %}">{% translate "Agendas" %}</a> · <a href="{{ back }}">{{ schedule.name }}</a>{% endblock %}
+{% block heading %}{% translate "Adicionar períodos" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Marque os dias da semana, informe os horários e diga como o período atende: cada horário vira um período em cada dia marcado. Os períodos que já existem continuam como estão." %}</p>{% endblock %}
+{% block body %}<section class="card max-w-3xl" aria-labelledby="form-heading"><h2 id="form-heading">{{ schedule.name }}</h2>
+<form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ schedule.revision }}">
+{% include "skeleton/web/components/form-errors.html" %}
+{% include "med_scheduling/_boxes.html" with field=form.weekdays %}
+<fieldset class="mb-4" data-period-lines data-add-label="{% translate "Adicionar outro horário" %}"><legend>{% translate "Horários" %}</legend>
+{% for line in form.lines %}<div class="period-line" data-period-line{% if line.empty %} data-empty{% endif %}>{% include "med_scheduling/_field.html" with field=line.start hide_marks=True %}{% include "med_scheduling/_field.html" with field=line.end hide_marks=True %}</div>{% endfor %}
+<p class="helptext">{% translate "O primeiro horário é obrigatório; os outros são para o dia que tem mais de um período, como manhã e tarde. Fim às 00:00 vale o fim do dia." %}</p></fieldset>
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=form.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=form.capacity %}</div></div>
+{% if form.kinds.field.choices %}{% include "med_scheduling/_boxes.html" with field=form.kinds %}{% endif %}
+<div class="form-stack">{% include "med_scheduling/_field.html" with field=form.valid_from %}{% include "med_scheduling/_field.html" with field=form.valid_until %}</div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Adicionar à grade" %}</button><a class="btn btn-secondary" href="{{ back }}">{% translate "Cancelar" %}</a></div></form></section>
+{% endblock %}

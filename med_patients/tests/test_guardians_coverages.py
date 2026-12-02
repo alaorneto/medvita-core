@@ -222,7 +222,9 @@ def test_a_coverage_is_edited_and_its_validity_changes_the_badge(ready, subtests
     with subtests.test("adding an expired coverage warns and saves"):
         past = (timezone.localdate() - timedelta(days=1)).isoformat()
         response = reception.post(
-            tab, {"insurer_name": "Plano Velho", "card_number": "1", "valid_until": past}, follow=True
+            _url(ready, "coverage-new", patient.sysid),
+            {"insurer_name": "Plano Velho", "card_number": "1", "valid_until": past},
+            follow=True,
         )
         html = response.content.decode()
         assert "Convênio incluído." in html and "já passou" in html

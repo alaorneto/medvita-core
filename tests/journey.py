@@ -4,10 +4,12 @@ Organization A and B each get: the patient registry, the practice with Dra. Ana 
 clinic fixture) and her schedule (Mondays 08:00–12:00, written by the reception), the shared
 clinical archive (professionals), the cash desk (reception and finance) and the price C1.
 
-``set_up(..., pages=True)`` creates the four containers through the setup page of each app instead,
-submitted as it comes: with the groups of the suite's access profiles checked by default (#181), and
-the schedule gets the groups the form "Nova agenda" comes with: the reception writes, the
-professionals, the finance and the clinic's administrators only read (#195, #213).
+``set_up(..., pages=True)`` creates the four containers through the steps of the clinic setup
+assistant instead (the registry and the practice first, the archive and the desk once the agenda has
+its professional, type and schedule), each submitted as it comes: with the groups of the suite's
+access profiles checked by default (#181), and the schedule gets the groups the form "Nova agenda"
+comes with: the reception writes, the professionals, the finance and the clinic's administrators
+only read (#195, #213).
 """
 
 from __future__ import annotations
@@ -43,24 +45,28 @@ def monday_at(hour: int, minute: int = 0) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=SP)
 
 
-# The setup pages in the order of the clinic setup list, with what the administrator has to choose.
+# The pages of the clinic setup assistant (#242) that create a container, with what the administrator
+# has to choose. The assistant opens a step only after the ones before it: the registry and the
+# practice come first; the archive and the desk only after the professionals, the appointment types
+# and the schedules (``LATER_SETUP_PAGES``).
 SETUP_PAGES = (
     ("med_patients:setup", {}),
     ("med_scheduling:setup", {}),
+)
+LATER_SETUP_PAGES = (
     ("med_records:setup", {"mode": "shared"}),
     ("med_finance:setup", {}),
-    ("med_finance:payables_setup", {}),
 )
 
 
-def confirm_setups(side: Any) -> None:
-    """Submit the setup page of each app with what it comes with; only the chart's organization is chosen."""
+def confirm_setups(side: Any, pages: tuple[tuple[str, dict[str, str]], ...] = SETUP_PAGES) -> None:
+    """Submit the setup ``pages`` with what each comes with; only the chart's organization is chosen."""
     from django.test import Client
     from django.urls import reverse
 
     client = Client()
     client.force_login(side.admin)
-    for page, chosen in SETUP_PAGES:
+    for page, chosen in pages:
         url = reverse(page, args=(side.pk,))
         form = client.get(url).context["form"]
         data = {name: form[name].value() for name in form.fields if form[name].value() not in (None, "")}
@@ -105,10 +111,14 @@ def set_up(clinic: Any, side: Any, *, pages: bool = False) -> Clinic:
             rules=(AvailabilityRuleInput(0, 8 * 60, 12 * 60, date(2026, 1, 1)),),
             expected_revision=schedule.revision,
         )
+    if pages:
+        confirm_setups(side, LATER_SETUP_PAGES)
     with clinic.as_user(side.finance, side.organization) as actor:
         FinanceService().add_price_item(
             actor=actor, code="C1", description="Consulta", amount=25000, idempotency_key="price"
         )
+    if pages:
+        confirm_setups(side, (("med_finance:payables_setup", {}),))
     return Clinic(side, professional, kind, schedule)
 
 

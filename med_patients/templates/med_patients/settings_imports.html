@@ -1,0 +1,12 @@
+{% extends "med_patients/patients_settings_page.html" %}{% load i18n skeleton_format med_patients_labels med_icons %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Importação de pacientes" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Envie um CSV, escolha qual coluna vai para cada campo, confira o relatório e aplique. CPFs já cadastrados são pulados, nunca sobrescritos." %}</p>{% endblock %}
+{% block actions %}{% if can_import %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_patients:settings-import-new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Nova importação" %}</a></nav>{% endif %}{% endblock %}
+{% block body %}
+<div class="table-scroll table-stack"><table>
+  <caption class="sr-only">{% translate "Importações" %}</caption>
+  <thead><tr><th scope="col" class="col-date">{% translate "Enviado em" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-num">{% translate "Linhas" %}</th><th scope="col" class="col-num">{% translate "Criados" %}</th><th scope="col" class="col-num">{% translate "Pulados" %}</th><th scope="col" class="col-num">{% translate "Erros" %}</th></tr></thead>
+  <tbody>{% for row in rows %}<tr><td class="col-date" data-label="{% translate "Enviado em" %}"><a class="cell-primary" href="{% url 'med_patients:settings-import' organization_id row.sysid %}">{{ row.created_at|moment }}</a></td><td data-label="{% translate "Situação" %}">{% with status_label=row.status|patient_label:"import_status" %}{{ row.status|patient_state:"import_status"|status_badge:status_label }}{% endwith %}</td><td class="col-num" data-label="{% translate "Linhas" %}">{{ row.total_rows }}</td><td class="col-num" data-label="{% translate "Criados" %}">{{ row.created_rows }}</td><td class="col-num" data-label="{% translate "Pulados" %}">{{ row.skipped_rows }}</td><td class="col-num" data-label="{% translate "Erros" %}">{{ row.error_rows }}</td></tr>
+  {% empty %}{% if can_import %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma importação.") hint=_("Use \"Nova importação\" para enviar um arquivo CSV.") %}{% else %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma importação.") %}{% endif %}{% endfor %}</tbody>
+</table></div>
+{% endblock %}

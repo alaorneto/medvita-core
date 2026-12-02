@@ -5,5 +5,4 @@
 <a href="{% url 'med_scheduling:waitlist' organization_id %}"{% if section == "waitlist" %} aria-current="page"{% endif %}>{% med_icon "waitlist" "size-4" %}{% translate "Lista de espera" %}</a>
 <a href="{% url 'med_scheduling:returns' organization_id %}"{% if section == "returns" %} aria-current="page"{% endif %}>{% med_icon "appointment" "size-4" %}{% translate "Retornos" %}</a>
 <a href="{% url 'med_scheduling:schedules' organization_id %}"{% if section == "schedules" %} aria-current="page"{% endif %}>{% med_icon "schedule" "size-4" %}{% translate "Agendas" %}</a>
-<a href="{% url 'med_scheduling:settings' organization_id %}"{% if section == "settings" %} aria-current="page"{% endif %}>{% med_icon "configuration" "size-4" %}{% translate "Configuração" %}</a>
 </nav>

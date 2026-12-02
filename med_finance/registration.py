@@ -107,7 +107,8 @@ def register_account_keys() -> None:
 def register_contributions() -> None:
     from applications.med_patients.service_api import SetupStep, register_setup_step
 
-    register_setup_step(SetupStep("med_finance.desk", _("Financeiro"), "med_finance:setup", _has_desk, order=40))
+    register_setup_step(SetupStep("med_finance.desk", _("Caixa"), "med_finance:setup", _has_desk, order=40))
+    register_setup_step(SetupStep("med_finance.prices", _("Preços"), "med_finance:setup_prices", _has_prices, order=42))
     register_setup_step(
         SetupStep("med_finance.payables", _("Contas a pagar"), "med_finance:payables_setup", _has_wallet, order=45)
     )
@@ -117,6 +118,13 @@ def _has_desk(*, actor) -> bool:
     from .service_api import FinanceService
 
     return bool(FinanceService().desks(actor=actor))
+
+
+def _has_prices(*, actor) -> bool:
+    """Done once the desk exists and every private appointment type of the agenda has its price (#242)."""
+    from .integration import unpriced_codes
+
+    return _has_desk(actor=actor) and not unpriced_codes(actor=actor)
 
 
 def _has_wallet(*, actor) -> bool:

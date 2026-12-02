@@ -1,7 +1,10 @@
-{% extends "skeleton/web/base.html" %}{% load i18n med_icons %}{% block title %}{% translate "Configurar a agenda" %} · {{ site_name }}{% endblock %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Agenda médica" %}</p><h1>{% translate "Configurar a agenda" %}</h1><p class="page-description">{% translate "Crie o consultório e escolha quem consulta e quem gere a configuração e a lista de espera." %}</p></div></div>
-<form method="post" class="card max-w-3xl">{% csrf_token %}
+{% extends "med_patients/setup_step.html" %}{% load static i18n med_icons med_scheduling_labels skeleton_format %}{% block title %}{% translate "Consultório" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}"><script src="{% static 'med_scheduling/med_scheduling.js' %}" defer></script>{% endblock %}
+{% block heading %}{% translate "Consultório" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O consultório guarda a configuração da agenda: quem consulta e quem gere os profissionais, os tipos de atendimento e a lista de espera." %}</p>{% endblock %}
+{% block body %}{% if practice %}<section class="card max-w-3xl mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ practice.name }}</h2><p>{% translate "O consultório está criado. Os dados dele mudam depois em Configurações › Agenda médica." %}</p></section>
+{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "configuration" "size-4" %}{% translate "Criar o consultório" %}</button></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
 {% endblock %}

@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% translate "Pedir exames" %} · {% if patient %}{{ patient.code }} · {% endif %}{{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #187, #240: a lab order starts as a draft; the exams are chosen in its editor. #}
+{% translate "Pedir exames" as page_heading %}{% translate "Escolha painéis e marcadores do catálogo de exames no rascunho do pedido; emitido, o pedido vira um documento do prontuário." as page_description %}{% include "med_records/_chart_page_header.html" %}
+{% if error %}{% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível começar o pedido") extra_class="mb-4" %}{% endif %}
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "diagnosis" "size-4" %}{% translate "Começar o pedido" %}</button><a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}

@@ -33,7 +33,6 @@ from .models import Bill
 from .service_api import FinanceService
 from .views import (
     CONFIRM_TEMPLATE,
-    _after_setup,
     _cell,
     _context,
     _errors,
@@ -45,6 +44,7 @@ from .views import (
     _report_period,
     _revision,
     _search_term,
+    _setup_flow,
     confirmation_page,
 )
 from .views import conflict_text as charge_conflict_text
@@ -137,15 +137,20 @@ def _bills_query(*, status: str = "", due_from: Any = None, due_to: Any = None, 
 
 @clinic_page()
 def payables_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The step "Contas a pagar" of the clinic setup (#230): the wallet, the book and who uses it."""
-    from skeleton.service_api.access import AccessService
+    """The step "Contas a pagar" of the clinic setup assistant (#230, #242): the wallet, the book and who uses it."""
     from skeleton.service_api.organizations import OrganizationService
 
-    if "access.manage" not in AccessService().capabilities(actor=request.user):
-        raise Http404
-    if request.method != "POST" and _service().wallets(actor=request.user):
-        messages.info(request, gettext("As contas a pagar já estão configuradas."))
-        return redirect("med_finance:bills", organization_id)
+    flow = _setup_flow(request, "med_finance.payables")
+    if flow.blocked and flow.pending is not None:
+        messages.info(request, gettext("Conclua primeiro o passo “%(step)s”.") % {"step": flow.pending.label})
+        return redirect(flow.pending.url_name, organization_id)
+    wallets = _service().wallets(actor=request.user)
+    if wallets:
+        return render(
+            request,
+            "med_finance/payables_setup.html",
+            _context(organization_id, setup_flow=flow, wallet=wallets[0]),
+        )
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = finance_forms.PayablesSetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, finance_forms.PayablesSetupForm)
@@ -171,19 +176,14 @@ def payables_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                return _after_setup(
-                    request, organization_id, gettext("Contas a pagar configuradas."), "med_finance:bills"
-                )
-    return render(request, "med_finance/payables_setup.html", _context(organization_id, form=form), status=status)
-
-
-@require_GET
-def payables_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The card "Contas a pagar" of Configurações → Apps: to the bills, which keep their own authorization.
-
-    Before the wallet exists, the bills lead an access manager to the setup step.
-    """
-    return redirect("med_finance:bills", organization_id)
+                messages.success(request, gettext("Contas a pagar configuradas."))
+                return redirect("med_patients:clinic_setup", organization_id)
+    return render(
+        request,
+        "med_finance/payables_setup.html",
+        _context(organization_id, setup_flow=flow, wallet=None, form=form),
+        status=status,
+    )
 
 
 # ------------------------------------------------------------------------------------ bills
