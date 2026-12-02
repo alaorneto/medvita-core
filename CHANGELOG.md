@@ -2,6 +2,54 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.5.0](https://github.com/alaorneto/medvita-core/compare/v0.4.0...v0.5.0) — 2026-12-02
+
+### ⚠ Mudanças incompatíveis
+
+- correct the findings of the usability test by profile (PR [#224](https://github.com/alaorneto/medvita-core/pull/224)) — A suíte passa a exigir o núcleo 0.16 (faixa >=0.16.0,<0.17.0); check_in recusa chegada fora do dia da consulta (not_today); o administrador da organização deixa de ler o prontuário sem concessão de registro; CPF repetido passa a ser recusado. O resto é capacidade nova e correção: editor do atendimento que volta a gravar, acesso das agendas, fechamento do caixa por quem o altera, fuso da clínica em todas as apps, exames, retorno, convênio na marcação, preço com vigência, conta ligada à consulta, conferência do caixa e relatório.
+
+### Funcionalidades
+
+- Alertar ao prescrever substância a que o paciente é alérgico ([#198](https://github.com/alaorneto/medvita-core/issues/198)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Criar a seção de antropometria no atendimento (peso, altura, IMC, circunferências) ([#200](https://github.com/alaorneto/medvita-core/issues/200)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Pedir retorno em N dias na conduta e mostrar a fila de retornos à recepção ([#203](https://github.com/alaorneto/medvita-core/issues/203)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Oferecer a vaga cancelada à lista de espera e remarcar trocando de profissional com histórico ([#206](https://github.com/alaorneto/medvita-core/issues/206)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Marcar a consulta pelo convênio do paciente ([#207](https://github.com/alaorneto/medvita-core/issues/207)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Alterar o preço de um item com vigência e reativar item desativado ([#212](https://github.com/alaorneto/medvita-core/issues/212)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Ligar a conta à consulta e mostrar os atendimentos sem conta ([#213](https://github.com/alaorneto/medvita-core/issues/213)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Criar o relatório de recebimentos por período, forma, profissional e tipo, com CSV ([#216](https://github.com/alaorneto/medvita-core/issues/216)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+
+### Melhorias
+
+- Ligar o rascunho do atendimento à consulta e avisar ao concluir com rascunho aberto ([#199](https://github.com/alaorneto/medvita-core/issues/199)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Revisar documentos e resultados mostrando o conteúdo, e corrigir arestas do pedido de exames ([#201](https://github.com/alaorneto/medvita-core/issues/201)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Avisar na marcação e na chegada sobre encaixe sobreposto, horário passado e paciente em duas agendas ([#205](https://github.com/alaorneto/medvita-core/issues/205)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Criar a "Minha agenda" do profissional e avisá-lo da chegada do paciente ([#208](https://github.com/alaorneto/medvita-core/issues/208)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Permitir configurar a duração do horário da agenda ([#209](https://github.com/alaorneto/medvita-core/issues/209)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Editar e remover salas, profissionais, responsáveis e convênios ([#211](https://github.com/alaorneto/medvita-core/issues/211)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Conferir o caixa por forma de pagamento e estornar num passo ([#214](https://github.com/alaorneto/medvita-core/issues/214)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Incluir no recibo os dados da clínica e do atendimento, e buscar recibos e contas ([#215](https://github.com/alaorneto/medvita-core/issues/215)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Esconder de cada perfil o que ele não usa e conferir a leitura clínica do administrador ([#218](https://github.com/alaorneto/medvita-core/issues/218)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Facilitar achar a configuração da clínica e fazer os atalhos abrirem o que já existe ([#219](https://github.com/alaorneto/medvita-core/issues/219)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Buscar pacientes pelos 4 dígitos finais e pelo responsável, e avisar CPF repetido ([#220](https://github.com/alaorneto/medvita-core/issues/220)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Indicar a rolagem das abas no celular e não cortar colunas das tabelas ([#221](https://github.com/alaorneto/medvita-core/issues/221)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+
+### Correções
+
+- Tirar o anexo do formulário do editor do atendimento, que impede salvar e assinar ([#194](https://github.com/alaorneto/medvita-core/issues/194)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Dar acesso à agenda criada com o profissional e permitir mudar o acesso de uma agenda pela tela ([#195](https://github.com/alaorneto/medvita-core/issues/195)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Deixar o Financeiro fechar o caixa e explicar a quem não pode ([#196](https://github.com/alaorneto/medvita-core/issues/196)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Calcular o alerta "Fora da faixa" pelo último valor de cada exame, não pelo último conjunto ([#197](https://github.com/alaorneto/medvita-core/issues/197)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Mostrar o link da trilha de leitura só a quem pode abri-la e decidir se o profissional vê a trilha dos próprios pacientes ([#202](https://github.com/alaorneto/medvita-core/issues/202)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Atualizar os tipos ao trocar a agenda na marcação, também vindo da lista de espera ([#204](https://github.com/alaorneto/medvita-core/issues/204)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Registrar o conselho regional por região (CRN-3), não por UF ([#210](https://github.com/alaorneto/medvita-core/issues/210)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- Mostrar as horas no fuso da clínica em todas as apps ([#217](https://github.com/alaorneto/medvita-core/issues/217)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+
+### Manutenção
+
+- Subir o núcleo para a v0.16.0 ([#223](https://github.com/alaorneto/medvita-core/issues/223)) — PR [#224](https://github.com/alaorneto/medvita-core/pull/224)
+- **deps:** bump anthropics/claude-code-action from 1.0.286 to 1.0.290 (PR [#225](https://github.com/alaorneto/medvita-core/pull/225))
+
 ## [0.4.0](https://github.com/alaorneto/medvita-core/compare/v0.3.0...v0.4.0) — 2026-12-01
 
 ### ⚠ Mudanças incompatíveis
