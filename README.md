@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/alaorneto/medvita-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alaorneto/medvita-core/actions/workflows/ci.yml)
 
-Suíte proprietária de apps para consultórios e pequenas clínicas sobre o [Skeleton](https://github.com/alaorneto/skeleton). O repositório guarda as quatro apps do plano base; cada uma é publicada como um pacote `.skapp` assinado.
+Suíte proprietária de apps para consultórios e pequenas clínicas sobre o [Skeleton](https://github.com/alaorneto/skeleton). O repositório guarda as quatro apps do plano base; cada uma é publicada como um pacote `.skapp` assinado e declarada em [`suite.json`](suite.json) como a suíte `io.medvita.core` no índice assinado (catálogo v3), para instalação e atualização conjuntas pelo fluxo de atualizações do núcleo.
 
 | Pacote e label | `app_id` | Nome exibido | Depende de |
 |---|---|---|---|

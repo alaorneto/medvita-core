@@ -10,12 +10,15 @@
 # execução manual (uma tag antiga, ou de novo depois de uma falha) falha. O núcleo instalado é o que a
 # própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época.
 #
-# Fonte GitHub do núcleo (#171): o agente lê o anexo skeleton-index.json da release mais recente e
-# baixa cada pacote da release que a entrada aponta (artifact "<tag>/<arquivo>"). Por isso o índice é
-# acumulado (--previous, o da release mais recente que já tem um) e vai sempre para a release mais
-# recente. Uma versão publicada não muda: numa tag que já tem pacotes, eles são baixados, validados e
-# indexados, nunca montados de novo. O índice vale 120 dias e é renovado todo mês (schedule, ou a
-# execução manual sem tag), com geração maior e as mesmas entradas.
+# Fonte GitHub do núcleo (#171, #243): o agente lê o anexo skeleton-index.json da release mais
+# recente e baixa cada pacote da release que a entrada aponta (artifact "<tag>/<arquivo>"). A partir
+# da versão com suite.json, o índice sai no formato 3 (catalog_version: 3) declarando a suíte
+# io.medvita.core (--suite suite.json), que exige agente do núcleo >= 0.17.0. Por isso o índice é
+# acumulado (--previous, o da release mais recente que já tem um, preservando entradas e suítes) e
+# vai sempre para a release mais recente. Uma versão publicada não muda: numa tag que já tem pacotes,
+# eles são baixados, validados e indexados, nunca montados de novo. O índice vale 120 dias e é
+# renovado todo mês (schedule, ou a execução manual sem tag), com geração maior e as mesmas entradas
+# e suítes.
 name: Publicação dos pacotes
 
 on:
@@ -42,7 +45,7 @@ concurrency:
 
 env:
   SKELETON_REPOSITORY: alaorneto/skeleton
-  SKELETON_REF: v0.16.0
+  SKELETON_REF: v0.18.0
   PUBLISHER: katua-tech
   INDEX: skeleton-index.json
   INDEX_DAYS: "120"
@@ -145,6 +148,7 @@ jobs:
           channel="stable"
           case "${TAG}" in *-alpha*) channel="alpha" ;; *-beta*) channel="beta" ;; *-rc*) channel="rc" ;; esac
           artifacts=()
+          suite_args=()
           if [ "${MODE}" = "publish" ]; then
             version="${TAG#v}"
             for package in med_patients med_scheduling med_records med_finance; do
@@ -161,20 +165,36 @@ jobs:
               python -m skeleton.system.packages validate --trust-store dist/trust.json "dist/${file}"
               artifacts+=("dist/${file}")
             done
+            if [ -f "suite.json" ]; then
+              suite_args=(--suite suite.json)
+            fi
           fi
           python -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
             --trust-store dist/trust.json --publisher "${PUBLISHER}" \
             --expires-at "$(date -u -d "+${INDEX_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)" --generation "$(date -u +%s)" \
-            --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${artifacts[@]}"
+            --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${suite_args[@]}" "${artifacts[@]}"
           rm -f "${key}"
           python -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
-          python - "dist/${INDEX}" <<'PY'
-          import json, sys
-          entries = json.load(open(sys.argv[1]))["catalog"]["entries"]
+          python - "dist/${INDEX}" "${MODE}" "${TAG#v}" <<'PY'
+          import json, os, sys
+          catalog = json.load(open(sys.argv[1]))["catalog"]
+          mode, version = sys.argv[2], sys.argv[3]
+          entries = catalog["entries"]
           for entry in sorted(entries, key=lambda item: (item["component_id"], item["version"])):
               tag, _, name = entry["artifact"].partition("/")
               assert tag and name and "/" not in name, f"artifact fora de <tag>/<arquivo>: {entry['artifact']}"
               print(entry["component_id"], entry["version"], entry["artifact"], entry["digest"])
+          suites = catalog.get("suites", [])
+          for suite in sorted(suites, key=lambda item: (item["suite_id"], item["version"], item["channel"])):
+              print("suite", suite["suite_id"], suite["version"], suite["channel"], sorted(suite["members"]))
+          if mode == "publish" and os.path.isfile("suite.json"):
+              from skeleton.versioning import normalize_version
+
+              expected = normalize_version(version)
+              assert catalog["catalog_version"] == 3, catalog["catalog_version"]
+              assert any(
+                  s["suite_id"] == "io.medvita.core" and s["version"] == expected for s in suites
+              ), f"suíte io.medvita.core {expected} ausente do índice"
           PY
       - if: steps.tag.outputs.tag != '' && steps.tag.outputs.mode == 'publish'
         name: Tema Medvita como zip, para instâncias que preferem enviar o pacote
