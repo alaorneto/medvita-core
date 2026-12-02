@@ -170,6 +170,14 @@ The 50 most recent imports the actor reads.
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
+#### `lookup(*, actor, query='', status=None, cursor=None, page_size=25) -> PatientLookup`
+
+The registry's search page (#220): ``search`` with what confirms the person on the phone.
+
+- **Autorização:** leitura do cadastro de cada paciente (e dos responsáveis dele, junto).
+- **Erros:** como ``search``.
+- **Efeitos:** nenhum.
+
 #### `map_import(*, actor, batch_id, mapping, expected_revision) -> ImportStatus`
 
 Say which column feeds which patient field, with CAS, and queue the validation of every row.
@@ -511,6 +519,16 @@ The one header of the patient in the four apps (#136): who, how old, the status 
 | `writable` | `bool` |
 | `revision` | `int` |
 
+### `PatientHit`
+
+A patient of the registry's search page (#220): the summary, the last four digits of a phone to confirm the person on the line, and the guardian whose name matched (empty when the patient's own name, CPF, code or phone did).
+
+| Campo | Tipo |
+|---|---|
+| `patient` | `PatientSummary` |
+| `phone_end` | `str` |
+| `guardian_name` | `str` |
+
 ### `PatientInfo`
 
 | Campo | Tipo |
@@ -574,6 +592,15 @@ The fields a person fills in to register a patient; ``full_name`` is the only re
 | `city` | `str` |
 | `state` | `str` |
 | `notes` | `str` |
+
+### `PatientLookup`
+
+What ``lookup`` found: ``kind`` is how the query was read (``"all"``, ``"cpf"``, ``"code"``, ``"phone"``, ``"short_phone"``, digits too few to be the end of a phone, or ``"name"``).
+
+| Campo | Tipo |
+|---|---|
+| `kind` | `str` |
+| `page` | `Page[PatientHit]` |
 
 ### `PatientSection`
 
@@ -784,4 +811,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.2.0 | Abas do paciente sem esconder nenhuma (#149): `page_tabs` deixa de listar `guardians`, `coverages` e `consents`, que viram subabas de Cadastro nas páginas do próprio cadastro; as rotas continuam as mesmas |
 | 0.4.0 | Encaixes da página do paciente (#175): `med_patients.header_highlights`, `med_patients.notices`, `med_patients.summary` e `med_patients.tabs`; `page_tabs`, `patient_sections` e `summary_panels` listam também as contribuições dos encaixes, com os mesmos códigos de antes para as abas e os painéis da suíte |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_patient_section` (use `med_patients.tabs`) e `register_summary_panel` (use `med_patients.summary`), que viram envelopes do encaixe com `DeprecationWarning`; `page_tabs`, `patient_sections`, `summary_panels` e `summary_panel_context` passam a ler só os encaixes, e o template de um painel não recebe mais `panel` |
-| 0.5.0 | Relógio da clínica (#217): `register_clinic_timezone`, `clinic_timezone` (`ClinicTimezone`), `clinic_today` e `clinic_page`; as páginas desta app mostram as horas no fuso da clínica |
+| 0.5.0 | Busca (#220): `search` acha pelos 4 dígitos finais do telefone e pelo nome do responsável, e `lookup` (`PatientLookup`, `PatientHit`) dá à página do cadastro o final do telefone e o responsável que casou. Relógio da clínica (#217): `register_clinic_timezone`, `clinic_timezone` (`ClinicTimezone`), `clinic_today` e `clinic_page`; as páginas desta app mostram as horas no fuso da clínica |

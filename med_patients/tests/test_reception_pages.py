@@ -64,18 +64,78 @@ def test_without_the_script_the_server_normalizes_and_validates(ready):
     assert "CPF" in summary and "111.111.111-11" not in summary and "11111111111" not in summary
 
 
-def test_the_duplicates_warning_still_asks_and_still_lets_through(ready):
-    new_patient(ready, full_name="Ana Retorno", cpf=CPF)
+def test_the_same_cpf_names_the_patient_and_does_not_let_through(ready):
+    """B2 (#220): the same CPF says whose it is before registering and offers no "mesmo assim"."""
+    first = new_patient(ready, full_name="Ana Retorno", cpf=CPF)
     client = client_for(ready.a.reception)
-    asked = client.post(url(ready, "create"), {**FORM, "cpf": CPF})
+    for sent in ({**FORM, "full_name": "Ana Outra", "cpf": CPF}, {**FORM, "cpf": CPF, "confirm_duplicates": "1"}):
+        asked = client.post(url(ready, "create"), sent)
+        html = asked.content.decode()
+        assert asked.status_code == 400 and "Este CPF já está cadastrado" in html
+        assert f"Mesmo CPF de {first.code}" in html
+        assert 'name="confirm_duplicates"' not in html and "cadastrar mesmo assim" not in html
+        assert url(ready, "detail", first.sysid) in html
+        assert CPF not in re.sub(r'value="[^"]*"', "", html)  # Only the field keeps what was typed.
+    with ready.as_user(ready.a.reception) as actor:
+        assert [item.sysid for item in service().search(actor=actor, query=CPF).items] == [first.sysid]
+
+
+def test_the_same_name_and_birth_still_asks_and_still_lets_through(ready):
+    born = date(1985, 3, 2)
+    new_patient(ready, full_name="Ana Retorno", birth_date=born)
+    client = client_for(ready.a.reception)
+    homonym = {**FORM, "birth_date": born.isoformat()}
+    asked = client.post(url(ready, "create"), homonym)
     html = asked.content.decode()
-    assert asked.status_code == 200 and "Possível paciente já cadastrado" in html
+    assert asked.status_code == 200 and "Possível paciente já cadastrado" in html and "Mesmo CPF" not in html
     assert 'name="confirm_duplicates"' in html and "cadastrar mesmo assim" in html
-    # Same CPF is refused by the service even when confirmed: the form says so, without the value.
-    same = client.post(url(ready, "create"), {**FORM, "cpf": CPF, "confirm_duplicates": "1"})
-    assert same.status_code == 400 and "Já existe um paciente vivo com este CPF." in same.content.decode()
-    homonym = client.post(url(ready, "create"), {**FORM, "confirm_duplicates": "1"})
-    assert homonym.status_code == 302
+    assert client.post(url(ready, "create"), {**homonym, "confirm_duplicates": "1"}).status_code == 302
+
+
+# ------------------------------------------------------------------ the search of the list (#220)
+
+
+def searched(client, clinic, query):
+    return client.post(url(clinic, "list"), {"form": "search", "q": query})
+
+
+def test_the_list_finds_by_the_end_of_the_phone_and_by_the_guardian(ready, caplog):
+    """B3: "4321" and the mother's name find the patients, with the end of the phone to confirm."""
+    import logging
+
+    from ..service_api import GuardianInput
+
+    mariana = new_patient(ready, full_name="Mariana Alves Costa", phone="(21) 98765-4321")
+    lucas = new_patient(ready, full_name="Lucas Oliveira Santos", phone="(21) 97777-1212")
+    with ready.as_user(ready.a.reception) as actor:
+        service().add_guardian(
+            actor=actor, patient_id=lucas.sysid, data=GuardianInput(name="Juliana Oliveira", relationship="mother")
+        )
+    client = client_for(ready.a.reception)
+    with caplog.at_level(logging.DEBUG):
+        by_phone = searched(client, ready, "4321")
+        by_guardian = searched(client, ready, "juliana")
+        short = searched(client, ready, "432")
+    page = assert_safe(by_phone)
+    assert mariana.display_name in page and lucas.display_name not in page
+    assert re.search(
+        r'Telefone terminado em\s*</span><span aria-hidden="true">[^<]+</span><span translate="no">4321</span>', page
+    )
+    assert "98765" not in page  # Only the end of the phone is shown.
+    page = assert_safe(by_guardian)
+    assert lucas.display_name in page and mariana.display_name not in page
+    assert "responsável: Juliana Oliveira" in page
+    page = short.content.decode()
+    assert short.status_code == 200 and mariana.display_name not in page
+    assert "Informe ao menos os 4 dígitos finais do telefone." in page
+    # Negative: the term goes by POST, never into the address or a server log.
+    for response in (by_phone, by_guardian, short):
+        assert response.request["PATH_INFO"] == url(ready, "list") and not response.request.get("QUERY_STRING")
+        assert not re.search(r'href="[^"]*(4321|juliana)', response.content.decode(), re.I)
+    texts = [str(value) for record in caplog.records for value in record.__dict__.values() if isinstance(value, str)]
+    texts += [record.getMessage() for record in caplog.records]
+    logged = re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", " ".join(texts).lower())  # sysids aside
+    assert caplog.records and "juliana" not in logged and "4321" not in logged
 
 
 # ------------------------------------------------------------------- back to the booking (#130)

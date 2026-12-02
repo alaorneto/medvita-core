@@ -81,6 +81,8 @@ __all__ = [
     "PatientInfo",
     "PatientInput",
     "PatientService",
+    "PatientHit",
+    "PatientLookup",
     "PatientSummary",
     "PatientSection",
     "PatientSectionInfo",
@@ -135,6 +137,26 @@ class PatientSummary:
     status: str
     revision: int
     processing_restricted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PatientHit:
+    """A patient of the registry's search page (#220): the summary, the last four digits of a phone
+    to confirm the person on the line, and the guardian whose name matched (empty when the
+    patient's own name, CPF, code or phone did)."""
+
+    patient: PatientSummary
+    phone_end: str = ""
+    guardian_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PatientLookup:
+    """What ``lookup`` found: ``kind`` is how the query was read (``"all"``, ``"cpf"``, ``"code"``,
+    ``"phone"``, ``"short_phone"``, digits too few to be the end of a phone, or ``"name"``)."""
+
+    kind: str
+    page: Page[PatientHit]
 
 
 def patient_summary(patient: Patient) -> PatientSummary:
@@ -767,6 +789,82 @@ def _require_privacy_manager(actor: Any, patient: Patient) -> None:
 # ------------------------------------------------------------------------------------ service
 
 
+_ACCENTED = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéèêëíìîïóòôõöúùûüçñ"
+_PLAIN = "AAAAAEEEEIIIIOOOOOUUUUCNaaaaaeeeeiiiiooooouuuucn"
+
+
+def _same(row: Any) -> Any:
+    return row
+
+
+def _guardians_named(actor: Any, words: list[str]) -> Any:
+    """The guardians the actor reads whose name has every word, without accents or case (#220).
+
+    Empty when the actor reads no guardian. The name goes through the database's ``TRANSLATE``
+    and ``LOWER``, as ``normalize_name`` writes the patient's ``search_name``.
+    """
+    from django.core.exceptions import PermissionDenied
+    from django.db.models import F, Func, Value
+    from django.db.models.functions import Lower
+
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        rows = authorized_queryset(PatientGuardian, user=actor, action="read")
+    except PermissionDenied:
+        return PatientGuardian.objects.none()
+    rows = rows.annotate(plain_name=Lower(Func(F("name"), Value(_ACCENTED), Value(_PLAIN), function="TRANSLATE")))
+    for word in words:
+        rows = rows.filter(plain_name__contains=word)
+    return rows
+
+
+def _searched(actor: Any, query: object, status: str | None) -> tuple[Any, str, list[str]]:
+    """The patients the actor reads that the query finds, how it was read and its words."""
+    from django.db.models import Q
+
+    from .services import search_filter
+
+    rows = readable_patients(actor)
+    if status is not None:
+        if status not in Patient.Status.values:
+            raise InvalidInput({"status": [gettext("Situação desconhecida.")]})
+        rows = rows.filter(status=status)
+    kind, value = search_filter(query if isinstance(query, str) else "")
+    words: list[str] = []
+    if kind == "cpf":
+        rows = rows.filter(cpf=value)
+    elif kind == "code":
+        rows = rows.filter(code=value)
+    elif kind == "phone":
+        words = [value]
+        rows = rows.filter(Q(phone__endswith=value) | Q(phone_secondary__endswith=value))
+    elif kind == "short_phone":
+        rows = rows.none()
+    else:
+        words = value.split()[:8]
+        if not words:
+            return rows, "all", words
+        own = Q()
+        for word in words:
+            own &= Q(search_name__contains=word)
+        rows = rows.filter(own | Q(pk__in=_guardians_named(actor, words).values("patient_id")))
+    return rows, kind, words
+
+
+def _own_name_matches(row: Patient, words: list[str]) -> bool:
+    return all(word in row.search_name for word in words)
+
+
+def _phone_end(row: Patient, tail: str) -> str:
+    """The last four digits of the phone that ends in ``tail``, or of the main phone (or the other)."""
+    from .validators import digits
+
+    phones = [digits(row.phone), digits(row.phone_secondary)]
+    matched = next((phone for phone in phones if tail and phone.endswith(tail)), "")
+    return (matched or next((phone for phone in phones if phone), ""))[-4:]
+
+
 class PatientService(ServiceAPI):
     """Patients of the current organization: registry, identification, contacts and consents."""
 
@@ -865,34 +963,53 @@ class PatientService(ServiceAPI):
     ) -> Page[PatientSummary]:
         """Patients the actor reads, by name order, filtered by a free-text query and a status.
 
-        ``query`` with 11 digits is an exact CPF; ``P`` and digits is a code; 8 or more digits is
-        the end of a phone number; anything else matches every word of the name or social name,
-        without accents.
+        ``query`` with 11 digits forming a valid CPF is an exact CPF; ``P`` and digits is a code; 4
+        or more digits (#220) are the end of a phone number, and 1 to 3 digits find nothing;
+        anything else matches every word of the name or social name, without accents, or of the
+        name of one of the patient's guardians (#220), read with the patient.
         Autorização: leitura do cadastro de cada paciente.
         Erros: InvalidInput para situação desconhecida, cursor ou tamanho de página inválidos;
         Forbidden sem a permissão de tabela do cadastro.
         Efeitos: nenhum.
         """
-        from django.db.models import Q
-
-        from .services import search_filter
-
-        rows = readable_patients(actor)
-        if status is not None:
-            if status not in Patient.Status.values:
-                raise InvalidInput({"status": [gettext("Situação desconhecida.")]})
-            rows = rows.filter(status=status)
-        kind, value = search_filter(query if isinstance(query, str) else "")
-        if kind == "cpf":
-            rows = rows.filter(cpf=value)
-        elif kind == "code":
-            rows = rows.filter(code=value)
-        elif kind == "phone":
-            rows = rows.filter(Q(phone__endswith=value) | Q(phone_secondary__endswith=value))
-        else:
-            for word in value.split()[:8]:
-                rows = rows.filter(search_name__contains=word)
+        rows, _kind, _words = _searched(actor, query, status)
         return paginate(rows, convert=patient_summary, cursor=cursor, page_size=page_size, key=("search_name", "sysid"))
+
+    @service_method(read_only=True, since="0.5.0")
+    def lookup(
+        self,
+        *,
+        actor: Any,
+        query: str = "",
+        status: str | None = None,
+        cursor: str | None = None,
+        page_size: int = DEFAULT_PAGE_SIZE,
+    ) -> PatientLookup:
+        """The registry's search page (#220): ``search`` with what confirms the person on the phone.
+
+        Each ``PatientHit`` brings the last four digits of the phone that matched (or of the main
+        one) and, when the patient was found by a guardian's name, that guardian's name. ``kind``
+        says how the query was read, so the page can ask for 4 digits when it got fewer.
+        Autorização: leitura do cadastro de cada paciente (e dos responsáveis dele, junto).
+        Erros: como ``search``.
+        Efeitos: nenhum.
+        """
+        rows, kind, words = _searched(actor, query, status)
+        page = paginate(rows, convert=_same, cursor=cursor, page_size=page_size, key=("search_name", "sysid"))
+        named: dict[UUID, str] = {}
+        if kind == "name":
+            matched = _guardians_named(actor, words).filter(patient_id__in=[row.pk for row in page.items])
+            for patient_id, name in matched.order_by("created_at", "sysid").values_list("patient_id", "name"):
+                named.setdefault(patient_id, name)
+        hits = tuple(
+            PatientHit(
+                patient_summary(row),
+                _phone_end(row, words[0] if kind == "phone" else ""),
+                "" if _own_name_matches(row, words) else named.get(row.pk, ""),
+            )
+            for row in page.items
+        )
+        return PatientLookup(kind, Page(hits, page.next_cursor, page.page_size))
 
     @service_method(read_only=True, since="0.1.0")
     def get(self, *, actor: Any, patient_id: UUID) -> PatientInfo:

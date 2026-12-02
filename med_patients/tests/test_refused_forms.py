@@ -32,13 +32,14 @@ def links_lead_somewhere(html):
 
 
 def test_a_cpf_already_used_is_told_on_the_cpf(ready):
-    new_patient(ready, full_name="Ana Primeira", cpf=CPF)
+    first = new_patient(ready, full_name="Ana Primeira", cpf=CPF)
     response = client_for(ready.a.reception).post(url(ready, "create"), {**FORM, "cpf": CPF, "confirm_duplicates": "1"})
     assert response.status_code == 400
     html = response.content.decode()
-    assert re.search(r'id="id_cpf_error"[^>]*>\s*<li>Já existe um paciente vivo com este CPF.', html)
+    told = f"Mesmo CPF de {first.code}. Abra esse cadastro ou corrija o CPF."  # #220: whose CPF it is, before saving.
+    assert re.search(r'id="id_cpf_error"[^>]*>\s*<li>' + re.escape(told), html)
     assert 'value="Ana Recusa"' in html
-    assert html.count("Já existe um paciente vivo com este CPF.") == 2  # the summary and the field, nothing else
+    assert html.count(told) == 2  # the summary and the field, nothing else
     assert "novalidate" not in html
     links_lead_somewhere(html)
 

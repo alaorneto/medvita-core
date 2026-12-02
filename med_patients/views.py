@@ -234,7 +234,8 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     A name or a CPF never lands in the URL, the history or a server log: with a term, the next
     page is a form that sends it back; without one, the status filter and the pages are links.
-    A ``q`` in the query string is ignored.
+    A ``q`` in the query string is ignored. Each row brings the end of a phone and, found by a
+    guardian's name, that guardian (#220).
     """
     searching = request.method == "POST" and request.POST.get("form") == "search"
     source = request.POST if searching else request.GET
@@ -242,7 +243,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     status = source.get("status") or None
     try:
         registries = _service().registries(actor=request.user)
-        page = _service().search(
+        found = _service().lookup(
             actor=request.user,
             query=query,
             status=status,
@@ -253,6 +254,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         return _bad_request(request, organization_id, gettext("Filtro ou página inválida."))
     except (Forbidden, NotFound):
         raise Http404 from None
+    page = found.page
     kept = {"status": status} if status else {}
     next_url = "?" + urlencode({**kept, "cursor": page.next_cursor}) if page.next_cursor and not query else ""
     return render(
@@ -264,6 +266,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "next_url": next_url,
             "next_cursor": page.next_cursor if query else "",
             "query": query,
+            "short_phone": found.kind == "short_phone",
             "status": status or "",
             "statuses": Patient.Status.choices,
             "can_create": any(registry.writable for registry in registries),
@@ -285,18 +288,30 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     form = patient_forms.PatientForm(request.POST or None)
     next_url = booking_return(request, organization_id)
     duplicates: tuple[Any, ...] = ()
+    same_cpf = False
     status = 200
     if request.method == "POST":
         status = 400
         if form.is_valid():
             data = form.cleaned_data
             try:
-                if not request.POST.get("confirm_duplicates"):
+                # The same CPF is never a second patient (it is unique among the living, ADR-005):
+                # the page names whose it is and offers no "mesmo assim" (#220).
+                if data["cpf"]:
+                    duplicates = _service().find_duplicates(actor=request.user, cpf=data["cpf"])
+                    same_cpf = bool(duplicates)
+                if same_cpf:
+                    form.add_error(
+                        "cpf",
+                        gettext("Mesmo CPF de %(code)s. Abra esse cadastro ou corrija o CPF.")
+                        % {"code": duplicates[0].code},
+                    )
+                elif not request.POST.get("confirm_duplicates"):
                     duplicates = _service().find_duplicates(
-                        actor=request.user, cpf=data["cpf"], full_name=data["full_name"], birth_date=data["birth_date"]
+                        actor=request.user, full_name=data["full_name"], birth_date=data["birth_date"]
                     )
                 if duplicates:
-                    status = 200
+                    status = 400 if same_cpf else 200
                 else:
                     with transaction.atomic():
                         patient = _service().create(
@@ -319,6 +334,7 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "organization_id": organization_id,
             "form": form,
             "duplicates": duplicates,
+            "same_cpf": same_cpf,
             "heading": gettext("Novo paciente"),
             "idempotency_key": _key(request),
             "next_url": next_url,

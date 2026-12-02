@@ -15,7 +15,7 @@ from skeleton.testing.service_api import (
     assert_unavailable_when_disabled,
 )
 
-from ..service_api import PatientInput, PatientService
+from ..service_api import GuardianInput, PatientInput, PatientService
 from .helpers import new_patient, setup_registry
 
 CPF = "52998224725"
@@ -288,3 +288,81 @@ def test_header_and_summary_panels_follow_the_contract(ready, subtests):
             )
         with subtests.test(f"{name}: other actor"), ready.as_user(reception):
             assert_rejects_other_actor(lambda n=name: getattr(service(), n)(actor=ready.a.doctor, patient_id=own.sysid))
+
+
+# ------------------------------------------------------------------ the end of a phone and the guardian (#220)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    (
+        ("4321", ("phone", "4321")),
+        ("98765-4321", ("phone", "987654321")),
+        ("(21) 98765-4321", ("phone", "21987654321")),
+        ("21987654321", ("phone", "21987654321")),  # 11 digits that are no CPF: a mobile with its DDD.
+        ("52998224725", ("cpf", CPF)),
+        ("529.982.247-25", ("cpf", CPF)),
+        ("432", ("short_phone", "432")),
+        ("P12", ("code", "P000012")),
+        ("Conceição", ("name", "conceicao")),
+    ),
+)
+def test_the_query_is_read_as_cpf_code_end_of_phone_or_name(query, expected):
+    from ..services import search_filter
+
+    assert search_filter(query) == expected
+
+
+def test_the_last_four_digits_find_the_phone_and_three_do_not(ready):
+    mariana = new_patient(ready, full_name="Mariana Alves Costa", phone="(21) 98765-4321")
+    other = new_patient(ready, full_name="Roberto Nunes", phone="(11) 93333-2222", phone_secondary="(11) 3030-4321")
+    new_patient(ready, full_name="Sem Telefone")
+    with ready.as_user(ready.a.reception) as actor:
+        found = service().search(actor=actor, query="4321").items
+        assert {item.sysid for item in found} == {mariana.sysid, other.sysid}
+        lookup = service().lookup(actor=actor, query="4321")
+        assert lookup.kind == "phone"
+        assert {(hit.patient.sysid, hit.phone_end) for hit in lookup.page.items} == {
+            (mariana.sysid, "4321"),
+            (other.sysid, "4321"),
+        }
+        # Negative: three digits are not the end of a phone, and the page is told why.
+        assert service().search(actor=actor, query="321").items == ()
+        short = service().lookup(actor=actor, query="321")
+        assert short.kind == "short_phone" and short.page.items == ()
+        # Found by name, the hit still brings the end of the main phone to confirm the person.
+        (by_name,) = service().lookup(actor=actor, query="roberto").page.items
+        assert by_name.phone_end == "2222" and by_name.guardian_name == ""
+
+
+def test_the_name_of_the_guardian_finds_the_minor_with_the_link(ready):
+    lucas = new_patient(ready, full_name="Lucas Oliveira Santos", birth_date=date(2016, 5, 1))
+    juliana = new_patient(ready, full_name="Juliana Prado")
+    with ready.as_user(ready.a.reception) as actor:
+        mother = service().add_guardian(
+            actor=actor,
+            patient_id=lucas.sysid,
+            data=GuardianInput(name="Juliana Conceição Santos", relationship="mother", is_legal_representative=True),
+        )
+        # Without accents or case, every word, as the patient's own name.
+        assert [item.sysid for item in service().search(actor=actor, query="juliana conceicao").items] == [lucas.sysid]
+        hits = {hit.patient.sysid: hit for hit in service().lookup(actor=actor, query="JULIANA").page.items}
+        assert set(hits) == {lucas.sysid, juliana.sysid}
+        assert hits[lucas.sysid].guardian_name == "Juliana Conceição Santos"
+        assert hits[juliana.sysid].guardian_name == ""  # Her own name matched.
+        # A guardian removed finds nothing any more.
+        service().remove_guardian(actor=actor, guardian_id=mother.sysid, expected_revision=mother.revision)
+        assert [item.sysid for item in service().search(actor=actor, query="conceicao").items] == []
+
+
+def test_the_guardian_of_another_organization_finds_nothing(ready):
+    lucas = new_patient(ready, full_name="Lucas Oliveira Santos")
+    pedro = new_patient(ready, ready.b, full_name="Pedro de B")
+    with ready.as_user(ready.a.reception) as actor:
+        service().add_guardian(actor=actor, patient_id=lucas.sysid, data=GuardianInput(name="Juliana Lima"))
+    with ready.as_user(ready.b.reception, ready.org_b) as actor:
+        service().add_guardian(actor=actor, patient_id=pedro.sysid, data=GuardianInput(name="Juliana Lima"))
+        assert [item.sysid for item in service().search(actor=actor, query="juliana lima").items] == [pedro.sysid]
+    with ready.as_user(ready.a.reception) as actor:
+        assert [item.sysid for item in service().search(actor=actor, query="juliana lima").items] == [lucas.sysid]
+        assert [hit.patient.sysid for hit in service().lookup(actor=actor, query="juliana").page.items] == [lucas.sysid]
