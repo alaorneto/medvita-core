@@ -20,7 +20,7 @@ concurrency:
 env:
   # Tag da release do núcleo instalada: é a versão mínima de compatibility.skeleton dos manifestos
   # e a referência do AGENTS.md da raiz; as três sobem na mesma mudança.
-  SKELETON_REF: v0.16.0
+  SKELETON_REF: v0.18.0
   SKELETON_REPOSITORY: alaorneto/skeleton
   RUFF_VERSION: "0.17.4"
 
@@ -132,24 +132,46 @@ jobs:
             python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json"               --destination "${RUNNER_TEMP}/extracted/${package}" "${RUNNER_TEMP}/${package}.skapp" > /dev/null
             test -f "${RUNNER_TEMP}/extracted/${package}/manifest.json" || find "${RUNNER_TEMP}/extracted/${package}" -name manifest.json | grep -q .
           done
-          # O índice como a publicação o monta para a fonte GitHub do núcleo (#171): artifact "<tag>/<arquivo>",
-          # depois renovado com --previous e sem pacotes, que mantém as entradas e sobe a geração.
+          # O índice como a publicação o monta para a fonte GitHub do núcleo (#171, #243): catálogo v3
+          # com a suíte io.medvita.core (--suite suite.json) e artifact "<tag>/<arquivo>", depois
+          # renovado com --previous e sem pacotes nem --suite, mantendo entradas e suíte e subindo a geração.
           expires="$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)"
           python -m skeleton.system.packages index --output "${RUNNER_TEMP}/first-index.json" \
             --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
-            --expires-at "${expires}" --generation 1 --channel stable --artifact-base v0.0.0-ci "${RUNNER_TEMP}"/med_*.skapp
+            --expires-at "${expires}" --generation 1 --channel stable --artifact-base v0.0.0-ci \
+            --suite suite.json "${RUNNER_TEMP}"/med_*.skapp
           python -m skeleton.system.packages index --output "${RUNNER_TEMP}/skeleton-index.json" \
             --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
             --expires-at "${expires}" --generation 2 --previous "${RUNNER_TEMP}/first-index.json"
           python -m skeleton.system.packages validate-index --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/skeleton-index.json"
           python - "${RUNNER_TEMP}/skeleton-index.json" <<'PY'
           import json, sys
-          entries = json.load(open(sys.argv[1]))["catalog"]["entries"]
+          catalog = json.load(open(sys.argv[1]))["catalog"]
+          assert catalog["catalog_version"] == 3, catalog["catalog_version"]
+          entries = catalog["entries"]
           assert len(entries) == 4, entries
           for entry in entries:
               tag, _, name = entry["artifact"].partition("/")
               assert tag == "v0.0.0-ci" and name.endswith(".skapp") and "/" not in name, entry["artifact"]
-          print("índice acumulado:", sorted(entry["artifact"] for entry in entries))
+          suites = catalog["suites"]
+          assert len(suites) == 1, suites
+          suite = suites[0]
+          assert suite["suite_id"] == "io.medvita.core", suite
+          assert suite["channel"] == "stable", suite
+          assert set(suite["members"]) == {
+              "io.medvita.patients",
+              "io.medvita.scheduling",
+              "io.medvita.records",
+              "io.medvita.finance",
+          }, suite["members"]
+          assert set(suite["members"].values()) == {suite["version"]}, suite
+          print(
+              "índice acumulado (v3):",
+              sorted(entry["artifact"] for entry in entries),
+              "suíte:",
+              suite["suite_id"],
+              suite["version"],
+          )
           PY
 
   # Agregador exigido pelo ruleset da main: falha se qualquer job acima falhar.

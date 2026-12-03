@@ -1,11 +1,11 @@
 # Guia de implantação
 
-Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
+Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
 
 ## 1. Operador da plataforma
 
 1. Ligue as apps first-party de que a suíte depende: `SKELETON_BUNDLED_APPS=calendar,ledger`.
-2. Instale os quatro pacotes (`med_patients`, `med_scheduling`, `med_records`, `med_finance`), nesta ordem, pela fonte GitHub do repositório ([abaixo](#instalar-pela-fonte-github)) ou enviando os `.skapp` da release na aba "Enviar pacote" de `/platform/updates/apps/`. Nos dois casos o agente precisa aprovar o publicador `katua-tech`.
+2. Instale a suíte **Medvita Core** (`io.medvita.core`, com `med_patients`, `med_scheduling`, `med_records` e `med_finance`) de uma só vez pela fonte GitHub do repositório ([abaixo](#instalar-pela-fonte-github)), ou envie os quatro `.skapp` da release nesta ordem na aba "Enviar pacote" de `/platform/updates/apps/`. Nos dois casos o agente precisa aprovar o publicador `katua-tech`.
 3. Torne as apps disponíveis para a organização da clínica (calendário, livro contábil e as quatro).
 4. Carregue a tabela CID-10, que o repositório não distribui: baixe a oficial do DATASUS, converta para um CSV `code;description` (uma linha por código, como `J45.0;Asma predominantemente alérgica`) e rode:
 
@@ -28,12 +28,12 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 
 ### Instalar pela fonte GitHub
 
-O agente do núcleo lê o índice assinado (`skeleton-index.json`) da release mais recente do repositório e baixa dele os pacotes. Instalar e atualizar passam a ser escolhas na tela, sem baixar nem enviar arquivo, editar arquivo do agente ou reiniciar serviço. Os passos abaixo valem para o núcleo `v0.16.0` em containers ([publicadores confiáveis e repositórios privados](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/updates.md#instalar-apps-de-outro-publicador)). A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
+O agente do núcleo lê o índice assinado (`skeleton-index.json`, formato 3 com a suíte `io.medvita.core`) da release mais recente do repositório e baixa dele os pacotes. Instalar e atualizar passam a ser escolhas na tela, sem baixar nem enviar arquivo, editar arquivo do agente ou reiniciar serviço. Os passos abaixo valem para o núcleo `v0.17.0` ou mais novo (hoje `v0.18.0`) em containers ([publicadores confiáveis e repositórios privados](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/updates.md#instalar-apps-de-outro-publicador)). Agentes anteriores à `v0.17.0` recusam índices no formato 3 (`catalogue_verification_failed`). A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
 
 1. **Aprovar o publicador.** Baixe `katua-tech.pub.pem` da release e confira a impressão digital dela com a que o publicador divulga por outro canal (`openssl pkey -pubin -in katua-tech.pub.pem -outform DER | sha256sum`). Em `/platform/updates/`, aba **Publicadores**, informe o id `katua-tech`, cole a chave pública, confira a impressão digital mostrada e confirme. Um publicador cadastrado pela plataforma assina só aplicativos; o núcleo continua vindo do publicador do arquivo do agente. Com `platform_publishers: false` no `agent.json`, a aba fica só para leitura e o publicador entra pelo arquivo, como antes.
 2. **Cadastrar a fonte.** Na aba **Fontes**, cadastre o repositório `alaorneto/medvita-core` com o publicador `katua-tech` e o canal `stable`. Se o repositório for privado, marque "Repositório privado" e cole no campo "Token de leitura desta fonte" um token fine-grained do GitHub com acesso só a esse repositório e só **Contents: Read-only**. O campo é só de escrita: o token fica com o agente e nunca volta à tela. Clique em **Verificar agora**.
-3. **Instalar.** Em `/platform/updates/apps/`, as quatro apps aparecem como publicadas e ainda não instaladas. Clique em **Preparar instalação** nesta ordem: `med_patients`, `med_scheduling`, `med_records`, `med_finance`. Confira a prévia (publicador `katua-tech`, núcleo compatível, migrations) e confirme cada uma.
-4. **Atualizar.** O agente consulta as fontes a cada 6 horas. Uma versão nova aparece em "Atualizações de aplicativos" e é aplicada pelo mesmo caminho.
+3. **Instalar a suíte completa.** Em `/platform/updates/apps/`, a seção **Suítes** mostra o cartão **Medvita Core** com os quatro membros (`Pacientes`, `Agenda médica`, `Prontuário` e `Financeiro`). Clique em **Instalar a suíte completa** (ou **Completar a suíte**, se alguma das apps já estiver instalada). O agente baixa os quatro pacotes, confere a prévia (publicador `katua-tech`, núcleo compatível, migrations) e aplica tudo num único plano.
+4. **Atualizar.** O agente consulta as fontes a cada 6 horas. Para uma versão nova da suíte no mesmo núcleo, use **Atualizar todas as apps** em `/platform/updates/apps/` (um único plano para as quatro). Ao subir a linha do núcleo em `/platform/updates/`, o agente confere a compatibilidade de todas as apps instaladas e oferece **Atualizar tudo para X**, levando o núcleo e as quatro apps compatíveis na mesma janela de manutenção.
 
 Mensagens comuns na aba Fontes:
 - `publisher_not_approved`: falta o passo 1, ou o publicador foi retirado.
@@ -86,7 +86,7 @@ O consultório e a tabela de preços continuam também no menu das próprias app
 
 ## 4. Planos e limites
 
-Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
+Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
 
 ## 5. Dados de demonstração
 
@@ -133,3 +133,11 @@ De `0.12.x` o caminho é `0.12.x → 0.13.0 → 0.14.0 → 0.15.0`, um passo por
 ## 12. Ao atualizar para o núcleo `v0.16.0`
 
 De `0.15.x` o próximo passo é a `0.16.0` ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/updates.md)), sem mudança incompatível. Instale a suíte compatível com a `v0.16.0` só depois dele. A versão traz o que o teste de uso pediu ao núcleo: concessões de registro escolhidas pelo nome, convites com nome e sem repetição, orientação no primeiro acesso para liberar e ativar as apps, o menu que esconde a entrada de uma app de quem não tem acesso e o calendário no fuso da organização. Para as apps da suíte não há mudança de dados nem de configuração.
+
+## 13. Ao atualizar para o núcleo `v0.17.0` e `v0.18.0`
+
+De `0.16.x`, o agente avança uma linha minor por vez: `0.16.x → 0.17.0 → 0.18.0` ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/updates.md)).
+
+- **Atualize o agente para `v0.17.0` antes de ler o índice v3.** A partir da release que declara `suite.json` (#243), `skeleton-index.json` sai no formato 3 (`catalog_version: 3`), que agentes anteriores à `v0.17.0` recusam (`catalogue_verification_failed`).
+- A partir da `v0.17.0`, o agente confere todas as apps instaladas em cada passo do núcleo e oferece **Atualizar tudo para X** (núcleo + apps compatíveis no mesmo plano), **Atualizar todas as apps** e **Instalar a suíte completa** para `io.medvita.core`.
+- A `v0.18.0` acrescenta o assistente de configuração contribuído pelas apps, telas de configuração dentro da área de configurações e contêineres com leitura administrativa fechada sem concessão; para as apps da suíte nesta versão não há mudança de dados nem de configuração.

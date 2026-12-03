@@ -1,0 +1,11 @@
+{
+  "suite_id": "io.medvita.core",
+  "name": "Medvita Core",
+  "description": "Suíte base para consultórios e pequenas clínicas: pacientes, agenda médica, prontuário e financeiro.",
+  "members": [
+    "io.medvita.patients",
+    "io.medvita.scheduling",
+    "io.medvita.records",
+    "io.medvita.finance"
+  ]
+}

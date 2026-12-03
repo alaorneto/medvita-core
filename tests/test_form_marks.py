@@ -59,7 +59,11 @@ def test_only_optional_fields_carry_a_mark_and_once(factory):
     assert "Campos com" not in html, factory
     for field in form.visible_fields():
         label = re.escape(str(field.label))
-        marks = re.findall(rf">{label} <span class=\"optional\">\(opcional\)</span></(?:label|legend)>", html)
+        marks = re.findall(
+            rf'(?:<span class="field-label">{label}</span>|>{label})'
+            rf' <span class="optional">\(opcional\)</span></(?:label|legend)>',
+            html,
+        )
         expected = 1 if _marked(field) else 0
         assert len(marks) == expected, (factory, field.name, len(marks))
     expected_total = sum(_marked(field) for field in form.visible_fields())

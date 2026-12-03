@@ -47,7 +47,7 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 
 ## Encaixes de interface
 
-Um encaixe é um lugar que a app dona reserva nas próprias telas para outras preencherem ([encaixes de interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#encaixes-de-interface)). O add-on registra no `ready()` uma `SlotContribution` com o nome do encaixe; o núcleo filtra (apps ativas, porta, `visible`), roda cada `context` isolado no contexto da requisição e desenha com os componentes dele. Nome, tipo e sujeito de cada encaixe são contrato público da app dona: renomear exige depreciação e versão *major*.
+Um encaixe é um lugar que a app dona reserva nas próprias telas para outras preencherem ([encaixes de interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/extending.md#encaixes-de-interface)). O add-on registra no `ready()` uma `SlotContribution` com o nome do encaixe; o núcleo filtra (apps ativas, porta, `visible`), roda cada `context` isolado no contexto da requisição e desenha com os componentes dele. Nome, tipo e sujeito de cada encaixe são contrato público da app dona: renomear exige depreciação e versão *major*.
 
 ### Os encaixes da suíte
 
@@ -112,7 +112,7 @@ contribute(
 
 ### Contribuir sem depender
 
-A contribuição cita o encaixe só como texto: o add-on não importa a app dona nem a declara em `dependencies` para contribuir ([contribuir para uma app que pode não estar instalada](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada)).
+A contribuição cita o encaixe só como texto: o add-on não importa a app dona nem a declara em `dependencies` para contribuir ([contribuir para uma app que pode não estar instalada](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada)).
 
 - **Dona ausente:** sem nenhuma app instalada que declare o encaixe, a contribuição fica registrada e **inerte** (`skeleton_slots` a marca assim); ela aparece no dia em que a dona for instalada e ativada na organização, sem versão nova do add-on.
 - **Dona ou add-on desativado:** na organização em que uma das duas apps não está ativa, a contribuição não aparece.
@@ -138,7 +138,7 @@ A contribuição do núcleo não tem ícone. As abas e os painéis da suíte na 
 ### Diagnosticar e testar
 
 - `python -m django skeleton_slots [--app <label>] [--json]` lista cada encaixe com dono, tipo, sujeito e limite e as contribuições em ordem de desenho, com as inertes marcadas. Não roda `context` nem `visible`.
-- Prove cada contribuição com o kit do núcleo, `skeleton.testing.slots.assert_slot_contract` ([testar contribuições em encaixes](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/testing.md#testar-contribuições-em-encaixes)): checks, quem vê, default deny, apps desativadas, isolamento A/B, `context` que falha e links só com `sysid`. Ele pede uma pessoa que veja a contribuição nas organizações A e B, como a `shared_person` do `clinic` (`tests/support.py`). Como as abas e as ações são montadas pela suíte, prove-as também na página que as desenha, como `test_the_tab_keeps_the_slot_contract_on_the_patient_page` e `test_the_action_keeps_the_slot_contract_on_the_appointment_page` em `tests/apps/med_example/tests/test_extension_points.py`.
+- Prove cada contribuição com o kit do núcleo, `skeleton.testing.slots.assert_slot_contract` ([testar contribuições em encaixes](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/testing.md#testar-contribuições-em-encaixes)): checks, quem vê, default deny, apps desativadas, isolamento A/B, `context` que falha e links só com `sysid`. Ele pede uma pessoa que veja a contribuição nas organizações A e B, como a `shared_person` do `clinic` (`tests/support.py`). Como as abas e as ações são montadas pela suíte, prove-as também na página que as desenha, como `test_the_tab_keeps_the_slot_contract_on_the_patient_page` e `test_the_action_keeps_the_slot_contract_on_the_appointment_page` em `tests/apps/med_example/tests/test_extension_points.py`.
 
 ## Registries de regra
 
@@ -187,7 +187,7 @@ Para migrar, troque a chamada pela `contribute` do encaixe da tabela, com o `vis
 
 ## Perfis de acesso
 
-A suíte declara os perfis da clínica ([perfis da suíte](access-model.md#perfis-da-suíte), [perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/access-control.md#perfis-de-acesso-das-apps)). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo geridos por perfil; o administrador só põe e tira pessoas do grupo.
+A suíte declara os perfis da clínica ([perfis da suíte](access-model.md#perfis-da-suíte), [perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/access-control.md#perfis-de-acesso-das-apps)). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo geridos por perfil; o administrador só põe e tira pessoas do grupo.
 
 | Perfil (`id`) | Grupo | Oferecido por |
 |---|---|---|
@@ -197,7 +197,7 @@ A suíte declara os perfis da clínica ([perfis da suíte](access-model.md#perfi
 | `med_patients.clinic_admin` | Administrador da clínica | `med_patients` |
 | `med_finance.finance` | Financeiro | `med_finance` |
 
-Um add-on com contêineres próprios não pede ao administrador que monte papéis à mão: ele soma as permissões de tabela deles a esses perfis em `runtime.access_profile_contributions` do manifesto, pelo `id`, e pode oferecer perfis próprios em `runtime.access_profiles` ([perfis de acesso no manifesto do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/extending.md#manifest-ativação-e-superfícies-próprias)). Um add-on de nutrição, por exemplo (nomes ilustrativos):
+Um add-on com contêineres próprios não pede ao administrador que monte papéis à mão: ele soma as permissões de tabela deles a esses perfis em `runtime.access_profile_contributions` do manifesto, pelo `id`, e pode oferecer perfis próprios em `runtime.access_profiles` ([perfis de acesso no manifesto do núcleo](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/extending.md#manifest-ativação-e-superfícies-próprias)). Um add-on de nutrição, por exemplo (nomes ilustrativos):
 
 ```json
 "access_profiles": [
@@ -221,7 +221,7 @@ Um add-on com contêineres próprios não pede ao administrador que monte papéi
 
 As páginas de configuração das apps aparecem como cartões no grupo **Apps** da área de configuração da organização (`/o/<org>/admin/`), enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
 
-- Declare em `runtime.administration.screens` uma tela `scope: "organization"`, `kind: "custom"`, `organization_admin_only: true`, com `section_id`, `label`, `order` e `url_name` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.16.0/docs/application-admin-ui-plan.md)).
+- Declare em `runtime.administration.screens` uma tela `scope: "organization"`, `kind: "custom"`, `organization_admin_only: true`, com `section_id`, `label`, `order` e `url_name` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/application-admin-ui-plan.md)).
 - O núcleo exige `apps.manage` na rota declarada como tela. Se a página também serve a quem trabalha nela sem administrar (como o consultório para a Recepção e a tabela de preços para o Financeiro), declare uma rota de entrada própria que só redireciona (`<sua_app>:screen_<nome>`, em `screens/<nome>/`, como `med_scheduling:screen_practice`), e a página mantém a autorização e a ativação dela.
 - Um passo na lista "Configuração da clínica" (o `setup` inicial que o administrador segue em ordem) vai por `register_setup_step` ([registries de regra](#registries-de-regra)); `is_done(actor=...)` diz se está concluído.
 

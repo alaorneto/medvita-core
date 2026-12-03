@@ -15,6 +15,7 @@ import zipfile
 from pathlib import PurePosixPath
 
 DEVELOPMENT = {"AGENTS.md", ".gitattributes", ".gitignore", "conftest.py", "pyproject.toml"}
+REPOSITORY_FILES = {"suite.json"}
 SUITE = ("med_patients", "med_scheduling", "med_records", "med_finance")
 
 
@@ -24,6 +25,8 @@ def problems(paths: list[str], package: str) -> list[str]:
         parts = PurePosixPath(path).parts
         if PurePosixPath(path).name in DEVELOPMENT:
             found.append(f"development file in the package: {path}")
+        if PurePosixPath(path).name in REPOSITORY_FILES:
+            found.append(f"repository file in the package: {path}")
         if any(part in SUITE and part != package for part in parts):
             found.append(f"file of another app in the package: {path}")
         if parts and parts[0] in {"tools", ".github", ".claude"}:

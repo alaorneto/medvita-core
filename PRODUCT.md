@@ -39,7 +39,7 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 
 ## Capabilities and Constraints
 
-- Server-rendered Django pages on the Skeleton core v0.16.0; JavaScript optional (every page works without it); no CDN.
+- Server-rendered Django pages on the Skeleton core v0.18.0; JavaScript optional (every page works without it); no CDN.
 - Interface uses only the core's component classes and tokens plus each app's own CSS; an instance theme (the Medvita theme ships with `med_patients`) changes tokens, fonts, logo and CSS over stable component classes, never layout or components.
 - pt-BR interface text (gettext msgids in pt-BR); dates and times in the practice's time zone; money in integer centavos.
 - Personal and health data never in URLs, titles, event payloads, logs or error messages. Nothing is physically deleted.
