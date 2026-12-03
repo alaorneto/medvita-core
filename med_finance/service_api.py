@@ -33,6 +33,20 @@ from skeleton.service_api import (
 )
 
 from . import common, slots
+from .accounting import (
+    AccountingService,
+    LedgerAccountInfo,
+    LedgerAccountStatement,
+    LedgerBookInfo,
+    LedgerCashFlow,
+    LedgerCashFlowMonth,
+    LedgerEntryInfo,
+    LedgerEntryLineInfo,
+    LedgerIncomeStatement,
+    LedgerReportRow,
+    LedgerStatementLine,
+    LedgerTrialBalance,
+)
 from .extension import (
     BillOrigin,
     ChargeOrigin,
@@ -81,6 +95,17 @@ MEMBER_TABLES = (PRICE_LIST_TABLE, DESK_TABLE)
 MAX_AMOUNT = 10**11  # R$ 1 bilhão em centavos: a sanity bound, not a business rule.
 
 __all__ = [
+    "LedgerAccountInfo",
+    "LedgerAccountStatement",
+    "LedgerBookInfo",
+    "LedgerCashFlow",
+    "LedgerCashFlowMonth",
+    "LedgerEntryInfo",
+    "LedgerEntryLineInfo",
+    "LedgerIncomeStatement",
+    "LedgerReportRow",
+    "LedgerStatementLine",
+    "LedgerTrialBalance",
     "BillDetail",
     "BillInfo",
     "BillOrigin",
@@ -1533,7 +1558,7 @@ def _charge_detail(actor: Any, charge: Charge) -> ChargeDetail:
 # ------------------------------------------------------------------------------------ service
 
 
-class FinanceService(PayablesService, ServiceAPI):
+class FinanceService(PayablesService, AccountingService, ServiceAPI):
     """The clinic's front desk (prices, charges, payments, cash sessions, receipts) and accounts payable, on the ledger."""
 
     app_label = APP_LABEL

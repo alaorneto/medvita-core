@@ -57,6 +57,7 @@ urlpatterns = [
     path("setup/schedules/", views.setup_schedules_view, name="setup-schedules"),
     # The routine of the schedules: the list and calendars, and each schedule's blocks and changed days.
     path("schedules/", views.schedules_view, name="schedules"),
+    path("calendars/<uuid:calendar_id>/ics/", views.calendar_ics, name="calendar-ics"),
     path("calendars/<uuid:calendar_id>/subscribe/", views.calendar_subscribe, name="calendar-subscribe"),
     path("schedules/<uuid:schedule_id>/", views.schedule_view, name="schedule"),
     path("schedules/<uuid:schedule_id>/block/", views.schedule_block_view, name="schedule-block"),

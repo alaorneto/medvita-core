@@ -36,6 +36,31 @@ LABELS = {
         "next_7": gettext_lazy("Vencem em até 7 dias"),
         "later": gettext_lazy("Vencem depois"),
     },
+    # Accounting consultation labels (#246).
+    "account_kind": {
+        "asset": gettext_lazy("Ativo"),
+        "liability": gettext_lazy("Passivo"),
+        "equity": gettext_lazy("Patrimônio líquido"),
+        "revenue": gettext_lazy("Receita"),
+        "expense": gettext_lazy("Despesa"),
+    },
+    "entry_kind": {
+        "manual": gettext_lazy("Manual"),
+        "rule": gettext_lazy("Por regra"),
+        "accrual": gettext_lazy("Reconhecimento"),
+        "settlement": gettext_lazy("Baixa"),
+        "reversal": gettext_lazy("Estorno"),
+        "opening": gettext_lazy("Abertura"),
+    },
+    "entry_source": {
+        "med_finance.charge": gettext_lazy("Conta a receber"),
+        "med_finance.bill": gettext_lazy("Conta a pagar"),
+        "med_finance.cashmovement": gettext_lazy("Movimento de caixa"),
+    },
+    "book_basis": {
+        "cash": gettext_lazy("Regime de caixa"),
+        "accrual": gettext_lazy("Regime de competência"),
+    },
 }
 
 # The core's status_badge and marker read fixed maps (#121): a state or marker of this app is shown with a core code
@@ -143,6 +168,36 @@ def expense_category(value: object) -> str:
     from ..payables import category_label
 
     return category_label(str(value))
+
+
+@register.filter
+def month_label(value: object) -> str:
+    """Format a ``date`` representing a month as ``MM/AAAA`` (#246)."""
+    if hasattr(value, "strftime"):
+        return value.strftime("%m/%Y")
+    return str(value or "")
+
+
+@register.simple_tag(takes_context=True)
+def reads_ledger(context: template.Context) -> bool:
+    """Whether the person reads the clinic's default ledger book: the Contabilidade section shows only then (#246)."""
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return False
+    memo = getattr(request, "_med_finance_reads_ledger", None)
+    if memo is None:
+        from skeleton.service_api import Forbidden, NotFound, Unavailable
+
+        from ..service_api import FinanceService
+
+        try:
+            FinanceService().ledger_book(actor=user)
+            memo = True
+        except (NotFound, Forbidden, Unavailable):
+            memo = False
+        request._med_finance_reads_ledger = memo
+    return memo
 
 
 @register.simple_tag(takes_context=True)

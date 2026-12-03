@@ -76,6 +76,7 @@ __all__ = [
     "AvailabilityRuleInput",
     "BlockInfo",
     "CalendarEntry",
+    "CalendarFeedLink",
     "CalendarPages",
     "CoverageChoice",
     "DayAgenda",
@@ -331,14 +332,27 @@ class CalendarEntry:
 
 @dataclass(frozen=True, slots=True)
 class CalendarPages:
-    """Where the core shows a calendar: paths relative to the organization.
+    """Deprecated (#245): the core calendar has no member pages any more.
 
-    ``subscription_path`` is the page where a person makes their own link to that one calendar,
-    for a calendar client (the phone's). The link belongs to the core: this app never sees it.
+    ``calendar_path`` is the page of a managed schedule calendar in this app (empty for others) and
+    ``subscription_path`` is always empty. Use ``export_calendar`` and ``issue_calendar_link``.
     """
 
     calendar_path: str
     subscription_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarFeedLink:
+    """A subscription address to one calendar (#245), shown once and never stored or logged.
+
+    ``path`` starts at the site root (``/me/apps/skeleton_calendar/...``): make it absolute with
+    ``request.build_absolute_uri(path)``. The core keeps only the token digest and rereads the
+    person's authorization on every feed request.
+    """
+
+    path: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -2832,20 +2846,68 @@ class SchedulingService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def calendar_pages(self, *, actor: Any, calendar_id: UUID) -> CalendarPages:
-        """Where the core shows a calendar and gives the person their subscription link to it.
+        """Deprecated (#245): the core calendar has no member pages any more; use ``export_calendar`` and ``issue_calendar_link``.
 
-        The paths are relative to the organization. The link is one per person and calendar; the
-        core makes, keeps and checks it, and reads the access again at each request: who stops
-        reading the schedule stops receiving its events. This app makes no link and keeps no token.
+        ``calendar_path`` is the schedule page of a managed calendar (empty for others) and
+        ``subscription_path`` is always empty.
         Autorização: leitura do calendário no núcleo, que é a da agenda no calendário de uma agenda.
         Erros: NotFound para calendário inexistente, ilegível ou de outra organização; Unavailable
         com a agenda do núcleo desativada.
+        Efeitos: nenhum (emite ``DeprecationWarning``).
+        """
+        from . import calendar_bridge
+
+        warnings.warn(
+            "SchedulingService.calendar_pages está depreciado: use export_calendar e issue_calendar_link.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            links = calendar_bridge.calendar_links(actor, calendar_id)
+        return CalendarPages(links.calendar_path, links.subscription_path)
+
+    @service_method(read_only=True, since="0.8.0")
+    def export_calendar(self, *, actor: Any, calendar_id: UUID, busy_only: bool = False) -> str:
+        """The calendar as iCalendar (RFC 5545) text (``text/calendar``, UTF-8) (#245).
+
+        Masked for the actor by the core: a private event of someone else goes as "Ocupado";
+        ``busy_only`` exports only busy blocks. Never includes patient data.
+        Autorização: leitura do calendário na organização atual.
+        Erros: NotFound para calendário inexistente, ilegível ou de outra organização; InvalidInput
+        para ``calendar_id`` inválido ou ``busy_only`` não booleano; Unavailable com a agenda do
+        núcleo desativada.
         Efeitos: nenhum.
         """
         from . import calendar_bridge
 
-        links = calendar_bridge.calendar_links(actor, calendar_id)
-        return CalendarPages(links.calendar_path, links.subscription_path)
+        identifier = as_uuid(calendar_id, field="calendar_id")
+        if type(busy_only) is not bool:
+            raise InvalidInput({"busy_only": [gettext("Informe verdadeiro ou falso.")]})
+        if not any(item.sysid == identifier for item in calendar_bridge.readable_calendars(actor)):
+            raise NotFound()
+        return calendar_bridge.export_calendar(actor, identifier, busy_only=busy_only)
+
+    @service_method(read_only=False, since="0.8.0")
+    def issue_calendar_link(self, *, actor: Any, calendar_id: UUID) -> CalendarFeedLink:
+        """Issue the actor's own subscription link to one calendar, valid for a year (#245).
+
+        Show the address once (with ``Cache-Control: no-store``) and never store or log it. Each
+        feed request rereads the person's authorization in the core: losing access to the schedule
+        stops the feed on the next request.
+        Autorização: a própria pessoa autenticada, que lê o calendário; política de MFA do núcleo.
+        Erros: NotFound para calendário inexistente, ilegível ou de outra organização; Forbidden
+        para conta de serviço, sem MFA exigida pela política ou quando a requisição vem de um token;
+        InvalidInput para ``calendar_id`` inválido; Unavailable com a agenda do núcleo desativada.
+        Efeitos: grava o token no núcleo (só o digest do segredo) na transação do chamador.
+        """
+        from . import calendar_bridge
+
+        identifier = as_uuid(calendar_id, field="calendar_id")
+        if not any(item.sysid == identifier for item in calendar_bridge.readable_calendars(actor)):
+            raise NotFound()
+        issued = calendar_bridge.issue_calendar_link(actor, identifier)
+        return CalendarFeedLink(path=issued.path, expires_at=issued.expires_at)
 
     @service_method(read_only=False, since="0.1.0")
     def claim_schedule_calendars(self, *, actor: Any) -> int:

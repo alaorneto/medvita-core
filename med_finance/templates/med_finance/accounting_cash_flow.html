@@ -1,0 +1,35 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Fluxo de caixa" %} · {% translate "Contabilidade" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}"><script src="{% static 'med_finance/med_finance.js' %}" defer></script>{% endblock %}
+{% block content %}
+<article class="print-page">
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Contabilidade" %}</p><h1>{% translate "Fluxo de caixa" %}</h1><p class="page-description">{% if report %}{% blocktranslate with name=book.name start=report.start|moment:"date" end=report.end|moment:"date" %}{{ name }} · de {{ start }} a {{ end }}.{% endblocktranslate %}{% else %}{% translate "Escolha um período de até 366 dias." %}{% endif %}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if report %}<button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
+{% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% with current="accounting" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
+{% include "med_finance/_accounting_nav.html" %}
+<nav class="day-nav med-finance-no-print mb-4" aria-label="{% translate "Períodos" %}">{% for item in shortcuts %}<a href="?{{ item.query }}"{% if item.current %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}</nav>
+<form method="get" class="filter-bar med-finance-no-print mb-6">{% include "skeleton/web/components/form-errors.html" with form=form %}{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<p class="errorlist">{{ error }}</p>{% endfor %}</div>{% endfor %}<div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "eye" "size-4" %}{% translate "Ver" %}</button></div></form>
+{% if report %}
+<dl class="meta-list mb-6">
+<dt>{% translate "Saldo inicial" %}</dt><dd class="amount">{{ report.opening|brl }}</dd>
+<dt>{% translate "Entradas realizadas" %}</dt><dd class="amount">{{ report.realized_in|brl }}</dd>
+<dt>{% translate "Saídas realizadas" %}</dt><dd class="amount">{{ report.realized_out|brl }}</dd>
+<dt>{% translate "Saldo final" %}</dt><dd class="amount"><strong>{{ report.closing|brl }}</strong></dd>
+<dt>{% translate "Entradas previstas" %}</dt><dd class="amount">{{ report.forecast_in|brl }}</dd>
+<dt>{% translate "Saídas previstas" %}</dt><dd class="amount">{{ report.forecast_out|brl }}</dd>
+</dl>
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Fluxo de caixa por mês" %}</caption>
+<thead><tr><th scope="col">{% translate "Mês" %}</th><th scope="col" class="amount col-num">{% translate "Entradas realizadas" %}</th><th scope="col" class="amount col-num">{% translate "Saídas realizadas" %}</th><th scope="col" class="amount col-num">{% translate "Entradas previstas" %}</th><th scope="col" class="amount col-num">{% translate "Saídas previstas" %}</th></tr></thead>
+<tbody>{% for item in report.months %}<tr>
+<td data-label="{% translate "Mês" %}" translate="no">{{ item.month|month_label }}</td>
+<td class="amount col-num" data-label="{% translate "Entradas realizadas" %}">{{ item.realized_in|brl }}</td>
+<td class="amount col-num" data-label="{% translate "Saídas realizadas" %}">{{ item.realized_out|brl }}</td>
+<td class="amount col-num" data-label="{% translate "Entradas previstas" %}">{{ item.forecast_in|brl }}</td>
+<td class="amount col-num" data-label="{% translate "Saídas previstas" %}">{{ item.forecast_out|brl }}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum movimento no período.") %}{% endfor %}</tbody>
+<tfoot><tr><th scope="row">{% translate "Total" %}</th><td class="amount col-num" data-label="{% translate "Entradas realizadas" %}"><strong>{{ report.realized_in|brl }}</strong></td><td class="amount col-num" data-label="{% translate "Saídas realizadas" %}"><strong>{{ report.realized_out|brl }}</strong></td><td class="amount col-num" data-label="{% translate "Entradas previstas" %}"><strong>{{ report.forecast_in|brl }}</strong></td><td class="amount col-num" data-label="{% translate "Saídas previstas" %}"><strong>{{ report.forecast_out|brl }}</strong></td></tr></tfoot>
+</table></div>
+<p class="helptext">{% translate "Realizado soma os movimentos das contas de caixa e banco do livro; previsto soma o saldo em aberto dos títulos com vencimento no mês." %}</p>
+{% endif %}
+</article>
+{% endblock %}

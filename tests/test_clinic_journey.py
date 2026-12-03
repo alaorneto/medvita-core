@@ -331,8 +331,8 @@ def test_the_calendar_file_of_a_schedule_names_no_patient(ready):
         )
     secrets = (NAME, CPF, PHONE, COMPLAINT, ALLERGY, "Olga", str(walker.sysid), str(elder.sysid), "priorit")
     organization = a.organization.pk
-    download = reverse("skeleton_calendar:calendar-ics", args=(organization, schedule.calendar_id))
-    link_page = reverse("skeleton_calendar:calendar-link", args=(organization, schedule.calendar_id))
+    download = reverse("med_scheduling:calendar-ics", args=(organization, schedule.calendar_id))
+    link_page = reverse("med_scheduling:calendar-subscribe", args=(organization, schedule.calendar_id))
 
     def files(user):
         """The file downloaded with the session and the one a calendar client gets through the person's link."""
@@ -372,7 +372,7 @@ def test_the_calendar_file_of_a_schedule_names_no_patient(ready):
     assert other.get(download).status_code == 404
     assert (
         other.get(
-            reverse("skeleton_calendar:calendar-ics", args=(ready.b.organization.pk, schedule.calendar_id))
+            reverse("med_scheduling:calendar-ics", args=(ready.b.organization.pk, schedule.calendar_id))
         ).status_code
         == 404
     )

@@ -1,12 +1,12 @@
 # Guia de implantação
 
-Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
+Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
 
 ## 1. Operador da plataforma
 
-1. Ligue as apps first-party de que a suíte depende: `SKELETON_BUNDLED_APPS=calendar,ledger`.
+1. Ligue as bibliotecas first-party de que a suíte depende: `SKELETON_BUNDLED_APPS=calendar,ledger`. Elas fornecem tabelas, serviços e telas de configuração em **Configurações → Apps**; não aparecem no menu nem têm disponibilidade ou ativação próprias.
 2. Instale a suíte **Medvita Core** (`io.medvita.core`, com `med_patients`, `med_scheduling`, `med_records` e `med_finance`) de uma só vez pela fonte GitHub do repositório ([abaixo](#instalar-pela-fonte-github)), ou envie os quatro `.skapp` da release nesta ordem na aba "Enviar pacote" de `/platform/updates/apps/`. Nos dois casos o agente precisa aprovar o publicador `katua-tech`.
-3. Torne as apps disponíveis para a organização da clínica (calendário, livro contábil e as quatro).
+3. Torne as quatro apps da suíte disponíveis para a organização da clínica (as bibliotecas `calendar` e `ledger` acompanham automaticamente as apps que dependem delas).
 4. Carregue a tabela CID-10, que o repositório não distribui: baixe a oficial do DATASUS, converta para um CSV `code;description` (uma linha por código, como `J45.0;Asma predominantemente alérgica`) e rode:
 
    ```bash
@@ -28,7 +28,7 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 
 ### Instalar pela fonte GitHub
 
-O agente do núcleo lê o índice assinado (`skeleton-index.json`, formato 3 com a suíte `io.medvita.core`) da release mais recente do repositório e baixa dele os pacotes. Instalar e atualizar passam a ser escolhas na tela, sem baixar nem enviar arquivo, editar arquivo do agente ou reiniciar serviço. Os passos abaixo valem para o núcleo `v0.17.0` ou mais novo (hoje `v0.18.0`) em containers ([publicadores confiáveis e repositórios privados](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/updates.md#instalar-apps-de-outro-publicador)). Agentes anteriores à `v0.17.0` recusam índices no formato 3 (`catalogue_verification_failed`). A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
+O agente do núcleo lê o índice assinado (`skeleton-index.json`, formato 3 com a suíte `io.medvita.core`) da release mais recente do repositório e baixa dele os pacotes. Instalar e atualizar passam a ser escolhas na tela, sem baixar nem enviar arquivo, editar arquivo do agente ou reiniciar serviço. Os passos abaixo valem para o núcleo `v0.17.0` ou mais novo (hoje `v0.19.0`) em containers ([publicadores confiáveis e repositórios privados](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/updates.md#instalar-apps-de-outro-publicador)). Agentes anteriores à `v0.17.0` recusam índices no formato 3 (`catalogue_verification_failed`). A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
 
 1. **Aprovar o publicador.** Baixe `katua-tech.pub.pem` da release e confira a impressão digital dela com a que o publicador divulga por outro canal (`openssl pkey -pubin -in katua-tech.pub.pem -outform DER | sha256sum`). Em `/platform/updates/`, aba **Publicadores**, informe o id `katua-tech`, cole a chave pública, confira a impressão digital mostrada e confirme. Um publicador cadastrado pela plataforma assina só aplicativos; o núcleo continua vindo do publicador do arquivo do agente. Com `platform_publishers: false` no `agent.json`, a aba fica só para leitura e o publicador entra pelo arquivo, como antes.
 2. **Cadastrar a fonte.** Na aba **Fontes**, cadastre o repositório `alaorneto/medvita-core` com o publicador `katua-tech` e o canal `stable`. Se o repositório for privado, marque "Repositório privado" e cole no campo "Token de leitura desta fonte" um token fine-grained do GitHub com acesso só a esse repositório e só **Contents: Read-only**. O campo é só de escrita: o token fica com o agente e nunca volta à tela. Clique em **Verificar agora**.
@@ -44,7 +44,7 @@ Mensagens comuns na aba Fontes:
 
 ## 2. Administrador da clínica
 
-1. Ative as apps na organização (calendário e livro contábil antes das quatro). A ativação cria os grupos dos perfis da suíte, já com as permissões de tabela de cada um ([perfis da suíte](access-model.md#perfis-da-suíte)):
+1. Ative as quatro apps da suíte na organização (calendário e livro contábil são bibliotecas do núcleo, sem ativação própria nem entrada no menu). A ativação cria os grupos dos perfis da suíte, já com as permissões de tabela de cada um ([perfis da suíte](access-model.md#perfis-da-suíte)):
    - **Recepção**: cadastra pacientes, marca consultas, recebe no caixa; nunca lê o prontuário.
    - **Profissional de saúde** e **Médico**: atendem e escrevem no prontuário dos arquivos que lhes forem concedidos.
    - **Financeiro**: preços, caixa e relatórios.
@@ -64,8 +64,8 @@ Mensagens comuns na aba Fontes:
    11. **Pronto**: "Clínica pronta para usar", com os atalhos "Marcar a primeira consulta" e "Abrir o caixa".
 
    O que mudar daí em diante muda em **Configurações → Apps**, na página de cada app. Um add-on pode acrescentar passos ([configurações](extension-points.md#configurações)).
-4. Na página de cada agenda (**Agenda médica → Agendas**), cada pessoa assina no celular o calendário das agendas que lê ("Assinar no celular": um link por pessoa e calendário), e "Calendários compartilhados" leva à página em que a clínica cria os calendários comuns (reuniões, férias, plantões).
-5. Confira, no livro contábil, o plano de contas e as chaves do financeiro (receita de atendimentos, dinheiro, Pix, cartões, banco, aportes e retiradas).
+4. Na página de cada agenda (**Agenda médica → Agendas**), cada pessoa baixa o `.ics` ou assina no celular o calendário das agendas que lê ("Assinar no celular": um link por pessoa e calendário, gerado na própria agenda médica).
+5. Confira, em **Configurações → Apps → Livro contábil**, o plano de contas, as chaves do financeiro (receita de atendimentos, dinheiro, Pix, cartões, banco, aportes e retiradas) e o acesso dos membros ao livro (quem lê o livro vê a seção **Contabilidade** em **Financeiro → Relatórios**, com lançamentos e demonstrativos).
 6. **Marca Medvita.** O fim do assistente lembra a marca enquanto o sistema mostra outra ("Skeleton"). O tema Medvita vale para a instância inteira e é ativado por quem administra a plataforma, em **Plataforma → Aparência**, na tabela "Temas de apps"; o lembrete leva a essa tela e some quando o nome do produto passa a ser Medvita.
 
 Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** (`/o/<org>/admin/`) traz um cartão por app, só para quem tem `apps.manage` (o administrador da organização ou o gestor de apps); o cartão abre a configuração da app já dentro da área de configuração, com o menu de configuração e uma aba por conceito ([interface](interface.md)). Desativar uma app tira o cartão dela, e um add-on ativo acrescenta o seu ([configurações](extension-points.md#configurações)).
@@ -92,7 +92,7 @@ O núcleo exige `apps.manage` só na entrada de cada app; as abas mantêm a auto
 
 ## 4. Planos e limites
 
-Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
+Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
 
 ## 5. Dados de demonstração
 
@@ -106,7 +106,7 @@ O script cria profissionais, salas, tipos particulares e de convênio, agendas c
 
 ## 6. Ao atualizar uma clínica que já tem agendas
 
-A partir do núcleo `v0.4.0`, o calendário de cada agenda de atendimento é gerenciado pela agenda médica: as páginas do calendário não o renomeiam, compartilham nem excluem, e o acesso dele só muda junto com o da agenda. As agendas criadas depois da atualização já nascem assim. Para as que existiam antes, quem gerencia o acesso abre **Agenda médica → Agendas** e usa "Vincular à agenda médica" uma vez; o aviso some quando não há mais nada a vincular, e repetir o passo não muda nada. Até lá as agendas funcionam como antes, só que a página do calendário ainda deixa mudar o acesso do calendário sem mudar o da agenda.
+A partir do núcleo `v0.4.0`, o calendário de cada agenda de atendimento é gerenciado pela agenda médica: o serviço do calendário não o renomeia, compartilha nem exclui, e o acesso dele só muda junto com o da agenda. As agendas criadas depois da atualização já nascem assim. Para as que existiam antes, quem gerencia o acesso abre **Configurações → Apps → Agenda médica → Agendas** e usa "Vincular à agenda médica" uma vez; o aviso some quando não há mais nada a vincular, e repetir o passo não muda nada.
 
 ## 7. Ao atualizar para o núcleo `v0.6.0`
 
@@ -147,3 +147,7 @@ De `0.16.x`, o agente avança uma linha minor por vez: `0.16.x → 0.17.0 → 0.
 - **Atualize o agente para `v0.17.0` antes de ler o índice v3.** A partir da release que declara `suite.json` (#243), `skeleton-index.json` sai no formato 3 (`catalog_version: 3`), que agentes anteriores à `v0.17.0` recusam (`catalogue_verification_failed`).
 - A partir da `v0.17.0`, o agente confere todas as apps instaladas em cada passo do núcleo e oferece **Atualizar tudo para X** (núcleo + apps compatíveis no mesmo plano), **Atualizar todas as apps** e **Instalar a suíte completa** para `io.medvita.core`.
 - A `v0.18.0` acrescenta o assistente de configuração contribuído pelas apps, telas de configuração dentro da área de configurações e contêineres com leitura administrativa fechada sem concessão; para as apps da suíte nesta versão não há mudança de dados nem de configuração.
+
+## 14. Ao atualizar para o núcleo `v0.19.0`
+
+De `0.18.x`, o próximo passo é a `v0.19.0` ([atualizações](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/updates.md)). A `v0.19.0` retira do menu e das rotas de membro as bibliotecas first-party (`org.skeleton.calendar` e `org.skeleton.ledger`), mantendo nelas apenas as telas de configuração em **Configurações → Apps**. Atualize as quatro apps da suíte junto com o núcleo (**Atualizar tudo para 0.19.0**): a agenda médica passa a oferecer o download `.ics` e a assinatura do calendário nas próprias telas (`#245`), e o financeiro passa a oferecer a consulta somente leitura de lançamentos e demonstrativos na seção **Contabilidade** (`#246`). Não há mudança de dados nem de migrations.

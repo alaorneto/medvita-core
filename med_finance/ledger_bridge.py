@@ -236,3 +236,109 @@ def post_movement(actor: Any, *, movement: Any, desk: Any, idempotency_key: str)
         book_id=desk.book_id,
     )
     return entry.sysid
+
+
+def book(actor: Any, *, book_id: UUID) -> Any:
+    """The book ``book_id`` if the actor reads it; NotFound otherwise (#246).
+
+    ``LedgerService.books`` also checks ``update`` table permission to compute ``writable`` and raises
+    ``Forbidden`` for a read-only reader of the book; in that case ``LedgerService.accounts`` checks
+    read authorization on ``book_id`` through ``_readable_book``.
+    """
+    from types import SimpleNamespace
+
+    from skeleton.service_api import Forbidden, NotFound
+
+    ledger = _ledger()
+    try:
+        books = ledger.books(actor=actor)
+    except Forbidden:
+        try:
+            ledger.accounts(actor=actor, book_id=book_id, page_size=1)
+        except (Forbidden, NotFound):
+            raise NotFound() from None
+        return SimpleNamespace(
+            sysid=book_id,
+            name=gettext("Livro contábil"),
+            currency="BRL",
+            basis="cash",
+            locked_until=None,
+        )
+    found = next((item for item in books if item.sysid == book_id), None)
+    if found is None:
+        raise NotFound()
+    return found
+
+
+def accounts(actor: Any, *, book_id: UUID) -> tuple[Any, ...]:
+    """Every account of ``book_id`` by code (up to 1,000 accounts), authorized by the ledger (#246)."""
+    ledger = _ledger()
+    found: list[Any] = []
+    cursor: str | None = None
+    for _page in range(10):
+        page = ledger.accounts(actor=actor, book_id=book_id, cursor=cursor, page_size=100)
+        found.extend(page.items)
+        if not page.next_cursor:
+            break
+        cursor = page.next_cursor
+    return tuple(found)
+
+
+def entries(
+    actor: Any,
+    *,
+    book_id: UUID,
+    start: date,
+    end: date,
+    cursor: str | None = None,
+    page_size: int = 50,
+) -> Any:
+    """Sealed entries of ``book_id`` in ``[start, end]`` (#246)."""
+    return _ledger().entries(actor=actor, start=start, end=end, book_id=book_id, cursor=cursor, page_size=page_size)
+
+
+def entry(actor: Any, *, book_id: UUID, entry_id: UUID) -> Any:
+    """One sealed entry of ``book_id`` with its lines; NotFound if from another book (#246)."""
+    from skeleton.service_api import NotFound
+
+    found = _ledger().entry(actor=actor, entry_id=entry_id)
+    if found.book_id != book_id:
+        raise NotFound()
+    return found
+
+
+def trial_balance(actor: Any, *, book_id: UUID, start: date, end: date) -> Any:
+    """Trial balance of ``book_id`` in ``[start, end]`` (#246)."""
+    return _ledger().trial_balance(actor=actor, start=start, end=end, book_id=book_id)
+
+
+def income_statement(actor: Any, *, book_id: UUID, start: date, end: date) -> Any:
+    """Income statement of ``book_id`` in ``[start, end]`` (#246)."""
+    return _ledger().income_statement(actor=actor, start=start, end=end, book_id=book_id)
+
+
+def cash_flow(actor: Any, *, book_id: UUID, start: date, end: date) -> Any:
+    """Cash flow of ``book_id`` in ``[start, end]`` (#246)."""
+    return _ledger().cash_flow(actor=actor, start=start, end=end, book_id=book_id)
+
+
+def account_statement(
+    actor: Any,
+    *,
+    book_id: UUID,
+    account_id: UUID,
+    start: date,
+    end: date,
+    cursor: str | None = None,
+    page_size: int = 50,
+) -> Any:
+    """Ledger statement of one account of ``book_id`` in ``[start, end]`` (#246)."""
+    return _ledger().account_statement(
+        actor=actor,
+        account_id=account_id,
+        start=start,
+        end=end,
+        cursor=cursor,
+        page_size=page_size,
+        book_id=book_id,
+    )

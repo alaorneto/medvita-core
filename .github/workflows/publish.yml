@@ -45,7 +45,7 @@ concurrency:
 
 env:
   SKELETON_REPOSITORY: alaorneto/skeleton
-  SKELETON_REF: v0.18.0
+  SKELETON_REF: v0.19.0
   PUBLISHER: katua-tech
   INDEX: skeleton-index.json
   INDEX_DAYS: "120"

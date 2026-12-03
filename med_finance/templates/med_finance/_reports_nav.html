@@ -1,0 +1,6 @@
+{% load i18n med_finance_format %}{% comment %}The pages under "Relatórios" (#246): daily summary, receipts by period, receivables aging and, for who reads the clinic's default ledger book, Contabilidade. `current` names the active page.{% endcomment %}<nav class="day-nav med-finance-no-print mb-4" aria-label="{% translate "Relatórios" %}">
+<a href="{% url 'med_finance:daily' organization_id %}"{% if current == "daily" %} aria-current="page"{% endif %}>{% translate "Resumo do dia" %}</a>
+<a href="{% url 'med_finance:receipts_report' organization_id %}"{% if current == "receipts_report" %} aria-current="page"{% endif %}>{% translate "Recebimentos por período" %}</a>
+<a href="{% url 'med_finance:receivables' organization_id %}"{% if current == "receivables" %} aria-current="page"{% endif %}>{% translate "A receber por atraso" %}</a>
+{% reads_ledger as show_ledger %}{% if show_ledger %}<a href="{% url 'med_finance:accounting_entries' organization_id %}"{% if current == "accounting" %} aria-current="page"{% endif %}>{% translate "Contabilidade" %}</a>
+{% endif %}</nav>

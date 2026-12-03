@@ -25,7 +25,7 @@ As releases `v0.2.0` e `v0.3.0` saíram com um `index.json` no formato antigo, q
 
 ## O que o responsável precisa ter feito
 
-- **Release do núcleo.** Os manifestos apontam para o núcleo pela faixa `compatibility.skeleton`, e o CI e a publicação instalam o núcleo da tag de uma release publicada (`SKELETON_REF`, hoje `v0.18.0`). Subir o núcleo segue "Trocar o núcleo" em [desenvolvimento](development.md#ci).
+- **Release do núcleo.** Os manifestos apontam para o núcleo pela faixa `compatibility.skeleton`, e o CI e a publicação instalam o núcleo da tag de uma release publicada (`SKELETON_REF`, hoje `v0.19.0`). Subir o núcleo segue "Trocar o núcleo" em [desenvolvimento](development.md#ci).
 - **Chave do publicador.** Gere com `python -m skeleton.system.packages keygen --private-key katua-tech.pem --public-key katua-tech.pub.pem` numa máquina confiável, fora do Git. Guarde o conteúdo da chave privada no secret `SKAPP_SIGNING_KEY` do repositório e o da chave pública na variável `SKAPP_PUBLIC_KEY`. A chave pública vai também para o trust store das instalações.
 - **Permissão do workflow.** Em Settings → Actions → General, permita que o GitHub Actions crie e aprove pull requests, se o workflow de release precisar disso, e confira que `GITHUB_TOKEN` pode escrever conteúdo.
 
@@ -34,7 +34,7 @@ As releases `v0.2.0` e `v0.3.0` saíram com um `index.json` no formato antigo, q
 - `gh run list --workflow release.yml --limit 1` e `gh run list --workflow publish.yml --limit 1` terminam com sucesso.
 - A release tem os quatro `.skapp`, o tema e a chave pública, e a release mais recente tem o `skeleton-index.json`.
 - `python -m skeleton.system.packages validate-index --trust-store trust.json skeleton-index.json` aceita o índice v3, lista a suíte `io.medvita.core` na versão da release com os quatro membros e cada `artifact` está em `<tag>/<arquivo>`.
-- Numa instalação limpa do núcleo (`>= v0.18.0`), com a chave pública no trust store, a suíte "Medvita Core" aparece na seção **Suítes** de `/platform/updates/apps/` e instala as quatro apps num único plano.
+- Numa instalação limpa do núcleo (`>= v0.19.0`), com a chave pública no trust store, a suíte "Medvita Core" aparece na seção **Suítes** de `/platform/updates/apps/` e instala as quatro apps num único plano.
 
 ## Ensaio
 

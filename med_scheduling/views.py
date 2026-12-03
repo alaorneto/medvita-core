@@ -25,7 +25,8 @@ from django.urls import NoReverseMatch, reverse
 from django.utils import timezone as dj_timezone
 from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_noop, ngettext
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -2961,44 +2962,95 @@ def _manages_access(request: HttpRequest) -> bool:
     return "access.manage" in AccessService().capabilities(actor=request.user)
 
 
-def _core_url(name: str, **kwargs: Any) -> str:
-    """A page of the core calendar by its route name; empty when the host does not serve it."""
-    try:
-        return reverse(name, kwargs=kwargs)
-    except NoReverseMatch:
-        return ""
-
-
-def _organization_address(organization_id: UUID, path: str) -> str:
-    """A path the core gives relative to the organization, as an address of this organization."""
-    home = reverse("med_scheduling:home", args=(organization_id,))
-    own = "apps/med_scheduling/"
-    if not home.endswith(own) or path.startswith("/") or "//" in path or ".." in path:
-        raise Http404
-    return home.removesuffix(own) + path
-
-
+@never_cache
 @require_GET
 @practice_page
-def calendar_subscribe(request: HttpRequest, organization_id: UUID, calendar_id: UUID) -> HttpResponse:
-    """To the page of the core where the person makes their own subscription link to one calendar.
+def calendar_ics(request: HttpRequest, organization_id: UUID, calendar_id: UUID) -> HttpResponse:
+    """Download one calendar as ``.ics`` through ``CalendarService.export_calendar`` (#245).
 
-    The app makes no link and sees no token: the core authorizes the calendar, issues the link and
-    checks it at each request. Who does not read the calendar (so, the schedule) gets a 404.
+    ``?busy=1`` exports only busy blocks; any value other than ``0`` or ``1`` is refused (400).
+    Who does not read the calendar (or asks from another organization) gets a 404.
     """
+    raw_busy = request.GET.get("busy", "")
+    if raw_busy in ("", "0"):
+        busy_only = False
+    elif raw_busy == "1":
+        busy_only = True
+    else:
+        response = HttpResponse(
+            gettext("Parâmetro busy inválido: use 0 ou 1."), content_type="text/plain; charset=utf-8", status=400
+        )
+        response["Cache-Control"] = "no-store"
+        return response
     try:
-        pages = _service().calendar_pages(actor=request.user, calendar_id=calendar_id)
+        body = _service().export_calendar(actor=request.user, calendar_id=calendar_id, busy_only=busy_only)
     except (NotFound, Forbidden):
         raise Http404 from None
-    return redirect(_organization_address(organization_id, pages.subscription_path))
+    response = HttpResponse(body, content_type="text/calendar; charset=utf-8")
+    # Only the sysid in the file name: no schedule or person name (AGENTS.md).
+    response["Content-Disposition"] = f'attachment; filename="calendar-{calendar_id}.ics"'
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+@practice_page
+def calendar_subscribe(request: HttpRequest, organization_id: UUID, calendar_id: UUID) -> HttpResponse:
+    """Issue the actor's own subscription link to one calendar on POST (#245); GET only explains it.
+
+    The app never stores or logs the link: the core keeps only the token digest and rereads access
+    on every feed request. Who does not read the calendar gets a 404 on GET and POST alike.
+    """
+    entry = next(
+        (item for item in _service().calendars(actor=request.user) if item.calendar_id == calendar_id),
+        None,
+    )
+    if entry is None:
+        raise Http404
+    back_url = (
+        reverse("med_scheduling:schedule", args=(organization_id, entry.schedule_id))
+        if entry.schedule_id
+        else reverse("med_scheduling:schedules", args=(organization_id,))
+    )
+    ics_url = reverse("med_scheduling:calendar-ics", args=(organization_id, calendar_id))
+    context = _context(
+        request,
+        organization_id,
+        "schedules",
+        entry=entry,
+        back_url=back_url,
+        ics_url=ics_url,
+        ics_busy_url=f"{ics_url}?busy=1",
+        url="",
+        expires_at=None,
+        error="",
+    )
+    status = 200
+    if request.method == "POST":
+        try:
+            issued = _service().issue_calendar_link(actor=request.user, calendar_id=calendar_id)
+        except NotFound:
+            raise Http404 from None
+        except Forbidden:
+            context["error"] = gettext(
+                "Não foi possível gerar o link com esta sessão. Confirme sua conta (ou MFA) e tente de novo."
+            )
+            status = 403
+        else:
+            context["url"] = request.build_absolute_uri(issued.path)
+            context["expires_at"] = issued.expires_at
+            status = 201
+    response = render(request, "med_scheduling/calendar_subscribe.html", context, status=status)
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 def _calendar_section(request: HttpRequest, organization_id: UUID, *, manager: bool = False) -> dict[str, Any]:
-    """The calendars the person reads, with the ways out the core calendar has.
+    """The calendars the person reads, with this app's download and subscription routes (#245).
 
-    The app makes no link of its own and keeps no token: opening, downloading and subscribing are
-    pages of the core, which authorizes each one. ``pending`` counts the calendars of schedules an
-    access manager can still mark as managed by this app.
+    ``pending`` counts the calendars of schedules an access manager can still mark as managed by
+    this app.
     """
     rows = [
         {
@@ -3009,17 +3061,13 @@ def _calendar_section(request: HttpRequest, organization_id: UUID, *, manager: b
                 if entry.schedule_id
                 else ""
             ),
-            "ics_url": _core_url(
-                "skeleton_calendar:calendar-ics", organization_id=organization_id, sysid=entry.calendar_id
-            ),
+            "ics_url": reverse("med_scheduling:calendar-ics", args=(organization_id, entry.calendar_id)),
         }
         for entry in _service().calendars(actor=request.user)
     ]
     return {
         "schedules": [row for row in rows if row["entry"].schedule_id],
         "others": [row for row in rows if not row["entry"].schedule_id],
-        "open_url": _core_url("skeleton_calendar:home", organization_id=organization_id),
-        "shared_url": _core_url("skeleton_calendar:calendars", organization_id=organization_id),
         "pending": (
             sum(1 for row in rows if row["entry"].schedule_id and row["entry"].writable and not row["entry"].is_managed)
             if manager

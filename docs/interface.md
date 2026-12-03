@@ -1,6 +1,6 @@
 # Interface: rotina, configuração e formulários
 
-Como as telas da suíte se organizam (epic [#236](https://github.com/alaorneto/medvita-core/issues/236)). A linguagem visual e os componentes são os do núcleo ([interface](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/ui-design.md)) e do [`DESIGN.md`](../DESIGN.md); as regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora e **quantos** formulários ela tem.
+Como as telas da suíte se organizam (epic [#236](https://github.com/alaorneto/medvita-core/issues/236)). A linguagem visual e os componentes são os do núcleo ([interface](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/ui-design.md)) e do [`DESIGN.md`](../DESIGN.md); as regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora e **quantos** formulários ela tem.
 
 ## 1. Rotina e configuração não se misturam
 

@@ -2,7 +2,7 @@
 
 ## Contrato do núcleo
 
-Tudo que é do núcleo (bases de modelo, `TableSpec`, autorização, contexto, auditoria, exclusão, API de serviços, migrations, testes e rastreabilidade) está no `AGENTS.md` do Skeleton, que vale integralmente aqui e não é repetido: <https://github.com/alaorneto/skeleton/blob/v0.18.0/AGENTS.md>. A referência é a tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`), que é a versão mínima de `compatibility.skeleton` dos manifestos e é atualizada na mesma mudança que sobe a faixa. A documentação do núcleo (`docs/` do mesmo repositório e da mesma referência) completa o contrato. Em divergência entre este arquivo e o do núcleo, vale o do núcleo.
+Tudo que é do núcleo (bases de modelo, `TableSpec`, autorização, contexto, auditoria, exclusão, API de serviços, migrations, testes e rastreabilidade) está no `AGENTS.md` do Skeleton, que vale integralmente aqui e não é repetido: <https://github.com/alaorneto/skeleton/blob/v0.19.0/AGENTS.md>. A referência é a tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`), que é a versão mínima de `compatibility.skeleton` dos manifestos e é atualizada na mesma mudança que sobe a faixa. A documentação do núcleo (`docs/` do mesmo repositório e da mesma referência) completa o contrato. Em divergência entre este arquivo e o do núcleo, vale o do núcleo.
 
 Este arquivo guarda só o que é comum às quatro apps. O que é de uma app está no `AGENTS.md` dela.
 
@@ -16,7 +16,8 @@ Este arquivo guarda só o que é comum às quatro apps. O que é de uma app est�
 ## Fronteiras do repositório
 
 - A raiz não é pacote Python. Cada app é um diretório com o nome do pacote e o `manifest.json` na raiz dele: `med_patients`, `med_scheduling`, `med_records`, `med_finance` (árvore e identidades em `docs/architecture.md`).
-- Dependências entre as apps só no sentido `med_patients` ← `med_scheduling` ← `med_records`, e `med_finance` sobre pacientes e agenda. A agenda usa `org.skeleton.calendar` e o financeiro `org.skeleton.ledger`. Toda dependência está declarada em `dependencies` do manifesto.
+- Dependências entre as apps só no sentido `med_patients` ← `med_scheduling` ← `med_records`, e `med_finance` sobre pacientes e agenda. A agenda usa a biblioteca `org.skeleton.calendar` e o financeiro a biblioteca `org.skeleton.ledger`. Toda dependência está declarada em `dependencies` do manifesto.
+- **Bibliotecas do núcleo não têm telas para o usuário (#247):** `org.skeleton.calendar` e `org.skeleton.ledger` entregam tabelas, serviços, APIs e apenas telas de configuração em **Configurações → Apps**; não aparecem no menu nem têm páginas de membro. Toda função de uso diário da clínica fica nas quatro apps da suíte, e nenhuma app faz `reverse` ou `{% url %}` de rotas de biblioteca (`skeleton_calendar:*`, `skeleton_calendar_me:*`, `skeleton_ledger:*` — conferido por `tests/test_library_routes.py`).
 - Uma app só importa de outra o `service_api` dela. O sentido contrário ao da dependência é feito por eventos de domínio do núcleo, pelos registries que cada app exporta no `service_api` e pelos encaixes de interface que cada app declara nas telas (`docs/extension-points.md`).
 - `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento e `suite.json` declara a suíte `io.medvita.core` no catálogo v3 — nenhum deles entra num pacote `.skapp`.
 

@@ -1,6 +1,6 @@
 # API de serviços: Financeiro
 
-Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/service-api.md).
+Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -295,6 +295,70 @@ Issue the receipt of a payment (one per payment), numbered per year without gaps
 - **Autorização:** alteração no caixa da conta.
 - **Erros:** NotFound; Forbidden; Conflict("reversed") para pagamento estornado.
 - **Efeitos:** grava o recibo, pede o número depois de validar tudo, sela e publica ``receipt_issued`` (sem nome nem documento). Repetir devolve o mesmo recibo.
+
+#### `ledger_account_statement(*, actor, account_id, start, end, cursor=None, page_size=50) -> LedgerAccountStatement`
+
+Ledger statement of one account of the clinic's book in ``[start, end]`` (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound para conta inexistente, de outro livro ou sem leitura do livro; InvalidInput para período, conta, cursor ou página inválidos; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_accounts(*, actor) -> tuple[LedgerAccountInfo, ...]`
+
+The chart of accounts of the clinic's default ledger book, by code (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound sem leitura do caixa ou do livro; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_book(*, actor) -> LedgerBookInfo`
+
+The clinic's default ledger book, when the actor reads both a cash desk and the book (#246).
+
+- **Autorização:** leitura de um caixa do financeiro e leitura do livro contábil padrão dele.
+- **Erros:** NotFound sem caixa configurado ou sem leitura do livro; Unavailable com o livro contábil desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_cash_flow(*, actor, start, end) -> LedgerCashFlow`
+
+Realized and forecast cash flow of the clinic's book in ``[start, end]`` (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound sem leitura do caixa ou do livro; InvalidInput para período inválido; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_entries(*, actor, start, end, cursor=None, page_size=50) -> Page[LedgerEntryInfo]`
+
+Sealed entries of the clinic's book in ``[start, end]`` (at most 366 days), by date and number (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound sem leitura do caixa ou do livro; InvalidInput para período invertido, acima de 366 dias, data, cursor ou página inválidos; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_entry(*, actor, entry_id) -> LedgerEntryInfo`
+
+One sealed entry of the clinic's book with its lines and reversal reference (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound para lançamento inexistente, de outro livro, de outra organização ou sem leitura do livro; InvalidInput para ``entry_id`` inválido; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_income_statement(*, actor, start, end) -> LedgerIncomeStatement`
+
+Income statement (revenues minus expenses) of the clinic's book in ``[start, end]`` (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound sem leitura do caixa ou do livro; InvalidInput para período inválido; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
+
+#### `ledger_trial_balance(*, actor, start, end) -> LedgerTrialBalance`
+
+Trial balance of the clinic's book in ``[start, end]`` (at most 366 days) (#246).
+
+- **Autorização:** leitura de um caixa e leitura do livro contábil padrão dele.
+- **Erros:** NotFound sem leitura do caixa ou do livro; InvalidInput para período inválido; Unavailable com o livro desativado.
+- **Efeitos:** nenhum.
 
 #### `managed_desks(*, actor) -> tuple[DeskInfo, ...]`
 
@@ -915,6 +979,166 @@ An expense category of the bills: the account key of the ledger and its label.
 | `code` | `str` |
 | `label` | `str` |
 
+### `LedgerAccountInfo`
+
+One account of the chart of accounts of the clinic's book (#246).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `code` | `str` |
+| `name` | `str` |
+| `kind` | `str` |
+| `parent_id` | `UUID | None` |
+| `is_group` | `bool` |
+| `is_active` | `bool` |
+
+### `LedgerAccountStatement`
+
+Ledger statement of one account in ``[start, end]``, with opening balance and paginated lines (#246).
+
+| Campo | Tipo |
+|---|---|
+| `account_id` | `UUID` |
+| `start` | `date` |
+| `end` | `date` |
+| `opening` | `int` |
+| `page` | `Page[LedgerStatementLine]` |
+
+### `LedgerBookInfo`
+
+The clinic's default ledger book, as read through ``FinanceService`` (#246).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `name` | `str` |
+| `currency` | `str` |
+| `basis` | `str` |
+| `locked_until` | `date | None` |
+
+### `LedgerCashFlow`
+
+Realized and forecast cash flow of ``[start, end]`` (#246).
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `opening` | `int` |
+| `realized_in` | `int` |
+| `realized_out` | `int` |
+| `closing` | `int` |
+| `forecast_in` | `int` |
+| `forecast_out` | `int` |
+| `months` | `tuple[LedgerCashFlowMonth, ...]` |
+
+### `LedgerCashFlowMonth`
+
+One month of the cash flow: realized and forecast inflows and outflows (#246).
+
+| Campo | Tipo |
+|---|---|
+| `month` | `date` |
+| `realized_in` | `int` |
+| `realized_out` | `int` |
+| `forecast_in` | `int` |
+| `forecast_out` | `int` |
+
+### `LedgerEntryInfo`
+
+One sealed entry of the clinic's book, with its lines and reversal link (#246).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `book_id` | `UUID` |
+| `year` | `int` |
+| `number` | `int` |
+| `date` | `date` |
+| `description` | `str` |
+| `kind` | `str` |
+| `rule` | `str` |
+| `source_app` | `str` |
+| `source_table` | `str` |
+| `source_id` | `UUID | None` |
+| `reverses_id` | `UUID | None` |
+| `reversed_by_id` | `UUID | None` |
+| `total` | `int` |
+| `digest` | `str` |
+| `lines` | `tuple[LedgerEntryLineInfo, ...]` |
+
+### `LedgerEntryLineInfo`
+
+One debit or credit line of a sealed ledger entry (#246).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `account_id` | `UUID` |
+| `debit` | `int` |
+| `credit` | `int` |
+| `memo` | `str` |
+
+### `LedgerIncomeStatement`
+
+Revenue, expense and result of ``[start, end]`` (#246).
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `revenue` | `int` |
+| `expense` | `int` |
+| `result` | `int` |
+| `rows` | `tuple[LedgerReportRow, ...]` |
+
+### `LedgerReportRow`
+
+One account row of a trial balance or income statement (#246).
+
+| Campo | Tipo |
+|---|---|
+| `account_id` | `UUID` |
+| `code` | `str` |
+| `name` | `str` |
+| `kind` | `str` |
+| `parent_id` | `UUID | None` |
+| `is_group` | `bool` |
+| `opening` | `int` |
+| `debit` | `int` |
+| `credit` | `int` |
+| `closing` | `int` |
+
+### `LedgerStatementLine`
+
+One line of an account statement with the running balance (#246).
+
+| Campo | Tipo |
+|---|---|
+| `line_id` | `UUID` |
+| `entry_id` | `UUID` |
+| `date` | `date` |
+| `year` | `int` |
+| `number` | `int` |
+| `description` | `str` |
+| `memo` | `str` |
+| `debit` | `int` |
+| `credit` | `int` |
+| `balance` | `int` |
+
+### `LedgerTrialBalance`
+
+Trial balance of ``[start, end]``: every account, totals summing analytic accounts (#246).
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `rows` | `tuple[LedgerReportRow, ...]` |
+| `total_debit` | `int` |
+| `total_credit` | `int` |
+
 ### `MethodCount`
 
 One line of the check of a cash session (#214): what the method should have, what was informed, the gap.
@@ -1302,7 +1526,7 @@ Nunca nome nem documento do paciente, do pagador ou do fornecedor (o fornecedor 
 
 ## Encaixes da conta e do recibo
 
-A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|

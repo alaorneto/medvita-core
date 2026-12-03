@@ -5,7 +5,7 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.18.0,<0.19.0"
+    "skeleton": ">=0.19.0,<0.20.0"
   },
   "conflicts": {},
   "dependencies": {

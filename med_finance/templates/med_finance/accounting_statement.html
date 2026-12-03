@@ -1,0 +1,32 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Razão" %} · {% translate "Contabilidade" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}"><script src="{% static 'med_finance/med_finance.js' %}" defer></script>{% endblock %}
+{% block content %}
+<article class="print-page">
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Contabilidade" %}</p><h1>{% translate "Razão" %}</h1><p class="page-description">{% if report and selected_account %}{% blocktranslate with code=selected_account.code name=selected_account.name start=report.start|moment:"date" end=report.end|moment:"date" %}{{ code }} · {{ name }} · de {{ start }} a {{ end }}.{% endblocktranslate %}{% else %}{% translate "Escolha uma conta e um período de até 366 dias." %}{% endif %}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if report %}<button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
+{% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% with current="accounting" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
+{% include "med_finance/_accounting_nav.html" %}
+<nav class="day-nav med-finance-no-print mb-4" aria-label="{% translate "Períodos" %}">{% for item in shortcuts %}<a href="?{{ item.query }}"{% if item.current %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}</nav>
+<form method="get" class="filter-bar med-finance-no-print mb-6">{% include "skeleton/web/components/form-errors.html" with form=form %}{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<p class="errorlist">{{ error }}</p>{% endfor %}</div>{% endfor %}<div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "eye" "size-4" %}{% translate "Ver" %}</button></div></form>
+{% if report %}
+<dl class="meta-list mb-6">
+{% if selected_account %}<dt>{% translate "Conta" %}</dt><dd><span translate="no">{{ selected_account.code }}</span> · {{ selected_account.name }} ({{ selected_account.kind|finance_label:"account_kind" }})</dd>{% endif %}
+<dt>{% translate "Saldo anterior" %}</dt><dd class="amount">{{ report.opening|brl }}</dd>
+</dl>
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Movimentação da conta no período" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Data" %}</th><th scope="col">{% translate "Lançamento" %}</th><th scope="col">{% translate "Histórico" %}</th><th scope="col" class="amount col-num">{% translate "Débito" %}</th><th scope="col" class="amount col-num">{% translate "Crédito" %}</th><th scope="col" class="amount col-num">{% translate "Saldo" %}</th></tr></thead>
+<tbody>{% for line in report.page.items %}<tr>
+<td class="col-date" data-label="{% translate "Data" %}">{{ line.date|moment:"date" }}</td>
+<td data-label="{% translate "Lançamento" %}"><a class="cell-primary" href="{% url 'med_finance:accounting_entry' organization_id line.entry_id %}" translate="no">{{ line.year }}/{{ line.number }}</a></td>
+<td data-label="{% translate "Histórico" %}">{{ line.description }}{% if line.memo %} <span class="cell-secondary">· {{ line.memo }}</span>{% endif %}</td>
+<td class="amount col-num" data-label="{% translate "Débito" %}">{% if line.debit %}{{ line.debit|brl }}{% else %}—{% endif %}</td>
+<td class="amount col-num" data-label="{% translate "Crédito" %}">{% if line.credit %}{{ line.credit|brl }}{% else %}—{% endif %}</td>
+<td class="amount col-num" data-label="{% translate "Saldo" %}">{{ line.balance|brl }}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum movimento nesta conta no período.") %}{% endfor %}</tbody></table></div>
+{% if next_query %}<nav class="toolbar med-finance-no-print mb-4" aria-label="{% translate "Paginação" %}"><a class="btn btn-secondary" href="?{{ next_query }}">{% translate "Mais movimentos" %}</a></nav>{% endif %}
+{% elif not form.errors %}
+{% include "skeleton/web/components/empty-state.html" with message=_("Escolha uma conta acima para consultar o razão.") %}
+{% endif %}
+</article>
+{% endblock %}
