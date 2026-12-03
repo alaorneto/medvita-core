@@ -2,6 +2,20 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.7.0](https://github.com/alaorneto/medvita-core/compare/v0.6.0...v0.7.0) — 2026-12-03
+
+### Funcionalidades
+
+- Assistente de configuração da clínica em passos obrigatórios ([#242](https://github.com/alaorneto/medvita-core/issues/242)) — PR [#251](https://github.com/alaorneto/medvita-core/pull/251)
+
+### Melhorias
+
+- Abrir a configuração das apps dentro das Configurações ([#237](https://github.com/alaorneto/medvita-core/issues/237)) — PR [#251](https://github.com/alaorneto/medvita-core/pull/251)
+- Levar a configuração da agenda médica para as Configurações, uma página por formulário ([#238](https://github.com/alaorneto/medvita-core/issues/238)) — PR [#251](https://github.com/alaorneto/medvita-core/pull/251)
+- Levar caixas e preços para as Configurações e separar abrir, movimentar e fechar o caixa ([#239](https://github.com/alaorneto/medvita-core/issues/239)) — PR [#251](https://github.com/alaorneto/medvita-core/pull/251)
+- Levar arquivos clínicos, modelos da clínica e catálogo de exames para as Configurações ([#240](https://github.com/alaorneto/medvita-core/issues/240)) — PR [#251](https://github.com/alaorneto/medvita-core/pull/251)
+- Levar cadastro e importação de pacientes para as Configurações e incluir responsáveis, convênios e consentimentos em página própria ([#241](https://github.com/alaorneto/medvita-core/issues/241)) — PR [#251](https://github.com/alaorneto/medvita-core/pull/251)
+
 ## [0.6.0](https://github.com/alaorneto/medvita-core/compare/v0.5.1...v0.6.0) — 2026-12-03
 
 ### ⚠ Mudanças incompatíveis
