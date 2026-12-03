@@ -441,6 +441,27 @@ class ReportPeriodForm(forms.Form):
         return data
 
 
+class AccountStatementForm(ReportPeriodForm):
+    """Account and period selector of the ledger account statement (#246)."""
+
+    account = forms.ChoiceField(
+        label=_("Conta"),
+        error_messages={
+            "required": _("Escolha uma conta."),
+            "invalid_choice": _("Escolha uma conta do plano de contas."),
+        },
+    )
+
+    def __init__(self, *args: Any, accounts: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["account"].choices = [
+            ("", _("Escolha uma conta")),
+            *((str(item.sysid), f"{item.code} · {item.name}") for item in accounts),
+        ]
+        # Place the account selector before the period fields in the filter bar.
+        self.order_fields(["account", "start", "end"])
+
+
 class ReceiptSearchForm(forms.Form):
     """The search of receipts (#215), sent by POST: the patient's name or CPF never lands in the URL."""
 

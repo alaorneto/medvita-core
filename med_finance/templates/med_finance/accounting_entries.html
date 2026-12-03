@@ -1,0 +1,26 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Lançamentos" %} · {% translate "Contabilidade" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}"><script src="{% static 'med_finance/med_finance.js' %}" defer></script>{% endblock %}
+{% block content %}
+<article class="print-page">
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Contabilidade" %}</p><h1>{% translate "Lançamentos" %}</h1><p class="page-description">{% if has_results %}{% blocktranslate with name=book.name start=start|moment:"date" end=end|moment:"date" %}{{ name }} · de {{ start }} a {{ end }}.{% endblocktranslate %}{% else %}{% translate "Escolha um período de até 366 dias." %}{% endif %}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if has_results %}<button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
+{% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% with current="accounting" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
+{% include "med_finance/_accounting_nav.html" %}
+<nav class="day-nav med-finance-no-print mb-4" aria-label="{% translate "Períodos" %}">{% for item in shortcuts %}<a href="?{{ item.query }}"{% if item.current %} aria-current="page"{% endif %}>{{ item.label }}</a>{% endfor %}</nav>
+<form method="get" class="filter-bar med-finance-no-print mb-6">{% include "skeleton/web/components/form-errors.html" with form=form %}{% for field in form %}<div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<p class="errorlist">{{ error }}</p>{% endfor %}</div>{% endfor %}<div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "eye" "size-4" %}{% translate "Ver" %}</button></div></form>
+{% if has_results %}
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Lançamentos do período" %}</caption>
+<thead><tr><th scope="col" class="col-date">{% translate "Data" %}</th><th scope="col">{% translate "Lançamento" %}</th><th scope="col">{% translate "Histórico" %}</th><th scope="col">{% translate "Origem" %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th></tr></thead>
+<tbody>{% for item in rows %}<tr>
+<td class="col-date" data-label="{% translate "Data" %}">{{ item.entry.date|moment:"date" }}</td>
+<td data-label="{% translate "Lançamento" %}"><a class="cell-primary" href="{% url 'med_finance:accounting_entry' organization_id item.entry.sysid %}" translate="no">{{ item.entry.year }}/{{ item.entry.number }}</a>{% if item.entry.reverses_id %} {{ "neutral"|finance_marker|marker:_("Estorno") }}{% endif %}{% if item.entry.reversed_by_id %} {{ "warning"|finance_marker|marker:_("Estornado") }}{% endif %}</td>
+<td data-label="{% translate "Histórico" %}">{{ item.entry.description }}</td>
+<td data-label="{% translate "Origem" %}">{% if item.origin.url %}<a href="{{ item.origin.url }}">{{ item.origin.label }}</a>{% else %}{{ item.origin.label }}{% endif %}</td>
+<td class="amount col-num" data-label="{% translate "Valor" %}">{{ item.entry.total|brl }}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum lançamento no período.") %}{% endfor %}</tbody></table></div>
+{% if next_query %}<nav class="toolbar med-finance-no-print mb-4" aria-label="{% translate "Paginação" %}"><a class="btn btn-secondary" href="?{{ next_query }}">{% translate "Mais lançamentos" %}</a></nav>{% endif %}
+<p class="helptext">{% translate "Consulta somente leitura do livro contábil padrão da clínica. Plano de contas, trava de período e acesso ao livro ficam em Configurações › Apps › Livro contábil." %}</p>
+{% endif %}
+</article>
+{% endblock %}

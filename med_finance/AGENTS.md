@@ -14,7 +14,7 @@ Frente de caixa do consultório: tabela de preços, caixa com abertura e fechame
 - Derivadas: `PriceItem` (da tabela); `CashSession`, `Charge` (do caixa); `CashMovement` (da sessão); `ChargeItem`, `Payment`, `Receipt` (da conta); `ReceiptVoid` (do recibo); `Supplier`, `Bill`, `BillRecurrence` (da carteira); `BillPayment` (da conta a pagar).
 - Selada: `Receipt`.
 - Pagador, documento e nomes fotografados no recibo são `personal_fields`; do fornecedor, nome, documento, chave Pix, telefone e e-mail.
-- A lógica das contas a pagar fica em `payables.py` (`PayablesService`, mesclado no `FinanceService`); as páginas em `views_payables.py`.
+- A lógica das contas a pagar fica em `payables.py` (`PayablesService`, mesclado no `FinanceService`); as páginas em `views_payables.py`. A consulta contábil somente leitura fica em `accounting.py` (`AccountingService`, mesclado no `FinanceService`); as páginas em `views_accounting.py` (#246).
 
 ## Serviços e pontos de extensão
 

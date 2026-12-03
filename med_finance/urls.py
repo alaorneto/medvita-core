@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views, views_payables
+from . import views, views_accounting, views_payables
 
 app_name = "med_finance"
 urlpatterns = [
@@ -26,6 +26,13 @@ urlpatterns = [
     path("reports/receipts/", views.receipts_report_view, name="receipts_report"),
     path("reports/receipts/csv/", views.receipts_report_csv, name="receipts_report_csv"),
     path("reports/receivables/", views.receivables_view, name="receivables"),
+    # Accounting consultation (#246): read-only entries and ledger statements on the clinic's default book.
+    path("accounting/", views_accounting.entries_view, name="accounting_entries"),
+    path("accounting/entries/<uuid:entry_id>/", views_accounting.entry_view, name="accounting_entry"),
+    path("accounting/trial-balance/", views_accounting.trial_balance_view, name="accounting_trial_balance"),
+    path("accounting/income-statement/", views_accounting.income_statement_view, name="accounting_income_statement"),
+    path("accounting/cash-flow/", views_accounting.cash_flow_view, name="accounting_cash_flow"),
+    path("accounting/statement/", views_accounting.account_statement_view, name="accounting_statement"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
     # Accounts payable (#230-#234): a container of its own, read by the Financeiro only by default.
     path("payables/setup/", views_payables.payables_setup, name="payables_setup"),
