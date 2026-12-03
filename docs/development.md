@@ -94,7 +94,7 @@ Ninguém edita `version` dos manifestos nem o `CHANGELOG.md`: a automação do `
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
-| `test` | Em Python 3.12 e 3.14, quatro fatias cada (`--shard I/4`: arquivos inteiros, equilibrados pelo custo, que juntos são a suíte; `tests/shards.py`). PostgreSQL 16 de serviço com os dados em `tmpfs`; instala o wheel do núcleo anexado à release `SKELETON_REF`, conferido pelo `SHA256SUMS` (`tools/install_core.sh`); provisiona `ci_skeleton_test` e um banco por worker; na primeira fatia, `django check --fail-level WARNING` e `makemigrations --check`; `pytest -n 4 --dist loadfile`. Para mudar o número de fatias, mude a lista `shard` e `SHARDS` juntos |
+| `test` | Em Python 3.12 e 3.14, oito fatias cada (`--shard I/8`: arquivos inteiros, equilibrados pelo custo, que juntos são a suíte; `tests/shards.py`). PostgreSQL 16 de serviço com os dados em `tmpfs`; instala o wheel do núcleo anexado à release `SKELETON_REF`, conferido pelo `SHA256SUMS` (`tools/install_core.sh`); provisiona `ci_skeleton_test` e um banco por worker; na primeira fatia, `django check --fail-level WARNING` e `makemigrations --check`; `pytest -n 4 --dist loadfile`. Para mudar o número de fatias, mude a lista `shard` e `SHARDS` juntos |
 | `packages` | `package doctor <pacote> --git-ref HEAD` dos quatro pacotes, validação do tema e ensaio de publicação do catálogo v3 com `--suite suite.json` |
 | `CI` | agregador: falha se qualquer job falhar. É o check que o ruleset da `main` exige, ao lado de "Verificação do PR" |
 
