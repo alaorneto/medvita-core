@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% translate "Novo atendimento" %} · {% if patient %}{{ patient.code }} · {% endif %}{{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #240: the kind and the template of a new encounter, then the editor of the draft. #}
+{% translate "Novo atendimento" as page_heading %}{% translate "Escolha o tipo e, se quiser, um modelo; o rascunho abre no editor." as page_description %}{% include "med_records/_chart_page_header.html" %}
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "encounter" "size-4" %}{% translate "Iniciar atendimento" %}</button><a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}

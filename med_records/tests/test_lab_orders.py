@@ -503,7 +503,8 @@ def test_the_pages_order_issue_and_print_a_panel(ready, chart):
 
     doctor = client_for(ready.a.doctor)
     tab = doctor.get(url(ready, "patient_section", chart.patient_id)).content.decode()
-    assert "Novo pedido de exames" in tab and "Nenhum pedido de exames." in tab
+    assert url(ready, "lab_order_new", chart.sysid) in tab and "Nenhum pedido de exames." in tab
+    assert "Começar o pedido" in doctor.get(url(ready, "lab_order_new", chart.sysid)).content.decode()
     created = doctor.post(url(ready, "lab_order_new", chart.sysid), {"idempotency_key": "page"})
     assert created.status_code == 302
     order_id = created["Location"].rstrip("/").split("/")[-2]

@@ -20,11 +20,11 @@ def _sections(html):
 
 def test_who_only_reads_the_settings_sees_the_practice_on_the_grid_of_its_form(ready):
     # The finance group reads the practice; only the reception manages it (prepare).
-    html = assert_safe(client_for(ready.a.finance).get(url(ready, "settings")))
+    html = assert_safe(client_for(ready.a.finance).get(url(ready, "settings-practice")))
     assert _sections(html) == ["Identificação", "Contato", "Endereço"]
     assert '<div class="field field-span-6"><dt>Nome do consultório</dt><dd>Consultório Central</dd></div>' in html
     assert '<div class="field field-span-4"><dt>CPF ou CNPJ</dt><dd>—</dd></div>' in html
-    writer = assert_safe(client_for(ready.a.reception).get(url(ready, "settings")))
+    writer = assert_safe(client_for(ready.a.reception).get(url(ready, "settings-practice")))
     assert "<legend>Identificação</legend>" in writer and 'class="form-section-title">Identificação' not in writer
 
 

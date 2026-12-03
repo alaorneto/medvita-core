@@ -113,7 +113,17 @@
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
-          "url_name": "med_patients:screen_clinic_setup"
+          "url_name": "med_patients:clinic_setup"
+        },
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Pacientes",
+          "order": 20,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "url_name": "med_patients:settings"
         }
       ],
       "sections": [

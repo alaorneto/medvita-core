@@ -88,6 +88,8 @@ __all__ = [
     "PatientSectionInfo",
     "RegistryInfo",
     "SetupStep",
+    "SetupFlow",
+    "SetupFlowStep",
     "SetupProgress",
     "SetupStepInfo",
     "SummaryPanel",
@@ -479,6 +481,45 @@ class SetupProgress:
     @property
     def pending(self) -> bool:
         return self.done < self.total
+
+
+@dataclass(frozen=True, slots=True)
+class SetupFlowStep:
+    """A step of the clinic setup assistant (#242), numbered from 1 in order.
+
+    ``unlocked`` is true when every step before it is done: the assistant is followed in order, and
+    a step that is not unlocked yet is not opened.
+    """
+
+    number: int
+    code: str
+    label: str
+    url_name: str
+    done: bool
+    current: bool
+    unlocked: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SetupFlow:
+    """The clinic setup assistant seen from one step (#242).
+
+    ``current`` is the step asked (``None`` when the code is not a step of the active apps) and
+    ``pending`` the first step not done (``None`` once the clinic is set up).
+    """
+
+    steps: tuple[SetupFlowStep, ...]
+    current: SetupFlowStep | None
+    pending: SetupFlowStep | None
+
+    @property
+    def complete(self) -> bool:
+        return self.pending is None
+
+    @property
+    def blocked(self) -> bool:
+        """The step asked cannot be opened yet: a step before it is not done."""
+        return self.current is not None and not self.current.unlocked
 
 
 @dataclass(frozen=True, slots=True)
@@ -1736,6 +1777,30 @@ class PatientService(ServiceAPI):
             return SetupProgress(len(steps), len(steps))
         done = sum(1 for step in steps if step.done)
         return SetupProgress(done, len(steps), following.code, following.label, following.url_name)
+
+    @service_method(read_only=True, since="0.6.0")
+    def setup_flow(self, *, actor: Any, current: str = "") -> SetupFlow:
+        """The clinic setup assistant: its steps in order, which one is ``current`` and the first pending (#242).
+
+        A step is unlocked once every step before it is done; the page of a step that is not
+        unlocked sends the person to ``pending``, so the assistant is followed in order.
+        Autorização: a capacidade ``access.manage`` (administrador da organização).
+        Erros: Forbidden sem a capacidade.
+        Efeitos: nenhum.
+        """
+        steps = self.setup_steps(actor=actor)
+        flow = []
+        unlocked = True
+        for number, step in enumerate(steps, start=1):
+            flow.append(
+                SetupFlowStep(number, step.code, step.label, step.url_name, step.done, step.code == current, unlocked)
+            )
+            unlocked = unlocked and step.done
+        return SetupFlow(
+            tuple(flow),
+            next((step for step in flow if step.current), None),
+            next((step for step in flow if not step.done), None),
+        )
 
     # ------------------------------------------------------------------ CSV import
 

@@ -153,7 +153,8 @@ def test_the_finance_team_closes_through_the_page_the_session_the_reception_open
     session = open_session(ready)
     client = page_client(ready.a.finance)
     desk = client.get(desk_url(ready)).content.decode()
-    assert "Conferir e fechar o caixa" in desk and "Você só consulta este caixa" not in desk
+    assert close_url(ready, session) in desk and "Você só consulta este caixa" not in desk
+    assert "Conferir e fechar o caixa" in client.get(close_url(ready, session)).content.decode()
     sent = {"counted_amount": "95,00", "note": "", "revision": session.revision}
     check = client.post(close_url(ready, session), sent)
     assert check.status_code == 200 and "Faltam R$ 5,00" in check.content.decode().replace("&nbsp;", " ")
@@ -191,6 +192,8 @@ def test_a_closed_session_is_not_closed_again_and_the_page_says_so(ready):
 
 
 def test_who_only_reads_the_desk_sees_no_close_and_the_address_refuses_it(ready):
+    from django.urls import reverse
+
     session = open_session(ready)
     grant_desk_reading(ready)
     client = page_client(ready.a.doctor)
@@ -198,6 +201,12 @@ def test_who_only_reads_the_desk_sees_no_close_and_the_address_refuses_it(ready)
     html = desk.content.decode()
     assert desk.status_code == 200 and "Conferir e fechar o caixa" not in html
     assert "Você só consulta este caixa" in html and "a Recepção e o Financeiro" in html
+    # #239: no way to the pages of moving cash or closing, and their addresses refuse it.
+    movement = reverse("med_finance:session_movement", args=(ready.org_a.pk, session.sysid))
+    assert close_url(ready, session) not in html and movement not in html
+    assert client.get(close_url(ready, session)).status_code == 404 and client.get(movement).status_code == 404
+    moved = {"kind": "supply", "amount": "1,00", "reason": "Troco", "idempotency_key": "m"}
+    assert client.post(movement, moved).status_code == 404
     sent = {"counted_amount": "100,00", "revision": session.revision}
     for step in ({}, {"confirmed": "1"}):
         assert client.post(close_url(ready, session), {**sent, **step}).status_code == 404

@@ -282,6 +282,14 @@ Create the organization's default patient registry and share it with groups.
 - **Erros:** Forbidden sem a capacidade ou a permissão de tabela; InvalidInput para nome vazio, chave inválida, mais de 20 grupos ou grupo de outra organização; Conflict("already_set_up") quando a organização já tem um cadastro padrão criado com outra chave.
 - **Efeitos:** cria o cadastro (privado, dono o ator), dá ao papel ``member`` leitura e alteração da tabela do cadastro, concede leitura e alteração aos grupos de escrita e leitura aos de leitura; tudo na transação do chamador. A mesma chave do mesmo ator devolve o cadastro já criado, sem repetir concessões.
 
+#### `setup_flow(*, actor, current='') -> SetupFlow`
+
+The clinic setup assistant: its steps in order, which one is ``current`` and the first pending (#242).
+
+- **Autorização:** a capacidade ``access.manage`` (administrador da organização).
+- **Erros:** Forbidden sem a capacidade.
+- **Efeitos:** nenhum.
+
 #### `setup_progress(*, actor) -> SetupProgress`
 
 How many steps of the clinic setup list are done, and the first pending one, in order (#219).
@@ -662,6 +670,30 @@ One section of the data subject report: a title and (label, value) lines.
 | `lines` | `tuple[tuple[str, str], ...]` |
 | `available` | `bool` |
 
+### `SetupFlow`
+
+The clinic setup assistant seen from one step (#242).
+
+| Campo | Tipo |
+|---|---|
+| `steps` | `tuple[SetupFlowStep, ...]` |
+| `current` | `SetupFlowStep | None` |
+| `pending` | `SetupFlowStep | None` |
+
+### `SetupFlowStep`
+
+A step of the clinic setup assistant (#242), numbered from 1 in order.
+
+| Campo | Tipo |
+|---|---|
+| `number` | `int` |
+| `code` | `str` |
+| `label` | `str` |
+| `url_name` | `str` |
+| `done` | `bool` |
+| `current` | `bool` |
+| `unlocked` | `bool` |
+
 ### `SetupProgress`
 
 How far the clinic setup is (#219): ``done`` of ``total`` steps and the first pending one.
@@ -759,7 +791,7 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 | `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.summary`.** Ainda acrescenta o painel à aba Resumo, como a contribuição `<code>_panel` ao encaixe (rótulo, template, `order`, `visible` e ícone do DTO; o `context(actor=..., patient_id=...)` antigo roda sem a requisição, e um painel sem `context` desenha o template sem valores próprios; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. O template recebe o que o encaixe dá (`organization_id`, `patient_id`, `slot`, `contribution` e o mapeamento), não mais `panel` |
 | `register_timeline_provider(code, provider)` | Itens da linha do tempo: `provider(*, actor, patient_id, before, limit)` devolve até `limit` `TimelineEntry` com `at <= before` (ou os mais recentes, com `before=None`), já autorizados; o título nunca leva dado de saúde |
 | `register_patient_data_provider(code, provider)` | Seção do relatório do titular: `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
-| `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo da lista "Configuração da clínica"; `is_done(actor=...)` diz se está concluído |
+| `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo do assistente "Configuração da clínica" (#242): `order` decide a posição, a página `url_name` estende `med_patients/templates/med_patients/setup_step.html` e só abre depois dos passos anteriores (`setup_flow`); `is_done(actor=...)` diz se está concluído |
 | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age. `resolver(*, actor, access_id)` roda no portal do núcleo e devolve os `sysid` que a app ligou àquele acesso, lidos pelo serviço dela (marcado `allow_external`, que fica indisponível com a app desligada). `portal_patients` só consulta os resolvers da app que admitiu a pessoa (`ExternalAccessInfo.app_label`); um que falha não acrescenta ninguém |
 | `register_clinic_timezone(code, provider)` | O fuso do relógio da clínica (#217): `provider(*, actor)` devolve o nome IANA do fuso da clínica, lido pelo serviço da app, ou `None` quando a organização não tem um (a agenda registra o do consultório). Vale o primeiro provedor de app ativa que der um fuso conhecido do servidor; um que falha ou dá nome desconhecido é pulado |
 

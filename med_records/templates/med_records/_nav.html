@@ -1,0 +1,4 @@
+{% load i18n med_icons %}{# #240: the routine of the records (find a patient, one's own drafts, one's own templates); the configuration is in Configurações › Prontuário, never here. #}<nav class="link-tabs" aria-label="{% translate "Prontuário" %}">
+<a href="{% url 'med_records:home' organization_id %}"{% if records_section == "home" %} aria-current="page"{% endif %}>{% med_icon "chart" "size-4" %}{% translate "Pacientes e rascunhos" %}</a>
+<a href="{% url 'med_records:templates' organization_id %}"{% if records_section == "templates" %} aria-current="page"{% endif %}>{% med_icon "record_template" "size-4" %}{% translate "Meus modelos" %}</a>
+</nav>

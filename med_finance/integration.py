@@ -188,3 +188,34 @@ def register() -> None:
     register_timeline_provider("med_finance.finance", timeline_provider)
     register_patient_data_provider("med_finance.finance", data_provider)
     register_retention_guard("med_finance.retention", retention_guard)
+
+
+def unpriced_codes(*, actor: Any) -> tuple[tuple[str, str], ...]:
+    """The billing codes of the agenda's active private appointment types still without a price (#242).
+
+    Pairs (billing code, name of the type), one per code, in the agenda's order. The types are read
+    by the scheduling service (no practice readable: no code); the prices by the default price
+    list (none readable: every code is pending). It feeds the step "Preços" of the clinic setup.
+    """
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api import Forbidden, NotFound
+
+    from .service_api import FinanceService
+
+    try:
+        kinds = SchedulingService().appointment_types(actor=actor)
+    except (NotFound, Forbidden):
+        return ()
+    codes: dict[str, str] = {}
+    for kind in kinds:
+        if kind.payment_kind == "private" and kind.billing_code and kind.billing_code not in codes:
+            codes[kind.billing_code] = kind.name
+    pending = []
+    for code, name in codes.items():
+        try:
+            priced = FinanceService().price_for(actor=actor, code=code) is not None
+        except (NotFound, Forbidden):
+            priced = False
+        if not priced:
+            pending.append((code, name))
+    return tuple(pending)

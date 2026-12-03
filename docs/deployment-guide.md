@@ -50,29 +50,35 @@ Mensagens comuns na aba Fontes:
    - **Financeiro**: preços, caixa e relatórios.
    - **Administrador da clínica**: consulta os cadastros; administrar continua sendo do papel de administrador da organização.
 2. Na tela de acesso do núcleo (`/o/<org>/access/`), ponha as pessoas nesses grupos. Os grupos dos perfis aparecem como "Oferecido por <app>": o nome, o papel e as permissões deles não se alteram por lá, só as pessoas. Não é preciso criar grupo nenhum à mão. Um add-on ativado soma as tabelas dele a esses grupos e pode trazer grupos próprios, que aparecem do mesmo jeito ([perfis de acesso](extension-points.md#perfis-de-acesso)).
-3. Abra a lista "Configuração da clínica" (em **Configurações → Apps**, `/o/<org>/admin/`, ou direto em `/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos na ordem. A lista diz quantos passos já foram feitos e traz o próximo como botão principal ("Próximo passo: Prontuário"); cada página, enviada, volta à lista com a mensagem do próximo passo (#219). Para ter o lembrete no início da organização, inclua o quadro **Configuração da clínica** no início interno (**Configuração → Página inicial**, bloco de quadro): ele mostra "Configuração da clínica: 2 de 4" e o próximo passo só a quem tem `access.manage`; o início padrão do núcleo não traz quadros de app. Cada página já vem com os grupos dos perfis marcados; confira e envie:
-   1. **Pacientes**: o cadastro, escrito pela Recepção, pelo Profissional de saúde e pelo Médico, lido pelo Financeiro e pelo Administrador da clínica.
-   2. **Agenda médica**: o consultório, gerido pela Recepção (que também cuida da lista de espera) e lido pelos outros grupos.
-   3. **Prontuário**: um arquivo da clínica para o Profissional de saúde e o Médico, ou um arquivo por profissional (depois de cadastrar os profissionais vinculados às pessoas). A organização é escolhida de propósito; nunca marque a Recepção nem o Financeiro.
-   4. **Financeiro**: o caixa (Recepção e Financeiro recebem) e a tabela de preços (o Financeiro altera); o livro contábil padrão é criado e preparado.
-4. Em **Agenda médica → Configuração** (ou **Configurações → Apps → Consultório**), cadastre os profissionais (vinculados às pessoas, com conselho e número: só eles assinam atendimentos e documentos), as salas e os tipos de atendimento. O tipo tem dois códigos: o **código** identifica o tipo na agenda e não tem ligação com o preço; o **código de cobrança** é o código do item da tabela de preços (Financeiro → Preços) que a consulta cobra, e o preço vem de lá. Crie o item de preço com o mesmo código de cobrança.
-5. Em **Agenda médica → Agendas**, crie a agenda de cada profissional e a grade semanal. Na mesma página, cada pessoa assina no celular o calendário das agendas que lê ("Assinar no celular": um link por pessoa e calendário, criado na página do calendário), e "Calendários compartilhados" leva à página em que a clínica cria os calendários comuns (reuniões, férias, plantões).
-6. Em **Financeiro → Preços** (ou **Configurações → Apps → Tabela de preços**), cadastre os itens com os códigos de cobrança.
-7. Confira, no livro contábil, o plano de contas e as chaves do financeiro (receita de atendimentos, dinheiro, Pix, cartões, banco, aportes e retiradas).
-8. **Marca Medvita.** A lista "Configuração da clínica" lembra a marca enquanto o sistema mostra outra ("Skeleton"). O tema Medvita vale para a instância inteira e é ativado por quem administra a plataforma, em **Plataforma → Aparência**, na tabela "Temas de apps"; o lembrete leva a essa tela e some quando o nome do produto passa a ser Medvita.
+3. Abra o assistente "Configuração da clínica" (em **Configurações → Apps**, `/o/<org>/admin/`, ou direto em `/o/<org>/apps/med_patients/setup/clinic/`) e siga os passos (#242). Eles são obrigatórios e em ordem: cada um é uma página com um formulário e o botão "Salvar e continuar", a trilha no alto mostra o passo atual, e um passo só abre depois dos anteriores (a página de um passo adiantado leva ao primeiro pendente, com aviso). Para ter o lembrete no início da organização, inclua o quadro **Configuração da clínica** no início interno (**Configuração → Página inicial**, bloco de quadro): ele mostra "passo N de M" e "Continuar a configuração" só a quem tem `access.manage`; o início padrão do núcleo não traz quadros de app. Cada página já vem com os grupos dos perfis marcados; confira e envie:
+   1. **Equipe**: os grupos dos perfis da suíte e quem está em cada um, com links para Pessoas e Grupos das Configurações; libera os próximos passos quando há ao menos um profissional em Médico ou Profissional de saúde.
+   2. **Cadastro de pacientes**: escrito pela Recepção, pelo Profissional de saúde e pelo Médico, lido pelo Financeiro e pelo Administrador da clínica.
+   3. **Consultório**: gerido pela Recepção (que também cuida da lista de espera) e lido pelos outros grupos.
+   4. **Profissionais**: quem atende, vinculado à pessoa da organização, com conselho e número (só eles assinam atendimentos e documentos). Um por vez; "Continuar" aparece com o primeiro.
+   5. **Tipos de atendimento**: o primeiro vem sugerido ("Consulta", 30 minutos). O tipo tem dois códigos: o **código** identifica o tipo na agenda; o **código de cobrança** é o código do item da tabela de preços que a consulta cobra.
+   6. **Agendas e horários**: a agenda de cada profissional com a grade semanal, num formulário só. A Recepção escreve; os outros grupos leem.
+   7. **Prontuário**: um arquivo da clínica para o Profissional de saúde e o Médico, ou um arquivo por profissional. A organização é escolhida de propósito; nunca marque a Recepção nem o Financeiro.
+   8. **Caixa**: o caixa (Recepção e Financeiro recebem) e a tabela de preços (o Financeiro altera); o livro contábil padrão é criado e preparado.
+   9. **Preços**: um valor por código de cobrança dos tipos particulares que ainda não têm preço.
+   10. **Contas a pagar**: a carteira de contas a pagar da clínica (o Financeiro lança e paga; a Recepção não vê) e as contas de despesas e cartão de crédito da clínica no livro.
+   11. **Pronto**: "Clínica pronta para usar", com os atalhos "Marcar a primeira consulta" e "Abrir o caixa".
 
-Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** (`/o/<org>/admin/`) traz um cartão por página de configuração, só para quem tem `apps.manage` (o administrador da organização ou o gestor de apps); cada cartão leva à página da app, que confere de novo quem pode abri-la. Desativar uma app tira os cartões dela, e um add-on ativo acrescenta os seus ([configurações](extension-points.md#configurações)).
+   O que mudar daí em diante muda em **Configurações → Apps**, na página de cada app. Um add-on pode acrescentar passos ([configurações](extension-points.md#configurações)).
+4. Na página de cada agenda (**Agenda médica → Agendas**), cada pessoa assina no celular o calendário das agendas que lê ("Assinar no celular": um link por pessoa e calendário), e "Calendários compartilhados" leva à página em que a clínica cria os calendários comuns (reuniões, férias, plantões).
+5. Confira, no livro contábil, o plano de contas e as chaves do financeiro (receita de atendimentos, dinheiro, Pix, cartões, banco, aportes e retiradas).
+6. **Marca Medvita.** O fim do assistente lembra a marca enquanto o sistema mostra outra ("Skeleton"). O tema Medvita vale para a instância inteira e é ativado por quem administra a plataforma, em **Plataforma → Aparência**, na tabela "Temas de apps"; o lembrete leva a essa tela e some quando o nome do produto passa a ser Medvita.
 
-| Cartão | App | Página |
+Onde fica cada configuração. Com as apps ativas, **Configurações → Apps** (`/o/<org>/admin/`) traz um cartão por app, só para quem tem `apps.manage` (o administrador da organização ou o gestor de apps); o cartão abre a configuração da app já dentro da área de configuração, com o menu de configuração e uma aba por conceito ([interface](interface.md)). Desativar uma app tira o cartão dela, e um add-on ativo acrescenta o seu ([configurações](extension-points.md#configurações)).
+
+| Cartão | App | Abas |
 |---|---|---|
-| Configuração da clínica | Pacientes | a lista dos passos da configuração inicial (`/o/<org>/apps/med_patients/setup/clinic/`) |
-| Consultório | Agenda médica | dados do consultório, profissionais, salas e tipos de atendimento (`/o/<org>/apps/med_scheduling/settings/`) |
-| Arquivos clínicos | Prontuário | os arquivos clínicos que existem, quem lê e escreve cada um e o nome (`/o/<org>/apps/med_records/archives/`); sem arquivo, a configuração inicial do prontuário (#219). O administrador gere o acesso e não lê os prontuários sem concessão (#218) |
-| Catálogo de exames | Prontuário | faixas do laboratório da clínica, marcadores e painéis próprios de cada arquivo clínico (`/o/<org>/apps/med_records/labs/`); quem escreve no arquivo cadastra |
-| Caixa e livro contábil | Financeiro | os caixas e as tabelas de preços que existem, quem recebe, quem só consulta e o nome do caixa (`/o/<org>/apps/med_finance/desks/`); sem caixa, a configuração inicial do caixa, da tabela de preços e do livro (#219) |
-| Tabela de preços | Financeiro | os itens e os códigos de cobrança (`/o/<org>/apps/med_finance/prices/`) |
+| Configuração da clínica | Pacientes | o assistente (`/o/<org>/apps/med_patients/setup/clinic/`) |
+| Pacientes | Pacientes | Cadastro · Importação de pacientes (`/o/<org>/apps/med_patients/settings/`) |
+| Agenda médica | Agenda médica | Consultório · Profissionais · Salas · Tipos de atendimento · Agendas (grade, tipos, online e acesso de cada uma) (`/o/<org>/apps/med_scheduling/settings/`) |
+| Prontuário | Prontuário | Arquivos clínicos · Modelos da clínica · Catálogo de exames (`/o/<org>/apps/med_records/settings/`). O administrador gere o acesso e não lê os prontuários sem concessão (#218) |
+| Financeiro | Financeiro | Caixas · Tabela de preços (`/o/<org>/apps/med_finance/settings/`) |
 
-O consultório e a tabela de preços continuam também no menu das próprias apps, para os grupos que já trabalham nelas (a Recepção gere o consultório; o Financeiro altera os preços) sem `apps.manage`. As páginas de configuração inicial abrem só para o administrador da organização, como antes, e só enquanto nada existe: com o prontuário ou o caixa já criado, a página leva à lista do que existe, e um formulário inicial reenviado (uma aba antiga) é recusado sem criar um segundo arquivo ou caixa (#219).
+O núcleo exige `apps.manage` só na entrada de cada app; as abas mantêm a autorização própria. Quem configura sem administrar a organização chega a elas pelo link "Configurar …" da rotina: a Recepção à configuração da agenda, o Financeiro à tabela de preços, quem escreve num arquivo clínico ao catálogo de exames e aos modelos da clínica. O menu de cada app só leva ao trabalho do dia.
 
 ## 3. O que cada grupo consegue fazer
 

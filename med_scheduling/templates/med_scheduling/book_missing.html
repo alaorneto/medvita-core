@@ -1,0 +1,9 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static %}{% block title %}{% translate "Marcar consulta" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Agenda médica" %}</p><h1>{% translate "Marcar consulta" %}</h1></div></div>
+{% include "med_scheduling/_nav.html" %}
+{% if schedules %}{% translate "Nenhum tipo de atendimento ativo para marcar." as message %}{% else %}{% translate "Nenhuma agenda em que você marque consultas." as message %}{% endif %}
+{% if action_url %}{% include "skeleton/web/components/empty-state.html" with message=message hint=_("A marcação precisa de uma agenda com horários e de um tipo de atendimento.") action_url=action_url action_label=action_label %}
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=message hint=_("Peça a quem administra a clínica para configurar a agenda médica.") %}{% endif %}
+{% endblock %}

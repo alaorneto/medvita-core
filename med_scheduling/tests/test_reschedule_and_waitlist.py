@@ -185,10 +185,10 @@ def test_the_candidates_of_a_cancelled_time_follow_the_kind_and_the_schedule(rea
 def test_the_waitlist_takes_a_professional_and_marcar_opens_on_its_schedule(ready):
     other = other_schedule(ready)
     client = client_for(ready.a.reception)
-    form = client.get(url(ready, "waitlist"), {"patient": ready.patient.sysid}).content.decode()
+    form = client.get(url(ready, "waitlist-new"), {"patient": ready.patient.sysid}).content.decode()
     assert 'name="schedule"' in form and "Qualquer agenda" in form and "Agenda da Dra. Bia" in form
     response = client.post(
-        url(ready, "waitlist"),
+        url(ready, "waitlist-new"),
         {
             "patient": ready.patient.sysid,
             "appointment_type": ready.kind.sysid,
@@ -254,9 +254,10 @@ def test_the_reschedule_goes_to_another_schedule_and_shows_where_it_came_from(re
     other = other_schedule(ready)
     appointment = book(ready, 9)
     client = client_for(ready.a.reception)
-    page = url(ready, "appointment", appointment.sysid)
+    page = url(ready, "reschedule", appointment.sysid)
 
-    with subtests.test("the schedules that take the kind are offered"):
+    with subtests.test("the appointment links to the reschedule page and schedules that take the kind are offered"):
+        assert page in client.get(url(ready, "appointment", appointment.sysid)).content.decode()
         html = client.get(page).content.decode()
         select = re.search(r'<select[^>]*name="schedule"[^>]*>.*?</select>', html, re.S).group(0)
         assert "Agenda da Dra. Ana" in select and "Agenda da Dra. Bia" in select
@@ -295,7 +296,8 @@ def test_the_reschedule_goes_to_another_schedule_and_shows_where_it_came_from(re
 def test_the_reschedule_day_takes_a_typed_date_and_the_days_skip_the_ones_without_a_grid(ready, subtests):
     appointment = book(ready, 9)
     client = client_for(ready.a.reception)
-    page = url(ready, "appointment", appointment.sysid)
+    appointment_page = url(ready, "appointment", appointment.sysid)
+    page = url(ready, "reschedule", appointment.sysid)
     following = ready.monday + timedelta(days=7)
 
     with subtests.test("the day typed as dd/mm/aaaa shows its free times"):
@@ -304,7 +306,7 @@ def test_the_reschedule_day_takes_a_typed_date_and_the_days_skip_the_ones_withou
         assert offered and all(value.startswith(following.isoformat()) for value in offered)
     with subtests.test("“Próximo dia” and “Dia anterior” of the reschedule go from Monday to Monday"):
         html = client.get(page, {"day": following.isoformat()}).content.decode()
-        days = dict(re.findall(r'href="\?day=([\d-]+)#reschedule-heading">.*?(Dia anterior|Próximo dia)', html))
+        days = dict(re.findall(r'href="\?day=([\d-]+)">.*?(Dia anterior|Próximo dia)', html))
         assert days == {
             ready.monday.isoformat(): "Dia anterior",
             (following + timedelta(days=7)).isoformat(): "Próximo dia",
@@ -325,5 +327,5 @@ def test_the_reschedule_day_takes_a_typed_date_and_the_days_skip_the_ones_withou
             url(ready, "reschedule", appointment.sysid),
             {"revision": current.revision, "day": ready.monday.isoformat(), "slot": at(ready, 10).isoformat()},
         )
-        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", client.get(page).content.decode()))
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", client.get(appointment_page).content.decode()))
         assert f"Remarcada de {ready.monday:%d/%m/%Y} 09:00 · Agenda da Dra. Ana, em" in text

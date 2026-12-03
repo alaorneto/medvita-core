@@ -1,0 +1,18 @@
+{% extends "med_finance/settings_page.html" %}{% load i18n skeleton_format med_icons %}{% block title %}{% translate "Caixas" %} · {% translate "Financeiro" %} · {{ site_name }}{% endblock %}
+{% comment %}Configurações › Financeiro › Caixas (#219, #239): the desks and price lists that exist, who receives and who only reads; "Renomear" opens its own page.{% endcomment %}
+{% block heading %}{% translate "Caixas" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O caixa, quem recebe nele e a tabela de preços que ele usa." %}</p>{% endblock %}
+{% block actions %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'web:access-list' organization_id 'record-grants' %}">{% translate "Concessões de registro" %}</a><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'record-grants' %}">{% translate "Conceder acesso" %}</a></nav>{% endblock %}
+{% block body %}
+{% for row in desks %}<section class="card mb-6" aria-labelledby="desk-{{ forloop.counter }}"><h2 class="section-heading" id="desk-{{ forloop.counter }}">{{ row.desk.name }}{% if row.desk.is_default %} {{ "default"|marker }}{% endif %}</h2>
+<dl class="meta-list mb-4">
+<dt>{% translate "Recebem no caixa" %}</dt><dd>{{ row.writers|join:", "|default:"—" }}</dd>
+<dt>{% translate "Só consultam" %}</dt><dd>{{ row.readers|join:", "|default:"—" }}</dd>
+<dt>{% translate "Tabela de preços" %}</dt><dd>{{ row.price_list|default:"—" }}</dd>
+</dl>
+<div class="row-actions">{% if row.desk.writable %}<a class="btn btn-secondary btn-sm" href="{% url 'med_finance:settings_desk' organization_id row.desk.sysid %}">{% med_action_icon "pencil" "size-4" %}{% translate "Renomear" %}<span class="sr-only"> {{ row.desk.name }}</span></a>{% endif %}<a class="btn btn-ghost btn-sm" href="{% url 'med_finance:desk' organization_id %}">{% med_icon "cash_desk" "size-4" %}{% translate "Ir ao caixa" %}</a></div>
+</section>{% endfor %}
+<h2 class="section-heading">{% translate "Tabelas de preços" %}</h2>
+<ul class="item-list mb-6">{% for row in price_lists %}<li><span>{{ row.price_list.name }}{% if row.price_list.is_default %} {{ "default"|marker }}{% endif %}</span><span class="text-body-subtle">{% blocktranslate with names=row.writers|join:", "|default:"—" %}Alteram os preços: {{ names }}{% endblocktranslate %}</span></li>{% endfor %}</ul>
+<p class="helptext mt-4">{% translate "Para dar ou tirar o acesso a um caixa ou a uma tabela, use \"Conceder acesso\" ou as concessões de registro: escolha a tabela, o registro pelo nome, o grupo ou a pessoa e a ação (ler, alterar)." %}</p>
+{% endblock %}

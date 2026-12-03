@@ -290,90 +290,106 @@ def test_the_board_leads_to_blocking_the_day(ready):
     html = day_page(ready)
     (address,) = re.findall(r'<a href="([^"]+)">Bloquear este dia', html)
     address = unescape(address)
-    days = url(ready, "schedule-days", ready.schedule.sysid)
-    assert address == f"{days}?date={ready.monday.isoformat()}#block-heading"
-    page = safe(client_for(ready.a.reception).get(address.split("#")[0]))
+    block = url(ready, "schedule-block", ready.schedule.sysid)
+    assert address == f"{block}?date={ready.monday.isoformat()}"
+    page = safe(client_for(ready.a.reception).get(address))
     assert re.search(rf'name="block-day"[^>]*value="{ready.monday.isoformat()}"', page)
 
 
-# ---------------------------------------------------------------------------- #138 the sub-tabs
+# ------------------------------------------------------------- #138, #238 the sub-tabs of the configuration
 
 
-TABS = (("schedule", "Grade"), ("schedule-days", "Dias e bloqueios"), ("schedule-types", "Tipos"))
+TABS = (
+    ("settings-schedule", "Grade"),
+    ("settings-schedule-types", "Tipos"),
+    ("settings-schedule-online", "Marcação online"),
+)
 
 
 def test_each_sub_tab_has_its_address_and_says_it_is_the_current_one(ready, subtests):
     client = client_for(ready.a.reception)
-    tabs = (*TABS, ("schedule-online", "Marcação online"))
     contents = {
-        "schedule": "Grade semanal",
-        "schedule-days": "Dias alterados",
-        "schedule-types": "Tipos atendidos nesta agenda",
-        "schedule-online": "Publicar esta agenda para agendamento online",
+        "settings-schedule": "Grade semanal",
+        "settings-schedule-types": "Tipos atendidos nesta agenda",
+        "settings-schedule-online": "Publicar esta agenda para agendamento online",
     }
-    for name, label in tabs:
+    for name, label in TABS:
         with subtests.test(tab=name):
             html = safe(client.get(url(ready, name, ready.schedule.sysid)))
             nav = re.search(r'<nav class="link-tabs schedule-tabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             current = re.findall(r'<a href="([^"]+)" aria-current="page">([^<]+)</a>', nav)
             assert current == [(url(ready, name, ready.schedule.sysid), label)]
-            assert len(re.findall(r"<a href=", nav)) == 4
+            # The reception does not manage access: no "Acesso".
+            assert len(re.findall(r"<a href=", nav)) == 3
             assert contents[name] in html
             # Each sub-tab shows only its own part.
             assert sum(text in html for text in contents.values()) == 1
             assert f"<title>Agenda da Dra. Ana · {label} · Agendas" in html
+            # In Configurações › Agendas, with the way back to the schedule in the routine.
+            assert url(ready, "schedule", ready.schedule.sysid) in html and "Abrir a agenda" in html
 
 
-def test_the_old_address_is_the_grid_and_takes_every_form(ready):
+def test_the_address_of_the_schedule_is_its_routine(ready):
+    """#238: the schedule's own address shows its blocks and changed days; the configuration is apart."""
     client = client_for(ready.a.reception)
     page = url(ready, "schedule", ready.schedule.sysid)
     assert page.endswith(f"/schedules/{ready.schedule.sysid}/")
     html = safe(client.get(page))
-    assert "Grade semanal" in html and 'value="periods"' in html
-    # A form posted to the old address goes back to its own sub-tab.
-    response = client.post(page, {"form": "block", "block-day": ready.monday.isoformat(), "block-reason": "other"})
-    assert response.status_code == 302 and response["Location"] == url(ready, "schedule-days", ready.schedule.sysid)
+    assert "Bloqueios" in html and "Dias alterados" in html and "Grade semanal" not in html
+    assert '<form method="post"' not in html and 'name="periods-weekdays"' not in html
+    configure = url(ready, "settings-schedule", ready.schedule.sysid)
+    assert f'href="{configure}"' in html and "Configurar esta agenda" in html
+    # The page takes no form.
+    fields = {"block-day": ready.monday.isoformat(), "block-reason": "other"}
+    assert client.post(page, fields).status_code == 405
 
 
 def test_a_day_is_blocked_in_two_clicks_from_the_schedule(ready):
     client = client_for(ready.a.reception)
-    days = url(ready, "schedule-days", ready.schedule.sysid)
-    for name in ("schedule", "schedule-types", "schedule-online"):
-        # One: "Bloquear um dia", in the header of every sub-tab, opens the form with today filled.
-        html = safe(client.get(url(ready, name, ready.schedule.sysid)))
-        assert f'<a class="btn btn-secondary" href="{days}#block-heading">Bloquear um dia</a>' in html
-    html = safe(client.get(days))
-    assert 'id="block-heading"' in html and html.index('id="block-heading"') < html.index("Dias alterados")
+    schedule = url(ready, "schedule", ready.schedule.sysid)
+    block = url(ready, "schedule-block", ready.schedule.sysid)
+    # One: "Bloquear um dia", in the header of the schedule, opens the form with today filled.
+    html = safe(client.get(schedule))
+    assert re.search(rf'<a class="btn btn-secondary" href="{block}">\s*Bloquear um dia</a>', without_icons(html))
+    html = safe(client.get(block))
+    assert 'id="block-heading"' in html and html.count('<form method="post"') == 1
+    assert f'href="{schedule}"' in html and "Cancelar" in html
     today = re.search(r'name="block-day"[^>]*value="([0-9-]+)"', html).group(1)
     assert not re.search(r'name="block-(start|end)"[^>]*required', html)
-    # Two: "Bloquear", with the hours blank, blocks the whole day.
-    response = client.post(
-        days, {"form": "block", "block-day": today, "block-reason": "vacation", "idempotency_key": "two-clicks"}
-    )
-    assert response.status_code == 302 and response["Location"] == days
+    # Two: "Bloquear", with the hours blank, blocks the whole day, and the schedule shows it.
+    response = client.post(block, {"block-day": today, "block-reason": "vacation", "idempotency_key": "two-clicks"})
+    assert response.status_code == 302 and response["Location"] == schedule
     first = datetime.combine(date.fromisoformat(today), time(), tzinfo=SP)
     with ready.as_user(ready.a.reception) as actor:
         (block,) = SchedulingService().blocks(
             actor=actor, schedule_id=ready.schedule.sysid, start=first, end=first + timedelta(days=1)
         )
     assert (block.starts_at, block.ends_at, block.reason) == (first, first + timedelta(days=1), "vacation")
-    assert "Bloqueio incluído" in safe(client.get(days))
+    assert "Bloqueio incluído" in safe(client.get(schedule))
 
 
-def test_a_block_with_one_hour_is_refused_on_its_sub_tab(ready):
+def test_a_block_with_one_hour_is_refused_on_its_page(ready):
     client = client_for(ready.a.reception)
-    days = url(ready, "schedule-days", ready.schedule.sysid)
-    fields = {"form": "block", "block-day": ready.monday.isoformat(), "block-reason": "other", "block-start": "08:00"}
-    response = client.post(url(ready, "schedule", ready.schedule.sysid), fields)
+    block = url(ready, "schedule-block", ready.schedule.sysid)
+    fields = {"block-day": ready.monday.isoformat(), "block-reason": "other", "block-start": "08:00"}
+    response = client.post(block, fields)
     html = without_icons(response.content.decode())
     assert response.status_code == 400 and "deixe os dois em branco" in html
-    assert re.search(rf'<a href="{days}" aria-current="page">Dias e bloqueios</a>', html)
+    assert re.search(r'name="block-start"[^>]*value="08:00"', html) and "<h1>Bloquear um dia</h1>" in html
 
 
 def test_who_does_not_read_the_schedule_gets_404_on_every_sub_tab(ready, subtests):
     stranger = client_for(ready.a.finance)  # Finance does not read this schedule.
     outsider = client_for(ready.b.reception)
-    for name in ("schedule", "schedule-days", "schedule-types", "schedule-online"):
+    for name in (
+        "schedule",
+        "schedule-block",
+        "settings-schedule",
+        "settings-schedule-periods",
+        "settings-schedule-slot",
+        "settings-schedule-types",
+        "settings-schedule-online",
+    ):
         with subtests.test(tab=name):
             assert stranger.get(url(ready, name, ready.schedule.sysid)).status_code == 404
             foreign = url(ready, name, ready.schedule.sysid, organization=ready.org_b)
@@ -382,13 +398,17 @@ def test_who_does_not_read_the_schedule_gets_404_on_every_sub_tab(ready, subtest
 
 def test_who_only_reads_sees_the_sub_tabs_without_forms(ready, subtests):
     reader = let_finance_read(ready)
-    for name in ("schedule", "schedule-days", "schedule-types", "schedule-online"):
+    for name in ("schedule", "settings-schedule", "settings-schedule-types", "settings-schedule-online"):
         with subtests.test(tab=name):
             html = safe(reader.get(url(ready, name, ready.schedule.sysid)))
-            assert 'name="form"' not in html and 'name="revision"' not in html and "Bloquear um dia" not in html
-    days = url(ready, "schedule-days", ready.schedule.sysid)
-    fields = {"form": "block", "block-day": ready.monday.isoformat(), "block-reason": "other"}
-    assert reader.post(days, fields).status_code == 404
+            assert 'name="revision"' not in html and "Bloquear um dia" not in html
+            assert "Configurar esta agenda" not in html and "Alterar o dia" not in html
+    for name in ("schedule-block", "settings-schedule-periods", "settings-schedule-slot"):
+        with subtests.test(page=name):
+            assert reader.get(url(ready, name, ready.schedule.sysid)).status_code == 404
+    block = url(ready, "schedule-block", ready.schedule.sysid)
+    fields = {"block-day": ready.monday.isoformat(), "block-reason": "other"}
+    assert reader.post(block, fields).status_code == 404
 
 
 # ------------------------------------------------------------------------- #138 the settings
@@ -399,47 +419,53 @@ def practice_fields(ready, **values):
         practice = SchedulingService().practice(actor=actor)
     fields = {"name": practice.name, "timezone": "America/Sao_Paulo", "state": "", **values}
     return {
-        "form": "practice",
         "revision": practice.revision,
         "idempotency_key": "practice",
         **{f"practice-{name}": value for name, value in fields.items()},
     }
 
 
-def test_the_settings_buttons_say_what_they_save(ready):
-    html = safe(client_for(ready.a.reception).get(url(ready, "settings")))
-    buttons = re.findall(r'<button type="submit" class="btn (btn-[a-z]+)">([^<]+)</button>', html)
-    # One primary action on the page: the practice's data; the other forms are secondary (#160).
-    assert buttons == [
-        ("btn-primary", "Salvar os dados do consultório"),
-        ("btn-secondary", "Cadastrar profissional"),
-        ("btn-secondary", "Cadastrar sala"),
-        ("btn-secondary", "Cadastrar tipo de atendimento"),
-    ]
+def test_the_settings_buttons_say_what_they_save(ready, subtests):
+    """#238: one form per page, each with the primary button that says what it saves."""
+    client = client_for(ready.a.reception)
+    pages = {
+        "settings-practice": "Salvar os dados do consultório",
+        "settings-professional-new": "Cadastrar profissional",
+        "settings-room-new": "Cadastrar sala",
+        "settings-type-new": "Cadastrar tipo de atendimento",
+    }
+    for name, label in pages.items():
+        with subtests.test(page=name):
+            html = without_icons(safe(client.get(url(ready, name))))
+            buttons = re.findall(r'<button type="submit" class="btn (btn-[a-z]+)">\s*([^<]+)</button>', html)
+            assert buttons == [("btn-primary", label)] and html.count('<form method="post"') == 1
+    html = safe(client.get(url(ready, "settings-practice")))
     assert re.search(r'<select name="practice-timezone"[^>]*>', html)
     assert re.search(r'<option value="America/Sao_Paulo" selected>', html)
     assert (
         re.search(r'<select name="practice-state"[^>]*>', html) and '<option value="SP">São Paulo (SP)</option>' in html
     )
+    html = safe(client.get(url(ready, "settings-professional-new")))
     assert re.search(r'<select name="professional-council_state"[^>]*>', html)
 
 
 def test_the_time_zone_and_the_uf_are_chosen_from_the_lists(ready, subtests):
     client = client_for(ready.a.reception)
+    page = url(ready, "settings-practice")
     with subtests.test("a time zone out of the list is refused and nothing changes"):
-        response = client.post(url(ready, "settings"), practice_fields(ready, timezone="Europe/Lisbon"))
+        response = client.post(page, practice_fields(ready, timezone="Europe/Lisbon"))
         assert response.status_code == 400 and 'href="#id_practice-timezone"' in without_icons(
             response.content.decode()
         )
-        response = client.post(url(ready, "settings"), practice_fields(ready, state="XX"))
+        response = client.post(page, practice_fields(ready, state="XX"))
         assert response.status_code == 400 and 'href="#id_practice-state"' in without_icons(response.content.decode())
         with ready.as_user(ready.a.reception) as actor:
             practice = SchedulingService().practice(actor=actor)
         assert (practice.timezone, practice.state) == ("America/Sao_Paulo", "")
     with subtests.test("one of the lists is saved"):
-        response = client.post(url(ready, "settings"), practice_fields(ready, timezone="America/Recife", state="PE"))
-        assert response.status_code == 302
-        assert "Dados do consultório salvos" in safe(client.get(url(ready, "settings")))
+        response = client.post(page, practice_fields(ready, timezone="America/Recife", state="PE"))
+        assert (response.status_code, response["Location"]) == (302, page)
+        assert "Dados do consultório salvos" in safe(client.get(page))
         with ready.as_user(ready.a.reception) as actor:
             practice = SchedulingService().practice(actor=actor)
         assert (practice.timezone, practice.state) == ("America/Recife", "PE")
@@ -466,7 +492,7 @@ def slot_fields(ready, minutes, revision=None):
     if revision is None:
         with ready.as_user(ready.a.reception) as actor:
             revision = SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).revision
-    return {"form": "slot", "revision": revision, "slot-slot_minutes": minutes}
+    return {"revision": revision, "slot-slot_minutes": minutes}
 
 
 def offered_times(ready):
@@ -482,17 +508,19 @@ def offered_times(ready):
     return [slot.starts_at.astimezone(SP).strftime("%H:%M") for slot in slots]
 
 
-def test_the_duration_of_the_times_changes_on_the_grid_tab(ready, subtests):
+def test_the_duration_of_the_times_changes_on_its_page(ready, subtests):
     client = client_for(ready.a.reception)
-    grid = url(ready, "schedule", ready.schedule.sysid)
+    grid = url(ready, "settings-schedule", ready.schedule.sysid)
+    page = url(ready, "settings-schedule-slot", ready.schedule.sysid)
     booked = book(ready, 9)
-    with subtests.test("the field, with what it changes"):
-        html = safe(client.get(grid))
+    with subtests.test("the grid leads to the page of the field, with what it changes"):
+        assert page in safe(client.get(grid)) and 'name="slot-slot_minutes"' not in safe(client.get(grid))
+        html = safe(client.get(page))
         field = re.search(r'<input[^>]*name="slot-slot_minutes"[^>]*>', html).group(0)
         assert 'value="30"' in field and 'min="5"' in field and 'max="60"' in field
-        assert "O tipo de atendimento define quanto a consulta ocupa" in html
+        assert "o tipo de atendimento define quanto a consulta ocupa" in html and f'href="{grid}"' in html
     with subtests.test("15 minutes offers times 15 minutes apart"):
-        response = client.post(grid, slot_fields(ready, 15))
+        response = client.post(page, slot_fields(ready, 15))
         assert response.status_code == 302 and response["Location"] == grid
         assert offered_times(ready)[:4] == ["08:00", "08:15", "08:30", "08:45"]
         assert "Horários de 15 minutos." in safe(client.get(grid))
@@ -503,26 +531,31 @@ def test_the_duration_of_the_times_changes_on_the_grid_tab(ready, subtests):
         assert "09:00" not in offered_times(ready) and "09:15" not in offered_times(ready)
     for minutes in (4, 61):
         with subtests.test("out of 5 to 60 is refused on the field", minutes=minutes):
-            response = client.post(grid, slot_fields(ready, minutes))
+            response = client.post(page, slot_fields(ready, minutes))
             assert response.status_code == 400 and 'href="#id_slot-slot_minutes"' in response.content.decode()
             with ready.as_user(ready.a.reception) as actor:
                 assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 15
     with subtests.test("a stale revision is refused and saves nothing"):
-        response = client.post(grid, slot_fields(ready, 20, revision=1), follow=True)
+        response = client.post(page, slot_fields(ready, 20, revision=1), follow=True)
         assert "A agenda mudou desde que a página abriu" in response.content.decode()
+        assert response.redirect_chain[-1][0] == grid
         with ready.as_user(ready.a.reception) as actor:
             assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 15
 
 
 def test_who_does_not_manage_the_schedule_neither_sees_nor_changes_the_duration(ready, subtests):
-    grid = url(ready, "schedule", ready.schedule.sysid)
+    grid = url(ready, "settings-schedule", ready.schedule.sysid)
+    page = url(ready, "settings-schedule-slot", ready.schedule.sysid)
     reader = let_finance_read(ready)
     with subtests.test("who only reads"):
-        assert 'name="slot-slot_minutes"' not in safe(reader.get(grid))
-        assert reader.post(grid, slot_fields(ready, 15)).status_code == 404
+        html = safe(reader.get(grid))
+        assert 'name="slot-slot_minutes"' not in html and page not in html
+        assert reader.get(page).status_code == 404
+        assert reader.post(page, slot_fields(ready, 15)).status_code == 404
     with subtests.test("organization B"):
         other = client_for(ready.b.admin)
-        address = url(ready, "schedule", ready.schedule.sysid, organization=ready.org_b)
+        address = url(ready, "settings-schedule-slot", ready.schedule.sysid, organization=ready.org_b)
+        assert other.get(address).status_code == 404
         assert other.post(address, slot_fields(ready, 15)).status_code == 404
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 30

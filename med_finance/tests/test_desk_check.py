@@ -131,8 +131,10 @@ def test_the_close_page_checks_each_method_warns_of_open_charges_and_repeats_the
     client = client_for(ready.a.finance)
     desk = assert_safe(client.get(url(ready, "desk")))
     assert "Fundo de troco" in desk and "Dinheiro na gaveta" not in desk
+    # #239: the closing is a page of its own, opened from the desk.
+    closing = assert_safe(client.get(url(ready, "session_close", session.sysid)))
     for label in ("Pix informado", "Cartão de débito informado", "Cartão de crédito informado"):
-        assert label in desk
+        assert label in closing and label not in desk
     sent = {
         "counted_amount": "245,00",
         "counted_pix": "190,00",

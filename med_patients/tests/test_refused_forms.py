@@ -44,7 +44,7 @@ def test_a_cpf_already_used_is_told_on_the_cpf(ready):
     links_lead_somewhere(html)
 
 
-def test_a_term_without_a_file_is_told_on_the_row(ready):
+def test_a_term_without_a_file_is_told_on_its_field(ready):
     patient = new_patient(ready)
     with ready.as_user(ready.a.reception) as actor:
         consent = PatientService().grant_consent(
@@ -59,7 +59,7 @@ def test_a_term_without_a_file_is_told_on_the_row(ready):
     assert response.status_code == 400
     html = response.content.decode()
     assert "Escolha o arquivo do termo." in html
-    assert f'href="#term-{consent.sysid}-term"' in html
+    assert 'href="#id_term"' in html
     links_lead_somewhere(html)
 
 

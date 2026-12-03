@@ -42,6 +42,8 @@ CARD_FORMS = (
     "med_finance.forms:CloseSessionForm",
     "med_finance.forms:PaymentForm",
     "med_finance.forms:PriceForm",
+    "med_finance.forms:PriceChangeForm",
+    "med_finance.forms:DeskNameForm",
     "med_finance.forms:TableItemForm",
     "med_finance.forms:FreeItemForm",
 )

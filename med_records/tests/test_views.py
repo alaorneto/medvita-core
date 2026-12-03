@@ -193,18 +193,23 @@ def test_attend_from_the_appointment(ready, patient):
 
 
 def test_setup_page(clinic):
-    from .helpers import setup_patients, setup_practice
+    from .helpers import open_setup_flow, setup_patients, setup_practice
 
     setup_patients(clinic)
     setup_practice(clinic)
     admin = client_for(clinic.a.admin)
-    assert_safe(admin.get(reverse("med_records:setup", args=(clinic.org_a.pk,))), clinical=False)
-    response = admin.post(
-        reverse("med_records:setup", args=(clinic.org_a.pk,)),
-        {"mode": "shared", "name": "", "member_groups": [str(clinic.a.groups["professionals"])]},
-    )
-    assert response.status_code == 302
-    assert client_for(clinic.a.reception).get(reverse("med_records:setup", args=(clinic.org_a.pk,))).status_code == 404
+    page = reverse("med_records:setup", args=(clinic.org_a.pk,))
+    # The step "Prontuário" of the assistant opens only after the agenda's steps (#242).
+    assert admin.get(page)["Location"] == reverse("med_scheduling:setup-professionals", args=(clinic.org_a.pk,))
+    with open_setup_flow():
+        assert_safe(admin.get(page), clinical=False)
+        response = admin.post(
+            page, {"mode": "shared", "name": "", "member_groups": [str(clinic.a.groups["professionals"])]}
+        )
+        assert response.status_code == 302
+        assert response["Location"] == reverse("med_patients:clinic_setup", args=(clinic.org_a.pk,))
+        assert "O prontuário está criado." in assert_safe(admin.get(page), clinical=False)
+        assert client_for(clinic.a.reception).get(page).status_code == 404
 
 
 def test_clinical_list_endings_and_replacements_ask_first(ready, patient):
@@ -253,8 +258,11 @@ def test_clinical_list_endings_and_replacements_ask_first(ready, patient):
 
 
 def test_setup_page_checks_the_profile_groups(clinic):
+    from .helpers import open_setup_flow
+
     groups = clinic.a.groups
-    form = client_for(clinic.a.admin).get(reverse("med_records:setup", args=(clinic.org_a.pk,))).context["form"]
+    with open_setup_flow():
+        form = client_for(clinic.a.admin).get(reverse("med_records:setup", args=(clinic.org_a.pk,))).context["form"]
     checked = set(form["member_groups"].value())
     assert checked == {str(groups["professionals"]), str(groups["physicians"])}
     # The chart is never offered to the reception nor to the finance by default.

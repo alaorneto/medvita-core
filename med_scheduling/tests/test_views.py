@@ -13,7 +13,7 @@ from applications.med_patients.service_api import PatientService
 
 from ..service_api import AvailabilityRuleInput, ScheduleTypeInput, SchedulingService
 from .booking import SP, at, book, prepare
-from .helpers import new_patient
+from .helpers import new_patient, setup_patients
 
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
 UNSAFE = re.compile(r"\sstyle=|\son[a-z]+=", re.IGNORECASE)
@@ -68,22 +68,43 @@ def test_every_page_renders_safe_html(ready, subtests):
         "reception": url(ready, "reception"),
         "queue": url(ready, "queue", ready.schedule.sysid, ready.monday.isoformat()),
         "waitlist": url(ready, "waitlist"),
-        "settings": url(ready, "settings"),
-        "type-edit": url(ready, "type-edit", ready.kind.sysid),
         "schedules": url(ready, "schedules"),
         "schedule": url(ready, "schedule", ready.schedule.sysid),
-        "schedule-days": url(ready, "schedule-days", ready.schedule.sysid),
-        "schedule-types": url(ready, "schedule-types", ready.schedule.sysid),
-        "schedule-online": url(ready, "schedule-online", ready.schedule.sysid),
-        "schedule-access": url(ready, "schedule-access", ready.schedule.sysid),
-        "period-edit": url(ready, "period-edit", ready.schedule.sysid, grid(ready)[0].sysid),
+        "schedule-block": url(ready, "schedule-block", ready.schedule.sysid),
         "day-exception": url(ready, "day-exception", ready.schedule.sysid) + f"?date={ready.monday:%Y-%m-%d}",
-        "setup": url(ready, "setup"),
         "patient_section": url(ready, "patient_section", ready.patient.sysid),
+        # Configurações › Agenda médica (#238): one page per concept, one form per page.
+        "settings-practice": url(ready, "settings-practice"),
+        "settings-professionals": url(ready, "settings-professionals"),
+        "settings-professional-new": url(ready, "settings-professional-new"),
+        "settings-professional": url(ready, "settings-professional", ready.doctor.sysid),
+        "settings-rooms": url(ready, "settings-rooms"),
+        "settings-room-new": url(ready, "settings-room-new"),
+        "settings-types": url(ready, "settings-types"),
+        "settings-type-new": url(ready, "settings-type-new"),
+        "settings-type": url(ready, "settings-type", ready.kind.sysid),
+        "settings-schedules": url(ready, "settings-schedules"),
+        "settings-schedule-new": url(ready, "settings-schedule-new"),
+        "settings-schedule": url(ready, "settings-schedule", ready.schedule.sysid),
+        "settings-schedule-periods": url(ready, "settings-schedule-periods", ready.schedule.sysid),
+        "settings-schedule-slot": url(ready, "settings-schedule-slot", ready.schedule.sysid),
+        "settings-schedule-types": url(ready, "settings-schedule-types", ready.schedule.sysid),
+        "settings-schedule-online": url(ready, "settings-schedule-online", ready.schedule.sysid),
+        "settings-schedule-access": url(ready, "settings-schedule-access", ready.schedule.sysid),
+        "settings-period": url(ready, "settings-period", ready.schedule.sysid, grid(ready)[0].sysid),
+        # The steps of the clinic setup (#242), each one done for this clinic.
+        "setup": url(ready, "setup"),
+        "setup-professionals": url(ready, "setup-professionals"),
+        "setup-types": url(ready, "setup-types"),
+        "setup-schedules": url(ready, "setup-schedules"),
     }
     for name, address in pages.items():
         with subtests.test(page=name):
             assert_safe(client.get(address))
+    with subtests.test("the entry of Configurações › Agenda médica leads to its first tab"):
+        response = client.get(url(ready, "settings"))
+        assert (response.status_code, response["Location"]) == (302, url(ready, "settings-practice"))
+        assert client.post(url(ready, "settings")).status_code == 405
 
 
 def test_book_and_attend_through_the_pages(ready, monkeypatch):
@@ -173,12 +194,12 @@ def test_reschedule_through_the_page(ready, subtests):
     appointment = book(ready, 9)
     taken = book(ready, 10, key="taken", patient_id=new_patient(ready, full_name="Outro Paciente").sysid)
     client = client_for(ready.a.reception)
-    page = url(ready, "appointment", appointment.sysid)
+    page = url(ready, "reschedule", appointment.sysid)
     with subtests.test("the free times of the day, without the taken one"):
         html = assert_safe(client.get(page, {"day": ready.monday.isoformat()}))
         offered = offered_slots(html)
         assert at(ready, 11) in offered and at(ready, 10) not in offered and at(ready, 9) not in offered
-        assert re.search(r"<details[^>]*appointment-change[^>]* open", html)
+        assert "Remarcar consulta" in html
         assert "Remarcar para 11:00" in html and "data-slot-submit" in html
         following = (ready.monday + timedelta(days=7)).isoformat()
         assert f"day={following}" in html  # The next day with a grid (Mondays, #206), in the same picker.
@@ -367,19 +388,20 @@ def test_start_and_complete_through_the_pages(ready, monkeypatch):
 
 def test_waitlist_add_and_book_from_it_through_the_pages(ready):
     client = client_for(ready.a.reception)
-    # #130: the patient is found by the search and chosen, never typed by code.
-    found = assert_safe(client.post(url(ready, "waitlist"), {"form": "search", "q": "Maria"}))
-    assert f'href="?patient={ready.patient.sysid}#add-heading"' in found and 'name="patient_code"' not in found
-    chosen = assert_safe(client.get(url(ready, "waitlist"), {"patient": ready.patient.sysid}))
+    # #130, #238: the inclusion has its own page; the patient is found by the search and chosen.
+    assert url(ready, "waitlist-new") in assert_safe(client.get(url(ready, "waitlist")))
+    found = assert_safe(client.post(url(ready, "waitlist-new"), {"form": "search", "q": "Maria"}))
+    assert f'href="?patient={ready.patient.sysid}"' in found and 'name="patient_code"' not in found
+    chosen = assert_safe(client.get(url(ready, "waitlist-new"), {"patient": ready.patient.sysid}))
     assert f'name="patient" value="{ready.patient.sysid}"' in chosen and "Maria Paciente Secreta" in chosen
     nobody = client.post(
-        url(ready, "waitlist"),
+        url(ready, "waitlist-new"),
         {"appointment_type": ready.kind.sysid, "preferred_period": "any", "earliest_date": ready.monday.isoformat()}
         | {"priority": "high", "idempotency_key": "page-nobody"},
     )
     assert nobody.status_code == 400 and "Busque e escolha o paciente." in nobody.content.decode()
     response = client.post(
-        url(ready, "waitlist"),
+        url(ready, "waitlist-new"),
         {
             "patient": ready.patient.sysid,
             "appointment_type": ready.kind.sysid,
@@ -391,6 +413,7 @@ def test_waitlist_add_and_book_from_it_through_the_pages(ready):
         },
     )
     assert response.status_code == 302
+    assert client_for(ready.a.doctor).get(url(ready, "waitlist-new")).status_code == 404
     with ready.as_user(ready.a.reception) as actor:
         (entry,) = SchedulingService().waitlist(actor=actor).items
     page = assert_safe(client.get(url(ready, "waitlist")))
@@ -478,11 +501,20 @@ def booked(ready):
 
 def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests):
     client = client_for(ready.a.reception)
+    types = url(ready, "settings-types")
+    new = url(ready, "settings-type-new")
+    with subtests.test("the list leads to the page of a new kind"):
+        html = assert_safe(client.get(types))
+        assert new in html and "Novo tipo de atendimento" in html and 'name="type-code"' not in html
+        assert 'name="type-code"' in assert_safe(client.get(new))
+    with subtests.test("a kind without a name is refused on its field"):
+        response = client.post(new, {"type-code": "x", "type-name": "", "type-duration_minutes": "20"})
+        assert response.status_code == 400 and response.context["form"].errors["name"]
+        assert 'href="#id_type-name"' in response.content.decode() and "x" not in kinds(ready)
     with subtests.test("added with how it is paid for"):
         response = client.post(
-            url(ready, "settings"),
+            new,
             {
-                "form": "type",
                 "type-code": "unimed",
                 "type-name": "Unimed",
                 "type-duration_minutes": "20",
@@ -492,12 +524,13 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
                 "idempotency_key": "page-type",
             },
         )
-        assert response.status_code == 302
+        assert (response.status_code, response["Location"]) == (302, types)
         assert kinds(ready)["unimed"].payment_kind == "insurance"
+        assert "Tipo de atendimento cadastrado" in assert_safe(client.get(types))
     kind = kinds(ready)["unimed"]
-    edit = url(ready, "type-edit", kind.sysid)
+    edit = url(ready, "settings-type", kind.sysid)
     with subtests.test("the list shows the payment and the way to the edit page"):
-        html = assert_safe(client.get(url(ready, "settings")))
+        html = assert_safe(client.get(types))
         assert "Convênio" in html and edit in html
     with subtests.test("the edit page comes filled"):
         html = assert_safe(client.get(edit))
@@ -513,7 +546,8 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
         "is_active": "on",
     }
     with subtests.test("changed"):
-        assert client.post(edit, {**values, "revision": kind.revision}).status_code == 302
+        response = client.post(edit, {**values, "revision": kind.revision})
+        assert (response.status_code, response["Location"]) == (302, types)
         saved = kinds(ready)["unimed"]
         assert (saved.name, saved.duration_minutes, saved.payment_kind, saved.color, saved.billing_code) == (
             "Unimed Retorno",
@@ -527,40 +561,45 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
         current = kinds(ready)["unimed"]
         response = client.post(edit, {**values, "duration_minutes": "4", "revision": current.revision})
         assert response.status_code == 400 and kinds(ready)["unimed"] == current
+        assert response.context["form"].errors["duration_minutes"]
     with subtests.test("a page that opened before another change saves nothing"):
         current = kinds(ready)["unimed"]
         response = client.post(edit, {**values, "name": "Velho", "revision": kind.revision}, follow=True)
         assert "mudou desde que a página abriu" in response.content.decode()
+        assert response.redirect_chain[-1][0] == edit
         assert kinds(ready)["unimed"] == current
     with subtests.test("deactivated"):
         current = kinds(ready)["unimed"]
         inactive = {name: value for name, value in values.items() if name != "is_active"}
         assert client.post(edit, {**inactive, "revision": current.revision}).status_code == 302
         assert not kinds(ready)["unimed"].is_active
-        assert "Inativo" in assert_safe(client.get(url(ready, "settings")))
-    with subtests.test("who only reads the practice does not change a kind"):
+        assert "Inativo" in assert_safe(client.get(types))
+    with subtests.test("who only reads the practice does not change nor add a kind"):
         reader = client_for(ready.a.doctor)
         current = kinds(ready)["unimed"]
-        assert edit not in assert_safe(reader.get(url(ready, "settings")))
-        assert reader.get(edit).status_code == 404
+        listed = assert_safe(reader.get(types))
+        assert edit not in listed and new not in listed and "Unimed" in listed
+        assert reader.get(edit).status_code == 404 and reader.get(new).status_code == 404
         assert reader.post(edit, {**values, "revision": current.revision}).status_code == 404
-        assert kinds(ready)["unimed"] == current
+        refused = {"type-code": "outro", "type-name": "Outro", "type-duration_minutes": "20", "idempotency_key": "r"}
+        assert reader.post(new, refused).status_code == 404
+        assert kinds(ready)["unimed"] == current and "outro" not in kinds(ready)
     with subtests.test("another organization and an unknown kind"):
         outsider = client_for(ready.b.reception)
-        assert outsider.get(url(ready, "type-edit", kind.sysid, organization=ready.org_b)).status_code == 404
-        assert client.get(url(ready, "type-edit", uuid4())).status_code == 404
+        assert outsider.get(url(ready, "settings-type", kind.sysid, organization=ready.org_b)).status_code == 404
+        assert client.get(url(ready, "settings-type", uuid4())).status_code == 404
 
 
 def test_the_kinds_of_a_schedule_are_chosen_on_its_page(ready, subtests):
     insured = add_kind(ready)
     client = client_for(ready.a.reception)
-    page = url(ready, "schedule-types", ready.schedule.sysid)  # The sub-tab "Tipos" (#138).
+    page = url(ready, "settings-schedule-types", ready.schedule.sysid)  # The sub-tab "Tipos" (#138).
     on, minutes = f"types-on_{insured.sysid.hex}", f"types-minutes_{insured.sysid.hex}"
     # The two modes come ticked on the page; their own cases are in test_walk_in_views.
     modes = {f"types-booked_{insured.sysid.hex}": "on", f"types-walk_in_{insured.sysid.hex}": "on"}
 
     def save(who=client, revision=None, **fields):
-        fields = {"form": "types", "revision": revision or schedule_revision(ready), **fields}
+        fields = {"revision": revision or schedule_revision(ready), **fields}
         return who.post(page, fields, follow=True)
 
     with subtests.test("without configuration the schedule takes every kind"):
@@ -596,13 +635,13 @@ def test_the_kinds_of_a_schedule_are_chosen_on_its_page(ready, subtests):
             )
         reader = client_for(ready.a.finance)
         html = assert_safe(reader.get(page))
-        assert "Tipos atendidos nesta agenda" in html and "Unimed" in html and 'value="types"' not in html
+        assert "Tipos atendidos nesta agenda" in html and "Unimed" in html and 'name="types-scope"' not in html
         assert save(who=reader, **{"types-scope": "all"}).status_code == 404
         assert schedule_kinds(ready) == [(insured.sysid, 40, 40)]
     with subtests.test("another organization"):
         outsider = client_for(ready.b.reception)
-        address = url(ready, "schedule", ready.schedule.sysid, organization=ready.org_b)
-        assert outsider.post(address, {"form": "types", "revision": 1, "types-scope": "all"}).status_code == 404
+        address = url(ready, "settings-schedule-types", ready.schedule.sysid, organization=ready.org_b)
+        assert outsider.post(address, {"revision": 1, "types-scope": "all"}).status_code == 404
     with subtests.test("the professional of the schedule puts it back to every kind"):
         assert save(who=client_for(ready.a.doctor), **{"types-scope": "all"}).status_code == 200
         assert schedule_kinds(ready) == []
@@ -899,12 +938,13 @@ def let_finance_read(ready):
 def test_the_weekly_grid_is_built_on_the_page_of_the_schedule(ready, subtests):
     insured = add_kind(ready)
     client = client_for(ready.a.reception)
-    page = url(ready, "schedule", ready.schedule.sysid)
+    page = url(ready, "settings-schedule", ready.schedule.sysid)
+    periods = url(ready, "settings-schedule-periods", ready.schedule.sysid)
     (monday,) = grid(ready)
 
     def add(who=client, revision=None, **fields):
         fields = {f"periods-{name}": value for name, value in {"valid_from": "2026-01-01", **fields}.items()}
-        return who.post(page, {"form": "periods", "revision": revision or schedule_revision(ready), **fields})
+        return who.post(periods, {"revision": revision or schedule_revision(ready), **fields})
 
     with subtests.test("the week is shown by weekday, with what each period takes"):
         html = assert_safe(client.get(page))
@@ -923,10 +963,14 @@ def test_the_weekly_grid_is_built_on_the_page_of_the_schedule(ready, subtests):
             "Domingo",
         ]
         assert html.count("Sem atendimento") == 6
-        assert url(ready, "period-edit", ready.schedule.sysid, monday.sysid) in html
+        assert url(ready, "settings-period", ready.schedule.sysid, monday.sysid) in html
+        # The grid has no form: "Adicionar períodos" opens the page of the form.
+        assert periods in html and 'name="periods-weekdays"' not in html
+        form = assert_safe(client.get(periods))
+        assert "Adicionar períodos" in form and 'name="periods-weekdays"' in form and f'href="{page}"' in form
     with subtests.test("one period on several weekdays at once, with its kinds"):
         response = add(weekdays=["1", "3"], start_1="14:00", end_1="18:00", kinds=[str(insured.sysid)])
-        assert response.status_code == 302
+        assert (response.status_code, response["Location"]) == (302, page)
         assert shapes(ready) == [
             MONDAY_MORNING,
             (1, 840, 1080, (insured.sysid,)),
@@ -970,12 +1014,12 @@ def test_the_weekly_grid_is_built_on_the_page_of_the_schedule(ready, subtests):
         take(ready, (ready.kind, None))
         response = add(weekdays=["5"], start_1="10:00", end_1="11:00", kinds=[str(insured.sysid)])
         assert response.status_code == 400
-        html = assert_safe(client.get(page))
-        assert "a agenda não atende mais" in html and f'value="{insured.sysid}"' not in html
+        assert "a agenda não atende mais" in assert_safe(client.get(page))
+        assert f'value="{insured.sysid}"' not in assert_safe(client.get(periods))
         take(ready)
     with subtests.test("a page that opened before another change saves nothing"):
         response = add(revision=1, weekdays=["5"], start_1="10:00", end_1="11:00")
-        assert response.status_code == 302
+        assert (response.status_code, response["Location"]) == (302, page)
         assert "A agenda mudou desde que a página abriu" in client.get(page).content.decode()
     assert shapes(ready) == saved
     with subtests.test("the professional of the schedule adds too"):
@@ -986,12 +1030,14 @@ def test_the_weekly_grid_is_built_on_the_page_of_the_schedule(ready, subtests):
         reader = let_finance_read(ready)
         html = assert_safe(reader.get(page))
         assert "Grade semanal" in html and "14:00–18:00" in html and "Unimed" in html
-        assert 'value="periods"' not in html and "/periods/" not in html
+        assert 'name="periods-weekdays"' not in html and "/periods/" not in html
+        assert reader.get(periods).status_code == 404
         assert add(who=reader, weekdays=["6"], start_1="10:00", end_1="11:00").status_code == 404
     with subtests.test("another organization"):
         outsider = client_for(ready.b.reception)
-        address = url(ready, "schedule", ready.schedule.sysid, organization=ready.org_b)
-        fields = {"form": "periods", "revision": 1, "periods-weekdays": "6", "periods-valid_from": "2026-01-01"}
+        address = url(ready, "settings-schedule-periods", ready.schedule.sysid, organization=ready.org_b)
+        fields = {"revision": 1, "periods-weekdays": "6", "periods-valid_from": "2026-01-01"}
+        assert outsider.get(address).status_code == 404
         assert (
             outsider.post(address, {**fields, "periods-start_1": "10:00", "periods-end_1": "11:00"}).status_code == 404
         )
@@ -1001,7 +1047,7 @@ def test_the_weekly_grid_is_built_on_the_page_of_the_schedule(ready, subtests):
 def test_a_period_is_changed_and_removed_from_the_grid(ready, subtests):
     insured = add_kind(ready)
     client = client_for(ready.a.reception)
-    page = url(ready, "schedule", ready.schedule.sysid)
+    page = url(ready, "settings-schedule", ready.schedule.sysid)
     current = schedule_revision(ready)
     with ready.as_user(ready.a.reception) as actor:
         morning, afternoon = SchedulingService().set_availability(
@@ -1013,14 +1059,14 @@ def test_a_period_is_changed_and_removed_from_the_grid(ready, subtests):
             ),
             expected_revision=current,
         )
-    edit = url(ready, "period-edit", ready.schedule.sysid, morning.sysid)
+    edit = url(ready, "settings-period", ready.schedule.sysid, morning.sysid)
     values = {"weekday": "0", "start": "08:00", "end": "12:00", "valid_from": "2026-01-01"}
 
     def change(who=client, address=edit, revision=None, **fields):
         return who.post(address, {**values, "revision": revision or schedule_revision(ready), **fields})
 
     def remove(rule, who=client, revision=None, **options):
-        address = url(ready, "period-remove", ready.schedule.sysid, rule.sysid)
+        address = url(ready, "settings-period-remove", ready.schedule.sysid, rule.sysid)
         return who.post(address, {"revision": revision or schedule_revision(ready)}, **options)
 
     with subtests.test("the page comes filled with the period"):
@@ -1029,10 +1075,11 @@ def test_a_period_is_changed_and_removed_from_the_grid(ready, subtests):
         assert re.search(r'name="start"[^>]*value="08:00"', html) and re.search(r'name="end"[^>]*value="12:00"', html)
         assert re.search(r'name="valid_from"[^>]*value="2026-01-01"', html)
         assert not re.search(r'name="kinds"[^>]*checked', html)
-        other = assert_safe(client.get(url(ready, "period-edit", ready.schedule.sysid, afternoon.sysid)))
+        other = assert_safe(client.get(url(ready, "settings-period", ready.schedule.sysid, afternoon.sysid)))
         assert re.search(r'name="valid_until"[^>]*value="2030-12-31"', other)
     with subtests.test("the kinds change and the period is the same one"):
-        assert change(kinds=[str(insured.sysid)]).status_code == 302
+        response = change(kinds=[str(insured.sysid)])
+        assert (response.status_code, response["Location"]) == (302, page)
         first, second = grid(ready)
         assert (first.sysid, first.appointment_type_ids, second) == (morning.sysid, (insured.sysid,), afternoon)
         assert "Período salvo" in client.get(page).content.decode()
@@ -1057,18 +1104,19 @@ def test_a_period_is_changed_and_removed_from_the_grid(ready, subtests):
     with subtests.test("who only reads, another organization and an unknown period"):
         reader = let_finance_read(ready)
         outsider = client_for(ready.b.reception)
-        foreign = url(ready, "period-edit", ready.schedule.sysid, morning.sysid, organization=ready.org_b)
-        gone = url(ready, "period-edit", ready.schedule.sysid, uuid4())
+        foreign = url(ready, "settings-period", ready.schedule.sysid, morning.sysid, organization=ready.org_b)
+        gone = url(ready, "settings-period", ready.schedule.sysid, uuid4())
         assert reader.get(edit).status_code == change(who=reader, end="11:00").status_code == 404
         assert outsider.get(foreign).status_code == outsider.post(foreign, {**values, "revision": 1}).status_code == 404
         assert client.get(gone).status_code == change(address=gone).status_code == 404
         assert remove(morning, who=reader).status_code == 404
-        away = url(ready, "period-remove", ready.schedule.sysid, morning.sysid, organization=ready.org_b)
+        away = url(ready, "settings-period-remove", ready.schedule.sysid, morning.sysid, organization=ready.org_b)
         assert outsider.post(away, {"revision": 1}).status_code == 404
         # #119: the GET is the confirmation; it changes nothing and names the period.
-        asked = assert_safe(client.get(url(ready, "period-remove", ready.schedule.sysid, morning.sysid)))
-        assert "Remover o período da grade" in asked and "btn-danger" in asked
-        assert reader.get(url(ready, "period-remove", ready.schedule.sysid, morning.sysid)).status_code == 404
+        removal = url(ready, "settings-period-remove", ready.schedule.sysid, morning.sysid)
+        asked = assert_safe(client.get(removal))
+        assert "Remover o período da grade" in asked and "btn-danger" in asked and f'href="{page}"' in asked
+        assert reader.get(removal).status_code == 404
     assert shapes(ready) == [(0, 480, 720, ()), (0, 840, 1080, ())]
     with subtests.test("other hours make another period, and the old address is gone"):
         assert change(weekday="2", start="09:00", end="11:00").status_code == 302
@@ -1080,6 +1128,7 @@ def test_a_period_is_changed_and_removed_from_the_grid(ready, subtests):
     with subtests.test("removed"):
         response = remove(afternoon, follow=True)
         assert "Período removido da grade semanal" in response.content.decode()
+        assert response.redirect_chain[-1][0] == page
         assert shapes(ready) == [(2, 540, 660, ())]
     with subtests.test("removed twice"):
         response = remove(afternoon, follow=True)
@@ -1099,7 +1148,7 @@ def test_the_script_is_an_optional_static_file_bound_by_data_attributes(ready):
     select = re.search(r'<select name="appointment_type"[^>]*>', booking).group(0)
     assert f'data-kind-durations="{{&quot;{ready.kind.sysid}&quot;: 30}}"' in select
     assert 'data-duration="typed"' in booking and 'data-duration="suggested"' in booking
-    schedule = assert_safe(client.get(url(ready, "schedule", ready.schedule.sysid)))
+    schedule = assert_safe(client.get(url(ready, "settings-schedule-periods", ready.schedule.sysid)))
     assert script.search(schedule) and "data-period-lines" in schedule and 'data-add-label="' in schedule
     assert len(re.findall(r"<div class=\"period-line\" data-period-line data-empty>", schedule)) == 3
     day = assert_safe(client.get(url(ready, "day-exception", ready.schedule.sysid), {"date": ready.monday}))
@@ -1217,6 +1266,10 @@ def test_the_pages_open_before_the_practice_is_set_up(clinic):
         return reverse(f"med_scheduling:{name}", args=(clinic.org_a.pk,))
 
     assert_safe(client.get(address("home")))
+    # The assistant is followed in order (#242): before the patient registry, its step comes first.
+    response = client.get(address("setup"))
+    assert (response.status_code, response["Location"]) == (302, reverse("med_patients:setup", args=(clinic.org_a.pk,)))
+    setup_patients(clinic)
     assert_safe(client.get(address("setup")))
     response = client.get(address("day"))
     assert response.status_code == 302 and response["Location"] == address("home")
@@ -1227,7 +1280,6 @@ def test_the_pages_open_before_the_practice_is_set_up(clinic):
 
 def _professional(name, **extra):
     return {
-        "form": "professional",
         "professional-display_name": name,
         "professional-council": "crm",
         "professional-council_number": "",
@@ -1253,13 +1305,14 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
     from skeleton.service_api import InvalidInput
 
     admin = client_for(ready.a.admin)
-    settings = url(ready, "settings")
+    settings = url(ready, "settings-professional-new")
+    listed = url(ready, "settings-professionals")
     with subtests.test("offered, already ticked, to who manages access"):
         html = assert_safe(admin.get(settings))
         box = re.search(r"<input[^>]*name=\"professional-create_schedule\"[^>]*>", html).group(0)
         assert "checked" in box and "Criar a agenda deste profissional" in html
         assert "professional-create_schedule" not in assert_safe(client_for(ready.a.reception).get(settings))
-    with subtests.test("both are created, and the page goes to the schedule"):
+    with subtests.test("both are created, and the page goes to the grid of the schedule"):
         response = admin.post(
             settings,
             _professional(
@@ -1267,7 +1320,7 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
             ),
         )
         created = _schedules(ready)["Dr. Bruno"]
-        assert response.status_code == 302 and response["Location"] == url(ready, "schedule", created.sysid)
+        assert response.status_code == 302 and response["Location"] == url(ready, "settings-schedule", created.sysid)
         assert created.professional_id == _professionals(ready)["Dr. Bruno"].sysid
         # The professional's person owns the schedule: it is theirs to change.
         assert _schedules(ready, ready.a.finance)["Dr. Bruno"].writable
@@ -1275,7 +1328,7 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
         schedule = _schedules(ready)["Dr. Bruno"]
         with ready.as_user(ready.a.admin) as actor:
             access = SchedulingService().schedule_access(actor=actor, schedule_id=schedule.sysid)
-        suggested = assert_safe(admin.get(url(ready, "schedules")))
+        suggested = assert_safe(admin.get(url(ready, "settings-schedule-new")))
         checked = set(re.findall(r'<input[^>]*name="(\w+_groups)"[^>]*value="([^"]+)"[^>]*checked', suggested))
         assert checked == {
             *(("writer_groups", str(group)) for group in access.writer_group_ids),
@@ -1291,13 +1344,14 @@ def test_a_professional_is_registered_with_the_schedule_in_one_step(ready, subte
         assert not _schedules(ready, ready.a.doctor)["Dr. Bruno"].writable
     with subtests.test("unticked, only the professional"):
         response = admin.post(settings, _professional("Dra. Carla"))
-        assert response.status_code == 302 and response["Location"] == settings
+        assert response.status_code == 302 and response["Location"] == listed
+        assert "Profissional cadastrado." in assert_safe(admin.get(listed))
         assert "Dra. Carla" in _professionals(ready) and "Dra. Carla" not in _schedules(ready)
     with subtests.test("who does not manage access gets no schedule by asking"):
         response = client_for(ready.a.reception).post(
             settings, _professional("Dr. Davi", **{"professional-create_schedule": "on"})
         )
-        assert response.status_code == 302 and response["Location"] == settings
+        assert response.status_code == 302 and response["Location"] == listed
         assert "Dr. Davi" in _professionals(ready) and "Dr. Davi" not in _schedules(ready)
     with subtests.test("a schedule that fails takes the professional back"):
 
@@ -1328,10 +1382,10 @@ def _access(ready, schedule_id):
 def test_the_access_tab_changes_the_schedule_and_its_calendar(ready, subtests):
     """#195: who manages access changes, on the page of the schedule, who books and who only reads."""
     schedule = ready.schedule
-    tab = url(ready, "schedule-access", schedule.sysid)
+    tab = url(ready, "settings-schedule-access", schedule.sysid)
     admin = client_for(ready.a.admin)
     with subtests.test("the tab shows the access as it is, to who manages access"):
-        html = assert_safe(admin.get(url(ready, "schedule", schedule.sysid)))
+        html = assert_safe(admin.get(url(ready, "settings-schedule", schedule.sysid)))
         assert tab in html
         page = assert_safe(admin.get(tab))
         assert "Grupos que marcam" in page and "Salvar o acesso" in page
@@ -1373,12 +1427,13 @@ def test_the_access_tab_changes_the_schedule_and_its_calendar(ready, subtests):
 
 def test_the_access_tab_is_only_for_who_manages_access(ready, subtests):
     schedule = ready.schedule
-    tab = url(ready, "schedule-access", schedule.sysid)
+    tab = url(ready, "settings-schedule-access", schedule.sysid)
     before = _access(ready, schedule.sysid)
     for role in ("reception", "doctor", "finance"):
         client = client_for(getattr(ready.a, role))
         with subtests.test("no tab and no page", role=role):
             if role != "finance":  # The finance does not read this schedule at all.
+                assert tab not in assert_safe(client.get(url(ready, "settings-schedule", schedule.sysid)))
                 assert tab not in assert_safe(client.get(url(ready, "schedule", schedule.sysid)))
             assert client.get(tab).status_code == 404
         with subtests.test("the direct post is refused and changes nothing", role=role):
@@ -1389,7 +1444,7 @@ def test_the_access_tab_is_only_for_who_manages_access(ready, subtests):
 
 def test_the_access_tab_refuses_a_stale_revision(ready):
     schedule = ready.schedule
-    tab = url(ready, "schedule-access", schedule.sysid)
+    tab = url(ready, "settings-schedule-access", schedule.sysid)
     admin = client_for(ready.a.admin)
     seen = _access(ready, schedule.sysid).revision
     # Somebody else changes the schedule after the page opened.
@@ -1411,7 +1466,7 @@ def test_the_access_tab_refuses_a_stale_revision(ready):
 def test_organization_b_neither_sees_nor_changes_the_access_of_a(ready, subtests):
     schedule = ready.schedule
     before = _access(ready, schedule.sysid)
-    tab = url(ready, "schedule-access", schedule.sysid, organization=ready.org_b)
+    tab = url(ready, "settings-schedule-access", schedule.sysid, organization=ready.org_b)
     admin_b = client_for(ready.b.admin)
     with subtests.test("page"):
         assert admin_b.get(tab).status_code == 404
@@ -1429,7 +1484,8 @@ def test_organization_b_neither_sees_nor_changes_the_access_of_a(ready, subtests
 def test_the_council_by_region_on_the_settings_page(ready, subtests):
     """#210: the nutritionist is "CRN-3 54321", the doctor "CRM-SP 123456"; CRN with a UF and no region is refused."""
     admin = client_for(ready.a.admin)
-    settings = url(ready, "settings")
+    settings = url(ready, "settings-professional-new")
+    listed = url(ready, "settings-professionals")
     with subtests.test("one of UF and region shows, as the council asks"):
         html = assert_safe(admin.get(settings))
         region = re.search(r'<input[^>]*name="professional-council_region"[^>]*>', html).group(0)
@@ -1447,7 +1503,7 @@ def test_the_council_by_region_on_the_settings_page(ready, subtests):
         )
         assert admin.post(settings, data).status_code == 302
         assert _professionals(ready)["Nutri Três"].council_label == "CRN-3 54321"
-        assert "CRN-3 54321" in assert_safe(admin.get(settings))
+        assert "CRN-3 54321" in assert_safe(admin.get(listed))
     with subtests.test("CRM with UF SP"):
         data = _professional(
             "Dr. Uefe",
@@ -1467,7 +1523,7 @@ def test_the_council_by_region_on_the_settings_page(ready, subtests):
         response = admin.post(settings, data)
         assert response.status_code == 400
         assert "organizado por região" in response.content.decode()
-        assert response.context["forms"]["professional"].errors["council_region"]
+        assert response.context["form"].errors["council_region"]
         assert "Nutri Errada" not in _professionals(ready)
     with subtests.test("a region out of 1 to 99: refused on the field"):
         data = _professional(
@@ -1479,7 +1535,7 @@ def test_the_council_by_region_on_the_settings_page(ready, subtests):
             },
         )
         response = admin.post(settings, data)
-        assert response.status_code == 400 and response.context["forms"]["professional"].errors["council_region"]
+        assert response.status_code == 400 and response.context["form"].errors["council_region"]
     with subtests.test("an old CRN-SP stays listed, with the warning to correct it"):
         from ..models import Professional
 
@@ -1488,7 +1544,7 @@ def test_the_council_by_region_on_the_settings_page(ready, subtests):
             row = Professional.objects.get(pk=old.sysid)
             row.council_number, row.council_state = "54321", "SP"
             row.save()
-        html = assert_safe(admin.get(settings))
+        html = assert_safe(admin.get(listed))
         assert "CRN-SP 54321" in html and "Informe a região do conselho" in html
 
 
@@ -1578,17 +1634,23 @@ def test_the_core_pages_leave_the_calendar_of_a_schedule_to_the_schedule(ready, 
             writer_group_ids=(ready.a.groups["reception"],),
             idempotency_key="old-room",
         )
-    with subtests.test("who manages access is told, and nobody else"):
-        html = assert_safe(admin.get(url(ready, "schedules")))
+    claim = url(ready, "settings-schedules")
+    with subtests.test("who manages access is told, in Configurações › Agendas, and nobody else"):
+        html = assert_safe(admin.get(claim))
         assert "1 agenda foi criada antes" in html and "Vincular à agenda médica" in html
+        # The routine list of the schedules has no form.
+        assert "Vincular à agenda médica" not in assert_safe(admin.get(url(ready, "schedules")))
         reception = client_for(ready.a.reception)
-        assert "Vincular à agenda médica" not in assert_safe(reception.get(url(ready, "schedules")))
-        assert reception.post(url(ready, "schedules"), {"form": "claim"}).status_code == 404
+        assert "Vincular à agenda médica" not in assert_safe(reception.get(claim))
+        assert reception.post(claim).status_code == 404
+        assert client_for(ready.a.doctor).post(claim).status_code == 404
+        assert admin.post(url(ready, "schedules")).status_code == 405
     with subtests.test("marking once is enough"):
-        response = admin.post(url(ready, "schedules"), {"form": "claim"}, follow=True)
+        response = admin.post(claim, follow=True)
         html = assert_safe(response)
+        assert response.redirect_chain[-1][0] == claim
         assert "1 calendário foi vinculado à agenda médica" in html and "Vincular à agenda médica" not in html
-        response = admin.post(url(ready, "schedules"), {"form": "claim"}, follow=True)
+        response = admin.post(claim, follow=True)
         assert "já estavam vinculados" in assert_safe(response)
 
 
@@ -1627,6 +1689,7 @@ def test_the_schedules_page_lists_the_calendars_the_person_reads(ready, subtests
 
 def test_setup_page_checks_the_profile_groups(clinic):
     groups = clinic.a.groups
+    setup_patients(clinic)
     page = client_for(clinic.a.admin).get(reverse("med_scheduling:setup", args=(clinic.org_a.pk,)))
     form = page.context["form"]
     assert form["manager_groups"].value() == [str(groups["reception"])]
@@ -1666,25 +1729,25 @@ def _professional_fields(item, **values):
 
 def test_rooms_and_professionals_are_edited_and_deactivated(ready, subtests):
     admin = client_for(ready.a.admin)
-    settings = url(ready, "settings")
+    settings = url(ready, "settings-rooms")
+    professionals = url(ready, "settings-professionals")
     with ready.as_user(ready.a.admin) as actor:
         room = SchedulingService().add_room(actor=actor, name="Consultório 1", idempotency_key="room")
     booked = book(ready, 9, room_id=room.sysid)
-    with subtests.test("the settings lead to each edit"):
-        html = assert_safe(admin.get(settings))
-        assert url(ready, "room-edit", room.sysid) in html
-        assert url(ready, "professional-edit", ready.doctor.sysid) in html
-        assert_safe(admin.get(url(ready, "room-edit", room.sysid)))
-        assert_safe(admin.get(url(ready, "professional-edit", ready.doctor.sysid)))
+    with subtests.test("the lists lead to each edit"):
+        assert url(ready, "settings-room", room.sysid) in assert_safe(admin.get(settings))
+        assert url(ready, "settings-professional", ready.doctor.sysid) in assert_safe(admin.get(professionals))
+        assert_safe(admin.get(url(ready, "settings-room", room.sysid)))
+        assert_safe(admin.get(url(ready, "settings-professional", ready.doctor.sysid)))
     with subtests.test("a second Consultório 1 is refused on the name"):
-        data = {"form": "room", "room-name": "consultório 1 ", "room-kind": "room", "idempotency_key": "twice"}
-        response = admin.post(settings, data)
-        assert response.status_code == 400 and response.context["forms"]["room"].errors["name"]
+        data = {"room-name": "consultório 1 ", "room-kind": "room", "idempotency_key": "twice"}
+        response = admin.post(url(ready, "settings-room-new"), data)
+        assert response.status_code == 400 and response.context["form"].errors["name"]
         assert list(_rooms(ready)) == ["Consultório 1"]
     with subtests.test("renaming the room changes the list and the appointment shows it"):
         current = _rooms(ready)["Consultório 1"]
         data = _edit_fields({"name": "Consultório Azul", "kind": "room", "is_active": "on"}, current)
-        response = admin.post(url(ready, "room-edit", room.sysid), data)
+        response = admin.post(url(ready, "settings-room", room.sysid), data)
         assert response.status_code == 302 and response["Location"] == settings
         assert "Consultório Azul" in assert_safe(admin.get(settings))
         assert "Consultório Azul" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
@@ -1692,17 +1755,17 @@ def test_rooms_and_professionals_are_edited_and_deactivated(ready, subtests):
         with ready.as_user(ready.a.admin) as actor:
             item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
         response = admin.post(
-            url(ready, "professional-edit", item.sysid), _professional_fields(item, display_name="Dra. Ana Souza")
+            url(ready, "settings-professional", item.sysid), _professional_fields(item, display_name="Dra. Ana Souza")
         )
-        assert response.status_code == 302
-        assert "Dra. Ana Souza" in assert_safe(admin.get(settings))
+        assert response.status_code == 302 and response["Location"] == professionals
+        assert "Dra. Ana Souza" in assert_safe(admin.get(professionals))
         assert "Dra. Ana Souza" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
     with subtests.test("the deactivated room leaves the choices; the appointment keeps it"):
         current = _rooms(ready)["Consultório Azul"]
         data = _edit_fields({"name": current.name, "kind": "room"}, current)
-        assert admin.post(url(ready, "room-edit", room.sysid), data).status_code == 302
+        assert admin.post(url(ready, "settings-room", room.sysid), data).status_code == 302
         assert "Consultório Azul" not in _rooms(ready, active_only=True)
-        new_schedule = assert_safe(admin.get(url(ready, "schedules")))
+        new_schedule = assert_safe(admin.get(url(ready, "settings-schedule-new")))
         assert f'value="{room.sysid}"' not in new_schedule
         assert "Consultório Azul" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
         assert "Inativa" in assert_safe(admin.get(settings))
@@ -1710,7 +1773,7 @@ def test_rooms_and_professionals_are_edited_and_deactivated(ready, subtests):
         with ready.as_user(ready.a.admin) as actor:
             item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
         assert (
-            admin.post(url(ready, "professional-edit", item.sysid), _professional_fields(item, is_active=None))
+            admin.post(url(ready, "settings-professional", item.sysid), _professional_fields(item, is_active=None))
         ).status_code == 302
         assert "Dra. Ana Souza" not in {p.display_name for p in _active_professionals(ready)}
         assert detail(ready, booked.sysid).status == "scheduled"
@@ -1728,7 +1791,7 @@ def test_the_edit_of_a_room_with_a_stale_revision_saves_nothing(ready):
         SchedulingService().update_room(
             actor=actor, room_id=room.sysid, changes=(("name", "Sala Um"),), expected_revision=room.revision
         )
-    page = url(ready, "room-edit", room.sysid)
+    page = url(ready, "settings-room", room.sysid)
     data = _edit_fields({"name": "Sala Antiga", "kind": "room", "is_active": "on"}, room)
     response = admin.post(page, data, follow=True)
     assert response.redirect_chain[-1][0] == page
@@ -1740,15 +1803,24 @@ def test_who_does_not_manage_the_practice_neither_sees_nor_sends_the_edits(ready
     with ready.as_user(ready.a.admin) as actor:
         room = SchedulingService().add_room(actor=actor, name="Sala 1", idempotency_key="room")
         item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
-    pages = {"room": url(ready, "room-edit", room.sysid), "professional": url(ready, "professional-edit", item.sysid)}
+    pages = {
+        "room": url(ready, "settings-room", room.sysid),
+        "professional": url(ready, "settings-professional", item.sysid),
+    }
     posts = {
         "room": _edit_fields({"name": "Outra", "kind": "room", "is_active": "on"}, room),
         "professional": _professional_fields(item, display_name="Outra"),
     }
     doctor = client_for(ready.a.doctor)  # Reads the practice, does not change it.
-    with subtests.test("no edit link"):
-        html = assert_safe(doctor.get(url(ready, "settings")))
+    with subtests.test("no edit link and no new item"):
+        html = assert_safe(doctor.get(url(ready, "settings-rooms"))) + assert_safe(
+            doctor.get(url(ready, "settings-professionals"))
+        )
         assert pages["room"] not in html and pages["professional"] not in html
+        assert "Sala 1" in html and "Dra. Ana" in html
+        assert "Nova sala" not in html and "Novo profissional" not in html
+        for name in ("settings-room-new", "settings-professional-new"):
+            assert doctor.get(url(ready, name)).status_code == 404
     for name, page in pages.items():
         with subtests.test("refused", record=name):
             assert doctor.get(page).status_code == 404
@@ -1756,7 +1828,9 @@ def test_who_does_not_manage_the_practice_neither_sees_nor_sends_the_edits(ready
     other = client_for(ready.b.admin)
     for name in pages:
         with subtests.test("organization B", record=name):
-            address = url(ready, f"{name}-edit", room.sysid if name == "room" else item.sysid, organization=ready.org_b)
+            address = url(
+                ready, f"settings-{name}", room.sysid if name == "room" else item.sysid, organization=ready.org_b
+            )
             assert other.get(address).status_code == 404
             assert other.post(address, posts[name]).status_code == 404
     assert list(_rooms(ready)) == ["Sala 1"]

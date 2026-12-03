@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_icons %}{% block title %}{% if kind == "allergy" %}{% translate "Adicionar alergia" %}{% else %}{% translate "Adicionar medicamento" %}{% endif %} · {% if patient %}{{ patient.code }} · {% endif %}{{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #240: an allergy or a medication of the chart, in its own page; saved, back to the lists. #}
+{% if kind == "allergy" %}{% translate "Adicionar alergia" as page_heading %}{% else %}{% translate "Adicionar medicamento" as page_heading %}{% endif %}{% include "med_records/_chart_page_header.html" %}
+<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
+<div class="form-actions">{% if kind == "allergy" %}<button type="submit" class="btn btn-primary">{% med_icon "allergy" "size-4" %}{% translate "Registrar alergia" %}</button>{% else %}<button type="submit" class="btn btn-primary">{% med_icon "medication" "size-4" %}{% translate "Registrar medicamento" %}</button>{% endif %}<a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}

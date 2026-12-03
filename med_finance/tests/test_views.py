@@ -93,6 +93,14 @@ def test_desk_flow_through_the_pages(ready):
     assert "Maria Caixa" in printed and "não substitui documento fiscal" in printed
     # #118: the printed receipt has its own title, the clinic's address and the receiver's signature line.
     assert "<h1" in printed and "Assinatura de quem recebeu" in printed and "Código de verificação" in printed
+    # #239: the open desk leads to "Suprimento ou sangria" and "Fechar o caixa", each a page with one form.
+    desk = assert_safe(client.get(url(ready, "desk")))
+    assert url(ready, "session_movement", session.sysid) in desk and url(ready, "session_close", session.sysid) in desk
+    assert 'name="kind"' not in desk and 'name="counted_amount"' not in desk and 'name="opening_amount"' not in desk
+    for name, field in (("session_movement", 'name="kind"'), ("session_close", 'name="counted_amount"')):
+        html = assert_safe(client.get(url(ready, name, session.sysid)))
+        main = html.split('id="conteudo"', 1)[1]
+        assert main.count('<form method="post"') == 1 and field in main and url(ready, "desk") in main, name
     assert (
         client.post(
             url(ready, "session_movement", session.sysid),
@@ -137,7 +145,7 @@ def test_desk_flow_through_the_pages(ready):
     # #123: the filter lists every status of the model (draft too) and offers to clear an applied filter.
     listing = assert_safe(client.get(url(ready, "charges") + "?status=draft"))
     assert '<option value="draft" selected>' in listing and 'href="?"' in listing
-    assert_safe(client.get(url(ready, "prices")))
+    assert_safe(client.get(url(ready, "settings_prices")))
 
 
 def test_collect_and_patient_tab(ready):
@@ -186,12 +194,18 @@ def test_who_sees_what(ready):
     outsider = client_for(ready.b.reception)
     assert outsider.get(url(ready, "charge", charge.sysid, organization=ready.org_b)).status_code == 404
     assert client_for(ready.a.reception).get(url(ready, "setup")).status_code == 404
-    # #219: once the desk exists, the first form leads to the page of what exists.
+    # #242: the step "Caixa" of the assistant opens after the agenda's steps; once the desk exists,
+    # it shows the desk, never the first form again.
+    from .helpers import open_setup_flow
+
     admin = client_for(ready.a.admin)
     response = admin.get(url(ready, "setup"))
-    assert response.status_code == 302 and response["Location"] == url(ready, "desks")
-    assert_safe(admin.get(url(ready, "desks")))
-    assert client_for(ready.a.reception).get(url(ready, "desks")).status_code == 404
+    assert response.status_code == 302 and "/med_scheduling/setup/" in response["Location"]
+    with open_setup_flow():
+        html = assert_safe(admin.get(url(ready, "setup")))
+    assert "O caixa está criado." in html and "Salvar e continuar" not in html
+    assert_safe(admin.get(url(ready, "settings_desks")))
+    assert client_for(ready.a.reception).get(url(ready, "settings_desks")).status_code == 404
 
 
 def test_api(ready):
@@ -373,8 +387,8 @@ def test_opening_the_desk_never_goes_back_to_a_charge_of_another_organization(re
 def test_a_repeated_code_says_which_and_saves_nothing(ready):
     finance = client_for(ready.a.finance)
     values = {"code": "consulta", "description": "Consulta", "amount": "350,00"}
-    assert finance.post(url(ready, "prices"), {**values, "idempotency_key": "one"}).status_code == 302
-    again = finance.post(url(ready, "prices"), {**values, "amount": "380,00", "idempotency_key": "two"})
+    assert finance.post(url(ready, "settings_price_new"), {**values, "idempotency_key": "one"}).status_code == 302
+    again = finance.post(url(ready, "settings_price_new"), {**values, "amount": "380,00", "idempotency_key": "two"})
     assert again.status_code == 400
     html = again.content.decode()
     assert "Já existe um item com o código consulta." in html
@@ -394,19 +408,24 @@ def test_who_only_reads_the_prices_sees_no_change_nor_reactivation(ready):
             actor=actor, item_id=off.sysid, changes=(("is_active", False),), expected_revision=off.revision
         )
     reception = client_for(ready.a.reception)
-    listing = assert_safe(reception.get(url(ready, "prices")))
+    listing = assert_safe(reception.get(url(ready, "settings_prices")))
     assert "Alterar preço" not in listing and "Reativar" not in listing and "Desativar" not in listing
-    page = assert_safe(reception.get(url(ready, "price", item.sysid)))
+    assert "Novo item" not in listing and url(ready, "settings_price_new") not in listing
+    page = assert_safe(reception.get(url(ready, "settings_price", item.sysid)))
     assert "Histórico de preços" in page and "Alterar preço" not in page
-    assert assert_safe(reception.get(url(ready, "price", off.sysid))).count("Reativar") == 0
-    refused = reception.post(
-        url(ready, "price", item.sysid), {"amount": "1,00", "valid_from": "2030-01-01", "idempotency_key": "r"}
-    )
+    assert assert_safe(reception.get(url(ready, "settings_price", off.sysid))).count("Reativar") == 0
+    # #239: the pages of "Novo item" and "Alterar preço" refuse who only reads, on the page and on the post.
+    change = url(ready, "settings_price_change", item.sysid)
+    assert reception.get(change).status_code == 404
+    refused = reception.post(change, {"amount": "1,00", "valid_from": "2030-01-01", "idempotency_key": "r"})
     assert refused.status_code == 404
-    assert reception.get(url(ready, "price_reactivate", off.sysid)).status_code == 404
-    assert reception.post(url(ready, "price_reactivate", off.sysid), {"revision": 2}).status_code == 404
+    assert reception.get(url(ready, "settings_price_new")).status_code == 404
+    new = {"code": "x", "description": "X", "amount": "1,00", "idempotency_key": "x"}
+    assert reception.post(url(ready, "settings_price_new"), new).status_code == 404
+    assert reception.get(url(ready, "settings_price_reactivate", off.sysid)).status_code == 404
+    assert reception.post(url(ready, "settings_price_reactivate", off.sysid), {"revision": 2}).status_code == 404
     outsider = client_for(ready.b.finance)
-    assert outsider.get(url(ready, "price", item.sysid, organization=ready.org_b)).status_code == 404
+    assert outsider.get(url(ready, "settings_price", item.sysid, organization=ready.org_b)).status_code == 404
     with ready.as_user(ready.a.finance) as actor:
         assert len(FinanceService().price_history(actor=actor, item_id=item.sysid)) == 1
         assert FinanceService().price_item(actor=actor, item_id=off.sysid).is_active is False

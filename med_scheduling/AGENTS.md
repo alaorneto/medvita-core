@@ -21,6 +21,7 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 - Consome `PatientService` e o `CalendarService` do núcleo.
 - Contribui para a página do paciente (aba, linha do tempo, relatório do titular) e para a lista de configuração, em `integration.py`.
 - Superfícies: páginas em `views.py` e API REST em `api.py`; nenhuma consulta modelo, só os serviços.
+- Configuração em **Configurações › Agenda médica** (`settings/*`, `docs/interface.md` da raiz, #238): consultório, profissionais, salas, tipos de atendimento e agendas (grade, tipos, marcação online e acesso) abrem com o menu de configuração e uma página por formulário. O menu de rotina (`_nav.html`) nunca leva a `settings*`; quem configura sem `apps.manage` chega pelos links explícitos ("Configurar a agenda" / "Configurar as agendas"). Os passos de configuração inicial (`setup/*`) pertencem ao assistente "Configuração da clínica" (#242).
 
 ## Invariantes do domínio
 

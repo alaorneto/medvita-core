@@ -1,0 +1,5 @@
+{% extends "med_finance/settings_page.html" %}{% load i18n %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% comment %}A confirmation of Configurações › Financeiro (#239): the core's confirmation card (deactivating or reactivating a price item), with the settings menu and the tabs.{% endcomment %}
+{% block heading %}{{ title }}{% endblock %}
+{% block description %}{% if subject_label %}<p class="page-description">{{ subject_label }}</p>{% endif %}{% endblock %}
+{% block body %}{% include "skeleton/web/components/confirm-card.html" %}{% endblock %}

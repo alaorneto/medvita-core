@@ -7,7 +7,6 @@
 {% include "skeleton/web/components/empty-state.html" with message=_("Este paciente ainda não tem prontuário neste arquivo.") hint=_("Os exames ficam no prontuário: abra-o na aba Prontuário.") %}
 <p class="mt-4"><a href="{% url 'med_records:patient_section' organization_id patient.sysid %}?archive={{ archive.sysid }}">{% translate "Ir para o prontuário" %}</a></p>
 {% else %}
-{% if chart.writable %}<div class="day-columns mb-6">{% include "med_records/_lab_cards.html" %}</div>{% endif %}
 <section class="mb-6" aria-labelledby="lab-table-heading"><h2 class="section-heading" id="lab-table-heading">{% translate "Evolução dos exames" %}</h2>
 {% if grid %}<p class="helptext mb-2">{% translate "Resultados confirmados, agrupados por painel, da coleta mais antiga para a mais recente (no celular, a tabela abre na mais recente). Coletas do mesmo dia dividem a coluna. O que está fora da faixa de referência vem escrito ao lado do valor; a tendência compara os dois últimos valores. Abra um exame para ver o gráfico." %}</p>
 {% if hidden_sets > 0 %}<p class="helptext mb-2">{% blocktranslate count total=table.set_count %}Mostrando as coletas mais recentes de {{ total }} conjunto; o gráfico de cada exame tem todas.{% plural %}Mostrando as coletas mais recentes de {{ total }} conjuntos; o gráfico de cada exame tem todas.{% endblocktranslate %}</p>{% endif %}

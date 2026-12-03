@@ -1,0 +1,5 @@
+{% load i18n med_icons %}<nav class="link-tabs" aria-label="{% translate "Configuração do prontuário" %}">
+{% if settings_tabs.archives %}<a href="{% url 'med_records:settings_archives' organization_id %}"{% if settings_section == "archives" %} aria-current="page"{% endif %}>{% med_icon "chart" "size-4" %}{% translate "Arquivos clínicos" %}</a>{% endif %}
+{% if settings_tabs.templates %}<a href="{% url 'med_records:settings_templates' organization_id %}"{% if settings_section == "templates" %} aria-current="page"{% endif %}>{% med_icon "record_template" "size-4" %}{% translate "Modelos da clínica" %}</a>{% endif %}
+{% if settings_tabs.labs %}<a href="{% url 'med_records:settings_lab_ranges' organization_id %}"{% if settings_section == "labs" %} aria-current="page"{% endif %}>{% med_icon "diagnosis" "size-4" %}{% translate "Catálogo de exames" %}</a>{% endif %}
+</nav>

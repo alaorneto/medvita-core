@@ -143,7 +143,9 @@ def test_the_entry_page_tells_each_profile_why_it_reads_no_chart(ready):
     html = admin.content.decode()
     assert RESTRICTED in html and ASK not in html
     assert "Arquivos clínicos que você lê" not in html and admin.context["archives"] == ()
-    assert "Configurar o prontuário" not in html  # The archive exists: nothing to set up again.
+    # The archive exists: nothing to set up again; the link leads to Configurações › Prontuário (#240).
+    assert reverse("med_records:setup", args=(ready.org_a.pk,)) not in html
+    assert reverse("med_records:settings_archives", args=(ready.org_a.pk,)) in html
     doctor = client_for(ready.a.doctor).get(records)
     assert "Arquivos clínicos que você lê" in doctor.content.decode() and len(doctor.context["archives"]) == 1
     # Organization B's doctor reads B's archive only.
