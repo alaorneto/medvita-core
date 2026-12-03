@@ -1,5 +1,5 @@
 {% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Agenda médica" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Consultório" %}</p><h1>{% translate "Agenda médica" %}</h1><p class="page-description">{% translate "A agenda ainda não foi configurada nesta organização." %}</p></div></div>
-{% url 'med_scheduling:setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum consultório configurado.") hint=_("Um administrador da organização cria o consultório e escolhe quem consulta e quem gere a configuração.") action_url=setup_url action_label=_("Configurar a agenda (administradores)") %}
+{% url 'med_patients:clinic_setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum consultório configurado.") hint=_("O consultório é um passo da configuração da clínica, que um administrador da organização segue.") action_url=setup_url action_label=_("Continuar a configuração da clínica (administradores)") %}
 {% endblock %}

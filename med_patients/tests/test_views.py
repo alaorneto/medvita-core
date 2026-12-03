@@ -90,20 +90,22 @@ def test_reception_flow(ready):
     assert stale.status_code == 400 and "mudou desde que a página abriu" in stale.content.decode()
 
     assert (
-        client.post(url(ready, "guardians", summary.sysid), {"name": "Maria Mãe", "relationship": "mother"}).status_code
+        client.post(
+            url(ready, "guardian-new", summary.sysid), {"name": "Maria Mãe", "relationship": "mother"}
+        ).status_code
         == 302
     )
     assert "Maria Mãe" in assert_safe(client.get(url(ready, "guardians", summary.sysid)))
     assert (
         client.post(
-            url(ready, "coverages", summary.sysid), {"insurer_name": "Plano Bom", "card_number": "999"}
+            url(ready, "coverage-new", summary.sysid), {"insurer_name": "Plano Bom", "card_number": "999"}
         ).status_code
         == 302
     )
     assert "Plano Bom" in assert_safe(client.get(url(ready, "coverages", summary.sysid)))
     assert (
         client.post(
-            url(ready, "consents", summary.sysid), {"purpose": "med_patients.contact", "collected_via": "paper"}
+            url(ready, "consent-new", summary.sysid), {"purpose": "med_patients.contact", "collected_via": "paper"}
         ).status_code
         == 302
     )
@@ -200,13 +202,13 @@ def test_import_pages(ready, tmp_path):
     client = client_for(ready.a.reception)
     with override_settings(STORAGES={**settings.STORAGES, "skeleton_files": storage}):
         upload = SimpleUploadedFile("lista com nome.csv", b"Nome;CPF\nAna Import;\n", content_type="text/csv")
-        response = client.post(url(ready, "imports"), {"file": upload})
+        response = client.post(url(ready, "settings-import-new"), {"file": upload})
         assert response.status_code == 302
         page = client.get(response["Location"])
         html = assert_safe(page)
         assert "Nome" in html and "lista com nome" not in html
-        assert_safe(client.get(url(ready, "imports")))
-        refused = client.post(url(ready, "imports"), {"file": SimpleUploadedFile("x.csv", b"Nome\n")})
+        assert_safe(client.get(url(ready, "settings-imports")))
+        refused = client.post(url(ready, "settings-import-new"), {"file": SimpleUploadedFile("x.csv", b"Nome\n")})
         assert refused.status_code == 400
 
 

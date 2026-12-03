@@ -17,13 +17,13 @@ def test_the_registration_shows_the_short_choices_as_named_radios(ready):  # noq
 def test_the_way_a_consent_was_collected_is_never_chosen_by_omission(ready):  # noqa: F811
     patient = new_patient(ready)
     client = client_for(ready.a.reception)
-    page = client.get(url(ready, "consents", patient.sysid)).content.decode()
+    page = client.get(url(ready, "consent-new", patient.sysid)).content.decode()
     assert (
         re.search(r'data-group="collected_via"', page) and 'name="collected_via" value="in_person" checked' not in page
     )
     assert 'for=""' not in page
     refused = client.post(
-        url(ready, "consents", patient.sysid), {"purpose": "med_patients.contact", "idempotency_key": "c"}
+        url(ready, "consent-new", patient.sysid), {"purpose": "med_patients.contact", "idempotency_key": "c"}
     )
     assert refused.status_code == 400 and "Escolha a forma de coleta." in refused.content.decode()
     with ready.as_user(ready.a.reception) as actor:

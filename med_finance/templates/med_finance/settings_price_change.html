@@ -1,0 +1,9 @@
+{% extends "med_finance/settings_page.html" %}{% load i18n med_finance_format med_icons %}{% block title %}{% translate "Alterar preço" %} · {{ item.description }} · {{ site_name }}{% endblock %}
+{% comment %}"Alterar preço" of an item (#212, #239): one form, the new price from a day on; saved, back to the item's history.{% endcomment %}
+{% block eyebrow %} · <a href="{% url 'med_finance:settings_prices' organization_id %}">{% translate "Tabela de preços" %}</a> · <a href="{% url 'med_finance:settings_price' organization_id item.sysid %}">{{ item.description }}</a>{% endblock %}
+{% block heading %}{% translate "Alterar preço" %}{% endblock %}
+{% block description %}<p class="page-description">{{ item.description }} · <span translate="no">{{ item.code }}</span> · {% translate "Vale hoje" %} {{ item.amount|brl }}</p>{% endblock %}
+{% block body %}
+<p class="helptext mb-3">{% translate "Cada conta fica com o preço que valia no dia em que foi criada: mudar o preço não muda as contas que já existem." %}</p>
+<form method="post" class="card max-w-xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Alterar preço" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:settings_price' organization_id item.sysid %}">{% translate "Cancelar" %}</a></div></form>
+{% endblock %}

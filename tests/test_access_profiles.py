@@ -160,17 +160,16 @@ def test_the_reception_books_in_the_schedule_created_with_the_professional(clini
         return client.post(action or url, data)
 
     admin, reception = client_for(side.admin), client_for(side.reception)
-    settings = reverse("med_scheduling:settings", args=(side.pk,))
     response = press(
         admin,
-        settings,
+        reverse("med_scheduling:settings-type-new", args=(side.pk,)),
         "Cadastrar tipo de atendimento",
         {"type-code": "consulta", "type-name": "Consulta", "type-duration_minutes": "30"},
     )
     assert response.status_code == 302, response.status_code
     response = press(
         admin,
-        settings,
+        reverse("med_scheduling:settings-professional-new", args=(side.pk,)),
         "Cadastrar profissional",
         {"professional-display_name": "Dra. Nina", "professional-member": str(side.doctor.pk)},
     )
@@ -179,11 +178,11 @@ def test_the_reception_books_in_the_schedule_created_with_the_professional(clini
     with clinic.as_user(side.reception) as actor:
         (schedule,) = SchedulingService().schedules(actor=actor)
         (kind,) = SchedulingService().appointment_types(actor=actor)
-    assert schedule.writable and schedule_url.endswith(f"/schedules/{schedule.sysid}/")
-    # The reception sets the grid of the schedule it now writes, on its page.
+    assert schedule.writable and schedule_url.endswith(f"/settings/schedules/{schedule.sysid}/")
+    # The reception sets the grid of the schedule it now writes, on the page of its periods.
     response = press(
         reception,
-        schedule_url,
+        reverse("med_scheduling:settings-schedule-periods", args=(side.pk, schedule.sysid)),
         "Adicionar à grade",
         {"periods-weekdays": "0", "periods-start_1": "08:00", "periods-end_1": "12:00"},
     )

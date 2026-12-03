@@ -10,7 +10,7 @@ def test_the_direction_of_a_movement_is_never_chosen_by_omission(ready):  # noqa
     client = client_for(ready.a.reception)
     with ready.as_user(ready.a.reception) as actor:
         session = FinanceService().open_session(actor=actor, opening_amount=0, idempotency_key="o")
-    html = client.get(url(ready, "desk")).content.decode()
+    html = client.get(url(ready, "session_movement", session.sysid)).content.decode()
     assert re.search(r'data-group="kind"[^>]*><legend>Movimento', html)
     assert not re.search(r'name="kind" value="[a-z]+"[^>]*checked', html) and 'for=""' not in html
     refused = client.post(

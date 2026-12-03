@@ -10,13 +10,6 @@
 {% else %}
 {% if summary.allergies %}<div class="message error mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0"><strong>{% translate "Alergias:" %}</strong> {% for item in summary.allergies %}{{ item.substance }}{% if item.severity == "severe" %} ({% translate "grave" %}){% endif %}{% if not forloop.last %}; {% endif %}{% endfor %}</div></div>{% endif %}
 {% if summary.medications %}<p class="mb-4"><strong>{% translate "Medicamentos em uso:" %}</strong> {% for item in summary.medications %}{{ item.name }}{% if item.dose %} {{ item.dose }}{% endif %}{% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
-{% if chart.writable %}
-<div class="day-columns mb-6">
-<form method="post" action="{% url 'med_records:encounter_new' organization_id chart.sysid %}" class="card">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-e"><h2 class="section-heading">{% translate "Novo atendimento" %}</h2>{% include "med_records/_fields.html" with form=encounter_form %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "encounter" "size-4" %}{% translate "Iniciar atendimento" %}</button></div></form>
-<form method="post" action="{% url 'med_records:document_new' organization_id chart.sysid %}" class="card">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-d"><h2 class="section-heading">{% translate "Novo documento" %}</h2>{% include "med_records/_fields.html" with form=document_form %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% med_icon "clinical_document" "size-4" %}{% translate "Redigir documento" %}</button></div></form>
-{% include "med_records/_lab_cards.html" %}
-</div>
-{% endif %}
 {# #176: the panels of other apps about this chart, above the encounters, drawn by the core with the sysid only. #}{% render_slot "med_records.chart_overview" patient_id=patient.sysid chart_id=chart.sysid %}
 <h2 class="section-heading" id="encounters-heading">{% translate "Atendimentos" %}</h2>
 {% if paged %}<p class="helptext mb-2"><a href="?archive={{ archive.sysid }}">{% translate "Voltar aos mais recentes" %}</a></p>{% endif %}
@@ -33,9 +26,8 @@
 {% include "med_records/_lab_tables.html" %}
 <h2 class="section-heading">{% translate "Anexos do prontuário" %}</h2>
 {% if attachments %}<ul class="item-list mb-4">{% for item in attachments %}<li><a href="{% url 'med_records:attachment' organization_id item.sysid %}?chart={{ chart.sysid }}">{{ item.filename }}</a>{{ item.created_at|moment:"date" }}</li>{% endfor %}</ul>
-{% elif chart.writable %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum anexo no prontuário.") hint=_("Anexe abaixo um exame ou documento externo.") icon="files"|concept_icon class="mb-4" %}
+{% elif chart.writable %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum anexo no prontuário.") hint=_("Anexe um exame ou documento externo em “Anexar”.") icon="files"|concept_icon class="mb-4" %}
 {% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum anexo no prontuário.") icon="files"|concept_icon class="mb-4" %}{% endif %}
-{% if chart.writable %}{% include "skeleton/web/components/form-errors.html" with form=attach_form %}<form method="post" enctype="multipart/form-data" action="{% url 'med_records:chart_attach' organization_id chart.sysid %}" class="filter-bar" aria-label="{% translate "Anexar ao prontuário" %}">{% csrf_token %}<div class="field"><label for="{{ attach_form.file.id_for_label }}">{{ attach_form.file.label }}</label>{{ attach_form.file }}{{ attach_form.file.errors }}</div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_icon "files" "size-4" %}{% translate "Anexar" %}</button></div></form>{% endif %}
 {# #202: the link only for who opens the trail (the owner of the archive or an administrator), by the service's answer. #}{% if chart.can_read_access_log %}<p class="mt-4"><a href="{% url 'med_records:access_log' organization_id chart.sysid %}">{% translate "Trilha de leitura" %}</a></p>{% endif %}
 {% endif %}
 {% endblock %}

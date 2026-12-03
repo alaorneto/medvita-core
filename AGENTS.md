@@ -28,6 +28,7 @@ Este arquivo guarda só o que é comum às quatro apps. O que é de uma app est�
 - **Dinheiro** em inteiros da menor unidade (`skeleton.common.money`). **Datas** com fuso; DTO em UTC.
 - **Texto visível** por gettext com msgid em pt-BR; identificadores, modelos, campos e métodos em inglês.
 - **Interface:** só as classes de componente do núcleo e o CSS próprio em `static/<label>/<label>.css`; JavaScript só em arquivo estático e opcional (a página funciona sem ele).
+- **Rotina × configuração** (`docs/interface.md`): o menu de uma app só leva ao trabalho do dia; configuração mora em `<app>/settings/…` (rotas `settings…`), abre com o menu de configuração (`settings_page.html` da app) e só é alcançada da rotina por link explícito. Uma página, um formulário: lista com "Novo …" no cabeçalho, criar e editar em página própria. O que a rotina exige para funcionar é passo do assistente "Configuração da clínica".
 - **Dados pessoais e de saúde:** campo pessoal em `personal_fields`; conteúdo clínico em `sensitive_fields`. Nenhum dado pessoal ou de saúde em payload de evento, snapshot de notificação, título de evento da agenda, log, mensagem de erro, URL ou nome de arquivo: esses levam `sysid`, código e situação.
 - **Retenção:** nada é apagado fisicamente. Exclusão e anonimização de paciente passam pelas guardas de retenção registradas pelas apps (`docs/compliance.md`).
 - **Testes** usam a fixture `skeleton_db` do `conftest.py` da raiz e a `clinic` (organizações A/B da clínica); pré-requisito de outra app nasce pelo serviço público dela.

@@ -251,7 +251,7 @@ def test_import_shows_progress_and_the_real_count(ready, files):
             expected_revision=batch.revision,
         )
     client = client_for(ready.a.reception)
-    page = url(ready, "import", batch.sysid)
+    page = url(ready, "settings-import", batch.sysid)
     validating = assert_safe(client.get(page))
     assert "data-import-poll" in validating and f'href="{page}">Atualizar</a>' in validating
     assert 'http-equiv="refresh"' not in validating and "med_patients/med_patients.js" in validating
@@ -321,15 +321,20 @@ def test_the_vetoes_are_for_who_manages_the_registry(ready):
 # ----------------------------------------------------------------------- list and setup link
 
 
-def test_the_clinic_setup_is_linked_for_who_can_open_it(ready):
+def test_the_list_leads_to_the_settings_only_by_an_explicit_link(ready):
+    """#241: no "Configuração da clínica" nor "Importar CSV" in the routine; "Configurar pacientes" opens the
+    first tab of Configurações › Pacientes the person opens, and nothing for who only reads."""
     setup = reverse("med_patients:clinic_setup", args=(ready.org_a.pk,))
+    imports = url(ready, "settings-imports")
     admin_list = assert_safe(client_for(ready.a.admin).get(url(ready, "list")))
-    assert f'href="{setup}"' in admin_list
+    assert setup not in admin_list and imports not in admin_list and "Importar CSV" not in admin_list
+    assert f'href="{url(ready, "settings-registry")}"' in admin_list and "Configurar pacientes" in admin_list
     reception_list = assert_safe(client_for(ready.a.reception).get(url(ready, "list")))
-    assert setup not in reception_list
-    assert client_for(ready.a.reception).get(setup).status_code == 404
-    steps = assert_safe(client_for(ready.a.admin).get(setup))
-    assert '<ol class="setup-steps' in steps and '<span class="setup-step-number" aria-hidden="true">1</span>' in steps
+    assert setup not in reception_list and "Importar CSV" not in reception_list
+    assert f'href="{imports}"' in reception_list and url(ready, "settings-registry") not in reception_list
+    finance_list = assert_safe(client_for(ready.a.finance).get(url(ready, "list")))
+    assert "Configurar pacientes" not in finance_list
+    assert client_for(ready.a.reception).get(setup).status_code in (403, 404)
 
 
 def test_without_a_registry_only_an_administrator_gets_the_way_to_set_it_up(clinic):

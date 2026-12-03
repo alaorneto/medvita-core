@@ -38,21 +38,22 @@ def page(client, address):
 
 
 def test_the_finance_changes_a_price_from_a_day_on_as_in_the_browser(ready):
-    """E1: Consulta from R$ 350,00 to R$ 380,00 from today, on the item's page."""
+    """E1: Consulta from R$ 350,00 to R$ 380,00 from today, on the page of "Alterar preço" (#239)."""
     finance = client_for(ready.a.finance)
     with ready.as_user(ready.a.finance) as actor:
         item = FinanceService().add_price_item(
             actor=actor, code="consulta", description="Consulta médica", amount=35000, idempotency_key="consulta"
         )
-    listing = page(finance, url(ready, "prices"))
-    assert url(ready, "price", item.sysid) in listing and "Alterar preço" in listing
-    assert 'placeholder="consulta"' in listing
-    html = page(finance, url(ready, "price", item.sysid))
+    listing = page(finance, url(ready, "settings_prices"))
+    assert url(ready, "settings_price", item.sysid) in listing and "Alterar preço" in listing
+    assert 'placeholder="consulta"' in page(finance, url(ready, "settings_price_new"))
+    html = page(finance, url(ready, "settings_price", item.sysid))
     assert "Histórico de preços" in html and "Inclusão do item" in html
+    assert url(ready, "settings_price_change", item.sysid) in html
     today = ready.today()  # The clinic's day (#217), the page's.
     done = submit(
         finance,
-        url(ready, "price", item.sysid),
+        url(ready, "settings_price_change", item.sysid),
         "Alterar preço",
         {"amount": "380,00", "valid_from": today.isoformat()},
     )
@@ -63,13 +64,14 @@ def test_the_finance_changes_a_price_from_a_day_on_as_in_the_browser(ready):
         assert FinanceService().price_for(actor=actor, code="consulta").amount == 38000
     # A date before the latest vigency comes back on its field, nothing recorded.
     refused = finance.post(
-        url(ready, "price", item.sysid),
+        url(ready, "settings_price_change", item.sysid),
         {"amount": "390,00", "valid_from": "2020-01-01", "idempotency_key": "past"},
     )
     assert refused.status_code == 400
     assert "Use uma data igual ou depois da última vigência" in refused.content.decode()
     negative = finance.post(
-        url(ready, "price", item.sysid), {"amount": "-1,00", "valid_from": today.isoformat(), "idempotency_key": "n"}
+        url(ready, "settings_price_change", item.sysid),
+        {"amount": "-1,00", "valid_from": today.isoformat(), "idempotency_key": "n"},
     )
     assert negative.status_code == 400 and "O valor não pode ser negativo." in negative.content.decode()
     with ready.as_user(ready.a.finance) as actor:
@@ -83,17 +85,17 @@ def test_a_deactivated_item_is_reactivated_after_a_confirmation(ready):
         FinanceService().update_price_item(
             actor=actor, item_id=item.sysid, changes=(("is_active", False),), expected_revision=item.revision
         )
-    listing = page(finance, url(ready, "prices"))
-    assert url(ready, "price_reactivate", item.sysid) in listing
-    asked = page(finance, url(ready, "price_reactivate", item.sysid))
+    listing = page(finance, url(ready, "settings_prices"))
+    assert url(ready, "settings_price_reactivate", item.sysid) in listing
+    asked = page(finance, url(ready, "settings_price_reactivate", item.sysid))
     assert "Reativar o item" in asked and "volta a entrar em contas novas" in asked
-    done = submit(finance, url(ready, "price_reactivate", item.sysid), "Reativar o item")
+    done = submit(finance, url(ready, "settings_price_reactivate", item.sysid), "Reativar o item")
     assert done.status_code == 302
     assert "Item reativado." in finance.get(done["Location"]).content.decode()
     with ready.as_user(ready.a.reception) as actor:
         assert FinanceService().price_for(actor=actor, code="C1").amount == 25000
     # Active again: nothing left to reactivate.
-    assert finance.get(url(ready, "price_reactivate", item.sysid)).status_code == 404
+    assert finance.get(url(ready, "settings_price_reactivate", item.sysid)).status_code == 404
 
 
 # ------------------------------------------------------------------ the charge of the appointment (#213)

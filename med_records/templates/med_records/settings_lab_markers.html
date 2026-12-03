@@ -1,0 +1,12 @@
+{% extends "med_records/settings_page.html" %}{% load i18n skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Marcadores próprios" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Catálogo de exames" %}{% endblock %}
+{% block description %}{% include "med_records/_settings_lab_description.html" %}{% endblock %}
+{% block actions %}{% if archive.writable %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_records:settings_lab_marker_new' organization_id %}?archive={{ archive.sysid }}">{% med_action_icon "plus" "size-4" %}{% translate "Novo marcador" %}</a></nav>{% endif %}{% endblock %}
+{% block body %}{% include "med_records/_settings_lab_nav.html" %}
+{% translate "Ativo" as active_label %}{% translate "Desativado" as inactive_label %}
+<h2 id="markers-heading" class="section-heading">{% translate "Marcadores próprios" %}</h2>
+<div class="table-scroll table-stack mb-4"><table aria-labelledby="markers-heading">
+<thead><tr><th scope="col">{% translate "Nome" %}</th><th scope="col">{% translate "Unidade" %}</th><th scope="col">{% translate "Categoria" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for item in own_markers %}<tr><td data-label="{% translate "Nome" %}"><span class="cell-primary">{{ item.name }}</span><span class="cell-secondary" translate="no">{{ item.code }}{% if item.loinc %} · LOINC {{ item.loinc }}{% endif %}</span></td><td data-label="{% translate "Unidade" %}">{{ item.unit }}</td><td data-label="{% translate "Categoria" %}">{{ item.category|records_label:"lab_category" }}</td><td data-label="{% translate "Situação" %}">{% if item.is_active %}{{ "True"|records_state:"lab_item"|status_badge:active_label }}{% else %}{{ "False"|records_state:"lab_item"|status_badge:inactive_label }}{% endif %}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum marcador próprio.") hint=_("Cadastre só o que o catálogo de referência não tem.") %}{% endfor %}</tbody></table></div>
+{% endblock %}

@@ -35,7 +35,7 @@ def test_the_keys_of_the_service_go_to_the_fields_of_the_form():
 
 
 def test_the_online_booking_refused_stays_on_the_tab_with_what_was_typed(ready):  # noqa: F811
-    page = url(ready, "schedule-online", ready.schedule.sysid)
+    page = url(ready, "settings-schedule-online", ready.schedule.sysid)
     response = client_for(ready.a.reception).post(
         page, {"enabled": "on", "min_notice_hours": "-3", "horizon_days": "30", "revision": ready.schedule.revision}
     )

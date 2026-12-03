@@ -1,0 +1,13 @@
+{% extends "med_records/settings_page.html" %}{% load i18n skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Faixas do laboratório" %} · {{ site_name }}{% endblock %}
+{% block heading %}{% translate "Catálogo de exames" %}{% endblock %}
+{% block description %}{% include "med_records/_settings_lab_description.html" %}{% endblock %}
+{% block actions %}{% if archive.writable %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_records:settings_lab_range_new' organization_id %}?archive={{ archive.sysid }}">{% med_action_icon "plus" "size-4" %}{% translate "Nova faixa" %}</a></nav>{% endif %}{% endblock %}
+{% block body %}{% include "med_records/_settings_lab_nav.html" %}
+{% translate "Ativo" as active_label %}{% translate "Desativado" as inactive_label %}
+<h2 id="ranges-heading" class="section-heading">{% translate "Faixas do laboratório" %}</h2>
+<p class="helptext mb-3">{% translate "Uma faixa ativa do laboratório vence a do catálogo de referência para o mesmo marcador e o mesmo público." %}</p>
+<div class="table-scroll table-stack mb-4"><table aria-labelledby="ranges-heading">
+<thead><tr><th scope="col">{% translate "Marcador" %}</th><th scope="col">{% translate "Laboratório" %}</th><th scope="col">{% translate "Público" %}</th><th scope="col">{% translate "Faixa" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
+<tbody>{% for row in ranges %}<tr><td data-label="{% translate "Marcador" %}"><span class="cell-primary">{{ row.marker.name|default:"—" }}</span>{% if row.item.label %}<span class="cell-secondary">{{ row.item.label }}</span>{% endif %}</td><td data-label="{% translate "Laboratório" %}">{{ row.item.lab_name }}</td><td data-label="{% translate "Público" %}">{{ row.item.sex|records_label:"lab_sex" }}<span class="cell-secondary">{{ row.ages }} · {{ row.item.pregnancy|records_label:"lab_pregnancy" }}</span></td><td data-label="{% translate "Faixa" %}">{{ row.limits }}{% if row.marker %} {{ row.marker.unit }}{% endif %}</td><td data-label="{% translate "Situação" %}">{% if row.item.is_active %}{{ "True"|records_state:"lab_item"|status_badge:active_label }}{% else %}{{ "False"|records_state:"lab_item"|status_badge:inactive_label }}{% endif %}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma faixa do laboratório.") hint=_("Sem faixa própria, vale a do catálogo de referência.") %}{% endfor %}</tbody></table></div>
+{% endblock %}

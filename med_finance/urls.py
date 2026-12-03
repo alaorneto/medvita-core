@@ -7,11 +7,7 @@ urlpatterns = [
     path("", views.desk_view, name="desk"),
     path("", views.desk_view, name="home"),
     path("setup/", views.setup_view, name="setup"),
-    # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
-    # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
-    path("desks/", views.desks_view, name="desks"),
-    path("screens/desks/", views.desks_screen, name="screen_desks"),
-    path("screens/prices/", views.prices_screen, name="screen_prices"),
+    path("setup/prices/", views.setup_prices_view, name="setup_prices"),
     path("sessions/open/", views.session_open, name="session_open"),
     path("sessions/<uuid:session_id>/", views.session_view, name="session"),
     path("sessions/<uuid:session_id>/movement/", views.session_movement, name="session_movement"),
@@ -26,10 +22,6 @@ urlpatterns = [
     path("receipts/<uuid:receipt_id>/", views.receipt_view, name="receipt"),
     path("receipts/<uuid:receipt_id>/print/", views.receipt_print, name="receipt_print"),
     path("receipts/<uuid:receipt_id>/void/", views.receipt_void, name="receipt_void"),
-    path("prices/", views.prices_view, name="prices"),
-    path("prices/<uuid:item_id>/", views.price_view, name="price"),
-    path("prices/<uuid:item_id>/deactivate/", views.price_deactivate, name="price_deactivate"),
-    path("prices/<uuid:item_id>/reactivate/", views.price_reactivate, name="price_reactivate"),
     path("reports/daily/", views.daily_view, name="daily"),
     path("reports/receipts/", views.receipts_report_view, name="receipts_report"),
     path("reports/receipts/csv/", views.receipts_report_csv, name="receipts_report_csv"),
@@ -37,7 +29,6 @@ urlpatterns = [
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
     # Accounts payable (#230-#234): a container of its own, read by the Financeiro only by default.
     path("payables/setup/", views_payables.payables_setup, name="payables_setup"),
-    path("screens/payables/", views_payables.payables_screen, name="screen_payables"),
     path("bills/", views_payables.bills_view, name="bills"),
     path("bills/new/", views_payables.bill_new, name="bill_new"),
     path("bills/generate/", views_payables.bills_generate, name="bills_generate"),
@@ -63,5 +54,24 @@ urlpatterns = [
         "reports/bill-payments/csv/",
         views_payables.bill_payments_report_csv,
         name="bill_payments_report_csv",
+    ),
+    # Configurações › Financeiro (#239, docs/interface.md): the screen of the manifest (the core guards it
+    # with apps.manage) leads to the first tab; each tab keeps its own authorization and the app's activation.
+    path("settings/", views.settings_view, name="settings"),
+    path("settings/desks/", views.settings_desks, name="settings_desks"),
+    path("settings/desks/<uuid:desk_id>/", views.settings_desk, name="settings_desk"),
+    path("settings/prices/", views.settings_prices, name="settings_prices"),
+    path("settings/prices/new/", views.settings_price_new, name="settings_price_new"),
+    path("settings/prices/<uuid:item_id>/", views.settings_price, name="settings_price"),
+    path("settings/prices/<uuid:item_id>/change/", views.settings_price_change, name="settings_price_change"),
+    path(
+        "settings/prices/<uuid:item_id>/deactivate/",
+        views.settings_price_deactivate,
+        name="settings_price_deactivate",
+    ),
+    path(
+        "settings/prices/<uuid:item_id>/reactivate/",
+        views.settings_price_reactivate,
+        name="settings_price_reactivate",
     ),
 ]

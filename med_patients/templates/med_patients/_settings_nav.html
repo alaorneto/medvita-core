@@ -1,0 +1,4 @@
+{% load i18n med_icons %}<nav class="link-tabs" aria-label="{% translate "Configuração de pacientes" %}">
+<a href="{% url 'med_patients:settings-registry' organization_id %}"{% if settings_section == "registry" %} aria-current="page"{% endif %}>{% med_icon "patient" "size-4" %}{% translate "Cadastro" %}</a>
+<a href="{% url 'med_patients:settings-imports' organization_id %}"{% if settings_section == "imports" %} aria-current="page"{% endif %}>{% med_icon "transfers" "size-4" %}{% translate "Importação" %}</a>
+</nav>

@@ -1,0 +1,4 @@
+{% load i18n med_icons %}<nav class="link-tabs" aria-label="{% translate "Configuração do financeiro" %}">
+{% if manages_desks %}<a href="{% url 'med_finance:settings_desks' organization_id %}"{% if settings_section == "desks" %} aria-current="page"{% endif %}>{% med_icon "cash_desk" "size-4" %}{% translate "Caixas" %}</a>{% endif %}
+<a href="{% url 'med_finance:settings_prices' organization_id %}"{% if settings_section == "prices" %} aria-current="page"{% endif %}>{% med_icon "prices" "size-4" %}{% translate "Tabela de preços" %}</a>
+</nav>

@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from ..service_api import FinanceService
-from .helpers import prepare
+from .helpers import open_setup_flow, prepare
 from .test_payables import new_bill, new_supplier, setup_payables
 from .test_views import INLINE_SCRIPT, UNSAFE, client_for, url
 
@@ -24,16 +24,17 @@ def ready(clinic):
 def test_setup_step_creates_the_wallet_for_the_finance(clinic):
     prepare(clinic)
     admin = client_for(clinic.a.admin)
-    page = admin.get(url(clinic, "payables_setup"))
-    assert page.status_code == 200 and "Configurar as contas a pagar" in page.content.decode()
-    finance_group = str(clinic.a.groups["finance"])
-    assert re.search(rf'value="{finance_group}"[^>]*checked', page.content.decode())
-    response = admin.post(url(clinic, "payables_setup"), {"wallet_name": "", "writer_groups": [finance_group]})
-    assert response.status_code == 302
-    with clinic.as_user(clinic.a.finance) as actor:
-        (wallet,) = FinanceService().wallets(actor=actor)
-    assert wallet.name == "Contas a pagar" and wallet.writable
-    assert client_for(clinic.a.reception).get(url(clinic, "payables_setup")).status_code == 404
+    with open_setup_flow():
+        page = admin.get(url(clinic, "payables_setup"))
+        assert page.status_code == 200 and "Contas a pagar" in page.content.decode()
+        finance_group = str(clinic.a.groups["finance"])
+        assert re.search(rf'value="{finance_group}"[^>]*checked', page.content.decode())
+        response = admin.post(url(clinic, "payables_setup"), {"wallet_name": "", "writer_groups": [finance_group]})
+        assert response.status_code == 302
+        with clinic.as_user(clinic.a.finance) as actor:
+            (wallet,) = FinanceService().wallets(actor=actor)
+        assert wallet.name == "Contas a pagar" and wallet.writable
+        assert client_for(clinic.a.reception).get(url(clinic, "payables_setup")).status_code == 404
 
 
 def test_only_who_reads_the_wallet_sees_the_tab_and_the_pages(ready):
@@ -132,7 +133,6 @@ def test_the_file_keeps_the_code_not_the_name_sent(ready, tmp_path, settings):
 
 def test_bill_payments_csv_neutralizes_formulas_and_refuses_long_periods(ready):
     supplier = new_supplier(ready, name="=SUM(A1:A2) Ltda")
-    today = timezone.localdate()
     (bill,) = new_bill(ready, supplier, amount=10000)
     with ready.as_user(ready.a.finance) as actor:
         service_pay = FinanceService().pay_bill(
@@ -144,8 +144,9 @@ def test_bill_payments_csv_neutralizes_formulas_and_refuses_long_periods(ready):
             idempotency_key="p-csv",
         )
         assert service_pay.amount == 10000
+    paid_day = service_pay.paid_on.isoformat()
     finance = client_for(ready.a.finance)
-    period = f"start={today.isoformat()}&end={today.isoformat()}"
+    period = f"start={paid_day}&end={paid_day}"
     csv = finance.get(url(ready, "bill_payments_report_csv") + "?" + period)
     assert csv.status_code == 200
     assert "'=SUM(A1:A2) Ltda" in csv.content.decode("utf-8")
@@ -178,7 +179,7 @@ def test_recurrence_page_generates_and_the_reports_link_and_export(ready):
     assert "Vencem em até 7 dias" in report and "R$" in report
     with ready.as_user(ready.a.finance) as actor:
         (bill,) = FinanceService().bills(actor=actor).items
-        FinanceService().pay_bill(
+        payment = FinanceService().pay_bill(
             actor=actor,
             bill_id=bill.sysid,
             method="bank_transfer",
@@ -186,13 +187,12 @@ def test_recurrence_page_generates_and_the_reports_link_and_export(ready):
             expected_revision=bill.revision,
             idempotency_key="pay",
         )
-    period = f"start={today.isoformat()}&end={today.isoformat()}"
+    paid_day = payment.paid_on.isoformat()
+    period = f"start={paid_day}&end={paid_day}"
     page = finance.get(url(ready, "bill_payments_report") + "?" + period).content.decode()
     assert bill.code in page and "Transferência" in page
     csv = finance.get(url(ready, "bill_payments_report_csv") + "?" + period)
-    assert (
-        csv["Content-Disposition"] == f'attachment; filename="pagamentos-{today.isoformat()}-a-{today.isoformat()}.csv"'
-    )
+    assert csv["Content-Disposition"] == f'attachment; filename="pagamentos-{paid_day}-a-{paid_day}.csv"'
     body = csv.content.decode("utf-8")
     assert body.startswith("﻿Pago em;") and bill.code in body and "3000,00" in body.replace(".", "")
     assert finance.get(url(ready, "bill_payments_report") + "?start=2026-01-10&end=2026-01-01").status_code == 400
