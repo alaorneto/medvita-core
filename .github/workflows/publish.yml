@@ -8,14 +8,18 @@
 # isso este roda quando "Versão e release" termina (workflow_run) e publica a release mais nova que
 # ainda não tem os pacotes (#49). Sem a chave configurada, o disparo automático avisa e não falha; a
 # execução manual (uma tag antiga, ou de novo depois de uma falha) falha. O núcleo instalado é o que a
-# própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época.
+# própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época; o índice é montado
+# e validado com o núcleo de SKELETON_REF deste arquivo, num ambiente à parte, porque o índice acumulado
+# tem o formato de agora (#257).
 #
-# Fonte GitHub do núcleo (#171, #243): o agente lê o anexo skeleton-index.json da release mais
-# recente e baixa cada pacote da release que a entrada aponta (artifact "<tag>/<arquivo>"). A partir
-# da versão com suite.json, o índice sai no formato 3 (catalog_version: 3) declarando a suíte
+# Fonte GitHub do núcleo (#171, #243): o agente lê o anexo skeleton-index.json da release marcada
+# Latest no GitHub (/releases/latest) e baixa cada pacote da release que a entrada aponta (artifact
+# "<tag>/<arquivo>"). A partir da versão com suite.json, o índice sai no formato 3 (catalog_version: 3) declarando a suíte
 # io.medvita.core (--suite suite.json), que exige agente do núcleo >= 0.17.0. Por isso o índice é
-# acumulado (--previous, o da release mais recente que já tem um, preservando entradas e suítes) e
-# vai sempre para a release mais recente. Uma versão publicada não muda: numa tag que já tem pacotes,
+# acumulado (--previous, o da release Latest ou, se ela não tiver, o mais novo que existe, preservando
+# entradas e suítes) e vai sempre para a release Latest. Uma versão de manutenção (v0.5.2 depois da
+# v0.8.0, #257) é a release criada por último, mas não a Latest: os pacotes vão para ela e o índice
+# continua na Latest. Uma versão publicada não muda: numa tag que já tem pacotes,
 # eles são baixados, validados e indexados, nunca montados de novo. O índice vale 120 dias e é
 # renovado todo mês (schedule, ou a execução manual sem tag), com geração maior e as mesmas entradas
 # e suítes.
@@ -65,13 +69,17 @@ jobs:
           ASKED: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
-          latest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          # newest: a release final criada por último (a que "Versão e release" acabou de criar, inclusive
+          # uma versão de manutenção). latest: a marcada Latest no GitHub, a que o agente lê (#257).
+          newest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          latest="$(gh api "repos/${GH_REPO}/releases/latest" --jq '.tag_name // ""' 2>/dev/null || true)"
+          latest="${latest:-${newest}}"
           tag="${ASKED}"
           mode="publish"
           if [ "${EVENT}" = "schedule" ] || { [ "${EVENT}" = "workflow_dispatch" ] && [ -z "${tag}" ]; }; then
             mode="renew"; tag="${latest}"
           elif [ "${EVENT}" = "workflow_run" ]; then
-            tag="${latest}"
+            tag="${newest}"
             if [ -z "${tag}" ] || gh release view "${tag}" --json assets --jq '.assets[].name' | grep -q '\.skapp$'; then
               echo "Nenhuma release nova sem pacotes."; tag=""
             fi
@@ -84,7 +92,7 @@ jobs:
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
           echo "latest=${latest}" >> "${GITHUB_OUTPUT}"
           echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
-          echo "Modo ${mode}, tag ${tag:-nenhuma}, release mais recente ${latest:-nenhuma}."
+          echo "Modo ${mode}, tag ${tag:-nenhuma}, release Latest ${latest:-nenhuma}."
       - if: steps.tag.outputs.tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -102,18 +110,29 @@ jobs:
           echo "Núcleo da tag: ${ref:-${SKELETON_REF}}"
           python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${ref:-${SKELETON_REF}}"
       - if: steps.tag.outputs.tag != ''
+        name: Núcleo do índice
+        run: |
+          set -euo pipefail
+          # O índice acumulado tem o formato de agora: monta e valida com o núcleo de SKELETON_REF deste
+          # arquivo, num ambiente à parte do núcleo da tag (#257).
+          python -m venv "${RUNNER_TEMP}/index-core"
+          "${RUNNER_TEMP}/index-core/bin/python" -m pip install --quiet "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${SKELETON_REF}"
+          echo "INDEX_PYTHON=${RUNNER_TEMP}/index-core/bin/python" >> "${GITHUB_ENV}"
+      - if: steps.tag.outputs.tag != ''
         name: Pacotes já publicados e índice anterior
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.tag.outputs.tag }}
+          LATEST: ${{ steps.tag.outputs.latest }}
         run: |
           set -euo pipefail
           mkdir -p published previous
           gh release download "${TAG}" --pattern '*.skapp' --pattern 'medvita-theme-*.zip' --dir published 2>/dev/null \
             || echo "A release ${TAG} ainda não tem pacotes."
-          # O índice que o agente lê é o da release mais recente; o anterior é o mais novo que existe.
-          for release in $(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '.[].tagName'); do
+          # O índice que o agente lê é o da release Latest; o anterior é o dela ou, se ela não tiver, o mais
+          # novo que existe.
+          for release in ${LATEST} $(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '.[].tagName'); do
             if gh release download "${release}" --pattern "${INDEX}" --dir previous 2>/dev/null; then
               echo "Índice anterior: ${release}."; break
             fi
@@ -169,13 +188,13 @@ jobs:
               suite_args=(--suite suite.json)
             fi
           fi
-          python -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
+          "${INDEX_PYTHON}" -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
             --trust-store dist/trust.json --publisher "${PUBLISHER}" \
             --expires-at "$(date -u -d "+${INDEX_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)" --generation "$(date -u +%s)" \
             --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${suite_args[@]}" "${artifacts[@]}"
           rm -f "${key}"
-          python -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
-          python - "dist/${INDEX}" "${MODE}" "${TAG#v}" <<'PY'
+          "${INDEX_PYTHON}" -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
+          "${INDEX_PYTHON}" - "dist/${INDEX}" "${MODE}" "${TAG#v}" <<'PY'
           import json, os, sys
           catalog = json.load(open(sys.argv[1]))["catalog"]
           mode, version = sys.argv[2], sys.argv[3]
