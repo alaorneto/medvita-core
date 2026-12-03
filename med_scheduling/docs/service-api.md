@@ -1,6 +1,6 @@
 # API de serviços: Agenda médica
 
-Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/service-api.md).
+Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -146,11 +146,11 @@ The health plan cards a booking of the patient on ``day`` may be paid by (#207),
 
 #### `calendar_pages(*, actor, calendar_id) -> CalendarPages`
 
-Where the core shows a calendar and gives the person their subscription link to it.
+Deprecated (#245): the core calendar has no member pages any more; use ``export_calendar`` and ``issue_calendar_link``.
 
 - **Autorização:** leitura do calendário no núcleo, que é a da agenda no calendário de uma agenda.
 - **Erros:** NotFound para calendário inexistente, ilegível ou de outra organização; Unavailable com a agenda do núcleo desativada.
-- **Efeitos:** nenhum.
+- **Efeitos:** nenhum (emite ``DeprecationWarning``).
 
 #### `calendars(*, actor) -> tuple[CalendarEntry, ...]`
 
@@ -263,6 +263,22 @@ Take a return out of the queue without booking it (#203), with the reason, with 
 - **Autorização:** alteração na agenda do pedido.
 - **Erros:** NotFound; InvalidInput sem motivo ou com motivo de mais de 200 caracteres; Conflict("stale_revision", "invalid_transition" para pedido que não está aberto).
 - **Efeitos:** grava a situação e o motivo; nenhum evento.
+
+#### `export_calendar(*, actor, calendar_id, busy_only=False) -> str`
+
+The calendar as iCalendar (RFC 5545) text (``text/calendar``, UTF-8) (#245).
+
+- **Autorização:** leitura do calendário na organização atual.
+- **Erros:** NotFound para calendário inexistente, ilegível ou de outra organização; InvalidInput para ``calendar_id`` inválido ou ``busy_only`` não booleano; Unavailable com a agenda do núcleo desativada.
+- **Efeitos:** nenhum.
+
+#### `issue_calendar_link(*, actor, calendar_id) -> CalendarFeedLink`
+
+Issue the actor's own subscription link to one calendar, valid for a year (#245).
+
+- **Autorização:** a própria pessoa autenticada, que lê o calendário; política de MFA do núcleo.
+- **Erros:** NotFound para calendário inexistente, ilegível ou de outra organização; Forbidden para conta de serviço, sem MFA exigida pela política ou quando a requisição vem de um token; InvalidInput para ``calendar_id`` inválido; Unavailable com a agenda do núcleo desativada.
+- **Efeitos:** grava o token no núcleo (só o digest do segredo) na transação do chamador.
 
 #### `mark_no_show(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
@@ -725,9 +741,18 @@ A calendar of the core the actor reads, as the schedules page lists it.
 | `is_managed` | `bool` |
 | `writable` | `bool` |
 
+### `CalendarFeedLink`
+
+A subscription address to one calendar (#245), shown once and never stored or logged.
+
+| Campo | Tipo |
+|---|---|
+| `path` | `str` |
+| `expires_at` | `datetime` |
+
 ### `CalendarPages`
 
-Where the core shows a calendar: paths relative to the organization.
+Deprecated (#245): the core calendar has no member pages any more.
 
 | Campo | Tipo |
 |---|---|
@@ -1078,7 +1103,7 @@ Payload: `code`, `schedule`, `patient` (o `sysid`, em texto), `appointment_type`
 
 ## Encaixe da consulta
 
-A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.18.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|

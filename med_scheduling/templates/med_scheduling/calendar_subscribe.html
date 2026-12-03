@@ -1,0 +1,28 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons %}{% block title %}{% translate "Assinar no celular" %} · {{ entry.name }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}">{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{{ back_url }}">{% if entry.schedule_id %}{{ entry.name }}{% else %}{% translate "Agendas" %}{% endif %}</a></p><h1>{% translate "Assinar no celular" %}</h1><p class="page-description">{{ entry.name }}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{{ ics_url }}">{% translate "Baixar .ics" %}</a><a class="btn btn-secondary" href="{{ ics_busy_url }}">{% translate "Baixar só ocupado (.ics)" %}</a><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Voltar" %}</a></nav></div>
+{% include "med_scheduling/_nav.html" %}
+{% if error %}<div class="message error mb-6" role="alert">{% include "skeleton/web/components/icon.html" with name="warning" %}<p>{{ error }}</p></div>{% endif %}
+{% if url %}
+<section class="card max-w-3xl mb-6" aria-labelledby="feed-link-heading">
+<h2 id="feed-link-heading">{% translate "Seu link de assinatura" %}</h2>
+<p class="helptext mb-4">{% translate "Copie o endereço abaixo e cole no aplicativo de calendário do celular (assinar calendário por URL). Ele só é mostrado agora: depois que sair desta página, gere um novo se precisar." %}</p>
+<div class="field mb-4"><label for="calendar-feed-url">{% translate "Endereço do calendário" %}</label><input id="calendar-feed-url" type="url" value="{{ url }}" readonly autocomplete="off" spellcheck="false"></div>
+<dl class="meta-list mb-4"><dt>{% translate "Validade" %}</dt><dd>{{ expires_at|moment }}</dd></dl>
+<p class="helptext">{% translate "Não repasse este endereço: quem o tiver lê este calendário como você. Para revogar antes do prazo, abra Tokens de API na sua conta. Se você deixar de ler a agenda, o link para de trazer os eventos automaticamente." %}</p>
+</section>
+{% else %}
+<section class="card max-w-3xl mb-6" aria-labelledby="subscribe-info-heading">
+<h2 id="subscribe-info-heading">{% translate "Como funciona o link" %}</h2>
+<p class="mb-4">{% translate "O link de assinatura traz no aplicativo de calendário do celular só os eventos deste calendário: tipo e código da consulta, contagem da ordem de chegada e bloqueios, nunca o nome ou os dados do paciente." %}</p>
+<ul class="mb-4">
+<li>{% translate "O link é pessoal e só é exibido uma vez; o sistema guarda apenas o resumo criptográfico dele." %}</li>
+<li>{% translate "Vale por 1 ano e acompanha o seu acesso: se você deixar de ler a agenda, o aplicativo para de receber os eventos na próxima atualização." %}</li>
+<li>{% translate "Você pode revogar o link a qualquer momento em Tokens de API na sua conta." %}</li>
+</ul>
+<form method="post" action="{% url 'med_scheduling:calendar-subscribe' organization_id entry.calendar_id %}">{% csrf_token %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Gerar link de assinatura" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Voltar" %}</a></div></form>
+</section>
+{% endif %}
+{% endblock %}

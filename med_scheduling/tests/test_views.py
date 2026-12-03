@@ -1549,34 +1549,40 @@ def test_the_council_by_region_on_the_settings_page(ready, subtests):
 
 
 def test_each_calendar_has_its_own_subscription_link(ready, subtests):
-    organization = ready.org_a.pk
     calendar = ready.schedule.calendar_id
     subscribe = url(ready, "calendar-subscribe", calendar)
-    page = reverse("skeleton_calendar:calendar-link", args=(organization, calendar))
     reception, doctor = client_for(ready.a.reception), client_for(ready.a.doctor)
     appointment = book(ready, 9, notes="queixa sigilosa")
     with subtests.test("on the page of the schedule"):
         html = assert_safe(reception.get(url(ready, "schedule", ready.schedule.sysid)))
         assert subscribe in html and "Assinar no celular" in html
-    with subtests.test("it leads to the page of the core that gives the link of that calendar"):
+    with subtests.test("GET explains the link without issuing any, with no-store"):
         response = reception.get(subscribe)
-        assert (response.status_code, response["Location"]) == (302, page)
-        assert reception.get(page).status_code == 200
-        assert reception.post(subscribe).status_code == 405
+        html = assert_safe(response)
+        assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+        assert "Gerar link de assinatura" in html and not response.context["url"]
+    with subtests.test("POST without CSRF is refused"):
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(ready.a.reception)
+        assert csrf_client.post(subscribe).status_code == 403
     with subtests.test("who does not read the schedule sees no link and gets a 404"):
         finance = client_for(ready.a.finance)
         assert finance.get(subscribe).status_code == 404
+        assert finance.post(subscribe).status_code == 404
         assert finance.get(url(ready, "schedule", ready.schedule.sysid)).status_code == 404
         assert subscribe not in assert_safe(finance.get(url(ready, "schedules")))
     with subtests.test("organization B gets a 404 for a calendar of A"):
         other = client_for(ready.b.admin)
-        assert other.get(url(ready, "calendar-subscribe", calendar, organization=ready.org_b)).status_code == 404
-    # The link is made by the core, on its page: the app never sees it. Each person has their own.
+        other_url = url(ready, "calendar-subscribe", calendar, organization=ready.org_b)
+        assert other.get(other_url).status_code == 404
+        assert other.post(other_url).status_code == 404
+    # Each person issues their own link on POST; the app shows it once with no-store and never stores it.
     links = {}
     for name, client in (("doctor", doctor), ("reception", reception)):
-        issued = client.post(page)
-        assert issued.status_code == 201
+        issued = client.post(subscribe)
+        assert issued.status_code == 201 and "no-store" in issued["Cache-Control"]
         links[name] = issued.context["url"]
+        assert links[name] in issued.content.decode()
     with subtests.test("the owner of the schedule reads the kind and the code, never the patient"):
         feed = Client().get(links["doctor"])
         assert feed.status_code == 200 and feed["Content-Type"].startswith("text/calendar")
@@ -1600,12 +1606,12 @@ def test_each_calendar_has_its_own_subscription_link(ready, subtests):
         assert Client().get(links["doctor"]).status_code == 200
 
 
-def test_the_core_pages_leave_the_calendar_of_a_schedule_to_the_schedule(ready, subtests, monkeypatch):
+def test_the_core_service_leaves_the_calendar_of_a_schedule_to_the_schedule(ready, subtests, monkeypatch):
     from skeleton.contrib.calendar.service_api import CalendarService
+    from skeleton.service_api import Conflict
 
     from .. import calendar_bridge
 
-    organization = ready.org_a.pk
     admin = client_for(ready.a.admin)
 
     def unmarked(actor, *, schedule_id, idempotency_key, **values):
@@ -1614,12 +1620,23 @@ def test_the_core_pages_leave_the_calendar_of_a_schedule_to_the_schedule(ready, 
         )
         return created.sysid
 
-    def core(name, calendar_id):
-        return reverse(f"skeleton_calendar:{name}", args=(organization, calendar_id))
-
-    with subtests.test("the pages of the core refuse to rename, share or delete it"):
-        for name in ("calendar-rename", "calendar-sharing", "calendar-delete"):
-            assert admin.post(core(name, ready.schedule.calendar_id), {"name": "Outro"}).status_code == 409, name
+    with subtests.test("the core calendar service refuses to rename, share or delete a managed calendar"):
+        with ready.as_user(ready.a.admin) as actor:
+            calendars = {item.sysid: item for item in CalendarService().calendars(actor=actor)}
+            cal = calendars[ready.schedule.calendar_id]
+            with pytest.raises(Conflict) as err:
+                CalendarService().rename_calendar(
+                    actor=actor, calendar_id=cal.sysid, name="Outro", expected_revision=cal.revision
+                )
+            assert err.value.code == "managed_calendar"
+            with pytest.raises(Conflict) as err:
+                CalendarService().set_calendar_sharing(
+                    actor=actor, calendar_id=cal.sysid, expected_revision=cal.revision
+                )
+            assert err.value.code == "managed_calendar"
+            with pytest.raises(Conflict) as err:
+                CalendarService().delete_calendar(actor=actor, calendar_id=cal.sysid, expected_revision=cal.revision)
+            assert err.value.code == "managed_calendar"
         with ready.as_user(ready.a.reception) as actor:
             (entry,) = SchedulingService().calendars(actor=actor)
         assert entry.name == "Agenda da Dra. Ana"
@@ -1655,30 +1672,48 @@ def test_the_core_pages_leave_the_calendar_of_a_schedule_to_the_schedule(ready, 
 
 
 def test_the_schedules_page_lists_the_calendars_the_person_reads(ready, subtests):
-    organization = ready.org_a.pk
+    from skeleton.contrib.calendar.service_api import CalendarService
+
     reception = client_for(ready.a.reception)
-    ics = reverse("skeleton_calendar:calendar-ics", args=(organization, ready.schedule.calendar_id))
-    with subtests.test("the schedules, with the ways out of the core calendar"):
+    ics = url(ready, "calendar-ics", ready.schedule.calendar_id)
+    with subtests.test("the schedules, with this app's download and subscription links only"):
         html = assert_safe(reception.get(url(ready, "schedules")))
         section = html[html.index('id="calendars-heading"') :]
         assert "Agendas de atendimento" in section and url(ready, "schedule", ready.schedule.sysid) in section
-        assert ics in section and reverse("skeleton_calendar:home", args=(organization,)) in section
+        assert ics in section
         assert url(ready, "calendar-subscribe", ready.schedule.calendar_id) in section
-        assert reverse("skeleton_calendar:calendars", args=(organization,)) in section
-        # The link is one per calendar: the personal feed, which joins every calendar, is not offered here.
-        assert reverse("skeleton_calendar_me:feed-token") not in section and "só daquele calendário" in section
+        assert "Abrir o calendário" not in section and "Calendários compartilhados" not in section
+        assert "só daquele calendário" in section
         assert "Vincular à agenda médica" not in html
         assert "valem só para as agendas de atendimento" in section
         assert "Outros calendários" not in section and "Maria" not in html
-    with subtests.test("the other calendars apart, after the first visit to the core calendar"):
-        assert reception.get(reverse("skeleton_calendar:home", args=(organization,))).status_code == 200
+    with subtests.test("the other calendars apart, when the person has a personal calendar"):
+        with ready.as_user(ready.a.reception) as actor:
+            CalendarService().my_calendars(actor=actor)
         section = assert_safe(reception.get(url(ready, "schedules")))
         section = section[section.index('id="calendars-heading"') :]
         assert "Outros calendários" in section and "Seu calendário" in section
-    with subtests.test("the download is of that calendar, for who reads it"):
+    with subtests.test(
+        "the download is of that calendar, matches core export, supports busy=1 and rejects invalid busy"
+    ):
+        appointment = book(ready, 10)
         response = reception.get(ics)
         assert response.status_code == 200 and response["Content-Type"].startswith("text/calendar")
+        assert "attachment" in response["Content-Disposition"] and "no-store" in response["Cache-Control"]
+        with ready.as_user(ready.a.reception) as actor:
+            expected = CalendarService().export_calendar(actor=actor, calendar_id=ready.schedule.calendar_id)
+        assert response.content.decode() == expected and f"Consulta · {appointment.code}" in expected
+        busy = reception.get(f"{ics}?busy=1")
+        assert busy.status_code == 200 and "Ocupado" in busy.content.decode()
+        assert f"Consulta · {appointment.code}" not in busy.content.decode()
+        assert reception.get(f"{ics}?busy=sim").status_code == 400
         assert client_for(ready.a.finance).get(ics).status_code == 404
+        assert (
+            client_for(ready.b.admin)
+            .get(url(ready, "calendar-ics", ready.schedule.calendar_id, organization=ready.org_b))
+            .status_code
+            == 404
+        )
     with subtests.test("who reads no schedule sees no calendar of one"):
         html = assert_safe(client_for(ready.a.finance).get(url(ready, "schedules")))
         assert "Agenda da Dra. Ana" not in html and "Agendas de atendimento" not in html

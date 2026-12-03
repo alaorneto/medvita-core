@@ -191,18 +191,26 @@ def test_the_calendar_of_a_schedule_is_managed_by_the_app(ready, subtests, monke
         assert old.calendar_id in calendar_ids(ready, ready.a.finance)
 
 
-def test_calendar_pages_point_at_the_core_for_who_reads_the_calendar(ready, subtests):
+def test_calendar_pages_are_deprecated_and_keep_authorization(ready, subtests):
     calendar = ready.schedule.calendar_id
-    with subtests.test("the page of the calendar and the one of its subscription link"):
-        with ready.as_user(ready.a.reception) as actor:
+    with subtests.test("returns schedule path, empty subscription_path and emits DeprecationWarning"):
+        with ready.as_user(ready.a.reception) as actor, pytest.warns(DeprecationWarning, match="calendar_pages"):
             pages = service().calendar_pages(actor=actor, calendar_id=calendar)
-        assert pages.calendar_path == f"apps/skeleton_calendar/calendars/{calendar}/"
-        assert pages.subscription_path == f"apps/skeleton_calendar/calendars/{calendar}/link/"
+        assert pages.calendar_path == f"apps/med_scheduling/schedules/{ready.schedule.sysid}/"
+        assert pages.subscription_path == ""
     with subtests.test("who does not read the schedule"):
-        with ready.as_user(ready.a.finance) as actor, pytest.raises(NotFound):
+        with (
+            ready.as_user(ready.a.finance) as actor,
+            pytest.warns(DeprecationWarning),
+            pytest.raises(NotFound),
+        ):
             service().calendar_pages(actor=actor, calendar_id=calendar)
     with subtests.test("organization B"):
-        with ready.as_user(ready.b.admin, ready.b.organization) as actor, pytest.raises(NotFound):
+        with (
+            ready.as_user(ready.b.admin, ready.b.organization) as actor,
+            pytest.warns(DeprecationWarning),
+            pytest.raises(NotFound),
+        ):
             service().calendar_pages(actor=actor, calendar_id=calendar)
     with subtests.test("who loses the schedule loses the page, on the next request"):
         with as_admin(ready) as admin:
@@ -213,8 +221,43 @@ def test_calendar_pages_point_at_the_core_for_who_reads_the_calendar(ready, subt
                 reader_group_ids=(),
                 expected_revision=ready.schedule.revision,
             )
-        with ready.as_user(ready.a.reception) as actor, pytest.raises(NotFound):
+        with (
+            ready.as_user(ready.a.reception) as actor,
+            pytest.warns(DeprecationWarning),
+            pytest.raises(NotFound),
+        ):
             service().calendar_pages(actor=actor, calendar_id=calendar)
+
+
+def test_export_calendar_and_issue_calendar_link_follow_calendar_access(ready, subtests):
+    from skeleton.contrib.calendar.service_api import CalendarService
+
+    calendar = ready.schedule.calendar_id
+    with subtests.test("export_calendar matches the core export and rejects non-bool busy_only"):
+        with ready.as_user(ready.a.reception) as actor:
+            exported = service().export_calendar(actor=actor, calendar_id=calendar)
+            core_exported = CalendarService().export_calendar(actor=actor, calendar_id=calendar)
+            busy = service().export_calendar(actor=actor, calendar_id=calendar, busy_only=True)
+            with pytest.raises(InvalidInput):
+                service().export_calendar(actor=actor, calendar_id=calendar, busy_only="1")  # type: ignore[arg-type]
+        assert exported == core_exported and "BEGIN:VCALENDAR" in exported
+        assert "BEGIN:VCALENDAR" in busy
+    with subtests.test("issue_calendar_link returns a one-calendar feed path and expiry"):
+        with ready.as_user(ready.a.reception) as actor:
+            link = service().issue_calendar_link(actor=actor, calendar_id=calendar)
+        assert link.path.startswith("/me/apps/skeleton_calendar/") and link.expires_at is not None
+    with subtests.test("who does not read the calendar gets NotFound on both"):
+        with ready.as_user(ready.a.finance) as actor:
+            with pytest.raises(NotFound):
+                service().export_calendar(actor=actor, calendar_id=calendar)
+            with pytest.raises(NotFound):
+                service().issue_calendar_link(actor=actor, calendar_id=calendar)
+    with subtests.test("organization B gets NotFound on both"):
+        with ready.as_user(ready.b.admin, ready.b.organization) as actor:
+            with pytest.raises(NotFound):
+                service().export_calendar(actor=actor, calendar_id=calendar)
+            with pytest.raises(NotFound):
+                service().issue_calendar_link(actor=actor, calendar_id=calendar)
 
 
 def test_set_schedule_access_mirrors_the_calendar(ready):

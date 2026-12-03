@@ -5,10 +5,11 @@ there as managed events. A projected title names the kind of appointment and its
 patient: the calendar shows "Ocupado" to everyone but the owner and the organizer anyway. A walk-in
 session is one event that says how many patients it has, instead of one event per appointment.
 
-The calendar of a schedule is marked in the core as managed by this app: the pages of the core
-calendar do not rename, share nor delete it, so its access changes only with the schedule. The
-subscription link of a calendar is made, kept and checked by the core; here there is only the
-path of the page that gives it.
+The calendar of a schedule is marked in the core as managed by this app: the core calendar has
+no member pages, and its service refuses to rename, share or delete a managed calendar, so its
+access changes only with the schedule. Exporting the ``.ics`` and issuing a subscription link
+happen through ``CalendarService``: the core keeps only the token digest and checks access on
+every feed request; this app never stores the token.
 """
 
 from __future__ import annotations
@@ -68,8 +69,18 @@ def claim_calendar(actor: Any, *, calendar_id: UUID, schedule_id: UUID, expected
 
 
 def calendar_links(actor: Any, calendar_id: UUID) -> Any:
-    """The paths of the page of a calendar and of its subscription page, relative to the organization."""
+    """Deprecated (#245): kept only for ``SchedulingService.calendar_pages``; use ``export_calendar``/``issue_calendar_link``."""
     return CalendarService().calendar_links(actor=actor, calendar_id=calendar_id)
+
+
+def export_calendar(actor: Any, calendar_id: UUID, *, busy_only: bool = False) -> str:
+    """The calendar as iCalendar (RFC 5545) text, masked for the actor by the core."""
+    return CalendarService().export_calendar(actor=actor, calendar_id=calendar_id, busy_only=busy_only)
+
+
+def issue_calendar_link(actor: Any, calendar_id: UUID) -> Any:
+    """Issue a one-calendar subscription link for the actor; the core keeps only the token digest."""
+    return CalendarService().issue_calendar_link(actor=actor, calendar_id=calendar_id)
 
 
 def readable_calendars(actor: Any) -> tuple[Any, ...]:
