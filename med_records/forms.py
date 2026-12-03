@@ -446,11 +446,33 @@ class TemplateForm(PrivateForm):
         widget=forms.Textarea(attrs={"rows": 6}),
         help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
     )
-    personal = forms.BooleanField(label=_("Só para mim"), required=False)
 
     def __init__(self, *args, kinds=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["document_kind"].choices = [(item.code, str(item.label)) for item in kinds]
+
+
+class TemplateEditForm(PrivateForm):
+    """A template of the clinic, changed in its own page (#240): the text only for a document's template."""
+
+    name = forms.CharField(label=_("Nome"), max_length=120)
+    specialty = forms.CharField(label=_("Especialidade"), max_length=80, required=False)
+    body = forms.CharField(
+        label=_("Texto"),
+        widget=forms.Textarea(attrs={"rows": 6}),
+        help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
+    )
+
+    def __init__(self, *args, document: bool = True, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not document:
+            del self.fields["body"]  # The sections of an encounter's template come from the editor of a draft.
+
+
+class ArchiveNameForm(forms.Form):
+    """The name of a clinical archive (#219, #240): never a chart, never clinical content."""
+
+    name = forms.CharField(label=_("Nome do arquivo"), max_length=120)
 
 
 # The keys of the lab catalog services whose field has another name on the catalog page (#186).

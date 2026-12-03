@@ -510,6 +510,30 @@ class PriceForm(forms.Form):
     sections = ((None, (("code", 3), ("description", 6), ("amount", 3))),)
 
 
+class SetupPricesForm(forms.Form):
+    """The step "Preços" of the clinic setup (#242): one amount per billing code of the agenda still unpriced.
+
+    ``codes`` are pairs (billing code, name of the appointment type); each becomes a field
+    ``price_<n>`` labelled with the type's name. The step asks for all of them: the clinic is
+    ready to charge only when every private appointment type has its price.
+    """
+
+    def __init__(self, *args: Any, codes: tuple[tuple[str, str], ...] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.codes = {f"price_{index}": item for index, item in enumerate(codes)}
+        for name, (code, label) in self.codes.items():
+            self.fields[name] = MoneyField(
+                label=label,
+                min_amount=1,
+                help_text=_("Código de cobrança %(code)s. Em reais, como 250,00.") % {"code": code},
+            )
+        self.sections = ((None, tuple((name, 6) for name in self.codes)),)
+
+    def priced(self) -> tuple[tuple[str, tuple[str, str]], ...]:
+        """The field names with their (code, label), in the order shown."""
+        return tuple(self.codes.items())
+
+
 class PriceChangeForm(forms.Form):
     """A new price of an item from a day on (#212); the charges already created keep theirs."""
 
@@ -522,6 +546,14 @@ class PriceChangeForm(forms.Form):
     )
 
     sections = ((None, (("amount", 6), ("valid_from", 6))),)
+
+
+class DeskNameForm(forms.Form):
+    """The name of a cash desk (#239): its own page in Configurações › Financeiro › Caixas."""
+
+    name = forms.CharField(label=_("Nome do caixa"), max_length=120)
+
+    sections = ((None, (("name", 12),)),)
 
 
 # ------------------------------------------------------------------------------ accounts payable

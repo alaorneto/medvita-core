@@ -102,7 +102,10 @@ def test_setup_page_checks_the_profile_groups(clinic):
     groups = clinic.a.groups
     client = Client()
     client.force_login(clinic.a.admin)
-    form = client.get(reverse("med_finance:setup", args=(clinic.org_a.pk,))).context["form"]
+    from .helpers import open_setup_flow
+
+    with open_setup_flow():
+        form = client.get(reverse("med_finance:setup", args=(clinic.org_a.pk,))).context["form"]
     assert set(form["writer_groups"].value()) == {str(groups["reception"]), str(groups["finance"])}
     assert form["price_manager_groups"].value() == [str(groups["finance"])]
     assert not form["reader_groups"].value()  # A reader group would read the cash desk too.

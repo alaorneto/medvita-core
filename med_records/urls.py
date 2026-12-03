@@ -6,13 +6,28 @@ app_name = "med_records"
 urlpatterns = [
     path("", views.home, name="home"),
     path("setup/", views.setup_view, name="setup"),
-    # The card of Configurações → Apps (#182): the core guards this entry with apps.manage, the page it
-    # leads to keeps its own authorization and the app's activation, so declaring the screen changes no page.
-    path("archives/", views.archives_view, name="archives"),
-    path("screens/archives/", views.archives_screen, name="screen_archives"),
-    path("screens/labs/", views.lab_catalog_screen, name="screen_lab_catalog"),
+    # Configurações › Prontuário (#240, docs/interface.md): the screen of the manifest, which the core
+    # guards with apps.manage, leads to the first tab; each tab keeps its own authorization.
+    path("settings/", views.settings_view, name="settings"),
+    path("settings/archives/", views.settings_archives, name="settings_archives"),
+    path("settings/archives/<uuid:archive_id>/", views.settings_archive, name="settings_archive"),
+    path("settings/templates/", views.settings_templates, name="settings_templates"),
+    path("settings/templates/new/", views.settings_template_new, name="settings_template_new"),
+    path("settings/templates/<uuid:template_id>/", views.settings_template, name="settings_template"),
+    path(
+        "settings/templates/<uuid:template_id>/deactivate/",
+        views.settings_template_deactivate,
+        name="settings_template_deactivate",
+    ),
+    path("settings/labs/ranges/", views.settings_lab_ranges, name="settings_lab_ranges"),
+    path("settings/labs/ranges/new/", views.settings_lab_range_new, name="settings_lab_range_new"),
+    path("settings/labs/markers/", views.settings_lab_markers, name="settings_lab_markers"),
+    path("settings/labs/markers/new/", views.settings_lab_marker_new, name="settings_lab_marker_new"),
+    path("settings/labs/panels/", views.settings_lab_panels, name="settings_lab_panels"),
+    path("settings/labs/panels/new/", views.settings_lab_panel_new, name="settings_lab_panel_new"),
+    # The routine: "Meus modelos", the professional's personal templates.
     path("templates/", views.templates_view, name="templates"),
-    path("labs/", views.lab_catalog, name="lab_catalog"),
+    path("templates/new/", views.template_new, name="template_new"),
     path("templates/<uuid:template_id>/deactivate/", views.template_deactivate, name="template_deactivate"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
     path("patients/<uuid:patient_id>/open/", views.chart_open, name="chart_open"),
@@ -22,6 +37,7 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/lab-orders/new/", views.lab_order_new, name="lab_order_new"),
     path("charts/<uuid:chart_id>/lab-results/new/", views.lab_results_new, name="lab_results_new"),
     path("charts/<uuid:chart_id>/lists/", views.lists_view, name="lists"),
+    path("charts/<uuid:chart_id>/lists/<slug:kind>/new/", views.list_add, name="list_add"),
     path("charts/<uuid:chart_id>/lists/<slug:kind>/<uuid:item_id>/end/", views.list_end, name="list_end"),
     path("charts/<uuid:chart_id>/attach/", views.chart_attach, name="chart_attach"),
     path("charts/<uuid:chart_id>/trail/", views.access_log_view, name="access_log"),

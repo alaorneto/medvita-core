@@ -610,45 +610,47 @@ def client_for(user):
     return client
 
 
-def page_url(clinic, organization=None):
+def page_url(clinic, name="settings_lab_ranges", organization=None):
     from django.urls import reverse
 
-    return reverse("med_records:lab_catalog", args=((organization or clinic.org_a).pk,))
+    return reverse(f"med_records:{name}", args=((organization or clinic.org_a).pk,))
 
 
 def range_post(archive, marker, **values):
     data = {
-        "form": "range",
         "archive": str(archive),
         "idempotency_key": "page-range",
-        "range-marker": marker,
-        "range-lab_name": "Laboratório Central",
-        "range-sex": "female",
-        "range-pregnancy": "any",
-        "range-age_min_years": "18",
-        "range-age_max_years": "",
-        "range-low": "20,5",
-        "range-high": "200",
-        "range-label": "Mulher adulta",
+        "marker": marker,
+        "lab_name": "Laboratório Central",
+        "sex": "female",
+        "pregnancy": "any",
+        "age_min_years": "18",
+        "age_max_years": "",
+        "low": "20,5",
+        "high": "200",
+        "label": "Mulher adulta",
     }
-    data.update({f"range-{name}": value for name, value in values.items()})
+    data.update(values)
     return data
 
 
 def test_the_page_records_a_range_of_the_clinic_laboratory(ready):
     archive, ferritin = archive_of(ready), marker_ref(ready, "ferritin")
     doctor = client_for(ready.a.doctor)
-    page = doctor.get(page_url(ready))
-    assert page.status_code == 200 and page["Cache-Control"].startswith("max-age=0")
-    html = page.content.decode()
-    assert "Nova faixa do laboratório" in html and "Ferritina (ng/mL)" in html
-    refused = doctor.post(page_url(ready), range_post(archive, ferritin, low="300"))
+    listing = doctor.get(page_url(ready))
+    assert listing.status_code == 200 and listing["Cache-Control"].startswith("max-age=0")
+    html = listing.content.decode()
+    new_range = page_url(ready, "settings_lab_range_new")
+    assert f'href="{new_range}?archive={archive}"' in html and "Nova faixa" in html and "idempotency_key" not in html
+    page = doctor.get(f"{new_range}?archive={archive}")
+    assert page.status_code == 200 and "Ferritina (ng/mL)" in page.content.decode()
+    refused = doctor.post(new_range, range_post(archive, ferritin, low="300"))
     assert (
         refused.status_code == 400
         and "O limite superior não pode ser menor que o inferior." in refused.content.decode()
     )
-    saved = doctor.post(page_url(ready), range_post(archive, ferritin))
-    assert saved.status_code == 302 and saved["Location"].endswith(f"?archive={archive}")
+    saved = doctor.post(new_range, range_post(archive, ferritin))
+    assert saved.status_code == 302 and saved["Location"] == f"{page_url(ready)}?archive={archive}"
     listed = doctor.get(saved["Location"]).content.decode()
     assert "Laboratório Central" in listed and "20,5 – 200 ng/mL" in listed and "A partir de 18 anos" in listed
     with ready.as_user(ready.a.doctor) as actor:
@@ -657,28 +659,71 @@ def test_the_page_records_a_range_of_the_clinic_laboratory(ready):
         )
     assert (chosen.origin, chosen.low, chosen.age_min_months) == ("archive", "20.5", 216)
     panel = doctor.post(
-        page_url(ready),
+        page_url(ready, "settings_lab_panel_new"),
         {
-            "form": "panel",
             "archive": str(archive),
             "idempotency_key": "page-panel",
-            "panel-code": "ferro_basico",
-            "panel-name": "Ferro básico",
-            "panel-markers": [marker_ref(ready, "iron"), ferritin],
+            "code": "ferro_basico",
+            "name": "Ferro básico",
+            "markers": [marker_ref(ready, "iron"), ferritin],
         },
     )
-    assert panel.status_code == 302
+    assert (
+        panel.status_code == 302 and panel["Location"] == f"{page_url(ready, 'settings_lab_panels')}?archive={archive}"
+    )
     with ready.as_user(ready.a.doctor) as actor:
         (own,) = service().lab_panels(actor=actor, archive_id=archive, own_only=True)
     assert own.marker_refs == (ferritin, marker_ref(ready, "iron")), "the order of the page's list"
+    assert "Ferro básico" in doctor.get(panel["Location"]).content.decode()
+
+
+def test_each_list_of_the_catalog_has_its_own_new_page(ready):
+    """#240: Faixas · Marcadores · Painéis, each a list with "Nova …" and a page of one form."""
+    archive = archive_of(ready)
+    doctor = client_for(ready.a.doctor)
+    for listing, new, button in (
+        ("settings_lab_ranges", "settings_lab_range_new", "Nova faixa"),
+        ("settings_lab_markers", "settings_lab_marker_new", "Novo marcador"),
+        ("settings_lab_panels", "settings_lab_panel_new", "Novo painel"),
+    ):
+        html = doctor.get(page_url(ready, listing)).content.decode()
+        assert button in html and f'href="{page_url(ready, new)}?archive={archive}"' in html, listing
+        assert "idempotency_key" not in html, listing
+        page = doctor.get(page_url(ready, new))
+        assert page.status_code == 200 and page.content.decode().count('name="idempotency_key"') == 1, new
+        refused = doctor.post(page_url(ready, new), {"archive": str(archive), "idempotency_key": f"empty-{new}"})
+        assert refused.status_code == 400 and "errorlist" in refused.content.decode(), new
+    marker = doctor.post(
+        page_url(ready, "settings_lab_marker_new"),
+        {
+            "archive": str(archive),
+            "idempotency_key": "page-marker",
+            "code": "marcador_proprio",
+            "name": "Marcador Próprio",
+            "unit": "ng/mL",
+            "decimals": "1",
+            "category": "other",
+        },
+    )
+    assert marker.status_code == 302 and marker["Location"].startswith(page_url(ready, "settings_lab_markers"))
+    assert "Marcador Próprio" in doctor.get(marker["Location"]).content.decode()
 
 
 def test_the_page_is_closed_to_who_does_not_read_the_archive(ready):
     archive, ferritin = archive_of(ready), marker_ref(ready, "ferritin")
-    assert client_for(ready.a.reception).get(page_url(ready)).status_code == 404
-    assert client_for(ready.a.reception).post(page_url(ready), range_post(archive, ferritin)).status_code == 404
+    reception = client_for(ready.a.reception)
+    for name in (
+        "settings_lab_ranges",
+        "settings_lab_markers",
+        "settings_lab_panels",
+        "settings_lab_range_new",
+        "settings_lab_marker_new",
+        "settings_lab_panel_new",
+    ):
+        assert reception.get(page_url(ready, name)).status_code == 404, name
+    assert reception.post(page_url(ready, "settings_lab_range_new"), range_post(archive, ferritin)).status_code == 404
     assert client_for(ready.b.doctor).get(page_url(ready)).status_code in (403, 404)
-    other = client_for(ready.b.doctor).get(page_url(ready, ready.org_b) + f"?archive={archive}")
+    other = client_for(ready.b.doctor).get(page_url(ready, organization=ready.org_b) + f"?archive={archive}")
     assert other.status_code == 200 and str(archive) not in other.content.decode()
     with ready.as_user(ready.a.doctor) as actor:
         assert service().lab_ranges(actor=actor, archive_id=archive, own_only=True) == ()

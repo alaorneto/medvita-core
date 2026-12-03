@@ -1,12 +1,13 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_patients_labels %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
-{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}"><script src="{% static 'med_patients/med_patients.js' %}" defer></script>{% endblock %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_patients:imports' organization_id %}">{% translate "Importações" %}</a></p><h1>{% translate "Importação de pacientes" %}</h1><p class="page-description">{% translate "enviada em" %} {{ batch.created_at|moment }}{% if batch.finished_at %} · {% translate "encerrada em" %} {{ batch.finished_at|moment }}{% endif %}</p></div></div>
+{% extends "med_patients/patients_settings_page.html" %}{% load i18n skeleton_format med_patients_labels %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_patients:settings-imports' organization_id %}">{% translate "Importações" %}</a>{% endblock %}
+{% block heading %}{% translate "Importação de pacientes" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "enviada em" %} {{ batch.created_at|moment }}{% if batch.finished_at %} · {% translate "encerrada em" %} {{ batch.finished_at|moment }}{% endif %}</p>{% endblock %}
+{% block body %}
 {# The status region: while a job works on the batch, med_patients.js refreshes it as the "Atualizar" link does. #}
 <section id="import-status" class="mb-6" aria-labelledby="import-status-heading"{% if running %} data-import-poll{% endif %}>
 <h2 id="import-status-heading" class="sr-only">{% translate "Andamento" %}</h2>
 <p class="mb-3" role="status" data-import-live>{% with status_label=batch.status|patient_label:"import_status" %}{{ batch.status|patient_state:"import_status"|status_badge:status_label }}{% endwith %}{% if batch.status == "importing" %} · {% blocktranslate with done=processed total=batch.total_rows %}{{ done }} de {{ total }} linhas processadas{% endblocktranslate %}{% endif %}</p>
-{% if running %}<p class="helptext mb-3">{% if batch.status == "validating" %}{% translate "Conferindo as linhas do arquivo." %}{% else %}{% translate "Criando os pacientes, 200 linhas por vez." %}{% endif %} {% translate "A página se atualiza sozinha; se não, use" %} <a href="{% url 'med_patients:import' organization_id batch.sysid %}">{% translate "Atualizar" %}</a>.</p>{% endif %}
+{% if running %}<p class="helptext mb-3">{% if batch.status == "validating" %}{% translate "Conferindo as linhas do arquivo." %}{% else %}{% translate "Criando os pacientes, 200 linhas por vez." %}{% endif %} {% translate "A página se atualiza sozinha; se não, use" %} <a href="{% url 'med_patients:settings-import' organization_id batch.sysid %}">{% translate "Atualizar" %}</a>.</p>{% endif %}
 {% if batch.status == "importing" %}<progress class="import-progress mb-3" max="{{ batch.total_rows }}" value="{{ processed }}" aria-label="{% translate "Linhas processadas" %}">{{ processed }}/{{ batch.total_rows }}</progress>{% endif %}
 <dl class="meta-list">
   <dt>{% translate "Linhas de dados" %}</dt><dd>{{ batch.total_rows }}</dd>
@@ -24,12 +25,12 @@
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Conferir as linhas" %}</button></div></form></section>
 {% endif %}
 {% if batch.status == "validated" %}{% if batch.valid_rows %}
-<form method="post" action="{% url 'med_patients:import-apply' organization_id batch.sysid %}" class="mb-6">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}"><button type="submit" class="btn btn-primary">{% blocktranslate count total=batch.valid_rows %}Importar {{ total }} paciente{% plural %}Importar {{ total }} pacientes{% endblocktranslate %}</button></form>
+<form method="post" action="{% url 'med_patients:settings-import-apply' organization_id batch.sysid %}" class="mb-6">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}"><button type="submit" class="btn btn-primary">{% blocktranslate count total=batch.valid_rows %}Importar {{ total }} paciente{% plural %}Importar {{ total }} pacientes{% endblocktranslate %}</button></form>
 {% else %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhuma linha válida para importar. Confira o relatório e as colunas." %}</div></div>{% endif %}
 {% endif %}
 {% if batch.report %}
 <h2 class="section-heading">{% translate "Relatório" %}</h2>
-<p class="mb-3"><a href="{% url 'med_patients:import-report' organization_id batch.sysid %}">{% translate "Baixar o relatório (CSV)" %}</a></p>
+<p class="mb-3"><a href="{% url 'med_patients:settings-import-report' organization_id batch.sysid %}">{% translate "Baixar o relatório (CSV)" %}</a></p>
 {% with total=batch.report|length %}{% if total > 200 %}<p class="helptext mb-3">{% blocktranslate with total=total %}Mostrando 200 de {{ total }} linhas do relatório. As demais estão no CSV.{% endblocktranslate %}</p>{% endif %}{% endwith %}
 {# table-scroll only: dense report of up to 200 rows, read line number against reason #}
 <div class="table-scroll"><table>

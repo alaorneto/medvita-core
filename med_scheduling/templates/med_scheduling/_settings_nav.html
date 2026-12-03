@@ -1,0 +1,7 @@
+{% load i18n med_icons %}<nav class="link-tabs" aria-label="{% translate "Configuração da agenda médica" %}">
+<a href="{% url 'med_scheduling:settings-practice' organization_id %}"{% if settings_section == "practice" %} aria-current="page"{% endif %}>{% med_icon "configuration" "size-4" %}{% translate "Consultório" %}</a>
+<a href="{% url 'med_scheduling:settings-professionals' organization_id %}"{% if settings_section == "professionals" %} aria-current="page"{% endif %}>{% med_icon "professional" "size-4" %}{% translate "Profissionais" %}</a>
+<a href="{% url 'med_scheduling:settings-rooms' organization_id %}"{% if settings_section == "rooms" %} aria-current="page"{% endif %}>{% med_icon "room" "size-4" %}{% translate "Salas" %}</a>
+<a href="{% url 'med_scheduling:settings-types' organization_id %}"{% if settings_section == "types" %} aria-current="page"{% endif %}>{% med_icon "appointment_type" "size-4" %}{% translate "Tipos de atendimento" %}</a>
+<a href="{% url 'med_scheduling:settings-schedules' organization_id %}"{% if settings_section == "schedules" %} aria-current="page"{% endif %}>{% med_icon "schedule" "size-4" %}{% translate "Agendas" %}</a>
+</nav>

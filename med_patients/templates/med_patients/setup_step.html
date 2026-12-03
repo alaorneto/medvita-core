@@ -1,0 +1,11 @@
+{% extends "med_patients/settings_base.html" %}{% load i18n %}{% comment %}
+A step of the clinic setup assistant (#242, docs/interface.md): the settings menu on the side, the
+trail of the steps (``setup_flow``, from ``PatientService.setup_flow``) and one form. Each app's step
+extends this template and fills ``heading``, ``description`` and ``body``; ``_setup_actions.html``
+draws "Voltar" and "Continuar".
+{% endcomment %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração da clínica" %}{% if setup_flow.current %} · {% blocktranslate with number=setup_flow.current.number total=setup_flow.steps|length %}Passo {{ number }} de {{ total }}{% endblocktranslate %}{% endif %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
+{% include "skeleton/web/components/flow-steps.html" with steps=setup_flow.steps %}
+{% block body %}{% endblock %}
+{% endblock %}

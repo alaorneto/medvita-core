@@ -65,24 +65,14 @@
       "configuration_sections": [],
       "screens": [
         {
-          "id": "archives",
+          "id": "settings",
           "kind": "custom",
-          "label": "Arquivos clínicos",
+          "label": "Prontuário",
           "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
-          "url_name": "med_records:screen_archives"
-        },
-        {
-          "id": "labs",
-          "kind": "custom",
-          "label": "Catálogo de exames",
-          "order": 20,
-          "organization_admin_only": true,
-          "scope": "organization",
-          "section_id": "settings",
-          "url_name": "med_records:screen_lab_catalog"
+          "url_name": "med_records:settings"
         }
       ],
       "sections": [

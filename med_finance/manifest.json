@@ -123,34 +123,14 @@
       "configuration_sections": [],
       "screens": [
         {
-          "id": "desks",
+          "id": "settings",
           "kind": "custom",
-          "label": "Caixa e livro contábil",
+          "label": "Financeiro",
           "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
-          "url_name": "med_finance:screen_desks"
-        },
-        {
-          "id": "prices",
-          "kind": "custom",
-          "label": "Tabela de preços",
-          "order": 20,
-          "organization_admin_only": true,
-          "scope": "organization",
-          "section_id": "settings",
-          "url_name": "med_finance:screen_prices"
-        },
-        {
-          "id": "payables",
-          "kind": "custom",
-          "label": "Contas a pagar",
-          "order": 30,
-          "organization_admin_only": true,
-          "scope": "organization",
-          "section_id": "settings",
-          "url_name": "med_finance:screen_payables"
+          "url_name": "med_finance:settings"
         }
       ],
       "sections": [

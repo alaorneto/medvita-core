@@ -1,13 +1,12 @@
-{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format med_records_labels %}{% block title %}{% translate "Modelos" %} · {{ site_name }}{% endblock %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_records:home' organization_id %}">{% translate "Prontuário" %}</a></p><h1>{% translate "Modelos" %}</h1><p class="page-description">{% translate "Modelos do arquivo e os seus pessoais. Modelos de atendimento nascem do editor de um rascunho." %}</p></div></div>
-<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Modelos" %}</caption>
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Meus modelos" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #240: the professional's personal templates; the clinic's are in Configurações › Prontuário. #}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Prontuário" %}</p><h1>{% translate "Meus modelos" %}</h1><p class="page-description">{% translate "Modelos só seus, que ninguém mais vê. Modelos de atendimento nascem do editor de um rascunho." %}</p></div>
+{% if writable %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_records:template_new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Novo modelo" %}</a></nav>{% endif %}</div>
+{% include "med_records/_nav.html" %}
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Meus modelos" %}</caption>
 <thead><tr><th scope="col">{% translate "Nome" %}</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Especialidade" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
-<tbody>{% for item in templates %}<tr><td data-label="{% translate "Nome" %}"><span class="cell-primary">{{ item.name }}</span>{% if item.personal %} {% translate "Pessoal" as personal_label %}{{ "neutral"|records_marker|marker:personal_label }}{% endif %}</td><td data-label="{% translate "Tipo" %}">{{ item.kind|records_label:"template_kind" }}</td><td data-label="{% translate "Especialidade" %}">{{ item.specialty|default:"—" }}</td>
+<tbody>{% for item in templates %}<tr><td data-label="{% translate "Nome" %}"><span class="cell-primary">{{ item.name }}</span></td><td data-label="{% translate "Tipo" %}">{{ item.kind|records_label:"template_kind" }}</td><td data-label="{% translate "Especialidade" %}">{{ item.specialty|default:"—" }}</td>
 <td class="col-actions" data-label=""><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'med_records:template_deactivate' organization_id item.sysid %}">{% translate "Desativar" %}<span class="sr-only"> {{ item.name }}</span></a></div></td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum modelo.") hint=_("Crie um modelo de documento abaixo ou salve as seções de um atendimento em rascunho.") %}{% endfor %}</tbody></table></div>
-<section class="card max-w-3xl" aria-labelledby="new-heading"><h2 id="new-heading">{% translate "Novo modelo de documento" %}</h2>
-<form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
-{% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar modelo" %}</button></div></form></section>
+{% empty %}{% if writable %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum modelo seu.") hint=_("Crie um modelo de documento em “Novo modelo” ou salve as seções de um atendimento em rascunho só para você.") %}{% else %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum modelo seu.") %}{% endif %}{% endfor %}</tbody></table></div>
 {% endblock %}

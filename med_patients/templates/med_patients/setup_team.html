@@ -1,0 +1,13 @@
+{% extends "med_patients/setup_step.html" %}{% load static i18n med_icons %}{% block title %}{% translate "Equipe" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
+{% block heading %}{% translate "Equipe" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Os grupos da clínica e quem está em cada um. Para liberar os próximos passos, inclua ao menos um profissional em Médico ou Profissional de saúde." %}</p>{% endblock %}
+{% block body %}
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Grupos da equipe" %}</caption>
+<thead><tr><th scope="col">{% translate "Grupo" %}</th><th scope="col">{% translate "Pessoas" %}</th></tr></thead>
+<tbody>{% for row in profile_groups %}<tr><td data-label="{% translate "Grupo" %}"><strong>{{ row.group.name }}</strong></td><td data-label="{% translate "Pessoas" %}">{% if row.members %}{% for person in row.members %}{{ person.display_name }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}<span class="cell-secondary">{% translate "Ninguém ainda" %}</span>{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum grupo de perfil encontrado.") %}{% endfor %}</tbody>
+</table></div>
+<nav class="toolbar mb-6" aria-label="{% translate "Gerenciar equipe" %}"><a class="btn btn-secondary" href="{% url 'web:access-list' organization_id 'memberships' %}">{% translate "Pessoas da organização" %}</a><a class="btn btn-secondary" href="{% url 'web:access-list' organization_id 'group-members' %}">{% translate "Colocar pessoas nos grupos" %}</a>{% if not setup_flow.current.done %}<a class="btn btn-primary" href="{% url 'med_patients:setup-team' organization_id %}">{% translate "Conferir novamente" %}</a>{% endif %}</nav>
+{% if not setup_flow.current.done %}<p class="helptext mb-6">{% translate "Convide ou inclua ao menos um profissional em Médico ou Profissional de saúde nas telas acima e volte aqui para continuar." %}</p>{% endif %}
+{% include "med_patients/_setup_actions.html" %}
+{% endblock %}

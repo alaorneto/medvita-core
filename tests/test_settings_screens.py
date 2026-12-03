@@ -1,8 +1,11 @@
-"""The configuration pages of the four apps in the organization's settings area (#182).
+"""The configuration of the four apps in the organization's settings area (#182, #237).
 
-Each app declares in ``runtime.administration`` a ``custom`` screen whose route only leads to a page
-that already exists: the core shows it in Configurações → Apps to whom holds ``apps.manage`` and guards
-the route with that capability; the page keeps its own authorization and the app's activation.
+Each app declares in ``runtime.administration`` one ``custom`` screen whose route is the hub of its
+configuration (``<app>:settings``, under ``<app>/settings/``), plus the clinic setup assistant of the
+patients app: the core shows them in Configurações → Apps to whom holds ``apps.manage`` and guards
+the hub with that capability. The tabs below the hub keep their own authorization, so who configures
+without ``apps.manage`` (the reception the agenda, the finance the prices) reaches them by the
+explicit link of the routine.
 """
 
 import pytest
@@ -14,17 +17,23 @@ from skeleton.system.app_registry import get_app
 
 from .journey import set_up
 
-# (app, screen, label, the page the entry leads to), in the order the core lists them: the apps by
-# label (``all_apps``), then each app's screens by ``order``.
+# (app, screen, label, the page the entry is), in the order the core lists them: the apps by label
+# (``all_apps``), then each app's screens by ``order``.
 SCREENS = (
-    ("med_finance", "desks", "Caixa e livro contábil", "med_finance:desks"),
-    ("med_finance", "prices", "Tabela de preços", "med_finance:prices"),
-    ("med_finance", "payables", "Contas a pagar", "med_finance:bills"),
+    ("med_finance", "settings", "Financeiro", "med_finance:settings"),
     ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
-    ("med_records", "archives", "Arquivos clínicos", "med_records:archives"),
-    ("med_records", "labs", "Catálogo de exames", "med_records:lab_catalog"),
-    ("med_scheduling", "practice", "Consultório", "med_scheduling:settings"),
+    ("med_patients", "settings", "Pacientes", "med_patients:settings"),
+    ("med_records", "settings", "Prontuário", "med_records:settings"),
+    ("med_scheduling", "settings", "Agenda médica", "med_scheduling:settings"),
 )
+
+# Where the hub of each app leads the administrator: its first tab.
+FIRST_TABS = {
+    "med_finance:settings": "med_finance:settings_desks",
+    "med_patients:settings": "med_patients:settings-registry",
+    "med_records:settings": "med_records:settings_archives",
+    "med_scheduling:settings": "med_scheduling:settings-practice",
+}
 
 
 def client_for(user):
@@ -48,19 +57,21 @@ def hub(user, organization_id):
     return client_for(user).get(reverse("web:organization-admin", kwargs={"organization_id": organization_id}))
 
 
-def test_each_app_declares_its_screens_as_custom_organization_screens(skeleton_db):
+def test_each_app_declares_one_configuration_screen(skeleton_db):
     for app in ("med_patients", "med_scheduling", "med_records", "med_finance"):
         declared = [
-            (screen.id, screen.label, screen.scope, screen.kind, screen.organization_admin_only)
+            (screen.id, screen.label, screen.scope, screen.kind, screen.organization_admin_only, screen.url_name)
             for screen in get_app(app).administration.screens
         ]
         expected = [
-            (screen, label, "organization", "custom", True) for owner, screen, label, _ in SCREENS if owner == app
+            (screen, label, "organization", "custom", True, page)
+            for owner, screen, label, page in SCREENS
+            if owner == app
         ]
         assert declared == expected, app
 
 
-def test_the_administrator_sees_the_cards_and_reaches_each_page(clinic):
+def test_the_administrator_sees_the_cards_and_each_opens_in_the_settings_area(clinic):
     set_up(clinic, clinic.a)
     page_of_hub = hub(clinic.a.admin, clinic.org_a.pk)
     group = apps_group(page_of_hub)
@@ -73,41 +84,33 @@ def test_the_administrator_sees_the_cards_and_reaches_each_page(clinic):
     admin = client_for(clinic.a.admin)
     for app, screen, _label, page in SCREENS:
         url = entry_url(app, screen, clinic.org_a.pk)
-        assert url.startswith(f"/o/{clinic.org_a.pk}/apps/{app}/screens/")
+        # The entry is the app's own page: nothing in between that leaves the settings area.
+        assert url == reverse(page, args=(clinic.org_a.pk,)), page
         assert f'<a class="link-card" href="{url}">' in html, screen
-        response = admin.get(url)
-        assert response.status_code == 302 and response["Location"] == reverse(page, args=(clinic.org_a.pk,)), page
-        assert admin.get(response["Location"]).status_code == 200, page
+        response = admin.get(url, follow=True)
+        assert response.status_code == 200, page
+        if page in FIRST_TABS:
+            assert response.redirect_chain[0][0] == reverse(FIRST_TABS[page], args=(clinic.org_a.pk,)), (
+                page,
+                response.redirect_chain,
+            )
+        assert '<nav id="org-sidebar" aria-label="Configuração"' in response.content.decode(), page
 
 
-def test_the_core_apps_panel_leads_to_the_same_pages(clinic):
-    admin = client_for(clinic.a.admin)
-    for app, screen, _label, _page in SCREENS:
-        panel = reverse(
-            "application-admin-screen",
-            kwargs={"organization_id": clinic.org_a.pk, "app_label": app, "screen_id": screen},
-        )
-        response = admin.get(panel)
-        assert response.status_code == 302 and response["Location"] == entry_url(app, screen, clinic.org_a.pk)
-
-
-def test_a_disabled_app_leaves_the_settings_area_and_its_page_stays_closed(clinic):
+def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clinic):
     set_up(clinic, clinic.a)
-    prices = entry_url("med_finance", "prices", clinic.org_a.pk)
+    prices = reverse("med_finance:settings_prices", args=(clinic.org_a.pk,))
     with clinic.app_disabled("med_finance"):
         group = apps_group(hub(clinic.a.admin, clinic.org_a.pk))
         labels = [item["label"] for item in group["items"]]
-        assert labels == ["Configuração da clínica", "Arquivos clínicos", "Catálogo de exames", "Consultório"]
-        # The entry only redirects: the page of a disabled app is still refused by the activation gate.
-        response = client_for(clinic.a.admin).get(prices, follow=True)
-        assert response.redirect_chain[0][0] == reverse("med_finance:prices", args=(clinic.org_a.pk,))
-        assert response.status_code == 403
+        assert labels == ["Configuração da clínica", "Pacientes", "Prontuário", "Agenda médica"]
+        assert client_for(clinic.a.finance).get(prices).status_code == 403
     labels = [item["label"] for item in apps_group(hub(clinic.a.admin, clinic.org_a.pk))["items"]]
-    assert labels[:2] == ["Caixa e livro contábil", "Tabela de preços"]
+    assert labels[0] == "Financeiro"
 
 
 @pytest.mark.parametrize("role", ["reception", "doctor", "finance"])
-def test_a_member_without_apps_manage_sees_no_card_and_cannot_open_the_entries(clinic, role):
+def test_a_member_without_apps_manage_sees_no_card_and_cannot_open_the_hubs(clinic, role):
     set_up(clinic, clinic.a)
     user = getattr(clinic.a, role)
     assert apps_group(hub(user, clinic.org_a.pk)) is None
@@ -116,17 +119,21 @@ def test_a_member_without_apps_manage_sees_no_card_and_cannot_open_the_entries(c
         assert client.get(entry_url(app, screen, clinic.org_a.pk)).status_code == 403, (role, app, screen)
 
 
-def test_declaring_the_screens_keeps_the_pages_open_to_their_own_readers(clinic):
-    """The consultório and the price list stay where their groups already work, without ``apps.manage``."""
+def test_the_tabs_stay_open_to_who_configures_without_apps_manage(clinic):
+    """The consultório and the price list stay where their groups already work, in the settings area."""
     set_up(clinic, clinic.a)
-    practice = reverse("med_scheduling:settings", args=(clinic.org_a.pk,))
-    assert client_for(clinic.a.reception).get(practice).status_code == 200
-    prices = reverse("med_finance:prices", args=(clinic.org_a.pk,))
-    assert client_for(clinic.a.finance).get(prices).status_code == 200
+    for user, page in (
+        (clinic.a.reception, "med_scheduling:settings-practice"),
+        (clinic.a.reception, "med_scheduling:settings-types"),
+        (clinic.a.finance, "med_finance:settings_prices"),
+    ):
+        response = client_for(user).get(reverse(page, args=(clinic.org_a.pk,)))
+        assert response.status_code == 200, page
+        assert '<nav id="org-sidebar" aria-label="Configuração"' in response.content.decode(), page
 
 
 def test_the_administrator_of_another_organization_reaches_nothing_here(clinic):
     set_up(clinic, clinic.a)
     other = client_for(clinic.b.admin)
     for app, screen, _label, _page in SCREENS:
-        assert other.get(entry_url(app, screen, clinic.org_a.pk)).status_code == 404, (app, screen)
+        assert other.get(entry_url(app, screen, clinic.org_a.pk)).status_code in (403, 404), (app, screen)

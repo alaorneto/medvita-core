@@ -1660,8 +1660,8 @@ class FinanceService(PayablesService, ServiceAPI):
     def managed_desks(self, *, actor: Any) -> tuple[DeskInfo, ...]:
         """The cash desks of the organization for whom manages their access (#219), the default first.
 
-        For the page of what exists, which the card "Caixa e livro contábil" opens once the finance is
-        set up, instead of the first form.
+        For the page of what exists, Configurações › Financeiro › Caixas (#239), opened once the
+        finance is set up, instead of the first form.
         Autorização: a capacidade ``access.manage`` e leitura de cada caixa.
         Erros: Forbidden sem a capacidade.
         Efeitos: nenhum.

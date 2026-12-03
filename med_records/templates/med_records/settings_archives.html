@@ -1,0 +1,12 @@
+{% extends "med_records/settings_page.html" %}{% load i18n skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Arquivos clínicos" %} · {{ site_name }}{% endblock %}
+{# #219, #240: the archives that exist, who reads and writes each one and its name; never a chart or clinical content (#218). Renaming has its own page. #}
+{% block heading %}{% translate "Arquivos clínicos" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Quem lê um arquivo clínico lê os prontuários dele. Você decide quem lê; o conteúdo clínico só abre para quem recebeu a concessão." %}</p>{% endblock %}
+{% block actions %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'web:access-list' organization_id 'record-grants' %}">{% translate "Concessões de registro" %}</a><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'record-grants' %}">{% translate "Conceder acesso" %}</a></nav>{% endblock %}
+{% block body %}
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Arquivos clínicos" %}</caption>
+<thead><tr><th scope="col">{% translate "Arquivo" %}</th><th scope="col">{% translate "Leem e escrevem" %}</th><th scope="col">{% translate "Só leem" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead>
+<tbody>{% for row in rows %}<tr><td data-label="{% translate "Arquivo" %}"><span class="cell-primary">{{ row.archive.name }}{% if row.archive.is_default %} {{ "default"|marker }}{% endif %}</span><span class="cell-secondary">{{ row.archive.kind|records_label:"archive_kind" }}</span></td><td data-label="{% translate "Leem e escrevem" %}">{{ row.writers|join:", "|default:"—" }}</td><td data-label="{% translate "Só leem" %}">{{ row.readers|join:", "|default:"—" }}</td>
+<td class="col-actions" data-label="">{% if row.archive.writable %}<div class="row-actions"><a class="btn btn-secondary btn-sm" href="{% url 'med_records:settings_archive' organization_id row.archive.sysid %}">{% med_action_icon "pencil" "size-4" %}{% translate "Renomear" %}<span class="sr-only"> {{ row.archive.name }}</span></a></div>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="helptext">{% translate "Para dar ou tirar o acesso a um arquivo, use \"Conceder acesso\" ou as concessões de registro: escolha a tabela Arquivos clínicos, o arquivo pelo nome, o grupo ou a pessoa e a ação (ler, alterar)." %}</p>
+{% endblock %}

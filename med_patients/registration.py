@@ -289,14 +289,42 @@ def register_imports() -> None:
 
 
 def register_setup_steps() -> None:
-    """The first step of the clinic setup list: the patient registry."""
+    """The first steps of the clinic setup assistant (#242): the team and the patient registry."""
     from django.utils.translation import gettext_lazy
 
     from .extension import SetupStep, register_setup_step
 
     register_setup_step(
-        SetupStep("med_patients.registry", gettext_lazy("Pacientes"), "med_patients:setup", _has_registry, order=10)
+        SetupStep(
+            "med_patients.team",
+            gettext_lazy("Equipe"),
+            "med_patients:setup-team",
+            _has_clinical_team,
+            order=5,
+        )
     )
+    register_setup_step(
+        SetupStep(
+            "med_patients.registry",
+            gettext_lazy("Cadastro de pacientes"),
+            "med_patients:setup",
+            _has_registry,
+            order=10,
+        )
+    )
+
+
+def _has_clinical_team(*, actor) -> bool:
+    """Done once at least one active member is in Médico or Profissional de saúde (#242)."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.organizations import OrganizationService
+
+    access, org = AccessService(), OrganizationService()
+    for profile_id in ("med_patients.physician", "med_patients.health_professional"):
+        group = access.profile_group(actor=actor, profile_id=profile_id)
+        if group is not None and org.members(actor=actor, group_id=group.sysid, page_size=1).items:
+            return True
+    return False
 
 
 def _has_registry(*, actor) -> bool:

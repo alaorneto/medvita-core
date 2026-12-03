@@ -175,3 +175,20 @@ def save(clinic: Any, encounter: Any, section_type: str, data=(), text: str = ""
             expected_revision=values.pop("expected_revision", encounter.header.revision),
             **values,
         )
+
+
+def open_setup_flow() -> Any:
+    """Open this app's step of the clinic setup assistant without the steps of the other apps before it.
+
+    The assistant keeps the order (#242); a test of this app's setup form patches the flow so the
+    step is not blocked, keeping its authorization (who does not manage the access still gets 404).
+    """
+    from applications.med_patients.service_api import SetupFlow
+
+    original = PatientService.setup_flow
+
+    def unblocked(self: Any, *, actor: Any, current: str = "") -> Any:
+        flow = original(self, actor=actor, current=current)
+        return SetupFlow(flow.steps, None, flow.pending)
+
+    return mock.patch.object(PatientService, "setup_flow", unblocked)

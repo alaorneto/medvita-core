@@ -498,11 +498,11 @@ def _free_items(organization_id: UUID, schedule: Any, day: date, free: Any, zone
 
 
 def _block_url(organization_id: UUID, schedule: Any, day: date) -> str:
-    """Where a day of a schedule is blocked (#138): its "Dias e bloqueios" with the day filled; empty as for a change."""
+    """Where a day of a schedule is blocked (#138, #238): "Bloquear um dia" with the day filled; empty as for a change."""
     if not schedule.writable or day < dj_timezone.localdate():
         return ""
-    return "{}?{}#block-heading".format(
-        reverse("med_scheduling:schedule-days", args=(organization_id, schedule.sysid)),
+    return "{}?{}".format(
+        reverse("med_scheduling:schedule-block", args=(organization_id, schedule.sysid)),
         urlencode({"date": day.isoformat()}),
     )
 
@@ -1010,6 +1010,27 @@ def _not_taken_text(kinds: tuple[Any, ...], kind_id: str, taking: list[Any]) -> 
     }
 
 
+def _book_missing(request: HttpRequest, organization_id: UUID, practice: Any, *, schedules: bool) -> HttpResponse:
+    """Booking without a schedule the person books in, or without a kind to book (#242): what is missing.
+
+    Never a form of empty choices. Who sets the clinic up is sent to the assistant, who configures
+    the practice to its configuration; the others are told whom to ask.
+    """
+    if _manages_access(request):
+        url = reverse("med_patients:clinic_setup", args=(organization_id,))
+        label = gettext("Continuar a configuração da clínica")
+    elif practice.writable:
+        name = "med_scheduling:settings-types" if schedules else "med_scheduling:settings-schedules"
+        url, label = reverse(name, args=(organization_id,)), gettext("Configurar a agenda")
+    else:
+        url, label = "", ""
+    return render(
+        request,
+        "med_scheduling/book_missing.html",
+        _context(request, organization_id, "book", schedules=schedules, action_url=url, action_label=label),
+    )
+
+
 @practice_page
 def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     practice = _practice_or_none(request)
@@ -1046,6 +1067,8 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     # the first that takes the kind of the entry (#204); or else the first of the list.
     writable = [item for item in schedules if item.writable]
     active = _active_kinds(request)
+    if not writable or not active:
+        return _book_missing(request, organization_id, practice, schedules=bool(writable))
     wanted = asked.get("appointment_type", "")
     # From the waitlist the kind is the one of the entry, carried apart in case the field comes empty.
     entry_kind = (wanted or asked.get("entry_kind", "")) if entry_id else ""
@@ -1534,7 +1557,6 @@ def appointment_view(
     organization_id: UUID,
     appointment_id: UUID,
     *,
-    reschedule_form: Any = None,
     status: int = 200,
 ) -> HttpResponse:
     """One appointment: who, with whom, what and when; one main action; the rest under "Alterar" (#131).
@@ -1585,27 +1607,6 @@ def appointment_view(
     can_reschedule = detail.writable and row.status in (
         ("scheduled", "confirmed") if walk_in else ("scheduled", "confirmed", "arrived")
     )
-    move: dict[str, Any] = {}
-    if can_reschedule:
-        day = _reschedule_day(request, row, zone)
-        picked = reschedule_form["slot"].value() or "" if reschedule_form is not None else ""
-        # Another schedule that takes the kind (#206): the move cancels this one and books there.
-        targets = _reschedule_targets(request, row, _all_kinds(request))
-        target = _target_schedule(request, row, targets)
-        plan = _reschedule_plan(request, row, day, zone, picked, target)
-        carried = {"schedule": target} if target != row.schedule_id else {}
-        move = {
-            "day": day,
-            "plan": plan,
-            "submit": _picked_submit(plan or [], gettext("Remarcar")),
-            "days": _day_links(
-                day, dj_timezone.localdate(), carried, _open_days(request, target, day, dj_timezone.localdate())
-            ),
-            "open": reschedule_form is not None or "day" in request.GET or "schedule" in request.GET,
-            "targets": targets,
-            "target": target,
-            "elsewhere": target != row.schedule_id,
-        }
     now = dj_timezone.now()
     undo = (
         detail.writable
@@ -1652,8 +1653,6 @@ def appointment_view(
             registered=registered,
             undo=undo,
             undo_minutes=CHECK_IN_UNDO_MINUTES,
-            reschedule_form=reschedule_form or scheduling_forms.RescheduleForm(initial={"day": move.get("day")}),
-            move=move,
             can_cancel="cancel" in actions_from(row.status) and detail.writable,
             can_reschedule=can_reschedule,
             can_set_priority=can_set_priority,
@@ -1941,52 +1940,92 @@ def _complete_again(request: HttpRequest, organization_id: UUID, appointment_id:
     return confirmation_page(request, confirmation, status=400)
 
 
-@require_POST
 @practice_page
 def appointment_reschedule(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
-    """Move an appointment to a free time, or a walk-in period, chosen in the same picker as the booking (#130).
+    """Move an appointment to a free time, or a walk-in period, on its own page (#130, #238).
 
     The service refuses a time no longer free (``slot_unavailable``) and the page shows the picker again.
     """
+    practice = _practice_or_none(request)
     try:
-        _service().appointment(actor=request.user, appointment_id=appointment_id)
+        detail = _service().appointment(actor=request.user, appointment_id=appointment_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    form = scheduling_forms.RescheduleForm(request.POST)
-
-    def again() -> HttpResponse:
-        return appointment_view(
-            request, organization_id=organization_id, appointment_id=appointment_id, reschedule_form=form, status=400
-        )
-
-    if not form.is_valid():
-        return again()
-    starts_at, mode = _slot_value(form.cleaned_data["slot"])
-    if starts_at is None:
-        form.add_error("slot", gettext("Escolha um horário livre, ou um período de ordem de chegada."))
-        return again()
-    target = _uuid_or_none(request.POST.get("schedule", ""))
-    try:
-        with transaction.atomic():
-            moved = _service().reschedule(
-                actor=request.user,
-                appointment_id=appointment_id,
-                starts_at=starts_at,
-                expected_revision=_revision(request),
-                mode=mode,
-                schedule_id=target,
-            )
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    except Conflict as error:
-        field = BOOKING_FIELDS.get(error.code)
-        form.add_error(field if field in form.fields else None, conflict_text(error))
-        return again()
-    except InvalidInput as error:
-        form.add_error(None, _messages_of(error))
-        return again()
-    messages.success(request, gettext("Consulta remarcada."))
-    return redirect("med_scheduling:appointment", organization_id, moved.sysid)
+    row = detail.appointment
+    walk_in = row.mode == WALK_IN
+    can_reschedule = detail.writable and row.status in (
+        ("scheduled", "confirmed") if walk_in else ("scheduled", "confirmed", "arrived")
+    )
+    if not can_reschedule:
+        raise Http404
+    zone = ZoneInfo(practice.timezone if practice else "UTC")
+    day = _reschedule_day(request, row, zone)
+    form = scheduling_forms.RescheduleForm(request.POST or None, initial={"day": day})
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            starts_at, mode = _slot_value(form.cleaned_data["slot"])
+            if starts_at is None:
+                form.add_error("slot", gettext("Escolha um horário livre, ou um período de ordem de chegada."))
+            else:
+                target_id = _uuid_or_none(request.POST.get("schedule", ""))
+                try:
+                    with transaction.atomic():
+                        moved = _service().reschedule(
+                            actor=request.user,
+                            appointment_id=appointment_id,
+                            starts_at=starts_at,
+                            expected_revision=_revision(request),
+                            mode=mode,
+                            schedule_id=target_id,
+                        )
+                except (NotFound, Forbidden):
+                    raise Http404 from None
+                except Conflict as error:
+                    field = BOOKING_FIELDS.get(error.code)
+                    form.add_error(field if field in form.fields else None, conflict_text(error))
+                except InvalidInput as error:
+                    form.add_error(None, _messages_of(error))
+                else:
+                    messages.success(request, gettext("Consulta remarcada."))
+                    return redirect("med_scheduling:appointment", organization_id, moved.sysid)
+    picked = form["slot"].value() or "" if request.method == "POST" else ""
+    targets = _reschedule_targets(request, row, _all_kinds(request))
+    target = _target_schedule(request, row, targets)
+    plan = _reschedule_plan(request, row, day, zone, picked, target)
+    carried = {"schedule": target} if target != row.schedule_id else {}
+    move = {
+        "day": day,
+        "plan": plan,
+        "submit": _picked_submit(plan or [], gettext("Remarcar")),
+        "days": _day_links(
+            day, dj_timezone.localdate(), carried, _open_days(request, target, day, dj_timezone.localdate())
+        ),
+        "targets": targets,
+        "target": target,
+        "elsewhere": target != row.schedule_id,
+    }
+    kind_names, _colors = _kind_maps(request)
+    return render(
+        request,
+        "med_scheduling/appointment_reschedule.html",
+        _context(
+            request,
+            organization_id,
+            "day",
+            row=row,
+            patient=_patient_names(request, [row.patient_id]).get(row.patient_id),
+            kind=kind_names.get(row.appointment_type_id, ""),
+            local_start=row.starts_at.astimezone(zone),
+            local_end=row.ends_at.astimezone(zone),
+            walk_in=walk_in,
+            hours=_span(row.starts_at, row.ends_at, zone),
+            reschedule_form=form,
+            move=move,
+        ),
+        status=status,
+    )
 
 
 @practice_page
@@ -2322,12 +2361,71 @@ def return_dismiss(request: HttpRequest, organization_id: UUID, request_id: UUID
     return redirect("med_scheduling:returns", organization_id)
 
 
+@require_GET
 @practice_page
 def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The waitlist; a patient is included after being found by the search (``q``), never by a typed code."""
+    """The waitlist; adding a patient opens its own page (``waitlist-new``, #238)."""
     practice = _practice_or_none(request)
     if practice is None:
         return redirect("med_scheduling:home", organization_id)
+    types = _service().appointment_types(actor=request.user)
+    schedules = _service().schedules(actor=request.user)
+    cursor = request.GET.get("cursor") or None
+    try:
+        page = _service().waitlist(actor=request.user, cursor=cursor)
+    except InvalidInput:
+        # A cursor that is not one the page gave (edited by hand, or from an old page): the list from the start.
+        page = _service().waitlist(actor=request.user)
+    names = _patient_names(request, [entry.patient_id for entry in page.items])
+    next_url = ""
+    if page.next_cursor:
+        following = request.GET.copy()
+        following["cursor"] = page.next_cursor
+        next_url = "?" + following.urlencode()
+    return render(
+        request,
+        "med_scheduling/waitlist.html",
+        _context(
+            request,
+            organization_id,
+            "waitlist",
+            # The kind asked for is shown too (#162): it was collected and never read back.
+            entries=[
+                {
+                    "entry": entry,
+                    "patient": names.get(entry.patient_id),
+                    "kind": {item.sysid: item.name for item in types}.get(entry.appointment_type_id),
+                    # The schedule asked for (#206): "Marcar" opens on it, from the first day of the entry.
+                    "schedule": {item.sysid: item.name for item in schedules}.get(entry.schedule_id, ""),
+                    "book_query": urlencode(
+                        {
+                            "patient": entry.patient_id,
+                            "entry": entry.sysid,
+                            "revision": entry.revision,
+                            "appointment_type": entry.appointment_type_id or "",
+                            **(
+                                {
+                                    "schedule": entry.schedule_id,
+                                    "day": max(entry.earliest_date, dj_timezone.localdate()).isoformat(),
+                                }
+                                if entry.schedule_id in {item.sysid for item in schedules if item.writable}
+                                else {}
+                            ),
+                        }
+                    ),
+                }
+                for entry in page.items
+            ],
+            next_url=next_url,
+            practice=practice,
+        ),
+    )
+
+
+@practice_page
+def waitlist_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Include a patient in the waitlist on its own page (#238): search by POST, then save."""
+    practice = _writable_practice(request)
     types = _service().appointment_types(actor=request.user)
     searching, query = _searched(request)
     chosen_id = request.POST.get("patient") or request.GET.get("patient") or ""
@@ -2377,53 +2475,13 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 else:
                     messages.success(request, gettext("Paciente incluído na lista de espera."))
                     return redirect("med_scheduling:waitlist", organization_id)
-    cursor = request.GET.get("cursor") or None
-    try:
-        page = _service().waitlist(actor=request.user, cursor=cursor)
-    except InvalidInput:
-        # A cursor that is not one the page gave (edited by hand, or from an old page): the list from the start.
-        page = _service().waitlist(actor=request.user)
-    names = _patient_names(request, [entry.patient_id for entry in page.items])
-    next_url = ""
-    if page.next_cursor:
-        following = request.GET.copy()
-        following["cursor"] = page.next_cursor
-        next_url = "?" + following.urlencode()
     return render(
         request,
-        "med_scheduling/waitlist.html",
+        "med_scheduling/waitlist_new.html",
         _context(
             request,
             organization_id,
             "waitlist",
-            # The kind asked for is shown too (#162): it was collected and never read back.
-            entries=[
-                {
-                    "entry": entry,
-                    "patient": names.get(entry.patient_id),
-                    "kind": {item.sysid: item.name for item in types}.get(entry.appointment_type_id),
-                    # The schedule asked for (#206): "Marcar" opens on it, from the first day of the entry.
-                    "schedule": {item.sysid: item.name for item in schedules}.get(entry.schedule_id, ""),
-                    "book_query": urlencode(
-                        {
-                            "patient": entry.patient_id,
-                            "entry": entry.sysid,
-                            "revision": entry.revision,
-                            "appointment_type": entry.appointment_type_id or "",
-                            **(
-                                {
-                                    "schedule": entry.schedule_id,
-                                    "day": max(entry.earliest_date, dj_timezone.localdate()).isoformat(),
-                                }
-                                if entry.schedule_id in {item.sysid for item in schedules if item.writable}
-                                else {}
-                            ),
-                        }
-                    ),
-                }
-                for entry in page.items
-            ],
-            next_url=next_url,
             form=form,
             practice=practice,
             query=query,
@@ -2483,69 +2541,57 @@ def waitlist_cancel(request: HttpRequest, organization_id: UUID, entry_id: UUID)
 
 
 # ------------------------------------------------------------------------------------- settings
+#
+# Configurações › Agenda médica (#238, docs/interface.md): one page per concept and one form per
+# page. The manifest declares only ``settings``, which the core guards with ``apps.manage``; it leads
+# to the first tab, and each tab keeps the authorization it had (who updates the practice, who
+# manages access, who writes the schedule).
 
 
+def _settings_context(
+    request: HttpRequest, organization_id: UUID, settings_section: str, **values: Any
+) -> dict[str, Any]:
+    return {"organization_id": organization_id, "section": "settings", "settings_section": settings_section, **values}
+
+
+@require_GET
 @practice_page
 def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Practice data, professionals, rooms and appointment types; writes only with update on the practice."""
-    from skeleton.service_api.organizations import OrganizationService
+    """The entry of Configurações › Apps › Agenda médica: the first tab, Consultório."""
+    return redirect("med_scheduling:settings-practice", organization_id)
 
+
+def _writable_practice(request: HttpRequest) -> Any:
+    """The practice of a page that creates or changes its configuration: 404 for who does not update it."""
     practice = _practice_or_none(request)
-    if practice is None:
-        return redirect("med_scheduling:home", organization_id)
-    members = OrganizationService().members(actor=request.user, page_size=100).items
-    # The professional's own schedule is offered only to who may create one.
-    for_professional = {"members": members, "with_schedule": _manages_access(request)}
-    practice_initial = {field: getattr(practice, field) for field in scheduling_forms.PracticeForm.base_fields}
-    forms = {
-        "practice": scheduling_forms.PracticeForm(prefix="practice", initial=practice_initial),
-        "professional": scheduling_forms.ProfessionalForm(prefix="professional", **for_professional),
-        "room": scheduling_forms.RoomForm(prefix="room"),
-        "type": scheduling_forms.TypeForm(prefix="type"),
-    }
+    if practice is None or not practice.writable:
+        raise Http404
+    return practice
+
+
+def _settings_form(
+    request: HttpRequest,
+    organization_id: UUID,
+    *,
+    form: Any,
+    save: Callable[[dict[str, Any]], tuple[str, str] | None],
+    done: str,
+    back: str,
+    template: str,
+    settings_section: str,
+    context: dict[str, Any],
+) -> HttpResponse:
+    """A page with one form of the configuration: saved, back to ``back`` (or where ``save`` says) with the message.
+
+    A refused form comes back on the same page with status 400 and the errors on the fields.
+    """
     status = 200
     if request.method == "POST":
-        kind = request.POST.get("form", "")
-        if kind not in forms or not practice.writable:
-            raise Http404
-        extra = for_professional if kind == "professional" else {}
-        form = type(forms[kind])(request.POST, prefix=kind, **extra)
-        forms[kind] = form
         status = 400
         if form.is_valid():
-            values = dict(form.cleaned_data)
-            schedule = None
             try:
                 with transaction.atomic():
-                    if kind == "practice":
-                        _service().update_practice(
-                            actor=request.user, changes=tuple(values.items()), expected_revision=_revision(request)
-                        )
-                    elif kind == "professional":
-                        member = values.pop("member")
-                        with_schedule = values.pop("create_schedule", False)
-                        professional = _service().register_professional(
-                            actor=request.user,
-                            membership_user_id=UUID(member) if member else None,
-                            idempotency_key=_key(request),
-                            **values,
-                        )
-                        if with_schedule:
-                            # In the same transaction: a schedule that fails takes the professional back. It
-                            # gets the groups the form "Nova agenda" comes with (#195): the reception books.
-                            suggested = _profile_groups(request, scheduling_forms.ScheduleForm)
-                            schedule = _service().create_schedule(
-                                actor=request.user,
-                                name=professional.display_name[:120],
-                                professional_id=professional.sysid,
-                                writer_group_ids=tuple(UUID(value) for value in suggested["writer_groups"]),
-                                reader_group_ids=tuple(UUID(value) for value in suggested["reader_groups"]),
-                                idempotency_key=_key(request),
-                            )
-                    elif kind == "room":
-                        _service().add_room(actor=request.user, idempotency_key=_key(request), **values)
-                    else:
-                        _service().add_appointment_type(actor=request.user, idempotency_key=_key(request), **values)
+                    then = save(dict(form.cleaned_data))
             except (NotFound, Forbidden):
                 raise Http404 from None
             except InvalidInput as error:
@@ -2553,85 +2599,224 @@ def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                if schedule is not None:
-                    messages.success(
-                        request, gettext("Profissional cadastrado com a agenda dele. Monte a grade semanal a seguir.")
-                    )
-                    return redirect("med_scheduling:schedule", organization_id, schedule.sysid)
-                saved = {
-                    "practice": gettext("Dados do consultório salvos."),
-                    "professional": gettext("Profissional cadastrado."),
-                    "room": gettext("Sala ou equipamento cadastrado."),
-                    "type": gettext("Tipo de atendimento cadastrado."),
-                }
-                messages.success(request, saved[kind])
-                return redirect("med_scheduling:settings", organization_id)
+                url, text = then or (back, done)
+                messages.success(request, text)
+                return redirect(url)
     return render(
         request,
-        "med_scheduling/settings.html",
-        _context(
-            request,
-            organization_id,
-            "settings",
-            practice=practice,
-            practice_reading=scheduling_forms.PracticeForm(initial=practice_initial),
-            professionals=_service().professionals(actor=request.user, active_only=False),
-            rooms=_service().rooms(actor=request.user, active_only=False),
-            types=_service().appointment_types(actor=request.user, active_only=False),
-            forms=forms,
-            idempotency_key=_key(request),
+        template,
+        _settings_context(
+            request, organization_id, settings_section, form=form, back=back, idempotency_key=_key(request), **context
         ),
         status=status,
     )
 
 
 @practice_page
+def settings_practice_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The data of the practice; who does not update it reads them."""
+    practice = _practice_or_none(request)
+    if practice is None:
+        return redirect("med_scheduling:home", organization_id)
+    initial = {field: getattr(practice, field) for field in scheduling_forms.PracticeForm.base_fields}
+    if request.method == "POST" and not practice.writable:
+        raise Http404
+    here = reverse("med_scheduling:settings-practice", args=(organization_id,))
+
+    def save(values: dict[str, Any]) -> None:
+        _service().update_practice(
+            actor=request.user, changes=tuple(values.items()), expected_revision=_revision(request)
+        )
+
+    return _settings_form(
+        request,
+        organization_id,
+        form=scheduling_forms.PracticeForm(request.POST or None, prefix="practice", initial=initial),
+        save=save,
+        done=gettext("Dados do consultório salvos."),
+        back=here,
+        template="med_scheduling/settings_practice.html",
+        settings_section="practice",
+        context={"practice": practice, "practice_reading": scheduling_forms.PracticeForm(initial=initial)},
+    )
+
+
+@require_GET
+@practice_page
+def settings_professionals_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    practice = _practice_or_none(request)
+    if practice is None:
+        return redirect("med_scheduling:home", organization_id)
+    return render(
+        request,
+        "med_scheduling/settings_professionals.html",
+        _settings_context(
+            request,
+            organization_id,
+            "professionals",
+            practice=practice,
+            professionals=_service().professionals(actor=request.user, active_only=False),
+        ),
+    )
+
+
+@practice_page
+def settings_professional_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """A new professional, linked to a member; who manages access may create the professional's schedule with it."""
+    from skeleton.service_api.organizations import OrganizationService
+
+    practice = _writable_practice(request)
+    members = OrganizationService().members(actor=request.user, page_size=100).items
+    form = scheduling_forms.ProfessionalForm(
+        request.POST or None, prefix="professional", members=members, with_schedule=_manages_access(request)
+    )
+
+    def save(values: dict[str, Any]) -> tuple[str, str] | None:
+        member = values.pop("member")
+        with_schedule = values.pop("create_schedule", False)
+        professional = _service().register_professional(
+            actor=request.user,
+            membership_user_id=UUID(member) if member else None,
+            idempotency_key=_key(request),
+            **values,
+        )
+        if not with_schedule:
+            return None
+        # In the same transaction: a schedule that fails takes the professional back. It gets the
+        # groups the form "Nova agenda" comes with (#195): the reception books.
+        suggested = _profile_groups(request, scheduling_forms.ScheduleForm)
+        schedule = _service().create_schedule(
+            actor=request.user,
+            name=professional.display_name[:120],
+            professional_id=professional.sysid,
+            writer_group_ids=tuple(UUID(value) for value in suggested["writer_groups"]),
+            reader_group_ids=tuple(UUID(value) for value in suggested["reader_groups"]),
+            idempotency_key=_key(request),
+        )
+        return (
+            reverse("med_scheduling:settings-schedule", args=(organization_id, schedule.sysid)),
+            gettext("Profissional cadastrado com a agenda dele. Monte a grade semanal a seguir."),
+        )
+
+    return _settings_form(
+        request,
+        organization_id,
+        form=form,
+        save=save,
+        done=gettext("Profissional cadastrado."),
+        back=reverse("med_scheduling:settings-professionals", args=(organization_id,)),
+        template="med_scheduling/settings_professional_new.html",
+        settings_section="professionals",
+        context={"practice": practice},
+    )
+
+
+@require_GET
+@practice_page
+def settings_rooms_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    practice = _practice_or_none(request)
+    if practice is None:
+        return redirect("med_scheduling:home", organization_id)
+    return render(
+        request,
+        "med_scheduling/settings_rooms.html",
+        _settings_context(
+            request,
+            organization_id,
+            "rooms",
+            practice=practice,
+            rooms=_service().rooms(actor=request.user, active_only=False),
+        ),
+    )
+
+
+@practice_page
+def settings_room_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    practice = _writable_practice(request)
+
+    def save(values: dict[str, Any]) -> None:
+        _service().add_room(actor=request.user, idempotency_key=_key(request), **values)
+
+    return _settings_form(
+        request,
+        organization_id,
+        form=scheduling_forms.RoomForm(request.POST or None, prefix="room"),
+        save=save,
+        done=gettext("Sala ou equipamento cadastrado."),
+        back=reverse("med_scheduling:settings-rooms", args=(organization_id,)),
+        template="med_scheduling/settings_room_new.html",
+        settings_section="rooms",
+        context={"practice": practice},
+    )
+
+
+@require_GET
+@practice_page
+def settings_types_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    practice = _practice_or_none(request)
+    if practice is None:
+        return redirect("med_scheduling:home", organization_id)
+    return render(
+        request,
+        "med_scheduling/settings_types.html",
+        _settings_context(
+            request,
+            organization_id,
+            "types",
+            practice=practice,
+            types=_service().appointment_types(actor=request.user, active_only=False),
+        ),
+    )
+
+
+@practice_page
+def settings_type_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    practice = _writable_practice(request)
+
+    def save(values: dict[str, Any]) -> None:
+        _service().add_appointment_type(actor=request.user, idempotency_key=_key(request), **values)
+
+    return _settings_form(
+        request,
+        organization_id,
+        form=scheduling_forms.TypeForm(request.POST or None, prefix="type"),
+        save=save,
+        done=gettext("Tipo de atendimento cadastrado."),
+        back=reverse("med_scheduling:settings-types", args=(organization_id,)),
+        template="med_scheduling/settings_type_new.html",
+        settings_section="types",
+        context={"practice": practice},
+    )
+
+
+@practice_page
 def type_edit_view(request: HttpRequest, organization_id: UUID, type_id: UUID) -> HttpResponse:
     """Change a kind of appointment; only who updates the practice opens it."""
-    practice = _practice_or_none(request)
-    if practice is None or not practice.writable:
-        raise Http404
+    _writable_practice(request)
     kinds = _service().appointment_types(actor=request.user, active_only=False)
     kind = next((item for item in kinds if item.sysid == type_id), None)
     if kind is None:
         raise Http404
     initial = {name: getattr(kind, name) for name in scheduling_forms.TypeEditForm.base_fields}
     form = scheduling_forms.TypeEditForm(request.POST or None, initial=initial)
-    status = 200
-    if request.method == "POST":
-        status = 400
-        if form.is_valid():
-            try:
-                with transaction.atomic():
-                    _service().update_appointment_type(
-                        actor=request.user,
-                        type_id=type_id,
-                        changes=tuple(form.cleaned_data.items()),
-                        expected_revision=_revision(request),
-                    )
-            except (NotFound, Forbidden):
-                raise Http404 from None
-            except InvalidInput as error:
-                scheduling_forms.apply_service_errors(form, error)
-            except Conflict as error:
-                if error.code == "stale_revision":
-                    # The page reopens with what the kind is now, so nobody saves over what they did not see.
-                    messages.error(
-                        request,
-                        gettext(
-                            "O tipo de atendimento mudou desde que a página abriu. Confira como ele ficou e salve de novo."
-                        ),
-                    )
-                    return redirect("med_scheduling:type-edit", organization_id, type_id)
-                form.add_error(None, conflict_text(error))
-            else:
-                messages.success(request, gettext("Tipo de atendimento salvo."))
-                return redirect("med_scheduling:settings", organization_id)
-    return render(
+
+    def save(values: dict[str, Any]) -> None:
+        _service().update_appointment_type(
+            actor=request.user, type_id=type_id, changes=tuple(values.items()), expected_revision=_revision(request)
+        )
+
+    return _config_edit(
         request,
-        "med_scheduling/type_edit.html",
-        _context(request, organization_id, "settings", kind=kind, form=form),
-        status=status,
+        organization_id,
+        current=kind,
+        form=form,
+        save=save,
+        here=reverse("med_scheduling:settings-type", args=(organization_id, type_id)),
+        stale=gettext("O tipo de atendimento mudou desde que a página abriu. Confira como ele ficou e salve de novo."),
+        done=gettext("Tipo de atendimento salvo."),
+        back=reverse("med_scheduling:settings-types", args=(organization_id,)),
+        template="med_scheduling/type_edit.html",
+        settings_section="types",
     )
 
 
@@ -2654,10 +2839,11 @@ def _config_edit(
     here: str,
     stale: str,
     done: str,
+    back: str,
     template: str,
-    context: dict[str, Any],
+    settings_section: str,
 ) -> HttpResponse:
-    """The edit of a professional or a room (#211): with CAS, back to the settings after saving.
+    """The edit of a professional, a room or a kind (#211): with CAS, back to the list after saving.
 
     A revision that is no longer the current one goes back to the edit with the record as it is now.
     """
@@ -2679,11 +2865,11 @@ def _config_edit(
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, done)
-                return redirect("med_scheduling:settings", organization_id)
+                return redirect(back)
     return render(
         request,
         template,
-        _context(request, organization_id, "settings", current=current, form=form, **context),
+        _settings_context(request, organization_id, settings_section, current=current, form=form, back=back),
         status=status,
     )
 
@@ -2691,9 +2877,7 @@ def _config_edit(
 @practice_page
 def professional_edit_view(request: HttpRequest, organization_id: UUID, professional_id: UUID) -> HttpResponse:
     """Change or deactivate a professional (#211); only who updates the practice opens it."""
-    practice = _practice_or_none(request)
-    if practice is None or not practice.writable:
-        raise Http404
+    _writable_practice(request)
     try:
         current = _service().professional(actor=request.user, professional_id=professional_id)
     except (NotFound, Forbidden):
@@ -2726,20 +2910,19 @@ def professional_edit_view(request: HttpRequest, organization_id: UUID, professi
         current=current,
         form=form,
         save=save,
-        here=reverse("med_scheduling:professional-edit", args=(organization_id, professional_id)),
+        here=reverse("med_scheduling:settings-professional", args=(organization_id, professional_id)),
         stale=gettext("O profissional mudou desde que a página abriu. Confira como ele ficou e salve de novo."),
         done=gettext("Profissional salvo."),
+        back=reverse("med_scheduling:settings-professionals", args=(organization_id,)),
         template="med_scheduling/professional_edit.html",
-        context={},
+        settings_section="professionals",
     )
 
 
 @practice_page
 def room_edit_view(request: HttpRequest, organization_id: UUID, room_id: UUID) -> HttpResponse:
     """Rename or deactivate a room (#211); only who updates the practice opens it."""
-    practice = _practice_or_none(request)
-    if practice is None or not practice.writable:
-        raise Http404
+    _writable_practice(request)
     current = next(
         (item for item in _service().rooms(actor=request.user, active_only=False) if item.sysid == room_id), None
     )
@@ -2763,11 +2946,12 @@ def room_edit_view(request: HttpRequest, organization_id: UUID, room_id: UUID) -
         current=current,
         form=form,
         save=save,
-        here=reverse("med_scheduling:room-edit", args=(organization_id, room_id)),
+        here=reverse("med_scheduling:settings-room", args=(organization_id, room_id)),
         stale=gettext("A sala mudou desde que a página abriu. Confira como ela ficou e salve de novo."),
         done=gettext("Sala ou equipamento salvo."),
+        back=reverse("med_scheduling:settings-rooms", args=(organization_id,)),
         template="med_scheduling/room_edit.html",
-        context={},
+        settings_section="rooms",
     )
 
 
@@ -2844,67 +3028,14 @@ def _calendar_section(request: HttpRequest, organization_id: UUID, *, manager: b
     }
 
 
+@require_GET
 @practice_page
 def schedules_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    from skeleton.service_api.organizations import OrganizationService
-
+    """The schedules the person reads and their calendars (routine); the configuration is in Configurações."""
     practice = _practice_or_none(request)
     if practice is None:
         return redirect("med_scheduling:home", organization_id)
     manager = _manages_access(request)
-    groups = OrganizationService().groups(actor=request.user, page_size=100).items if manager else ()
-    form = scheduling_forms.ScheduleForm(
-        request.POST or None,
-        professionals=_service().professionals(actor=request.user),
-        rooms=_service().rooms(actor=request.user),
-        groups=groups,
-        initial=_profile_initial(request, scheduling_forms.ScheduleForm) if manager else {},
-    )
-    status = 200
-    if request.method == "POST":
-        if not manager:
-            raise Http404
-        if request.POST.get("form") == "claim":
-            try:
-                with transaction.atomic():
-                    marked = _service().claim_schedule_calendars(actor=request.user)
-            except (NotFound, Forbidden):
-                raise Http404 from None
-            except Conflict as error:
-                messages.error(request, conflict_text(error))
-            else:
-                done = ngettext(
-                    "%(count)d calendário foi vinculado à agenda médica.",
-                    "%(count)d calendários foram vinculados à agenda médica.",
-                    marked,
-                ) % {"count": marked}
-                nothing = gettext("Os calendários das agendas já estavam vinculados à agenda médica.")
-                messages.success(request, done if marked else nothing)
-            return redirect("med_scheduling:schedules", organization_id)
-        status = 400
-        if form.is_valid():
-            values = form.cleaned_data
-            try:
-                with transaction.atomic():
-                    created = _service().create_schedule(
-                        actor=request.user,
-                        name=values["name"],
-                        professional_id=UUID(values["professional"]) if values["professional"] else None,
-                        room_id=UUID(values["room"]) if values["room"] else None,
-                        slot_minutes=values["slot_minutes"],
-                        writer_group_ids=tuple(UUID(value) for value in values["writer_groups"]),
-                        reader_group_ids=tuple(UUID(value) for value in values["reader_groups"]),
-                        idempotency_key=_key(request),
-                    )
-            except (NotFound, Forbidden):
-                raise Http404 from None
-            except InvalidInput as error:
-                scheduling_forms.apply_service_errors(form, error)
-            except Conflict as error:
-                form.add_error(None, conflict_text(error))
-            else:
-                messages.success(request, gettext("Agenda criada."))
-                return redirect("med_scheduling:schedule", organization_id, created.sysid)
     return render(
         request,
         "med_scheduling/schedules.html",
@@ -2913,12 +3044,101 @@ def schedules_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             organization_id,
             "schedules",
             schedules=_service().schedules(actor=request.user, active_only=False),
-            calendars=_calendar_section(request, organization_id, manager=manager),
-            form=form,
+            calendars=_calendar_section(request, organization_id),
             manager=manager,
-            idempotency_key=_key(request),
+            configure_url=reverse("med_scheduling:settings-schedules", args=(organization_id,))
+            if manager or practice.writable
+            else "",
         ),
-        status=status,
+    )
+
+
+@practice_page
+def settings_schedules_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Agendas: every schedule, "Nova agenda" for who manages access and the calendars to claim.
+
+    POST only marks the calendars of the schedules created before the calendar knew them as managed
+    by this app (one button, no field).
+    """
+    practice = _practice_or_none(request)
+    if practice is None:
+        return redirect("med_scheduling:home", organization_id)
+    manager = _manages_access(request)
+    if request.method == "POST":
+        if not manager:
+            raise Http404
+        try:
+            with transaction.atomic():
+                marked = _service().claim_schedule_calendars(actor=request.user)
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except Conflict as error:
+            messages.error(request, conflict_text(error))
+        else:
+            done = ngettext(
+                "%(count)d calendário foi vinculado à agenda médica.",
+                "%(count)d calendários foram vinculados à agenda médica.",
+                marked,
+            ) % {"count": marked}
+            nothing = gettext("Os calendários das agendas já estavam vinculados à agenda médica.")
+            messages.success(request, done if marked else nothing)
+        return redirect("med_scheduling:settings-schedules", organization_id)
+    return render(
+        request,
+        "med_scheduling/settings_schedules.html",
+        _settings_context(
+            request,
+            organization_id,
+            "schedules",
+            schedules=_service().schedules(actor=request.user, active_only=False),
+            pending=_calendar_section(request, organization_id, manager=manager)["pending"],
+            manager=manager,
+        ),
+    )
+
+
+@practice_page
+def settings_schedule_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """A new schedule, of a professional or of a room; only who manages access creates one."""
+    from skeleton.service_api.organizations import OrganizationService
+
+    practice = _practice_or_none(request)
+    if practice is None or not _manages_access(request):
+        raise Http404
+    form = scheduling_forms.ScheduleForm(
+        request.POST or None,
+        professionals=_service().professionals(actor=request.user),
+        rooms=_service().rooms(actor=request.user),
+        groups=OrganizationService().groups(actor=request.user, page_size=100).items,
+        initial=_profile_initial(request, scheduling_forms.ScheduleForm),
+    )
+
+    def save(values: dict[str, Any]) -> tuple[str, str]:
+        created = _service().create_schedule(
+            actor=request.user,
+            name=values["name"],
+            professional_id=UUID(values["professional"]) if values["professional"] else None,
+            room_id=UUID(values["room"]) if values["room"] else None,
+            slot_minutes=values["slot_minutes"],
+            writer_group_ids=tuple(UUID(value) for value in values["writer_groups"]),
+            reader_group_ids=tuple(UUID(value) for value in values["reader_groups"]),
+            idempotency_key=_key(request),
+        )
+        return (
+            reverse("med_scheduling:settings-schedule", args=(organization_id, created.sysid)),
+            gettext("Agenda criada. Monte a grade semanal a seguir."),
+        )
+
+    return _settings_form(
+        request,
+        organization_id,
+        form=form,
+        save=save,
+        done=gettext("Agenda criada."),
+        back=reverse("med_scheduling:settings-schedules", args=(organization_id,)),
+        template="med_scheduling/settings_schedule_new.html",
+        settings_section="schedules",
+        context={"practice": practice},
     )
 
 
@@ -3026,27 +3246,23 @@ def _week(rules: Any, every: tuple[Any, ...], offered: set[UUID], today: date) -
     ]
 
 
-# The sub-tabs of the page of a schedule (#138), in order: the route of each and its label. "Grade" is the
-# schedule's own address, the one every link had before the split.
+# The sub-tabs of the configuration of a schedule (#138, #238), in order: the route of each and its
+# label. "Grade" is the schedule's own address in Configurações › Agendas.
 SCHEDULE_TABS = (
-    ("grid", "med_scheduling:schedule", gettext_noop("Grade")),
-    ("days", "med_scheduling:schedule-days", gettext_noop("Dias e bloqueios")),
-    ("types", "med_scheduling:schedule-types", gettext_noop("Tipos")),
-    ("online", "med_scheduling:schedule-online", gettext_noop("Marcação online")),
-    ("access", "med_scheduling:schedule-access", gettext_noop("Acesso")),
+    ("grid", "med_scheduling:settings-schedule", gettext_noop("Grade")),
+    ("types", "med_scheduling:settings-schedule-types", gettext_noop("Tipos")),
+    ("online", "med_scheduling:settings-schedule-online", gettext_noop("Marcação online")),
+    ("access", "med_scheduling:settings-schedule-access", gettext_noop("Acesso")),
 )
 # The concept whose icon each sub-tab shows (#144).
 SCHEDULE_TAB_ICONS = {
     "grid": "week",
-    "days": "block",
     "types": "appointment_type",
     "online": "online_booking",
     "access": "groups",
 }
 # The sub-tabs only who manages access sees (#195).
 MANAGER_TABS = {"access"}
-# The sub-tab of each form of the page: a form is shown, and comes back after saving, on its own.
-FORM_TABS = {"periods": "grid", "slot": "grid", "block": "days", "types": "types"}
 
 
 def _schedule_tab_url(tab: str, organization_id: UUID, schedule_id: UUID) -> str:
@@ -3068,7 +3284,7 @@ def _schedule_tabs(organization_id: UUID, schedule_id: UUID, current: str, *, ma
 
 
 def _block_day(request: HttpRequest, today: date) -> date:
-    """The day the form "Novo bloqueio" comes with: the one the board asked (``?date=``), never before today."""
+    """The day the form "Bloquear um dia" comes with: the one the board asked (``?date=``), never before today."""
     try:
         asked = date.fromisoformat(request.GET.get("date", ""))
     except ValueError:
@@ -3076,22 +3292,217 @@ def _block_day(request: HttpRequest, today: date) -> date:
     return max(asked, today)
 
 
+@require_GET
 @practice_page
-def schedule_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
-    """The weekly grid of a schedule, its first sub-tab and its old address: every form of the page still posts here."""
+def settings_schedule_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
+    """The weekly grid of a schedule, the first sub-tab of its configuration."""
     return _schedule_page(request, organization_id, schedule_id, "grid")
-
-
-@practice_page
-def schedule_days_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
-    """The changed days and the blocks of a schedule, with the form that blocks a day first."""
-    return _schedule_page(request, organization_id, schedule_id, "days")
 
 
 @practice_page
 def schedule_types_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
     """The kinds of appointment a schedule takes, and the form that chooses them."""
     return _schedule_page(request, organization_id, schedule_id, "types")
+
+
+def _schedule_form(
+    request: HttpRequest,
+    organization_id: UUID,
+    *,
+    schedule: Any,
+    form: Any,
+    save: Callable[[Any], None],
+    done: str,
+    back: str,
+    template: str,
+    in_settings: bool = True,
+) -> HttpResponse:
+    """A page with one form about a schedule (periods, duration of the slot, block): back to ``back`` once saved.
+
+    A schedule changed since the page opened takes the person back to ``back``, with the schedule as
+    it is now; any other refusal comes back on the page with status 400.
+    """
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    save(form)
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                scheduling_forms.apply_service_errors(form, error, PERIOD_FIELDS)
+            except Conflict as error:
+                if error.code == "stale_revision":
+                    messages.error(request, _schedule_changed())
+                    return redirect(back)
+                form.add_error(None, conflict_text(error, stale=_schedule_changed()))
+            else:
+                messages.success(request, done)
+                return redirect(back)
+    values = {"schedule": schedule, "form": form, "back": back, "idempotency_key": _key(request)}
+    context = (
+        _settings_context(request, organization_id, "schedules", **values)
+        if in_settings
+        else _context(request, organization_id, "schedules", **values)
+    )
+    return render(request, template, context, status=status)
+
+
+@practice_page
+def settings_schedule_periods_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
+    """Add periods to the weekly grid: the days, the hours, the mode and the kinds; only who writes the schedule."""
+    schedule, rules = _grid_or_404(request, schedule_id)
+    if not schedule.writable:
+        raise Http404
+    kinds = tuple(kind for kind in _all_kinds(request) if kind.is_active)
+    taken = _kinds_of(request, schedule_id, kinds)
+    form = scheduling_forms.PeriodsForm(
+        request.POST or None,
+        initial={"valid_from": dj_timezone.localdate()},
+        prefix="periods",
+        kinds=[item["kind"] for item in taken],
+        existing=rules,
+        **_mode_kinds(taken),
+    )
+
+    def save(target: Any) -> None:
+        # The grid as it is plus the periods typed: the ones that stay keep their rows.
+        _service().set_availability(
+            actor=request.user,
+            schedule_id=schedule_id,
+            rules=(*map(_kept, rules), *map(_typed, target.periods)),
+            expected_revision=_revision(request),
+        )
+
+    return _schedule_form(
+        request,
+        organization_id,
+        schedule=schedule,
+        form=form,
+        save=save,
+        done=gettext("Períodos incluídos na grade semanal."),
+        back=_schedule_tab_url("grid", organization_id, schedule_id),
+        template="med_scheduling/schedule_periods.html",
+    )
+
+
+@practice_page
+def settings_schedule_slot_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
+    """The duration of the slots a schedule offers; only who writes the schedule."""
+    schedule, _rules = _grid_or_404(request, schedule_id)
+    if not schedule.writable:
+        raise Http404
+    form = scheduling_forms.SlotForm(
+        request.POST or None, prefix="slot", initial={"slot_minutes": schedule.slot_minutes}
+    )
+
+    def save(target: Any) -> None:
+        _service().update_schedule(
+            actor=request.user,
+            schedule_id=schedule_id,
+            changes=(("slot_minutes", target.cleaned_data["slot_minutes"]),),
+            expected_revision=_revision(request),
+        )
+
+    return _schedule_form(
+        request,
+        organization_id,
+        schedule=schedule,
+        form=form,
+        save=save,
+        done=gettext("Duração do horário salva. As consultas já marcadas não mudaram."),
+        back=_schedule_tab_url("grid", organization_id, schedule_id),
+        template="med_scheduling/schedule_slot.html",
+    )
+
+
+@require_GET
+@practice_page
+def schedule_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
+    """A schedule in the routine: its blocks and its changed days, with the week, "Bloquear um dia" and "Alterar um dia".
+
+    The grid, the kinds, the online booking and the access are in Configurações › Agendas, reached
+    by "Configurar esta agenda" by who writes the schedule.
+    """
+    practice = _practice_or_none(request)
+    try:
+        schedule = _service().schedule(actor=request.user, schedule_id=schedule_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if practice is None:
+        raise Http404
+    zone = ZoneInfo(practice.timezone)
+    names = {kind.sysid: kind.name for kind in _all_kinds(request)}
+    now = dj_timezone.now()
+    blocks = _service().blocks(
+        actor=request.user, schedule_id=schedule_id, start=now - timedelta(days=1), end=now + timedelta(days=365)
+    )
+    return render(
+        request,
+        "med_scheduling/schedule.html",
+        _context(
+            request,
+            organization_id,
+            "schedules",
+            schedule=schedule,
+            changed_days=[
+                {
+                    "date": item.date,
+                    "periods": [_period_text(window, names) for window in item.windows],
+                    "url": _day_change_url(organization_id, schedule, item.date),
+                }
+                for item in _service().day_exceptions(actor=request.user, schedule_id=schedule_id)
+            ],
+            day_form=scheduling_forms.DayPickForm(initial={"date": dj_timezone.localdate()}),
+            blocks=[
+                {"block": block, "start": block.starts_at.astimezone(zone), "end": block.ends_at.astimezone(zone)}
+                for block in blocks
+            ],
+            configure_url=_schedule_tab_url("grid", organization_id, schedule_id) if schedule.writable else "",
+        ),
+    )
+
+
+@practice_page
+def schedule_block_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
+    """Block a day or some hours of a schedule; only who writes the schedule."""
+    practice = _practice_or_none(request)
+    try:
+        schedule = _service().schedule(actor=request.user, schedule_id=schedule_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    if practice is None or not schedule.writable:
+        raise Http404
+    zone = ZoneInfo(practice.timezone)
+    form = scheduling_forms.BlockForm(
+        request.POST or None, prefix="block", initial={"day": _block_day(request, dj_timezone.localdate())}
+    )
+
+    def save(target: Any) -> None:
+        starts_at, ends_at = target.bounds(zone)
+        _service().add_block(
+            actor=request.user,
+            schedule_id=schedule_id,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            reason=target.cleaned_data["reason"],
+            note=target.cleaned_data["note"],
+            idempotency_key=_key(request),
+        )
+
+    return _schedule_form(
+        request,
+        organization_id,
+        schedule=schedule,
+        form=form,
+        save=save,
+        done=gettext("Bloqueio incluído."),
+        back=reverse("med_scheduling:schedule", args=(organization_id, schedule_id)),
+        template="med_scheduling/schedule_block.html",
+        in_settings=False,
+    )
 
 
 @practice_page
@@ -3215,163 +3626,81 @@ def _schedule_page(
     online_form: Any = None,
     access_form: Any = None,
 ) -> HttpResponse:
-    """A sub-tab of the page of a schedule (#138): Grade, Dias e bloqueios, Tipos, Marcação online, Acesso.
+    """A sub-tab of the configuration of a schedule (#138, #238): Grade, Tipos, Marcação online, Acesso.
 
-    Each sub-tab reads only what it shows. A form posted to any of them is the form of its own
-    sub-tab (``FORM_TABS``): with an error the page is that sub-tab, and after saving it goes back there.
-    ``online_form`` and ``access_form`` are the refused forms of the online booking and of the access,
-    which ``schedule_online`` and ``schedule_access_view`` handle (#158).
+    Each sub-tab reads only what it shows. Only "Tipos" takes its form here; the grid's periods and
+    the duration of the slot have pages of their own, and ``online_form`` and ``access_form`` are the
+    refused forms of the online booking and of the access, which ``schedule_online`` and
+    ``schedule_access_view`` handle (#158).
     """
     practice = _practice_or_none(request)
     schedule, rules = _grid_or_404(request, schedule_id)
     if practice is None:
         raise Http404
-    zone = ZoneInfo(practice.timezone)
     today = dj_timezone.localdate()
     every = _all_kinds(request)
     kinds = tuple(kind for kind in every if kind.is_active)
     taken = _kinds_of(request, schedule_id, kinds)
     offered = [item["kind"] for item in taken]
     configured = {item["kind"].sysid: item["taken"] for item in taken if item["taken"].configured}
-    types_form_class = scheduling_forms.ScheduleTypesForm
-    types_initial: dict[str, Any] = {
-        "scope": types_form_class.CHOSEN if configured else types_form_class.ALL,
-        **{types_form_class.on(item): item.sysid in configured for item in kinds},
-        **{
-            types_form_class.booked(item): configured[item.sysid].allow_booked if item.sysid in configured else True
-            for item in kinds
-        },
-        **{
-            types_form_class.walk_in(item): configured[item.sysid].allow_walk_in if item.sysid in configured else True
-            for item in kinds
-        },
-        **{
-            types_form_class.minutes(item): configured[item.sysid].own_duration
-            for item in kinds
-            if item.sysid in configured
-        },
-    }
-    page_forms: dict[str, Any] = {
-        "periods": scheduling_forms.PeriodsForm(
-            initial={"valid_from": today}, prefix="periods", kinds=offered, existing=rules, **_mode_kinds(taken)
-        ),
-        "types": types_form_class(initial=types_initial, prefix="types", kinds=kinds),
-        "block": scheduling_forms.BlockForm(prefix="block", initial={"day": _block_day(request, today)}),
-        "slot": scheduling_forms.SlotForm(prefix="slot", initial={"slot_minutes": schedule.slot_minutes}),
-    }
     refused = online_form is not None or access_form is not None
     status = 400 if refused else 200
-    if request.method == "POST" and not refused:
-        if not schedule.writable:
-            raise Http404
-        kind = request.POST.get("form", "")
-        if kind not in page_forms:
-            raise Http404
-        tab = FORM_TABS[kind]
-        status = 400
-        extra: dict[str, Any] = {}
-        if kind == "types":
-            extra = {"kinds": kinds}
-        elif kind == "periods":
-            extra = {"kinds": offered, "existing": rules, **_mode_kinds(taken)}
-        target = type(page_forms[kind])(request.POST, prefix=kind, **extra)
-        page_forms[kind] = target
-        back = _schedule_tab_url(tab, organization_id, schedule_id)
-        if target.is_valid():
-            values = target.cleaned_data
-            try:
-                with transaction.atomic():
-                    if kind == "periods":
-                        # The grid as it is plus the periods typed: the ones that stay keep their rows.
-                        _service().set_availability(
-                            actor=request.user,
-                            schedule_id=schedule_id,
-                            rules=(*map(_kept, rules), *map(_typed, target.periods)),
-                            expected_revision=_revision(request),
-                        )
-                    elif kind == "slot":
-                        _service().update_schedule(
-                            actor=request.user,
-                            schedule_id=schedule_id,
-                            changes=(("slot_minutes", values["slot_minutes"]),),
-                            expected_revision=_revision(request),
-                        )
-                    elif kind == "types":
-                        _service().set_schedule_types(
-                            actor=request.user,
-                            schedule_id=schedule_id,
-                            types=tuple(ScheduleTypeInput(*item) for item in target.chosen()),
-                            expected_revision=_revision(request),
-                        )
-                    else:
-                        starts_at, ends_at = target.bounds(zone)
-                        _service().add_block(
-                            actor=request.user,
-                            schedule_id=schedule_id,
-                            starts_at=starts_at,
-                            ends_at=ends_at,
-                            reason=values["reason"],
-                            note=values["note"],
-                            idempotency_key=_key(request),
-                        )
-            except (NotFound, Forbidden):
-                raise Http404 from None
-            except InvalidInput as error:
-                scheduling_forms.apply_service_errors(target, error, PERIOD_FIELDS)
-            except Conflict as error:
-                if kind in ("types", "periods", "slot") and error.code == "stale_revision":
-                    # The page reopens with the schedule as it is now, so nobody saves over what they did not see.
-                    messages.error(request, _schedule_changed())
-                    return redirect(back)
-                target.add_error(None, conflict_text(error, stale=_schedule_changed()))
-            else:
-                saved = {
-                    "periods": gettext("Períodos incluídos na grade semanal."),
-                    "types": gettext("Tipos de atendimento da agenda salvos."),
-                    "block": gettext("Bloqueio incluído."),
-                    "slot": gettext("Duração do horário salva. As consultas já marcadas não mudaram."),
-                }
-                messages.success(request, saved[kind])
-                return redirect(back)
     context: dict[str, Any] = {
         "schedule": schedule,
         "tab": tab,
         "schedule_tabs": _schedule_tabs(organization_id, schedule_id, tab, manager=_manages_access(request)),
-        "block_url": "{}#block-heading".format(_schedule_tab_url("days", organization_id, schedule_id))
-        if schedule.writable
-        else "",
         "idempotency_key": _key(request),
     }
+    if request.method == "POST" and not refused and (tab != "types" or not schedule.writable):
+        raise Http404
     if tab == "grid":
-        context.update(
-            week=_week(rules, every, {kind.sysid for kind in offered}, today),
-            periods_form=page_forms["periods"],
-            slot_form=page_forms["slot"],
-        )
-    elif tab == "days":
-        names = {kind.sysid: kind.name for kind in every}
-        now = dj_timezone.now()
-        blocks = _service().blocks(
-            actor=request.user, schedule_id=schedule_id, start=now - timedelta(days=1), end=now + timedelta(days=365)
-        )
-        context.update(
-            block_form=page_forms["block"],
-            changed_days=[
-                {
-                    "date": item.date,
-                    "periods": [_period_text(window, names) for window in item.windows],
-                    "url": _day_change_url(organization_id, schedule, item.date),
-                }
-                for item in _service().day_exceptions(actor=request.user, schedule_id=schedule_id)
-            ],
-            day_form=scheduling_forms.DayPickForm(initial={"date": today}),
-            blocks=[
-                {"block": block, "start": block.starts_at.astimezone(zone), "end": block.ends_at.astimezone(zone)}
-                for block in blocks
-            ],
-        )
+        context.update(week=_week(rules, every, {kind.sysid for kind in offered}, today))
     elif tab == "types":
-        context.update(taken=taken, every_kind=not configured, types_form=page_forms["types"])
+        form_class = scheduling_forms.ScheduleTypesForm
+        initial: dict[str, Any] = {
+            "scope": form_class.CHOSEN if configured else form_class.ALL,
+            **{form_class.on(item): item.sysid in configured for item in kinds},
+            **{
+                form_class.booked(item): configured[item.sysid].allow_booked if item.sysid in configured else True
+                for item in kinds
+            },
+            **{
+                form_class.walk_in(item): configured[item.sysid].allow_walk_in if item.sysid in configured else True
+                for item in kinds
+            },
+            **{
+                form_class.minutes(item): configured[item.sysid].own_duration
+                for item in kinds
+                if item.sysid in configured
+            },
+        }
+        form = form_class(request.POST or None, initial=initial, prefix="types", kinds=kinds)
+        if request.method == "POST":
+            status = 400
+            back = _schedule_tab_url("types", organization_id, schedule_id)
+            if form.is_valid():
+                try:
+                    with transaction.atomic():
+                        _service().set_schedule_types(
+                            actor=request.user,
+                            schedule_id=schedule_id,
+                            types=tuple(ScheduleTypeInput(*item) for item in form.chosen()),
+                            expected_revision=_revision(request),
+                        )
+                except (NotFound, Forbidden):
+                    raise Http404 from None
+                except InvalidInput as error:
+                    scheduling_forms.apply_service_errors(form, error)
+                except Conflict as error:
+                    if error.code == "stale_revision":
+                        # The page reopens with the schedule as it is now, so nobody saves over what they did not see.
+                        messages.error(request, _schedule_changed())
+                        return redirect(back)
+                    form.add_error(None, conflict_text(error, stale=_schedule_changed()))
+                else:
+                    messages.success(request, gettext("Tipos de atendimento da agenda salvos."))
+                    return redirect(back)
+        context.update(taken=taken, every_kind=not configured, types_form=form)
     elif tab == "access":
         context.update(_access_context(request, schedule_id, access_form))
     else:
@@ -3389,7 +3718,7 @@ def _schedule_page(
     return render(
         request,
         f"med_scheduling/schedule_{tab}.html",
-        _context(request, organization_id, "schedules", **context),
+        _settings_context(request, organization_id, "schedules", **context),
         status=status,
     )
 
@@ -3446,7 +3775,7 @@ def period_edit_view(request: HttpRequest, organization_id: UUID, schedule_id: U
                 if error.code == "stale_revision":
                     # The grid is shown as it is now: the period may have changed, or left it.
                     messages.error(request, _schedule_changed())
-                    return redirect("med_scheduling:schedule", organization_id, schedule_id)
+                    return redirect("med_scheduling:settings-schedule", organization_id, schedule_id)
                 form.add_error(None, conflict_text(error))
                 if error.code == "plan_conflicts":
                     # The change may hold from the day after the last appointment it does not fit.
@@ -3456,11 +3785,11 @@ def period_edit_view(request: HttpRequest, organization_id: UUID, schedule_id: U
                     split_from = max(days) + timedelta(days=1) if days else None
             else:
                 messages.success(request, gettext("Período salvo."))
-                return redirect("med_scheduling:schedule", organization_id, schedule_id)
+                return redirect("med_scheduling:settings-schedule", organization_id, schedule_id)
     return render(
         request,
         "med_scheduling/period_edit.html",
-        _context(
+        _settings_context(
             request,
             organization_id,
             "schedules",
@@ -3494,7 +3823,7 @@ def _describe_period_remove(request: HttpRequest, organization_id: UUID, schedul
             "As consultas já marcadas não mudam."
         ),
         submit_label=gettext("Remover o período"),
-        cancel_url=reverse("med_scheduling:schedule", args=(organization_id, schedule_id)),
+        cancel_url=reverse("med_scheduling:settings-schedule", args=(organization_id, schedule_id)),
         hidden={"revision": schedule.revision},
     )
 
@@ -3510,7 +3839,7 @@ def period_remove(request: HttpRequest, organization_id: UUID, schedule_id: UUID
     kept = tuple(item for item in rules if item.sysid != rule_id)
     if len(kept) == len(rules):
         messages.error(request, gettext("Este período já não está na grade."))
-        return redirect("med_scheduling:schedule", organization_id, schedule_id)
+        return redirect("med_scheduling:settings-schedule", organization_id, schedule_id)
     try:
         with transaction.atomic():
             _service().set_availability(
@@ -3527,7 +3856,7 @@ def period_remove(request: HttpRequest, organization_id: UUID, schedule_id: UUID
         messages.error(request, conflict_text(error, stale=_schedule_changed()))
     else:
         messages.success(request, gettext("Período removido da grade semanal."))
-    return redirect("med_scheduling:schedule", organization_id, schedule_id)
+    return redirect("med_scheduling:settings-schedule", organization_id, schedule_id)
 
 
 def _day_initial(periods: Any, modes: dict[str, set[UUID]], to_walk_in: bool) -> dict[str, Any]:
@@ -3766,7 +4095,7 @@ def _describe_block_remove(request: HttpRequest, organization_id: UUID, schedule
         subject=f"{start:%d/%m/%Y %H:%M}–{end:%H:%M}",
         message=gettext("Os horários do bloqueio voltam a ficar livres para marcar, inclusive pela marcação online."),
         submit_label=gettext("Remover o bloqueio"),
-        cancel_url=_schedule_tab_url("days", organization_id, schedule_id),
+        cancel_url=reverse("med_scheduling:schedule", args=(organization_id, schedule_id)),
         hidden={"revision": block.revision},
     )
 
@@ -3782,7 +4111,7 @@ def block_remove(request: HttpRequest, organization_id: UUID, schedule_id: UUID,
         raise Http404 from None
     except Conflict as error:
         messages.error(request, conflict_text(error))
-    return redirect(_schedule_tab_url("days", organization_id, schedule_id))
+    return redirect("med_scheduling:schedule", organization_id, schedule_id)
 
 
 def _profile_groups(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:
@@ -3806,13 +4135,59 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return {} if request.method == "POST" else _profile_groups(request, form_class)
 
 
+def _setup_flow(request: HttpRequest, code: str) -> Any:
+    """The clinic setup assistant at the step ``code`` (#242); 404 for who does not manage the access."""
+    try:
+        return PatientService().setup_flow(actor=request.user, current=code)
+    except Forbidden:
+        raise Http404 from None
+
+
+def _setup_page(
+    request: HttpRequest,
+    organization_id: UUID,
+    code: str,
+    template: str,
+    *,
+    status: int = 200,
+    **values: Any,
+) -> HttpResponse:
+    flow = values.pop("flow", None) or _setup_flow(request, code)
+    return render(
+        request,
+        template,
+        _context(request, organization_id, "settings", setup_flow=flow, idempotency_key=_key(request), **values),
+        status=status,
+    )
+
+
+def _setup_gate(request: HttpRequest, organization_id: UUID, code: str) -> tuple[Any, HttpResponse | None]:
+    """The flow at ``code`` and, while a step before it is pending, the way back to that step."""
+    flow = _setup_flow(request, code)
+    if flow.blocked and flow.pending is not None:
+        messages.info(request, gettext("Conclua primeiro o passo “%(step)s”.") % {"step": flow.pending.label})
+        return flow, redirect(flow.pending.url_name, organization_id)
+    return flow, None
+
+
 @practice_page
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    from skeleton.service_api.access import AccessService
+    """The step "Consultório" of the clinic setup: the practice and who reads and manages its configuration."""
     from skeleton.service_api.organizations import OrganizationService
 
-    if "access.manage" not in AccessService().capabilities(actor=request.user):
-        raise Http404
+    flow, gate = _setup_gate(request, organization_id, "med_scheduling.practice")
+    if gate is not None:
+        return gate
+    practice = _practice_or_none(request)
+    if practice is not None:
+        return _setup_page(
+            request,
+            organization_id,
+            "med_scheduling.practice",
+            "med_scheduling/setup.html",
+            flow=flow,
+            practice=practice,
+        )
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = scheduling_forms.SetupForm(
         request.POST or None,
@@ -3841,20 +4216,187 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                return _after_setup(request, organization_id, gettext("Agenda configurada."), "med_scheduling:settings")
-    return render(
-        request, "med_scheduling/setup.html", _context(request, organization_id, "settings", form=form), status=status
+                return _after_setup(request, organization_id, gettext("Consultório criado."))
+    return _setup_page(
+        request,
+        organization_id,
+        "med_scheduling.practice",
+        "med_scheduling/setup.html",
+        status=status,
+        flow=flow,
+        form=form,
+        practice=None,
     )
 
 
-@require_GET
-def practice_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The practice configuration: the entry of the card in Configurações → Apps (#182).
+def _setup_list_step(
+    request: HttpRequest,
+    organization_id: UUID,
+    code: str,
+    *,
+    form: Any,
+    save: Callable[[Any], None],
+    done: str,
+    template: str,
+    context: dict[str, Any],
+) -> HttpResponse:
+    """A step of the clinic setup that adds items one at a time (professionals, kinds, schedules).
 
-    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
+    Each item saved comes back to the step, which lists what exists; "Continuar" shows once the
+    step is done.
     """
-    return redirect("med_scheduling:settings", organization_id)
+    flow, gate = _setup_gate(request, organization_id, code)
+    if gate is not None:
+        return gate
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    save(form)
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                scheduling_forms.apply_service_errors(form, error, PERIOD_FIELDS)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, done)
+                return redirect(request.path)
+    return _setup_page(request, organization_id, code, template, status=status, flow=flow, form=form, **context)
+
+
+@practice_page
+def setup_professionals_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The step "Profissionais": who sees patients, each linked to a person of the organization."""
+    from skeleton.service_api.organizations import OrganizationService
+
+    _, gate = _setup_gate(request, organization_id, "med_scheduling.professionals")
+    if gate is not None:
+        return gate
+    _writable_practice(request)
+    members = OrganizationService().members(actor=request.user, page_size=100).items
+    form = scheduling_forms.ProfessionalForm(
+        request.POST or None, prefix="professional", members=members, with_schedule=False
+    )
+
+    def save(target: Any) -> None:
+        values = dict(target.cleaned_data)
+        member = values.pop("member")
+        values.pop("create_schedule", None)
+        _service().register_professional(
+            actor=request.user,
+            membership_user_id=UUID(member) if member else None,
+            idempotency_key=_key(request),
+            **values,
+        )
+
+    return _setup_list_step(
+        request,
+        organization_id,
+        "med_scheduling.professionals",
+        form=form,
+        save=save,
+        done=gettext("Profissional cadastrado. Cadastre outro ou continue."),
+        template="med_scheduling/setup_professionals.html",
+        context={"professionals": _service().professionals(actor=request.user)},
+    )
+
+
+@practice_page
+def setup_types_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The step "Tipos de atendimento": what is booked; the first one comes suggested as "Consulta"."""
+    _, gate = _setup_gate(request, organization_id, "med_scheduling.types")
+    if gate is not None:
+        return gate
+    _writable_practice(request)
+    kinds = _service().appointment_types(actor=request.user)
+    suggested = (
+        {}
+        if kinds
+        else {"code": "consulta", "name": gettext("Consulta"), "billing_code": "consulta", "duration_minutes": 30}
+    )
+    form = scheduling_forms.TypeForm(request.POST or None, prefix="type", initial=suggested)
+
+    def save(target: Any) -> None:
+        _service().add_appointment_type(actor=request.user, idempotency_key=_key(request), **target.cleaned_data)
+
+    return _setup_list_step(
+        request,
+        organization_id,
+        "med_scheduling.types",
+        form=form,
+        save=save,
+        done=gettext("Tipo de atendimento cadastrado. Cadastre outro, como o retorno, ou continue."),
+        template="med_scheduling/setup_types.html",
+        context={"types": kinds},
+    )
+
+
+@practice_page
+def setup_schedules_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The step "Agendas e horários": the schedule of each professional and its weekly hours, in one form."""
+    _, gate = _setup_gate(request, organization_id, "med_scheduling.schedules")
+    if gate is not None:
+        return gate
+    if not _manages_access(request):
+        raise Http404
+    schedules = _service().schedules(actor=request.user)
+    with_schedule = {item.professional_id for item in schedules}
+    professionals = [item for item in _service().professionals(actor=request.user) if item.sysid not in with_schedule]
+    form = scheduling_forms.SetupScheduleForm(
+        request.POST or None,
+        initial={"valid_from": dj_timezone.localdate(), "weekdays": ["0", "1", "2", "3", "4"]},
+        prefix="schedule",
+        professionals=professionals,
+    )
+    names = {item.sysid: item.display_name for item in professionals}
+
+    def save(target: Any) -> None:
+        professional_id = UUID(target.cleaned_data["professional"])
+        groups = _profile_groups(request, scheduling_forms.ScheduleForm)
+        created = _service().create_schedule(
+            actor=request.user,
+            name=names[professional_id][:120],
+            professional_id=professional_id,
+            writer_group_ids=tuple(UUID(value) for value in groups["writer_groups"]),
+            reader_group_ids=tuple(UUID(value) for value in groups["reader_groups"]),
+            idempotency_key=_key(request),
+        )
+        _service().set_availability(
+            actor=request.user,
+            schedule_id=created.sysid,
+            rules=tuple(map(_typed, target.periods)),
+            expected_revision=created.revision,
+        )
+
+    rows = []
+    for item in schedules:
+        try:
+            rules = _service().availability(actor=request.user, schedule_id=item.sysid)
+        except (NotFound, Forbidden):
+            rules = ()
+        rows.append(
+            {
+                "schedule": item,
+                "periods": [
+                    f"{dict(scheduling_forms.WEEKDAYS)[rule.weekday]} "
+                    f"{scheduling_forms.clock(rule.start_minute)}–{scheduling_forms.clock(rule.end_minute)}"
+                    for rule in rules
+                ],
+            }
+        )
+    return _setup_list_step(
+        request,
+        organization_id,
+        "med_scheduling.schedules",
+        form=form,
+        save=save,
+        done=gettext("Agenda criada com a grade semanal."),
+        template="med_scheduling/setup_schedules.html",
+        context={"rows": rows, "pending_professionals": professionals},
+    )
 
 
 # ------------------------------------------------------------------------------- patient page
@@ -3911,16 +4453,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
     )
 
 
-def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
-    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
-    try:
-        progress = PatientService().setup_progress(actor=request.user)
-    except Forbidden:
-        progress = None
-    if progress is not None and progress.pending:
-        messages.success(
-            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
-        )
-        return redirect("med_patients:clinic_setup", organization_id)
-    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
-    return redirect(fallback, organization_id)
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str) -> HttpResponse:
+    """After this app's step of the clinic setup (#242): on to the assistant, which opens the next pending step."""
+    messages.success(request, done_text)
+    return redirect("med_patients:clinic_setup", organization_id)

@@ -244,16 +244,14 @@ def _form_run(form: Any, action: Any) -> bool:
 
 
 @clinic_page()
-def desk_view(
-    request: HttpRequest, organization_id: UUID, *, forms: dict[str, Any] | None = None, status: int = 200
-) -> HttpResponse:
+def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = None, status: int = 200) -> HttpResponse:
     """The cash desk of the day: the session, its totals and movements, and the charges open until today.
 
     The list is the desk's charges with a balance to receive due today or earlier (#132), not the last ones created.
+    Closed, the desk has one form, "Abrir o caixa"; open, the summary leads to "Suprimento ou sangria" and
+    "Fechar o caixa", each on its own page (#239).
     """
     from django.utils import timezone
-
-    from skeleton.service_api.access import AccessService
 
     desks = _service().desks(actor=request.user)
     if not desks:
@@ -261,8 +259,7 @@ def desk_view(
         # lands on the bills: the menu "Financeiro" leads here.
         if _service().wallets(actor=request.user):
             return redirect("med_finance:bills", organization_id)
-        manager = "access.manage" in AccessService().capabilities(actor=request.user)
-        return render(request, "med_finance/empty.html", _context(organization_id, manager=manager))
+        return render(request, "med_finance/empty.html", _context(organization_id, manager=_manages_access(request)))
     desk = desks[0]
     session = _service().current_session(actor=request.user, desk_id=desk.sysid)
     report = _service().session_report(actor=request.user, session_id=session.sysid) if session else None
@@ -284,16 +281,33 @@ def desk_view(
             unbilled=_unbilled(request, days=UNBILLED_DAYS_DESK),
             unbilled_days=UNBILLED_DAYS_DESK,
             idempotency_key=uuid.uuid4().hex,
-            # A refused form comes back bound in ``forms`` and replaces its empty one (#154).
-            **{
-                "open_form": finance_forms.OpenSessionForm(),
-                "movement_form": finance_forms.MovementForm(),
-                "close_form": finance_forms.CloseSessionForm(methods=_close_methods(report)),
-                **(forms or {}),
-            },
+            configure_url=_configure_url(request, organization_id),
+            # A refused opening comes back bound and replaces the empty form (#154).
+            open_form=open_form or finance_forms.OpenSessionForm(),
         ),
         status=status,
     )
+
+
+def _manages_access(request: HttpRequest) -> bool:
+    """Whether the actor manages the organization's access: the desks' page (``managed_desks``) is theirs."""
+    from skeleton.service_api.access import AccessService
+
+    return "access.manage" in AccessService().capabilities(actor=request.user)
+
+
+def _configure_url(request: HttpRequest, organization_id: UUID) -> str:
+    """The explicit way from the routine to Configurações › Financeiro (#239), for who configures it.
+
+    Who manages the access opens the desks; who changes a price list, its items. Anyone else sees no link.
+    """
+    from django.urls import reverse
+
+    if _manages_access(request):
+        return reverse("med_finance:settings_desks", args=(organization_id,))
+    if any(item.writable for item in _service().price_lists(actor=request.user)):
+        return reverse("med_finance:settings_prices", args=(organization_id,))
+    return ""
 
 
 @require_POST
@@ -327,12 +341,52 @@ def session_open(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     # Refused: the page it came from, with what was typed and the error on the field (#158).
     if charge is not None:
         return charge_view(request, organization_id, charge.sysid, open_form=form, status=400)
-    return desk_view(request, organization_id=organization_id, forms={"open_form": form}, status=400)
+    return desk_view(request, organization_id=organization_id, open_form=form, status=400)
 
 
-@require_POST
+def _writable_session(request: HttpRequest, session_id: UUID) -> tuple[Any, Any]:
+    """The desk and the report of a session of a desk the actor changes (#196, #239); 404 otherwise.
+
+    Who only reads the desk does not move nor close it: the desk page does not offer it, the address refuses it.
+    """
+    try:
+        report = _service().session_report(actor=request.user, session_id=session_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    desk = next((item for item in _service().desks(actor=request.user) if item.sysid == report.session.desk_id), None)
+    if desk is None or not desk.writable:
+        raise Http404
+    return desk, report
+
+
+def _session_page(
+    request: HttpRequest, organization_id: UUID, template: str, desk: Any, report: Any, form: Any, status: int
+) -> HttpResponse:
+    """The page of one form of an open session (#239): moving cash or closing; a refusal comes back with 400."""
+    return render(
+        request,
+        template,
+        _context(
+            organization_id,
+            desk=desk,
+            session=report.session,
+            report=report,
+            form=form,
+            idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
 @clinic_page()
 def session_movement(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
+    """ "Suprimento ou sangria" on its own page (#239), opened from the desk; saved, back to the desk."""
+    template = "med_finance/session_movement.html"
+    desk, report = _writable_session(request, session_id)
+    if report.session.status != "open":
+        return _session_closed(request, organization_id, session_id)
+    if request.method != "POST":
+        return _session_page(request, organization_id, template, desk, report, finance_forms.MovementForm(), 200)
     form = finance_forms.MovementForm(request.POST)
     if form.is_valid() and _form_run(
         form,
@@ -347,7 +401,7 @@ def session_movement(request: HttpRequest, organization_id: UUID, session_id: UU
     ):
         messages.success(request, gettext("Movimento registrado."))
         return redirect("med_finance:desk", organization_id)
-    return desk_view(request, organization_id=organization_id, forms={"movement_form": form}, status=400)
+    return _session_page(request, organization_id, template, desk, report, form, 400)
 
 
 def _close_methods(report: Any) -> tuple[str, ...]:
@@ -360,10 +414,9 @@ def _close_methods(report: Any) -> tuple[str, ...]:
     return (*finance_forms.CHECKED_METHODS, *others)
 
 
-@require_POST
 @clinic_page()
 def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
-    """Close the session in two steps (#119): the check by method against what was received, then the close.
+    """Close the session on its own page (#239), in two steps (#119): the check by method, then the close.
 
     The first step (#214) shows, for cash and each other method, expected, informed and difference,
     warns of the desk's charges still open and repeats the note; the second closes.
@@ -372,18 +425,16 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
 
     from .templatetags.med_finance_format import brl
 
-    try:
-        report = _service().session_report(actor=request.user, session_id=session_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    # Who only reads the desk does not close it (#196): the page does not offer it, the address refuses it.
-    if not any(desk.writable for desk in _service().desks(actor=request.user) if desk.sysid == report.session.desk_id):
-        raise Http404
+    template = "med_finance/session_close.html"
+    desk, report = _writable_session(request, session_id)
     if report.session.status != "open":
         return _session_closed(request, organization_id, session_id)
+    if request.method != "POST":
+        form = finance_forms.CloseSessionForm(methods=_close_methods(report))
+        return _session_page(request, organization_id, template, desk, report, form, 200)
     form = finance_forms.CloseSessionForm(request.POST, methods=_close_methods(report))
     if not form.is_valid():
-        return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
+        return _session_page(request, organization_id, template, desk, report, form, 400)
     counted = form.cleaned_data["counted_amount"]
     if request.POST.get("confirmed") != "1":
         try:
@@ -397,7 +448,7 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
             raise Http404 from None
         except InvalidInput as error:
             finance_forms.apply_service_errors(form, error)
-            return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
+            return _session_page(request, organization_id, template, desk, report, form, 400)
         cash = check.conference[0]
         if cash.difference == 0:
             outcome = gettext("O caixa fecha sem diferença.")
@@ -455,7 +506,7 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
     else:
         messages.success(request, gettext("Caixa fechado."))
         return redirect("med_finance:session", organization_id, session_id)
-    return desk_view(request, organization_id=organization_id, forms={"close_form": form}, status=400)
+    return _session_page(request, organization_id, template, desk, report, form, 400)
 
 
 def _today() -> Any:
@@ -1042,7 +1093,8 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
     if request.POST.get("confirmed") != "1":
         if billing.amount is None:
             message = gettext(
-                "O código de cobrança %(code)s não tem preço ativo na tabela: inclua ou reative o item em Preços."
+                "O código de cobrança %(code)s não tem preço ativo na tabela: inclua ou reative o item em "
+                "Configurações › Financeiro › Tabela de preços."
             ) % {"code": billing.billing_code}
             messages.error(request, message)
             return redirect(back)
@@ -1236,22 +1288,68 @@ def receipt_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) 
     return redirect("med_finance:receipt", organization_id, receipt_id)
 
 
-# ------------------------------------------------------------------------------------ prices, patient, setup
+# ------------------------------------------------------------------------------------ Configurações › Financeiro
 
 
+def _settings_page(
+    request: HttpRequest, organization_id: UUID, template: str, section: str, *, status: int = 200, **values: Any
+) -> HttpResponse:
+    """A page of Configurações › Financeiro (#239): the settings menu on the side and the tabs of the app.
+
+    The tab "Caixas" shows only to who manages the access, the one who opens it; ``section`` marks the tab.
+    """
+    return render(
+        request,
+        template,
+        _context(organization_id, settings_section=section, manages_desks=_manages_access(request), **values),
+        status=status,
+    )
+
+
+@require_GET
 @clinic_page()
-def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Financeiro (#239): the app's one screen in Configurações › Apps.
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest), so it only leads to
+    the first tab the person opens; each tab keeps its own authorization and the app's activation.
+    """
+    if _manages_access(request):
+        return redirect("med_finance:settings_desks", organization_id)
+    return redirect("med_finance:settings_prices", organization_id)
+
+
+def _writable_prices(request: HttpRequest) -> bool:
+    """Whether the actor changes the default price list; 404 when no list is readable at all."""
     try:
         lists = _service().price_lists(actor=request.user)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return bool(lists and lists[0].writable)
+
+
+@require_GET
+@clinic_page()
+def settings_prices(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Tabela de preços: the items with today's price and the scheduled one; "Novo item" for who changes it."""
+    writable = _writable_prices(request)
+    try:
         items = _service().price_items(actor=request.user, active_only=False)
     except (NotFound, Forbidden):
         raise Http404 from None
-    writable = bool(lists and lists[0].writable)
-    form = finance_forms.PriceForm(request.POST or None)
+    return _settings_page(
+        request, organization_id, "med_finance/settings_prices.html", "prices", items=items, writable=writable
+    )
+
+
+@clinic_page()
+def settings_price_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """ "Novo item" of the price list on its own page (#239); saved, back to the list. Who only reads: 404."""
+    if not _writable_prices(request):
+        raise Http404
+    form = finance_forms.PriceForm(request.POST if request.method == "POST" else None)
     status = 200
     if request.method == "POST":
-        if not writable:
-            raise Http404
         status = 400
         if form.is_valid():
             try:
@@ -1272,12 +1370,15 @@ def prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 form.add_error("code" if error.code == "duplicate_code" else None, conflict_text(error))
             else:
                 messages.success(request, gettext("Item incluído."))
-                return redirect("med_finance:prices", organization_id)
-    return render(
+                return redirect("med_finance:settings_prices", organization_id)
+    return _settings_page(
         request,
-        "med_finance/prices.html",
-        _context(organization_id, items=items, writable=writable, form=form, idempotency_key=uuid.uuid4().hex),
+        organization_id,
+        "med_finance/settings_price_new.html",
+        "prices",
         status=status,
+        form=form,
+        idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
     )
 
 
@@ -1294,15 +1395,43 @@ def _price_item(request: HttpRequest, item_id: UUID, *, write: bool = False) -> 
     return item, writable
 
 
+@require_GET
 @clinic_page()
-def price_view(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
-    """One item of the price list: its prices over time and, for who changes the list, "Alterar preço" (#212)."""
+def settings_price(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+    """One item of the price list (#212): its prices over time and, for who changes the list, "Alterar preço"."""
+    from django.utils import timezone
+
+    item, writable = _price_item(request, item_id)
+    try:
+        history = _service().price_history(actor=request.user, item_id=item_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return _settings_page(
+        request,
+        organization_id,
+        "med_finance/settings_price.html",
+        "prices",
+        item=item,
+        history=history,
+        writable=writable,
+        today=timezone.localdate(),
+    )
+
+
+@clinic_page()
+def settings_price_change(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+    """ "Alterar preço" on its own page (#212, #239): the new price from a day on; saved, back to the item's history.
+
+    Who only reads the price list receives 404, on the page and on the post.
+    """
     from django.utils import timezone
 
     from .templatetags.med_finance_format import brl
 
-    item, writable = _price_item(request, item_id, write=request.method == "POST")
-    form = finance_forms.PriceChangeForm(request.POST or None, initial={"valid_from": timezone.localdate()})
+    item, _writable = _price_item(request, item_id, write=True)
+    form = finance_forms.PriceChangeForm(
+        request.POST if request.method == "POST" else None, initial={"valid_from": timezone.localdate()}
+    )
     status = 200
     if request.method == "POST":
         status = 400
@@ -1322,52 +1451,61 @@ def price_view(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Ht
                 messages.success(request, gettext("Preço de %(amount)s agendado a partir de %(day)s.") % values)
             else:
                 messages.success(request, gettext("Preço alterado para %(amount)s a partir de %(day)s.") % values)
-            return redirect("med_finance:price", organization_id, item_id)
-    try:
-        history = _service().price_history(actor=request.user, item_id=item_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    return render(
+            return redirect("med_finance:settings_price", organization_id, item_id)
+    return _settings_page(
         request,
-        "med_finance/price.html",
-        _context(
-            organization_id,
-            item=item,
-            history=history,
-            writable=writable,
-            form=form,
-            today=timezone.localdate(),
-            idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
-        ),
+        organization_id,
+        "med_finance/settings_price_change.html",
+        "prices",
         status=status,
+        item=item,
+        form=form,
+        idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
     )
 
 
-def _describe_price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
+# The confirmations of Configurações › Financeiro (#239): the finance card, with the settings menu and the tabs.
+SETTINGS_CONFIRM_TEMPLATE = "med_finance/settings_confirm.html"
+
+
+def _price_confirmation(request: HttpRequest, organization_id: UUID, item_id: UUID, *, active: bool) -> Any:
+    """The item to deactivate (``active``) or reactivate, and the parts of its confirmation; 404 otherwise."""
     from django.urls import reverse
 
     from .templatetags.med_finance_format import brl
 
     item, _writable = _price_item(request, item_id, write=True)
-    if not item.is_active:
+    if item.is_active != active:
         raise Http404
+    return {
+        "subject": f"{item.code} · {item.description} · {brl(item.amount)}",
+        "cancel_url": reverse("med_finance:settings_prices", args=(organization_id,)),
+        "hidden": {"revision": item.revision},
+        "template": SETTINGS_CONFIRM_TEMPLATE,
+        "context": {
+            "organization_id": organization_id,
+            "settings_section": "prices",
+            "manages_desks": _manages_access(request),
+        },
+    }
+
+
+def _describe_price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
     return Confirmation(
         title=gettext("Desativar o item"),
-        subject=f"{item.code} · {item.description} · {brl(item.amount)}",
         message=gettext(
             "O item deixa de entrar em contas novas. As contas que já o têm não mudam. "
             "O código continua do item: para voltar a cobrá-lo, reative-o."
         ),
         submit_label=gettext("Desativar o item"),
-        cancel_url=reverse("med_finance:prices", args=(organization_id,)),
-        hidden={"revision": item.revision},
+        **_price_confirmation(request, organization_id, item_id, active=True),
     )
 
 
 @clinic_page()
 @confirmation_step(_describe_price_deactivate)
 @require_POST
-def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+def settings_price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
     _describe_price_deactivate(request, organization_id, item_id)
     _run(
         request,
@@ -1376,34 +1514,25 @@ def price_deactivate(request: HttpRequest, organization_id: UUID, item_id: UUID)
         ),
         gettext("Item desativado."),
     )
-    return redirect("med_finance:prices", organization_id)
+    return redirect("med_finance:settings_prices", organization_id)
 
 
 def _describe_price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> Confirmation:
-    from django.urls import reverse
-
-    from .templatetags.med_finance_format import brl
-
-    item, _writable = _price_item(request, item_id, write=True)
-    if item.is_active:
-        raise Http404
     return Confirmation(
         title=gettext("Reativar o item"),
-        subject=f"{item.code} · {item.description} · {brl(item.amount)}",
         message=gettext(
             "O item volta a entrar em contas novas, com o preço que vale hoje. Para mudar o valor, use "
             "“Alterar preço” depois."
         ),
         submit_label=gettext("Reativar o item"),
-        cancel_url=reverse("med_finance:prices", args=(organization_id,)),
-        hidden={"revision": item.revision},
+        **_price_confirmation(request, organization_id, item_id, active=False),
     )
 
 
 @clinic_page()
 @confirmation_step(_describe_price_reactivate)
 @require_POST
-def price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
+def settings_price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID) -> HttpResponse:
     """Bring a deactivated item back to new charges (#212): its code was never freed."""
     _describe_price_reactivate(request, organization_id, item_id)
     _run(
@@ -1413,7 +1542,10 @@ def price_reactivate(request: HttpRequest, organization_id: UUID, item_id: UUID)
         ),
         gettext("Item reativado."),
     )
-    return redirect("med_finance:prices", organization_id)
+    return redirect("med_finance:settings_prices", organization_id)
+
+
+# ------------------------------------------------------------------------------------ patient, setup
 
 
 @clinic_page()
@@ -1476,17 +1608,26 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
+def _setup_flow(request: HttpRequest, code: str) -> Any:
+    """The clinic setup assistant at the step ``code`` (#242); 404 for who does not manage the access."""
+    try:
+        return PatientService().setup_flow(actor=request.user, current=code)
+    except Forbidden:
+        raise Http404 from None
+
+
 @clinic_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    from skeleton.service_api.access import AccessService
+    """The step "Caixa" of the clinic setup assistant (#242): the cash desk, the price list and who uses them."""
     from skeleton.service_api.organizations import OrganizationService
 
-    if "access.manage" not in AccessService().capabilities(actor=request.user):
-        raise Http404
-    if request.method != "POST" and _service().managed_desks(actor=request.user):
-        # #219: the first form only while nothing exists; afterwards the page of what exists.
-        messages.info(request, gettext("O financeiro já está configurado. Este é o caixa da clínica."))
-        return redirect("med_finance:desks", organization_id)
+    flow = _setup_flow(request, "med_finance.desk")
+    if flow.blocked and flow.pending is not None:
+        messages.info(request, gettext("Conclua primeiro o passo “%(step)s”.") % {"step": flow.pending.label})
+        return redirect(flow.pending.url_name, organization_id)
+    desks = _service().managed_desks(actor=request.user)
+    if desks:
+        return render(request, "med_finance/setup.html", _context(organization_id, setup_flow=flow, desk=desks[0]))
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = finance_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, finance_forms.SetupForm)
@@ -1514,23 +1655,62 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                return _after_setup(request, organization_id, gettext("Financeiro configurado."), "med_finance:desk")
-    return render(request, "med_finance/setup.html", _context(organization_id, form=form), status=status)
+                messages.success(request, gettext("Caixa criado."))
+                return redirect("med_patients:clinic_setup", organization_id)
+    return render(
+        request,
+        "med_finance/setup.html",
+        _context(organization_id, setup_flow=flow, desk=None, form=form),
+        status=status,
+    )
 
 
-def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
-    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
-    try:
-        progress = PatientService().setup_progress(actor=request.user)
-    except Forbidden:
-        progress = None
-    if progress is not None and progress.pending:
-        messages.success(
-            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
-        )
-        return redirect("med_patients:clinic_setup", organization_id)
-    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
-    return redirect(fallback, organization_id)
+@clinic_page()
+def setup_prices_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The step "Preços" of the clinic setup assistant (#242): one amount per billing code still without a price.
+
+    The codes are those of the active private appointment types of the agenda, read by its service;
+    once each one has an active item in the default price list, the step is done and the page says so.
+    """
+    from .integration import unpriced_codes
+
+    flow = _setup_flow(request, "med_finance.prices")
+    if flow.blocked and flow.pending is not None:
+        messages.info(request, gettext("Conclua primeiro o passo “%(step)s”.") % {"step": flow.pending.label})
+        return redirect(flow.pending.url_name, organization_id)
+    codes = unpriced_codes(actor=request.user)
+    if not codes:
+        return render(request, "med_finance/setup_prices.html", _context(organization_id, setup_flow=flow))
+    form = finance_forms.SetupPricesForm(request.POST or None, codes=codes)
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    for name, (code, label) in form.priced():
+                        _service().add_price_item(
+                            actor=request.user,
+                            code=code,
+                            description=label,
+                            amount=form.cleaned_data[name],
+                            idempotency_key=f"setup-price-{organization_id}-{code}"[:150],
+                        )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                finance_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Preços incluídos na tabela."))
+                return redirect("med_patients:clinic_setup", organization_id)
+    return render(
+        request,
+        "med_finance/setup_prices.html",
+        _context(organization_id, setup_flow=flow, form=form),
+        status=status,
+    )
 
 
 def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[list[str], list[str]]:
@@ -1564,38 +1744,25 @@ def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[li
     return writers, readers
 
 
-@never_cache
-@clinic_page()
-def desks_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The cash desks and price lists that exist (#219): who receives, who only reads, and the desk's name.
-
-    Only who manages the access (``managed_desks``); without a desk yet, the first form of the setup.
-    A POST renames one desk, with its revision as CAS.
-    """
+def _managed_desks(request: HttpRequest) -> Any:
+    """The desks of the organization for who manages the access (#219); 404 for anyone else."""
     try:
-        desks = _service().managed_desks(actor=request.user)
+        return _service().managed_desks(actor=request.user)
     except Forbidden:
         raise Http404 from None
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def settings_desks(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Caixas (#219, #239): the desks and price lists that exist, who receives, who only reads, and "Renomear".
+
+    Only who manages the access (``managed_desks``); without a desk yet, the first form of the setup.
+    """
+    desks = _managed_desks(request)
     if not desks:
         return redirect("med_finance:setup", organization_id)
-    if request.method == "POST":
-        try:
-            with transaction.atomic():
-                _service().rename_desk(
-                    actor=request.user,
-                    desk_id=_uuid_or_404(request.POST.get("desk") or ""),
-                    name=(request.POST.get("name") or "").strip(),
-                    expected_revision=_posted_revision(request),
-                )
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            messages.error(request, _errors(error))
-        except Conflict as error:
-            messages.error(request, conflict_text(error))
-        else:
-            messages.success(request, gettext("Caixa renomeado."))
-        return redirect("med_finance:desks", organization_id)
     lists = {item.sysid: item for item in _service().price_lists(actor=request.user)}
     desk_rows = []
     for desk in desks:
@@ -1608,14 +1775,44 @@ def desks_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         {"price_list": item, "writers": _grantees(request, "med_finance.pricelist", item.sysid)[0]}
         for item in lists.values()
     ]
-    return render(request, "med_finance/desks.html", _context(organization_id, desks=desk_rows, price_lists=list_rows))
+    return _settings_page(
+        request, organization_id, "med_finance/settings_desks.html", "desks", desks=desk_rows, price_lists=list_rows
+    )
 
 
-def _uuid_or_404(value: Any) -> UUID:
-    try:
-        return UUID(str(value))
-    except (TypeError, ValueError):
-        raise Http404 from None
+@never_cache
+@clinic_page()
+def settings_desk(request: HttpRequest, organization_id: UUID, desk_id: UUID) -> HttpResponse:
+    """ "Renomear" a desk on its own page (#239), with its revision as CAS; saved, back to the desks."""
+    desk = next((item for item in _managed_desks(request) if item.sysid == desk_id), None)
+    if desk is None or not desk.writable:
+        raise Http404
+    form = finance_forms.DeskNameForm(request.POST if request.method == "POST" else None, initial={"name": desk.name})
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid() and _form_run(
+            form,
+            lambda: _service().rename_desk(
+                actor=request.user,
+                desk_id=desk_id,
+                name=form.cleaned_data["name"],
+                expected_revision=_posted_revision(request),
+            ),
+        ):
+            messages.success(request, gettext("Caixa renomeado."))
+            return redirect("med_finance:settings_desks", organization_id)
+    return _settings_page(
+        request,
+        organization_id,
+        "med_finance/settings_desk.html",
+        "desks",
+        status=status,
+        desk=desk,
+        form=form,
+        # The revision the page was opened with: a refused post keeps it, so a stale one stays stale.
+        expected_revision=request.POST.get("expected_revision") or desk.revision,
+    )
 
 
 def _posted_revision(request: HttpRequest) -> int:
@@ -1623,27 +1820,6 @@ def _posted_revision(request: HttpRequest) -> int:
         return int(request.POST.get("expected_revision") or "")
     except ValueError:
         return 0
-
-
-@require_GET
-def desks_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The cash desk and the ledger: the entry of the card in Configurações → Apps (#182).
-
-    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page. Since #219
-    it opens what exists (``desks``), which sends to the first form only while nothing exists.
-    """
-    return redirect("med_finance:desks", organization_id)
-
-
-@require_GET
-def prices_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The price list: the entry of the card in Configurações → Apps (#182).
-
-    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
-    """
-    return redirect("med_finance:prices", organization_id)
 
 
 # ------------------------------------------------------------------------------------ reports

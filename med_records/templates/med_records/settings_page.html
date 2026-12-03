@@ -1,0 +1,12 @@
+{% extends "med_patients/settings_base.html" %}{% load static i18n %}{% comment %}
+A page of Configurações › Prontuário (#240, docs/interface.md): the settings menu on the side,
+"Configuração · Prontuário" over the title and the tabs of the app's concepts. A page fills
+``heading``, ``description``, ``actions`` (the "Novo …" button) and ``body``; ``settings_section``
+in the context marks the tab and ``settings_tabs`` says which tabs the actor opens.
+{% endcomment %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}"><script src="{% static 'med_records/med_records.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração" %} · {% translate "Prontuário" %}{% block eyebrow %}{% endblock %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div>{% block actions %}{% endblock %}</div>
+{% block tabs %}{% include "med_records/_settings_nav.html" %}{% endblock %}
+{% block body %}{% endblock %}
+{% endblock %}

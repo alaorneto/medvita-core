@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% comment %}
+The pages of the suite's configuration (#237, docs/interface.md): they open with the core's
+settings menu, so who came through Configurações never lands back in the app's routine. The core
+shows that menu only on its own routes (alaorneto/skeleton#1103); until it reads the app's screens,
+the sidebar is drawn here with ``settings_area``. Each app extends this template in its own
+``settings_page.html``, which adds the header, the tabs of the app's concepts and its stylesheet.
+{% endcomment %}
+{% block sidebar %}{% if organization_id and not request.mfa_enrollment_pending %}{% with settings_area=True %}{% include "skeleton/web/components/org-sidebar.html" %}{% endwith %}{% endif %}{% endblock %}

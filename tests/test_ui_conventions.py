@@ -207,7 +207,8 @@ def test_the_column_that_matters_comes_before_the_ones_that_can_scroll():
 
 
 def test_the_closing_of_the_desk_keeps_whole_words_below_1024_px():
-    desk = (ROOT / "med_finance/templates/med_finance/desk.html").read_text(encoding="utf-8")
+    # The closing is a page of its own since #239.
+    desk = (ROOT / "med_finance/templates/med_finance/session_close.html").read_text(encoding="utf-8")
     assert re.search(r"<form [^>]*session_close[^>]*class=\"card mb-6 desk-close\"", desk)
     css = COMMENT.sub("", (ROOT / "med_finance/static/med_finance/med_finance.css").read_text(encoding="utf-8"))
     narrow = css.split("@media (max-width: 63.99rem) {", 1)[1].split("}", 1)[0]
@@ -229,6 +230,7 @@ def test_nothing_new_asks_for_a_script():
     for path in (
         "med_scheduling/templates/med_scheduling/day.html",
         "med_finance/templates/med_finance/desk.html",
+        "med_finance/templates/med_finance/session_close.html",
         "med_finance/templates/med_finance/_charge_rows.html",
         "med_records/templates/med_records/_lab_results_rows.html",
         "med_patients/templates/med_patients/list.html",

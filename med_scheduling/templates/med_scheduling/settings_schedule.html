@@ -1,0 +1,11 @@
+{% extends "med_scheduling/settings_page.html" %}{% load i18n med_icons %}{% comment %}
+The configuration of one schedule (#138, #238) in sub-tabs, each at its own address (views.SCHEDULE_TABS):
+Grade, Tipos, Marcação online and Acesso. Each sub-tab fills ``tab``.
+{% endcomment %}{% block title %}{{ schedule.name }}{% for item in schedule_tabs %}{% if item.current %} · {{ item.label }}{% endif %}{% endfor %} · {% translate "Agendas" %} · {{ site_name }}{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_scheduling:settings-schedules' organization_id %}">{% translate "Agendas" %}</a>{% endblock %}
+{% block heading %}{{ schedule.name }}{% endblock %}
+{% block description %}<p class="page-description">{% blocktranslate with minutes=schedule.slot_minutes %}Horários de {{ minutes }} minutos.{% endblocktranslate %}</p>{% endblock %}
+{% block actions %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'med_scheduling:schedule' organization_id schedule.sysid %}">{% med_icon "schedule" "size-4" %}{% translate "Abrir a agenda" %}</a></nav>{% endblock %}
+{% block body %}<nav class="link-tabs schedule-tabs" aria-label="{% translate "Configuração da agenda" %}">{% for item in schedule_tabs %}<a href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% med_icon item.icon "size-4" %}{{ item.label }}</a>{% endfor %}</nav>
+{% block tab %}{% endblock %}
+{% endblock %}

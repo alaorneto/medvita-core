@@ -12,10 +12,28 @@ PRIMARY = re.compile(r'class="btn btn-primary\b')
 
 def test_each_sub_tab_and_the_settings_have_one_primary_action(ready):  # noqa: F811
     client = client_for(ready.a.admin)
-    for name in ("schedule-days", "schedule-online"):
+    for name in (
+        "schedule-block",
+        "settings-schedule",
+        "settings-schedule-periods",
+        "settings-schedule-slot",
+        "settings-schedule-types",
+        "settings-schedule-online",
+    ):
         html = client.get(url(ready, name, ready.schedule.sysid)).content.decode()
         assert len(PRIMARY.findall(html)) == 1, name
-    assert len(PRIMARY.findall(client.get(url(ready, "settings")).content.decode())) == 1
+    for name in (
+        "settings-practice",
+        "settings-professionals",
+        "settings-professional-new",
+        "settings-rooms",
+        "settings-room-new",
+        "settings-types",
+        "settings-type-new",
+        "settings-schedules",
+        "settings-schedule-new",
+    ):
+        assert len(PRIMARY.findall(client.get(url(ready, name)).content.decode())) == 1, name
 
 
 def test_taking_an_entry_off_the_waitlist_asks_first(ready):  # noqa: F811

@@ -33,14 +33,14 @@ def test_the_page_draws_the_choices_as_named_groups_and_keeps_what_was_typed(cha
     ready, chart = chart
     client = Client()
     client.force_login(ready.a.doctor)
-    url = reverse("med_records:lists", args=(ready.org_a.pk, chart.sysid))
+    url = reverse("med_records:list_add", args=(ready.org_a.pk, chart.sysid, "allergy"))
     page = client.get(url).content.decode()
     assert "<legend>Gravidade</legend>" in page  # required: no mark, as the core since v0.11.0
     assert 'for=""' not in page
 
     response = client.post(
         url,
-        {"form": "allergy", "idempotency_key": "k", "allergy-substance": "Dipirona", "allergy-category": "drug"},
+        {"idempotency_key": "k", "allergy-substance": "Dipirona", "allergy-category": "drug"},
     )
     assert response.status_code == 400
     html = response.content.decode()
@@ -53,7 +53,6 @@ def test_the_page_draws_the_choices_as_named_groups_and_keeps_what_was_typed(cha
     response = client.post(
         url,
         {
-            "form": "allergy",
             "idempotency_key": "k2",
             "allergy-substance": "Dipirona",
             "allergy-category": "drug",
@@ -61,6 +60,7 @@ def test_the_page_draws_the_choices_as_named_groups_and_keeps_what_was_typed(cha
         },
     )
     assert response.status_code == 302
+    assert response["Location"] == reverse("med_records:lists", args=(ready.org_a.pk, chart.sysid))
     with ready.as_user(ready.a.doctor) as actor:
         (allergy,) = RecordsService().allergies(actor=actor, chart_id=chart.sysid)
     assert allergy.severity == "unknown"

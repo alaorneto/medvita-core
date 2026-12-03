@@ -124,14 +124,14 @@
       "configuration_sections": [],
       "screens": [
         {
-          "id": "practice",
+          "id": "settings",
           "kind": "custom",
-          "label": "Consultório",
+          "label": "Agenda médica",
           "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
-          "url_name": "med_scheduling:screen_practice"
+          "url_name": "med_scheduling:settings"
         }
       ],
       "sections": [

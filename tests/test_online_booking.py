@@ -252,25 +252,23 @@ def test_the_pages_publish_the_schedule_and_offer_the_kind(ready):
     org = ready.org_a.pk
     reception = Client()
     reception.force_login(ready.a.reception)
-    page = reception.get(reverse("med_scheduling:schedule-online", args=(org, ready.schedule.sysid))).content.decode()
+    online = reverse("med_scheduling:settings-schedule-online", args=(org, ready.schedule.sysid))
+    page = reception.get(online).content.decode()
     assert "Agendamento online" in page and "Publicada no portal do paciente" in page
     with ready.as_user(ready.a.reception) as actor:
         current = service.schedule(actor=actor, schedule_id=ready.schedule.sysid)
-    response = reception.post(
-        reverse("med_scheduling:schedule-online", args=(org, ready.schedule.sysid)),
-        {"min_notice_hours": "48", "horizon_days": "15", "revision": current.revision},
-    )
+    response = reception.post(online, {"min_notice_hours": "48", "horizon_days": "15", "revision": current.revision})
     assert response.status_code == 302
     with ready.as_user(ready.a.reception) as actor:
         changed = service.schedule(actor=actor, schedule_id=ready.schedule.sysid)
     assert (changed.online_booking, changed.online_min_notice_hours, changed.online_horizon_days) == (False, 48, 15)
     admin = Client()
     admin.force_login(ready.a.admin)
-    edit = reverse("med_scheduling:type-edit", args=(org, ready.kind.sysid))
+    edit = reverse("med_scheduling:settings-type", args=(org, ready.kind.sysid))
     assert "Oferecer no agendamento online" in admin.get(edit).content.decode()
     outsider = Client()
     outsider.force_login(ready.b.reception)
-    address = reverse("med_scheduling:schedule-online", args=(ready.org_b.pk, ready.schedule.sysid))
+    address = reverse("med_scheduling:settings-schedule-online", args=(ready.org_b.pk, ready.schedule.sysid))
     assert (
         outsider.post(
             address, {"enabled": "on", "min_notice_hours": "0", "horizon_days": "1", "revision": 1}

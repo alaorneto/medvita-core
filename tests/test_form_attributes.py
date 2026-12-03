@@ -272,7 +272,20 @@ def pages(clinic):
         (doctor, reverse("med_records:lab_order_edit", args=(org, order.header.sysid))),
         (doctor, reverse("med_records:lab_results_edit", args=(org, results.header.sysid))),
         (doctor, reverse("med_records:patient_section", args=(org, patient.sysid))),
-        (reception, reverse("med_scheduling:period-edit", args=(org, ready.schedule.sysid, rule.sysid))),
+        # The records' pages of one form each (#240): what the chart's header and the settings open.
+        *(
+            (doctor, reverse(f"med_records:{name}", args=(org, chart.sysid)))
+            for name in ("encounter_new", "document_new", "lab_order_new", "chart_attach")
+        ),
+        *(
+            (doctor, reverse("med_records:list_add", args=(org, chart.sysid, kind)))
+            for kind in ("allergy", "medication")
+        ),
+        *(
+            (doctor, reverse(f"med_records:{name}", args=(org,)))
+            for name in ("template_new", "settings_template_new", "settings_lab_range_new", "settings_lab_panel_new")
+        ),
+        (reception, reverse("med_scheduling:settings-period", args=(org, ready.schedule.sysid, rule.sysid))),
         # The booking (#204, #205): the form of the schedule ("Ver horários", "Trocar agenda") and the
         # one of the time, with the times of the day drawn.
         (

@@ -272,6 +272,8 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "can_create": any(registry.writable for registry in registries),
             "has_registry": bool(registries),
             "can_set_up_clinic": _manages_access(request),
+            # The routine leads to Configurações › Pacientes only by this explicit link (#241).
+            "settings_url": _settings_tab(request, organization_id, registries),
         },
     )
 
@@ -281,6 +283,24 @@ def _manages_access(request: HttpRequest) -> bool:
     from skeleton.service_api.access import AccessService
 
     return "access.manage" in AccessService().capabilities(actor=request.user)
+
+
+def _settings_tab(request: HttpRequest, organization_id: UUID, registries: Any = None) -> str:
+    """The first tab of Configurações › Pacientes the person opens, or "" (#241).
+
+    Cadastro is for who manages the access (as the setup); Importação for who writes in a registry
+    (as the import itself). ``registries`` saves the second call when the caller already has them.
+    """
+    if _manages_access(request):
+        return reverse("med_patients:settings-registry", args=(organization_id,))
+    if registries is None:
+        try:
+            registries = _service().registries(actor=request.user)
+        except (Forbidden, NotFound):
+            registries = ()
+    if any(registry.writable for registry in registries):
+        return reverse("med_patients:settings-imports", args=(organization_id,))
+    return ""
 
 
 @clinic_page()
@@ -535,7 +555,51 @@ def patient_status(request: HttpRequest, organization_id: UUID, patient_id: UUID
     return _detail_page(request, organization_id, _patient_or_404(request, patient_id), form, status=400)
 
 
-def _child_page(
+# The list tabs under Cadastro (#149) and the page that adds to each (#241): (template, add label, add route).
+CHILD_LISTS = {
+    "guardians": ("med_patients/guardians.html", gettext_noop("Incluir responsável"), "med_patients:guardian-new"),
+    "coverages": ("med_patients/coverages.html", gettext_noop("Incluir convênio"), "med_patients:coverage-new"),
+    "consents": ("med_patients/consents.html", gettext_noop("Registrar consentimento"), "med_patients:consent-new"),
+}
+
+
+def _changeable_or_404(request: HttpRequest, patient_id: UUID) -> Any:
+    """The patient whose rows the person adds or changes: only who changes the patient, never an anonymized one."""
+    patient = _patient_or_404(request, patient_id)
+    if not patient.writable or getattr(patient, "anonymized_at", None):
+        raise Http404
+    return patient
+
+
+def _child_list(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, *, tab: str, rows: Any, extra: Any = None
+) -> HttpResponse:
+    """A list tab of guardians, coverages or consents (#241): the rows, and "Incluir …" in the header.
+
+    The add button opens its own page with the one form (``_child_new``); who only reads the patient
+    sees the rows and no button.
+    """
+    patient = _patient_or_404(request, patient_id)
+    template, add_label, add_route = CHILD_LISTS[tab]
+    context = patient_context(request, organization_id, patient, tab)
+    if patient.writable and not getattr(patient, "anonymized_at", None):
+        context["header_actions"].append(
+            {
+                "label": gettext(add_label),
+                "url": reverse(add_route, args=(organization_id, patient.sysid)),
+                "primary": True,
+                "action_icon": "plus",
+            }
+        )
+    try:
+        context["rows"] = rows()
+        context.update(extra() if extra is not None else {})
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    return render(request, template, context)
+
+
+def _child_new(
     request: HttpRequest,
     organization_id: UUID,
     patient_id: UUID,
@@ -544,16 +608,15 @@ def _child_page(
     form: Any,
     add: Any,
     done: str,
-    rows: Any,
-    template: str,
-    extra: dict[str, Any] | None = None,
     after: Any = None,
 ) -> HttpResponse:
-    """The pattern of the guardians, coverages and consents tabs: a list and an add form.
+    """The page that adds a guardian, a coverage or a consent (#241): one form, back to the list once saved.
 
-    ``after`` is called with what ``add`` returned, once it is saved: the coverage warns there (#211).
+    Refused, it comes back with status 400 and the errors on the fields (#158). ``after`` is called
+    with what ``add`` returned, once it is saved: the coverage warns there (#211).
     """
-    patient = _patient_or_404(request, patient_id)
+    patient = _changeable_or_404(request, patient_id)
+    _template, add_label, _route = CHILD_LISTS[tab]
     status = 200
     if request.method == "POST":
         status = 400
@@ -573,18 +636,39 @@ def _child_page(
                     after(added)
                 return redirect(f"med_patients:{tab}", organization_id, patient_id)
     context = patient_context(request, organization_id, patient, tab)
-    context.update({"rows": rows(), "form": form, "idempotency_key": _key(request), **(extra or {})})
-    return render(request, template, context, status=status)
+    context.update(
+        {
+            "form": form,
+            "heading": gettext(add_label),
+            "submit_label": gettext(add_label),
+            "submit_icon": "plus",
+            "idempotency_key": _key(request),
+            "back_url": reverse(f"med_patients:{tab}", args=(organization_id, patient_id)),
+        }
+    )
+    return render(request, "med_patients/row_form.html", context, status=status)
+
+
+@require_GET
+@clinic_page()
+def patient_guardians(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    return _child_list(
+        request,
+        organization_id,
+        patient_id,
+        tab="guardians",
+        rows=lambda: _service().guardians(actor=request.user, patient_id=patient_id),
+    )
 
 
 @clinic_page()
-def patient_guardians(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+def guardian_new(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     def add(data: dict[str, Any]) -> Any:
         return _service().add_guardian(
             actor=request.user, patient_id=patient_id, data=GuardianInput(**data), idempotency_key=_key(request)
         )
 
-    return _child_page(
+    return _child_new(
         request,
         organization_id,
         patient_id,
@@ -592,19 +676,29 @@ def patient_guardians(request: HttpRequest, organization_id: UUID, patient_id: U
         form=patient_forms.GuardianForm(request.POST or None),
         add=add,
         done=gettext("Responsável incluído."),
-        rows=lambda: _service().guardians(actor=request.user, patient_id=patient_id),
-        template="med_patients/guardians.html",
+    )
+
+
+@require_GET
+@clinic_page()
+def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    return _child_list(
+        request,
+        organization_id,
+        patient_id,
+        tab="coverages",
+        rows=lambda: _service().coverages(actor=request.user, patient_id=patient_id),
     )
 
 
 @clinic_page()
-def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+def coverage_new(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     def add(data: dict[str, Any]) -> Any:
         return _service().add_coverage(
             actor=request.user, patient_id=patient_id, data=CoverageInput(**data), idempotency_key=_key(request)
         )
 
-    return _child_page(
+    return _child_new(
         request,
         organization_id,
         patient_id,
@@ -612,8 +706,6 @@ def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: U
         form=patient_forms.CoverageForm(request.POST or None),
         add=add,
         done=gettext("Convênio incluído."),
-        rows=lambda: _service().coverages(actor=request.user, patient_id=patient_id),
-        template="med_patients/coverages.html",
         after=lambda coverage: _warn_expired(request, coverage),
     )
 
@@ -648,9 +740,7 @@ ROW_EDITS = {
 
 def _row_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID, tab: str) -> HttpResponse:
     """Change a guardian or a coverage of a patient (#211), with CAS; only who changes the patient opens it."""
-    patient = _patient_or_404(request, patient_id)
-    if not patient.writable or getattr(patient, "anonymized_at", None):
-        raise Http404
+    patient = _changeable_or_404(request, patient_id)
     spec = ROW_EDITS[tab]
     try:
         rows = (
@@ -699,8 +789,16 @@ def _row_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row
                 return redirect(f"med_patients:{tab}", organization_id, patient_id)
     context = patient_context(request, organization_id, patient, tab)
     back = reverse(f"med_patients:{tab}", args=(organization_id, patient_id))
-    context.update({"row": row, "form": form, "heading": gettext(spec["heading"]), "back_url": back})
-    return render(request, "med_patients/row_edit.html", context, status=status)
+    context.update(
+        {
+            "row": row,
+            "form": form,
+            "heading": gettext(spec["heading"]),
+            "submit_label": gettext("Salvar alterações"),
+            "back_url": back,
+        }
+    )
+    return render(request, "med_patients/row_form.html", context, status=status)
 
 
 @clinic_page()
@@ -728,8 +826,25 @@ def _consent_rows(request: HttpRequest, patient_id: UUID) -> list[dict[str, Any]
     ]
 
 
+def _purpose_labels(request: HttpRequest) -> dict[str, Any]:
+    return {purpose.code: purpose.label for purpose in _service().consent_purposes(actor=request.user)}
+
+
+@require_GET
 @clinic_page()
 def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    return _child_list(
+        request,
+        organization_id,
+        patient_id,
+        tab="consents",
+        rows=lambda: _consent_rows(request, patient_id),
+        extra=lambda: {"labels": _purpose_labels(request)},
+    )
+
+
+@clinic_page()
+def consent_new(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     purposes = _service().consent_purposes(actor=request.user)
 
     def add(data: dict[str, Any]) -> Any:
@@ -737,10 +852,7 @@ def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UU
             actor=request.user, patient_id=patient_id, idempotency_key=_key(request), **data
         )
 
-    def rows() -> list[dict[str, Any]]:
-        return _consent_rows(request, patient_id)
-
-    return _child_page(
+    return _child_new(
         request,
         organization_id,
         patient_id,
@@ -748,9 +860,6 @@ def patient_consents(request: HttpRequest, organization_id: UUID, patient_id: UU
         form=patient_forms.ConsentForm(request.POST or None, purposes=purposes),
         add=add,
         done=gettext("Consentimento registrado."),
-        rows=rows,
-        template="med_patients/consents.html",
-        extra={"labels": {purpose.code: purpose.label for purpose in purposes}, "term_form": patient_forms.TermForm()},
     )
 
 
@@ -892,55 +1001,61 @@ def consent_revoke(request: HttpRequest, organization_id: UUID, patient_id: UUID
     )
 
 
-@require_POST
 @clinic_page()
 def consent_term(request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID) -> HttpResponse:
+    """The page that attaches the signed term to a granted consent (#241): one file field.
+
+    Opened by "Anexar o termo" on the row; only who changes the patient, for a consent of this
+    patient still granted. Refused, the same page with status 400 and the error on the file (#158).
+    """
     from skeleton.service_api.files import FileService
 
-    # The id names the row's file field, so the error summary leads to it (#158).
-    form = patient_forms.TermForm(request.POST, request.FILES, auto_id=f"term-{row_id}-%s")
-    if not form.is_valid():
-        return _term_refused(request, organization_id, patient_id, row_id, form)
-    upload = form.cleaned_data["term"]
-    extension = upload.name.rsplit(".", 1)[-1].lower()[:5] if "." in upload.name else "pdf"
+    patient = _changeable_or_404(request, patient_id)
     try:
-        with transaction.atomic():
-            # A fixed name: the original file name may carry the patient's name.
-            FileService().attach(
-                actor=request.user,
-                table_key="med_patients.consent",
-                record_id=row_id,
-                filename=f"termo-de-consentimento.{extension}",
-                stream=upload,
-                content_type=upload.content_type,
-            )
+        consents = _service().consents(actor=request.user, patient_id=patient_id)
     except (Forbidden, NotFound):
         raise Http404 from None
-    except InvalidInput as error:
-        form.add_error("term", _messages_of(error))
-        return _term_refused(request, organization_id, patient_id, row_id, form)
-    messages.success(request, gettext("Termo anexado."))
-    return redirect("med_patients:consents", organization_id, patient_id)
-
-
-def _term_refused(
-    request: HttpRequest, organization_id: UUID, patient_id: UUID, row_id: UUID, term_form: Any
-) -> HttpResponse:
-    """The consents tab again, with the error on the file field of the row (#158)."""
-    patient = _patient_or_404(request, patient_id)
-    purposes = _service().consent_purposes(actor=request.user)
+    consent = next((item for item in consents if item.sysid == row_id and item.status == "granted"), None)
+    if consent is None:
+        raise Http404
+    # Bound on every POST: a post without the file is refused on the field, never shown as a fresh form.
+    form = patient_forms.TermForm(*((request.POST, request.FILES) if request.method == "POST" else ()))
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            upload = form.cleaned_data["term"]
+            extension = upload.name.rsplit(".", 1)[-1].lower()[:5] if "." in upload.name else "pdf"
+            try:
+                with transaction.atomic():
+                    # A fixed name: the original file name may carry the patient's name.
+                    FileService().attach(
+                        actor=request.user,
+                        table_key="med_patients.consent",
+                        record_id=row_id,
+                        filename=f"termo-de-consentimento.{extension}",
+                        stream=upload,
+                        content_type=upload.content_type,
+                    )
+            except (Forbidden, NotFound):
+                raise Http404 from None
+            except InvalidInput as error:
+                form.add_error("term", _messages_of(error))
+            else:
+                messages.success(request, gettext("Termo anexado."))
+                return redirect("med_patients:consents", organization_id, patient_id)
     context = patient_context(request, organization_id, patient, "consents")
     context.update(
         {
-            "rows": _consent_rows(request, patient_id),
-            "form": patient_forms.ConsentForm(purposes=purposes),
-            "idempotency_key": _key(request),
-            "labels": {purpose.code: purpose.label for purpose in purposes},
-            "term_form": term_form,
-            "term_row": row_id,
+            "form": form,
+            "heading": gettext("Anexar o termo"),
+            "subject": _purpose_labels(request).get(consent.purpose, consent.purpose),
+            "submit_label": gettext("Anexar o termo"),
+            "multipart": True,
+            "back_url": reverse("med_patients:consents", args=(organization_id, patient_id)),
         }
     )
-    return render(request, "med_patients/consents.html", context, status=400)
+    return render(request, "med_patients/row_form.html", context, status=status)
 
 
 @clinic_page()
@@ -994,12 +1109,50 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
+SUITE_PROFILES = (
+    "med_patients.physician",
+    "med_patients.health_professional",
+    "med_patients.reception",
+    "med_finance.finance",
+    "med_patients.clinic_admin",
+)
+
+
 @clinic_page()
-def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+def team_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Step 1 "Equipe" of the clinic setup assistant (#242): profile groups and who is in each."""
+    from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
 
-    if not _manages_access(request):
-        raise Http404
+    flow = _setup_flow(request, "med_patients.team")
+    access, org = AccessService(), OrganizationService()
+    profile_groups = []
+    for profile_id in SUITE_PROFILES:
+        group = access.profile_group(actor=request.user, profile_id=profile_id)
+        if group is None:
+            continue
+        members = org.members(actor=request.user, group_id=group.sysid, page_size=50).items
+        profile_groups.append({"group": group, "members": members})
+    return render(
+        request,
+        "med_patients/setup_team.html",
+        {"organization_id": organization_id, "setup_flow": flow, "profile_groups": profile_groups},
+    )
+
+
+@clinic_page()
+def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The step "Cadastro de pacientes" of the clinic setup assistant (#242): the registry and its groups."""
+    from skeleton.service_api.organizations import OrganizationService
+
+    flow = _setup_flow(request, "med_patients.registry")
+    if flow.blocked and flow.pending is not None:
+        messages.info(request, gettext("Conclua primeiro o passo “%(step)s”.") % {"step": flow.pending.label})
+        return redirect(flow.pending.url_name, organization_id)
+    registries = _service().registries(actor=request.user)
+    context: dict[str, Any] = {"organization_id": organization_id, "setup_flow": flow, "registry": None}
+    if registries:
+        return render(request, "med_patients/setup.html", {**context, "registry": registries[0]})
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = patient_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, patient_forms.SetupForm)
@@ -1025,10 +1178,8 @@ def registry_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                return _after_setup(
-                    request, organization_id, gettext("Cadastro de pacientes configurado."), "med_patients:list"
-                )
-    return render(request, "med_patients/setup.html", {"organization_id": organization_id, "form": form}, status=status)
+                return _after_setup(request, organization_id, gettext("Cadastro de pacientes criado."))
+    return render(request, "med_patients/setup.html", {**context, "form": form}, status=status)
 
 
 # --------------------------------------------------------------------------------------- API
@@ -1200,9 +1351,152 @@ IMPORT_FIELDS = (
 )
 
 
+# ----------------------------------------------------------------------------------- settings
+# Configurações › Pacientes (#241, docs/interface.md): Cadastro · Importação, with the settings menu
+# (``med_patients/patients_settings_page.html``). ``settings_section`` marks the tab.
+
+
+@require_GET
+@clinic_page()
+def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The entry of Configurações › Pacientes: the core guards it with ``apps.manage`` (the screen of
+    the manifest); it only leads to the first tab the person opens, each tab keeping its own authorization."""
+    first = _settings_tab(request, organization_id)
+    if not first:
+        raise Http404
+    return redirect(first)
+
+
+def _settings_context(organization_id: UUID, section: str, **values: Any) -> dict[str, Any]:
+    return {"organization_id": organization_id, "settings_section": section, **values}
+
+
+def _grantees(request: HttpRequest, record_id: UUID) -> tuple[list[str], list[str]]:
+    """Who registers (reads and changes) and who only consults the registry, by name: groups, people and roles."""
+    from skeleton.service_api.access import AccessService
+    from skeleton.service_api.identity import IdentityService
+    from skeleton.service_api.organizations import OrganizationService
+
+    grants = AccessService().record_grants(
+        actor=request.user, table_key="med_patients.patientregistry", record_id=record_id
+    )
+    groups = {item.sysid: item.name for item in OrganizationService().groups(actor=request.user, page_size=100).items}
+    user_ids = tuple({item.membership_user_id for item in grants if item.membership_user_id is not None})
+    people = (
+        {item.sysid: item.display_name for item in IdentityService().people(actor=request.user, user_ids=user_ids)}
+        if user_ids
+        else {}
+    )
+
+    def name(grant: Any) -> str:
+        if grant.group_id is not None:
+            return groups.get(grant.group_id, gettext("Grupo indisponível"))
+        if grant.membership_user_id is not None:
+            return people.get(grant.membership_user_id, gettext("Pessoa indisponível"))
+        return gettext("Um papel")
+
+    by_action: dict[str, list[str]] = {"read": [], "update": []}
+    for grant in grants:
+        if grant.action in by_action and name(grant) not in by_action[grant.action]:
+            by_action[grant.action].append(name(grant))
+    writers = sorted(by_action["update"], key=str.casefold)
+    readers = sorted((item for item in by_action["read"] if item not in writers), key=str.casefold)
+    return writers, readers
+
+
+@clinic_page()
+def settings_registry(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The tab Cadastro: the registry's name, who registers and who only consults (#241).
+
+    For who manages the access (as the setup), others get 404. Without a registry yet, the one form
+    that creates it (name and groups, the setup's own form and ``PatientService.setup``); with it, what
+    it is and the way to the core's record grants, where the groups change.
+    """
+    from skeleton.service_api.organizations import OrganizationService
+
+    if not _manages_access(request):
+        raise Http404
+    try:
+        registries = _service().registries(actor=request.user)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    if registries:
+        rows = []
+        try:
+            for registry in registries:
+                writers, readers = _grantees(request, registry.sysid)
+                rows.append({"registry": registry, "writers": writers, "readers": readers})
+        except (Forbidden, NotFound):
+            raise Http404 from None
+        return render(
+            request, "med_patients/settings_registry.html", _settings_context(organization_id, "registry", rows=rows)
+        )
+    groups = OrganizationService().groups(actor=request.user, page_size=100).items
+    form = patient_forms.SetupForm(
+        request.POST or None, groups=groups, initial=_profile_initial(request, patient_forms.SetupForm)
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    _service().setup(
+                        actor=request.user,
+                        name=data["name"],
+                        writer_group_ids=tuple(UUID(value) for value in data["writer_groups"]),
+                        reader_group_ids=tuple(UUID(value) for value in data["reader_groups"]),
+                        idempotency_key=f"page-setup-{organization_id}",
+                    )
+            except (Forbidden, NotFound):
+                raise Http404 from None
+            except InvalidInput as error:
+                patient_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Cadastro de pacientes configurado."))
+                return redirect("med_patients:settings-registry", organization_id)
+    return render(
+        request,
+        "med_patients/settings_registry.html",
+        _settings_context(organization_id, "registry", form=form),
+        status=status,
+    )
+
+
+@require_GET
 @clinic_page()
 def imports(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    form = patient_forms.ImportUploadForm(request.POST or None, request.FILES or None)
+    """The tab Importação: the imports the person reads, and "Nova importação" for who writes (#241)."""
+    try:
+        rows = _service().imports(actor=request.user)
+        registries = _service().registries(actor=request.user)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    return render(
+        request,
+        "med_patients/settings_imports.html",
+        _settings_context(
+            organization_id, "imports", rows=rows, can_import=any(registry.writable for registry in registries)
+        ),
+    )
+
+
+@clinic_page()
+def import_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The page that sends a CSV (#241): one file field; sent, the batch opens for the mapping.
+
+    Only who writes in a registry opens it (the service refuses the others anyway).
+    """
+    try:
+        registries = _service().registries(actor=request.user)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    if not any(registry.writable for registry in registries):
+        raise Http404
+    form = patient_forms.ImportUploadForm(*((request.POST, request.FILES) if request.method == "POST" else ()))
     status = 200
     if request.method == "POST":
         status = 400
@@ -1217,15 +1511,11 @@ def imports(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except InvalidInput as error:
                 patient_forms.apply_service_errors(form, error)
             else:
-                return redirect("med_patients:import", organization_id, batch.sysid)
-    try:
-        rows = _service().imports(actor=request.user)
-    except (Forbidden, NotFound):
-        raise Http404 from None
+                return redirect("med_patients:settings-import", organization_id, batch.sysid)
     return render(
         request,
-        "med_patients/imports.html",
-        {"organization_id": organization_id, "form": form, "rows": rows, "idempotency_key": _key(request)},
+        "med_patients/settings_import_new.html",
+        _settings_context(organization_id, "imports", form=form, idempotency_key=_key(request)),
         status=status,
     )
 
@@ -1268,18 +1558,19 @@ def import_detail(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, gettext("Mapeamento salvo. A validação das linhas está na fila."))
-                return redirect("med_patients:import", organization_id, batch_id)
+                return redirect("med_patients:settings-import", organization_id, batch_id)
     return render(
         request,
-        "med_patients/import.html",
-        {
-            "organization_id": organization_id,
-            "batch": batch,
-            "form": form,
-            "mappable": batch.status in ("uploaded", "validated"),
-            "running": batch.status in IMPORT_RUNNING,
-            "processed": _import_processed(batch),
-        },
+        "med_patients/settings_import.html",
+        _settings_context(
+            organization_id,
+            "imports",
+            batch=batch,
+            form=form,
+            mappable=batch.status in ("uploaded", "validated"),
+            running=batch.status in IMPORT_RUNNING,
+            processed=_import_processed(batch),
+        ),
         status=status,
     )
 
@@ -1296,7 +1587,7 @@ def import_apply(request: HttpRequest, organization_id: UUID, batch_id: UUID) ->
         messages.error(request, conflict_text(error))
     else:
         messages.success(request, gettext("Importação iniciada. Acompanhe o andamento nesta página."))
-    return redirect("med_patients:import", organization_id, batch_id)
+    return redirect("med_patients:settings-import", organization_id, batch_id)
 
 
 @clinic_page()
@@ -1394,38 +1685,43 @@ def patient_anonymize(request: HttpRequest, organization_id: UUID, patient_id: U
     return redirect("med_patients:privacy", organization_id, patient_id)
 
 
-@clinic_page()
-def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The clinic setup list: each step is the setup page of the app that owns it (administrators only).
-
-    #219: the count of what is done, the first pending step as the main button ("Próximo passo") and
-    the others as buttons too; a done step opens what exists (its setup page leads to the management
-    of it). The Medvita brand is a reminder below the steps while the instance shows another brand:
-    the platform's administrator turns the theme on, never the clinic.
-    """
+def _setup_flow(request: HttpRequest, code: str = "") -> Any:
+    """The clinic setup assistant (#242) seen from the step ``code``; 404 for who does not manage the access."""
     try:
-        steps = _service().setup_steps(actor=request.user)
+        return _service().setup_flow(actor=request.user, current=code)
     except Forbidden:
         raise Http404 from None
-    following = next((step.code for step in steps if not step.done), "")
-    rows = []
-    for step in steps:
+
+
+@clinic_page()
+def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinic setup assistant (#242): the first pending step, in order, or the clinic ready to use.
+
+    Each step is a page of the app that owns it and opens only after the steps before it. Once every
+    step is done, this page sums them up with the way into the routine ("Marcar a primeira
+    consulta", "Abrir o caixa"). The Medvita brand is a reminder while the instance shows another
+    brand: the platform's administrator turns the theme on, never the clinic.
+    """
+    flow = _setup_flow(request)
+    if flow.pending is not None:
         try:
-            url = reverse(step.url_name, args=(organization_id,))
+            return redirect(reverse(flow.pending.url_name, args=(organization_id,)))
         except NoReverseMatch:
-            url = ""
-        rows.append({"step": step, "url": url, "next": step.code == following})
+            pass
+    shortcuts = []
+    for name, label, icon in (
+        ("med_scheduling:book", gettext("Marcar a primeira consulta"), "booking"),
+        ("med_finance:desk", gettext("Abrir o caixa"), "cash_desk"),
+        ("med_patients:create", gettext("Cadastrar paciente"), "patient"),
+    ):
+        try:
+            shortcuts.append({"url": reverse(name, args=(organization_id,)), "label": label, "icon": icon})
+        except NoReverseMatch:
+            continue
     return render(
         request,
         "med_patients/clinic_setup.html",
-        {
-            "organization_id": organization_id,
-            "rows": rows,
-            "done": all(row["step"].done for row in rows),
-            "done_count": sum(1 for row in rows if row["step"].done),
-            "next_row": next((row for row in rows if row["next"]), None),
-            "brand_name": MEDVITA_BRAND,
-        },
+        {"organization_id": organization_id, "setup_flow": flow, "shortcuts": shortcuts, "brand_name": MEDVITA_BRAND},
     )
 
 
@@ -1433,30 +1729,7 @@ def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 MEDVITA_BRAND = "Medvita"
 
 
-def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
-    """After a step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``.
-
-    Who sent a setup page manages the access, so the progress answers; the last step says the
-    setup is complete and goes, as before, to the app's own page.
-    """
-    try:
-        progress = _service().setup_progress(actor=request.user)
-    except Forbidden:
-        progress = None
-    if progress is not None and progress.pending:
-        messages.success(
-            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
-        )
-        return redirect("med_patients:clinic_setup", organization_id)
-    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
-    return redirect(fallback, organization_id)
-
-
-@require_GET
-def clinic_setup_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The clinic setup list: the entry of the card in Configurações → Apps (#182).
-
-    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page.
-    """
+def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str) -> HttpResponse:
+    """After a step of the clinic setup (#242): on to the assistant, which opens the next pending step."""
+    messages.success(request, done_text)
     return redirect("med_patients:clinic_setup", organization_id)

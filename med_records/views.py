@@ -101,6 +101,11 @@ def _key(request: HttpRequest) -> str:
     return (request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex
 
 
+def _posted(request: HttpRequest) -> Any:
+    """The data of a page's form: bound on any POST, even an empty one, so it is refused with its errors."""
+    return request.POST if request.method == "POST" else None
+
+
 # The extensions of the files the chart takes (AttachForm); the core checks the content against the extension.
 ATTACHMENT_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
 
@@ -288,13 +293,23 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     reads why (#218): who works in the charts may ask for an archive; anyone else reads that the
     chart is for the health professionals, with no invitation to ask for an access it should not have.
     """
+    from django.urls import reverse
+
     archives = _service().archives(actor=request.user)
     reading = _service().reading(actor=request.user)
+    # #240: the explicit way to Configurações › Prontuário, for who changes something there (manages
+    # the access or writes an archive) once the records are set up.
+    settings_url = ""
+    if reading.configured and (reading.manages or any(item.writable for item in archives)):
+        entry = settings_entry(request)
+        settings_url = reverse(entry, args=(organization_id,)) if entry else ""
     context = _context(
         organization_id,
+        records_section="home",
         archives=archives,
         manager=reading.manages,
         reading=reading,
+        settings_url=settings_url,
         query="",
         results=None,
         search_error="",
@@ -340,17 +355,28 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
+def _setup_flow(request: HttpRequest, code: str) -> Any:
+    """The clinic setup assistant at the step ``code`` (#242); 404 for who does not manage the access."""
+    try:
+        return PatientService().setup_flow(actor=request.user, current=code)
+    except Forbidden:
+        raise Http404 from None
+
+
 @clinic_page()
 def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    from skeleton.service_api.access import AccessService
+    """The step "Prontuário" of the clinic setup assistant (#242): the clinic's archive and who writes in it."""
     from skeleton.service_api.organizations import OrganizationService
 
-    if "access.manage" not in AccessService().capabilities(actor=request.user):
-        raise Http404
-    if request.method != "POST" and _managed_archives(request):
-        # #219: the first form only while nothing exists; afterwards the page of what exists.
-        messages.info(request, gettext("O prontuário já está configurado. Estes são os arquivos clínicos da clínica."))
-        return redirect("med_records:archives", organization_id)
+    flow = _setup_flow(request, "med_records.archives")
+    if flow.blocked and flow.pending is not None:
+        messages.info(request, gettext("Conclua primeiro o passo “%(step)s”.") % {"step": flow.pending.label})
+        return redirect(flow.pending.url_name, organization_id)
+    archives = _managed_archives(request)
+    if archives:
+        return render(
+            request, "med_records/setup.html", _context(organization_id, setup_flow=flow, archive=archives[0])
+        )
     groups = OrganizationService().groups(actor=request.user, page_size=100).items
     form = record_forms.SetupForm(
         request.POST or None, groups=groups, initial=_profile_initial(request, record_forms.SetupForm)
@@ -376,25 +402,14 @@ def setup_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
-                return _after_setup(
-                    request, organization_id, gettext("Prontuário configurado."), "med_records:archives"
-                )
-    return render(request, "med_records/setup.html", _context(organization_id, form=form), status=status)
-
-
-def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str, fallback: str) -> HttpResponse:
-    """After this app's step of the clinic setup (#219): back to the list naming the next step, or to ``fallback``."""
-    try:
-        progress = PatientService().setup_progress(actor=request.user)
-    except Forbidden:
-        progress = None
-    if progress is not None and progress.pending:
-        messages.success(
-            request, gettext("%(done)s Próximo passo: %(step)s.") % {"done": done_text, "step": progress.next_label}
-        )
-        return redirect("med_patients:clinic_setup", organization_id)
-    messages.success(request, gettext("%(done)s A configuração da clínica está completa.") % {"done": done_text})
-    return redirect(fallback, organization_id)
+                messages.success(request, gettext("Prontuário criado."))
+                return redirect("med_patients:clinic_setup", organization_id)
+    return render(
+        request,
+        "med_records/setup.html",
+        _context(organization_id, setup_flow=flow, archive=None, form=form),
+        status=status,
+    )
 
 
 def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[list[str], list[str]]:
@@ -428,46 +443,120 @@ def _grantees(request: HttpRequest, table_key: str, record_id: UUID) -> tuple[li
     return writers, readers
 
 
+# ------------------------------------------------------------------------ Configurações › Prontuário (#240)
+
+
+def _manages_access(request: HttpRequest) -> bool:
+    from skeleton.service_api.access import AccessService
+
+    return "access.manage" in AccessService().capabilities(actor=request.user)
+
+
+def settings_entry(request: HttpRequest) -> str:
+    """The first tab of Configurações › Prontuário the actor opens, or "" (#240).
+
+    The clinical archives for who manages the access; the clinic's templates for who reads an
+    archive. Only presentation: every tab keeps its own authorization.
+    """
+    if _manages_access(request):
+        return "med_records:settings_archives"
+    if _service().archives(actor=request.user):
+        return "med_records:settings_templates"
+    return ""
+
+
+def _settings_context(request: HttpRequest, organization_id: UUID, section: str, **values: Any) -> dict[str, Any]:
+    """What every page of Configurações › Prontuário shares: its tab and the tabs the actor opens (#240)."""
+    reads = bool(_service().archives(actor=request.user))
+    manages = _manages_access(request)
+    return _context(
+        organization_id,
+        settings_section=section,
+        settings_tabs={"archives": manages, "templates": reads, "labs": reads or manages},
+        **values,
+    )
+
+
+@require_GET
+@clinic_page()
+def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Apps › Prontuário (#240): the first tab the actor opens.
+
+    The core guards this route with ``apps.manage`` (the screen of the manifest); each tab keeps
+    its own authorization, so who configures without administering arrives by the routine's link.
+    """
+    entry = settings_entry(request)
+    if not entry:
+        raise Http404
+    return redirect(entry, organization_id)
+
+
 @never_cache
 @clinic_page()
-def archives_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The clinical archives that exist (#219): who reads and writes each one, and its name.
+def settings_archives(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinical archives that exist (#219, #240): who reads and writes each one, and its name.
 
     Only who manages the access (``managed_archives``); never a chart or clinical content (#218).
-    Without an archive yet, the first form of the setup. A POST renames one archive, with its
-    revision as CAS.
+    Without an archive yet, the first form of the setup. Renaming has its own page.
     """
     archives = _managed_archives(request)
     if not archives:
-        from skeleton.service_api.access import AccessService
-
-        if "access.manage" not in AccessService().capabilities(actor=request.user):
+        if not _manages_access(request):
             raise Http404
         return redirect("med_records:setup", organization_id)
-    if request.method == "POST":
-        name = (request.POST.get("name") or "").strip()
-        try:
-            with transaction.atomic():
-                _service().rename_archive(
-                    actor=request.user,
-                    archive_id=_uuid(request.POST.get("archive") or ""),
-                    name=name,
-                    expected_revision=_revision_of(request),
-                )
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            messages.error(request, _errors(error))
-        except Conflict as error:
-            messages.error(request, conflict_text(error))
-        else:
-            messages.success(request, gettext("Arquivo clínico renomeado."))
-        return redirect("med_records:archives", organization_id)
     rows = []
     for archive in archives:
         writers, readers = _grantees(request, ARCHIVE_TABLE, archive.sysid)
         rows.append({"archive": archive, "writers": writers, "readers": readers})
-    return render(request, "med_records/archives.html", _context(organization_id, rows=rows))
+    return render(
+        request,
+        "med_records/settings_archives.html",
+        _settings_context(request, organization_id, "archives", rows=rows),
+    )
+
+
+@never_cache
+@clinic_page()
+def settings_archive(request: HttpRequest, organization_id: UUID, archive_id: UUID) -> HttpResponse:
+    """Rename a clinical archive (#219, #240), in its own page, with its revision as CAS."""
+    archive = next((item for item in _managed_archives(request) if item.sysid == archive_id), None)
+    if archive is None or not archive.writable:
+        raise Http404
+    form = record_forms.ArchiveNameForm(_posted(request), initial={"name": archive.name})
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    _service().rename_archive(
+                        actor=request.user,
+                        archive_id=archive.sysid,
+                        name=form.cleaned_data["name"],
+                        expected_revision=_revision_of(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Arquivo clínico renomeado."))
+                return redirect("med_records:settings_archives", organization_id)
+    return render(
+        request,
+        "med_records/settings_archive.html",
+        _settings_context(
+            request,
+            organization_id,
+            "archives",
+            archive=archive,
+            form=form,
+            revision=request.POST.get("expected_revision") or archive.revision,
+        ),
+        status=status,
+    )
 
 
 def _revision_of(request: HttpRequest) -> int:
@@ -477,29 +566,24 @@ def _revision_of(request: HttpRequest) -> int:
         return 0
 
 
-@require_GET
-def archives_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The clinical archives: the entry of the card in Configurações → Apps (#182).
-
-    The core guards this route with ``apps.manage`` (the screen of the manifest); the page keeps its
-    own authorization and the app's activation, so declaring the screen changes no page. Since #219
-    it opens what exists (``archives``), which sends to the first form only while nothing exists.
-    """
-    return redirect("med_records:archives", organization_id)
-
-
-@require_GET
-def lab_catalog_screen(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The lab catalog of the archives: the entry of its card in Configurações → Apps (#186), like ``archives_screen``."""
-    return redirect("med_records:lab_catalog", organization_id)
-
-
 # ------------------------------------------------------------------------------------ lab catalog
 
 LAB_FORMS = {
     "range": record_forms.LabRangeForm,
     "marker": record_forms.LabMarkerForm,
     "panel": record_forms.LabPanelForm,
+}
+# The list of each kind of the catalog, and what its "Nova …" page says (#240).
+LAB_LISTS = {
+    "range": "med_records:settings_lab_ranges",
+    "marker": "med_records:settings_lab_markers",
+    "panel": "med_records:settings_lab_panels",
+}
+LAB_NEW = {
+    # kind: (heading, submit)
+    "range": (gettext_lazy("Nova faixa do laboratório"), gettext_lazy("Salvar faixa")),
+    "marker": (gettext_lazy("Novo marcador"), gettext_lazy("Salvar marcador")),
+    "panel": (gettext_lazy("Novo painel"), gettext_lazy("Salvar painel")),
 }
 
 
@@ -574,36 +658,102 @@ def _ages_text(item: Any) -> str:
     return gettext("De %(low)s até antes de %(high)s") % {"low": _age_text(low), "high": _age_text(high)}
 
 
-@never_cache
-@clinic_page()
-def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The archive's own lab catalog (#186): the clinic's laboratory ranges, own markers and panels.
+def _lab_archive(request: HttpRequest) -> tuple[tuple[Any, ...], Any]:
+    """The archives of the lab catalog and the one of the page: ``archive`` posted or in the query, else the first.
 
-    Who reads the archive sees it; who writes it adds items. The reference catalog is loaded by the
-    operator (``load_lab_catalog``) and never changes here. ``?archive=`` picks the archive by sysid.
-    Who manages the access configures the catalog of every archive without reading the charts (#218).
+    Who reads an archive sees its catalog; who manages the access configures the catalog of every
+    archive without reading the charts (#218). Anyone else gets 404.
     """
-    from django.urls import reverse
-
     archives = _service().archives(actor=request.user) or _managed_archives(request)
     if not archives:
         raise Http404
     chosen = request.POST.get("archive") or request.GET.get("archive") or ""
-    archive = next((item for item in archives if str(item.sysid) == chosen), archives[0])
+    return archives, next((item for item in archives if str(item.sysid) == chosen), archives[0])
+
+
+def _marker_names(request: HttpRequest, archive: Any) -> dict[str, Any]:
+    return {
+        item.ref: item
+        for item in _service().lab_markers(actor=request.user, archive_id=archive.sysid, include_inactive=True)
+    }
+
+
+def _lab_list(
+    request: HttpRequest, organization_id: UUID, kind: str, archives: Any, archive: Any, **values: Any
+) -> HttpResponse:
+    """A list of the archive's own lab catalog (#186, #240): its sub-tab, the archive choice and "Nova …"."""
     markers = _service().lab_markers(actor=request.user, archive_id=archive.sysid)
+    return render(
+        request,
+        f"med_records/settings_lab_{kind}s.html",
+        _settings_context(
+            request,
+            organization_id,
+            "labs",
+            lab_section=kind,
+            archives=archives,
+            archive=archive,
+            catalog_size=sum(1 for item in markers if item.origin == "catalog"),
+            **values,
+        ),
+    )
 
-    def build(kind: str, data: Any = None) -> Any:
-        extra = {"markers": markers} if kind in ("range", "panel") else {}
-        return LAB_FORMS[kind](data, prefix=kind, **extra)
 
-    page_forms = {kind: build(kind) for kind in LAB_FORMS}
+@never_cache
+@clinic_page()
+def settings_lab_ranges(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The clinic's laboratory ranges of the archive (#186, #240); the reference catalog never changes here."""
+    archives, archive = _lab_archive(request)
+    names = _marker_names(request, archive)
+    ranges = [
+        {"item": item, "marker": names.get(item.marker_ref), "limits": _limits_text(item), "ages": _ages_text(item)}
+        for item in _service().lab_ranges(
+            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+        )
+    ]
+    return _lab_list(request, organization_id, "range", archives, archive, ranges=ranges)
+
+
+@never_cache
+@clinic_page()
+def settings_lab_markers(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The archive's own markers (#186, #240)."""
+    archives, archive = _lab_archive(request)
+    own_markers = _service().lab_markers(
+        actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+    )
+    return _lab_list(request, organization_id, "marker", archives, archive, own_markers=own_markers)
+
+
+@never_cache
+@clinic_page()
+def settings_lab_panels(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The archive's own panels (#186, #240)."""
+    archives, archive = _lab_archive(request)
+    names = _marker_names(request, archive)
+    panels = [
+        {"item": item, "markers": ", ".join(names[ref].name for ref in item.marker_refs if ref in names)}
+        for item in _service().lab_panels(
+            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
+        )
+    ]
+    return _lab_list(request, organization_id, "panel", archives, archive, panels=panels)
+
+
+def _lab_new(request: HttpRequest, organization_id: UUID, kind: str) -> HttpResponse:
+    """A new item of the archive's own lab catalog, in its own page (#186, #240): saved, back to its list."""
+    from django.urls import reverse
+
+    archives, archive = _lab_archive(request)
+    if not archive.writable:
+        raise Http404
+    extra = (
+        {"markers": _service().lab_markers(actor=request.user, archive_id=archive.sysid)} if kind != "marker" else {}
+    )
+    form = LAB_FORMS[kind](_posted(request), **extra)
     status = 200
     if request.method == "POST":
-        kind = request.POST.get("form", "")
-        if kind not in LAB_FORMS or not archive.writable:
-            raise Http404
         status = 400
-        form = page_forms[kind] = build(kind, request.POST)
         if form.is_valid():
             try:
                 with transaction.atomic():
@@ -616,45 +766,43 @@ def lab_catalog(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 form.add_error(None, conflict_text(error))
             else:
                 messages.success(request, _lab_saved(kind))
-                url = reverse("med_records:lab_catalog", args=(organization_id,))
-                return redirect(f"{url}?archive={archive.sysid}")
-    names = {
-        item.ref: item
-        for item in _service().lab_markers(actor=request.user, archive_id=archive.sysid, include_inactive=True)
-    }
-    ranges = [
-        {"item": item, "marker": names.get(item.marker_ref), "limits": _limits_text(item), "ages": _ages_text(item)}
-        for item in _service().lab_ranges(
-            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
-        )
-    ]
-    panels = [
-        {"item": item, "markers": ", ".join(names[ref].name for ref in item.marker_refs if ref in names)}
-        for item in _service().lab_panels(
-            actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
-        )
-    ]
-    own_markers = _service().lab_markers(
-        actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
-    )
+                return redirect(f"{reverse(LAB_LISTS[kind], args=(organization_id,))}?archive={archive.sysid}")
+    heading, submit = LAB_NEW[kind]
     return render(
         request,
-        "med_records/lab_catalog.html",
-        _context(
+        "med_records/settings_lab_new.html",
+        _settings_context(
+            request,
             organization_id,
+            "labs",
+            lab_section=kind,
             archive=archive,
-            archives=archives,
-            ranges=ranges,
-            own_markers=own_markers,
-            panels=panels,
-            catalog_size=sum(1 for item in markers if item.origin == "catalog"),
-            range_form=page_forms["range"],
-            marker_form=page_forms["marker"],
-            panel_form=page_forms["panel"],
-            idempotency_key=uuid.uuid4().hex,
+            form=form,
+            heading=heading,
+            submit_label=submit,
+            back_url=f"{reverse(LAB_LISTS[kind], args=(organization_id,))}?archive={archive.sysid}",
+            idempotency_key=request.POST.get("idempotency_key") or uuid.uuid4().hex,
         ),
         status=status,
     )
+
+
+@never_cache
+@clinic_page()
+def settings_lab_range_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    return _lab_new(request, organization_id, "range")
+
+
+@never_cache
+@clinic_page()
+def settings_lab_marker_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    return _lab_new(request, organization_id, "marker")
+
+
+@never_cache
+@clinic_page()
+def settings_lab_panel_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    return _lab_new(request, organization_id, "panel")
 
 
 # ------------------------------------------------------------------------------------ patient tab
@@ -718,29 +866,54 @@ def _appointments_of(request: HttpRequest, appointment_ids: list[UUID | None]) -
     return found
 
 
+def _chart_actions(organization_id: UUID, chart: Any, *, primary: bool = True) -> list[dict[str, Any]]:
+    """What who writes in the chart starts from the patient's tabs (#240): each action opens its own page."""
+    from django.urls import reverse
+
+    if not chart.writable:
+        return []
+    return [
+        {
+            "label": gettext("Novo atendimento"),
+            "url": reverse("med_records:encounter_new", args=(organization_id, chart.sysid)),
+            "icon": "encounter",
+            "primary": primary,
+        },
+        {
+            "label": gettext("Novo documento"),
+            "url": reverse("med_records:document_new", args=(organization_id, chart.sysid)),
+            "icon": "clinical_document",
+        },
+        {
+            "label": gettext("Pedir exames"),
+            "url": reverse("med_records:lab_order_new", args=(organization_id, chart.sysid)),
+            "icon": "diagnosis",
+        },
+        {
+            "label": gettext("Lançar resultados"),
+            "url": reverse("med_records:lab_results_new", args=(organization_id, chart.sysid)),
+            "icon": "diagnosis",
+        },
+        {
+            "label": gettext("Anexar"),
+            "url": reverse("med_records:chart_attach", args=(organization_id, chart.sysid)),
+            "icon": "files",
+        },
+    ]
+
+
 @never_cache
 @clinic_page()
 def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
-    """The "Prontuário" tab of the patient page: the chart of the chosen archive."""
-    return _patient_section_page(request, organization_id, patient_id)
+    """The "Prontuário" tab of the patient page: the chart of the chosen archive.
 
-
-def _patient_section_page(
-    request: HttpRequest,
-    organization_id: UUID,
-    patient_id: UUID,
-    *,
-    archive_id: UUID | None = None,
-    attach_form: Any = None,
-    status: int = 200,
-) -> HttpResponse:
-    """The chart tab; a refused attachment comes back with the error on the file (#158)."""
+    No form of its own (#240): a new encounter, document, lab order, results or attachment is an
+    action of the header, each with its own page.
+    """
     from django.urls import reverse
 
-    context = _patient_tab_context(
-        request, organization_id, patient_id, "med_records.chart", str(archive_id) if archive_id else None
-    )
-    archive, chart = context["archive"], context["chart"]
+    context = _patient_tab_context(request, organization_id, patient_id, "med_records.chart")
+    chart = context["chart"]
     if chart is not None:
         try:
             history = _service().encounter_history(
@@ -760,8 +933,9 @@ def _patient_section_page(
             resume_url = reverse(name, args=(organization_id, drafts[0].sysid))
         if resume_url:
             context["header_actions"].append(
-                {"label": gettext("Retomar rascunho"), "url": resume_url, "icon": "encounter"}
+                {"label": gettext("Retomar rascunho"), "url": resume_url, "icon": "encounter", "primary": True}
             )
+        context["header_actions"] += _chart_actions(organization_id, chart, primary=not resume_url)
         context["header_actions"].append(
             {
                 "label": gettext("Alergias e medicamentos"),
@@ -788,19 +962,8 @@ def _patient_section_page(
             lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
             lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
-            encounter_form=record_forms.NewEncounterForm(
-                prefix="encounter",
-                templates=_service().templates(actor=request.user, archive_id=archive.sysid, kind="encounter"),
-            ),
-            document_form=record_forms.NewDocumentForm(
-                prefix="document",
-                kinds=active_document_kinds(request.user),
-                templates=_service().templates(actor=request.user, archive_id=archive.sysid, kind="document"),
-            ),
-            attach_form=attach_form or record_forms.AttachForm(auto_id="%s"),
-            idempotency_key=uuid.uuid4().hex,
         )
-    return render(request, "med_records/patient_section.html", context, status=status)
+    return render(request, "med_records/patient_section.html", context)
 
 
 # ---------------------------------------------------------------------- the "Exames" tab and the chart (#189)
@@ -864,6 +1027,13 @@ def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
     context = _patient_tab_context(request, organization_id, patient_id, "med_records.labs")
     chart = context["chart"]
     if chart is not None:
+        # #240: "Pedir exames" and "Lançar resultados" open their own pages, from the header.
+        context["header_actions"] += [
+            {**action, "primary": index == 0}
+            for index, action in enumerate(
+                item for item in _chart_actions(organization_id, chart) if item["icon"] == "diagnosis"
+            )
+        ]
         table = _service().lab_table(actor=request.user, chart_id=chart.sysid, columns=LAB_TABLE_COLUMNS)
         context.update(
             table=table,
@@ -881,7 +1051,6 @@ def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
             column_span=len(table.columns) + 2,
             lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
             lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
-            idempotency_key=uuid.uuid4().hex,
         )
     return render(request, "med_records/patient_labs.html", context)
 
@@ -988,34 +1157,67 @@ def chart_open(request: HttpRequest, organization_id: UUID, patient_id: UUID) ->
     return response
 
 
-@require_POST
-@clinic_page()
-def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
-    form = record_forms.AttachForm(request.POST, request.FILES, auto_id="%s")
+def _writable_chart_context(
+    request: HttpRequest, organization_id: UUID, chart_id: UUID, **values: Any
+) -> dict[str, Any]:
+    """What a page that starts something in a chart shows (#240): the chart, the patient's code and the way back.
+
+    Only who writes in the chart opens it; anyone else gets 404, as the action itself answers.
+    """
+    from django.urls import reverse
+
     try:
         chart = _service().chart(actor=request.user, chart_id=chart_id)
-        if form.is_valid():
-            upload = form.cleaned_data["file"]
-            with transaction.atomic():
-                _service().attach_to_chart(
-                    actor=request.user,
-                    chart_id=chart_id,
-                    filename=_stored_name("exame", upload),
-                    stream=upload,
-                    content_type=upload.content_type,
-                )
     except (NotFound, Forbidden):
         raise Http404 from None
-    except InvalidInput as error:
-        record_forms.apply_service_errors(form, error)
-    if form.errors:
-        return _patient_section_page(
-            request, organization_id, chart.patient_id, archive_id=chart.archive_id, attach_form=form, status=400
-        )
-    messages.success(request, gettext("Anexo incluído."))
+    if not chart.writable:
+        raise Http404
+    back_url = reverse("med_records:patient_section", args=(organization_id, chart.patient_id))
+    return _context(
+        organization_id,
+        chart=chart,
+        patient=_patient(request, chart.patient_id),
+        back_url=f"{back_url}?archive={chart.archive_id}",
+        idempotency_key=request.POST.get("idempotency_key") or uuid.uuid4().hex,
+        **values,
+    )
+
+
+def _to_chart(organization_id: UUID, chart: Any) -> HttpResponse:
     response = redirect("med_records:patient_section", organization_id, chart.patient_id)
     response["Location"] += f"?archive={chart.archive_id}"
     return response
+
+
+@never_cache
+@clinic_page()
+def chart_attach(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """Attach an exam or an outside document to the chart (#240): its own page; refused, the error on the file."""
+    context = _writable_chart_context(request, organization_id, chart_id)
+    chart = context["chart"]
+    form = record_forms.AttachForm(_posted(request), request.FILES if request.method == "POST" else None, auto_id="%s")
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            upload = form.cleaned_data["file"]
+            try:
+                with transaction.atomic():
+                    _service().attach_to_chart(
+                        actor=request.user,
+                        chart_id=chart_id,
+                        filename=_stored_name("exame", upload),
+                        stream=upload,
+                        content_type=upload.content_type,
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            else:
+                messages.success(request, gettext("Anexo incluído."))
+                return _to_chart(organization_id, chart)
+    return render(request, "med_records/chart_attach.html", {**context, "form": form}, status=status)
 
 
 @never_cache
@@ -1036,27 +1238,42 @@ def attachment_download(request: HttpRequest, organization_id: UUID, attachment_
     return redirect(url)
 
 
-@require_POST
+# The keys of the services that start a draft whose field has another name on its page (#240).
+NEW_DRAFT_ALIASES = {"template_id": "template"}
+
+
+@never_cache
 @clinic_page()
 def encounter_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """Start an encounter in the chart (#240): its own page with the kind and the template, then the editor."""
+    context = _writable_chart_context(request, organization_id, chart_id)
+    chart = context["chart"]
     form = record_forms.NewEncounterForm(
-        request.POST, prefix="encounter", templates=_service().templates(actor=request.user, kind="encounter")
+        _posted(request),
+        prefix="encounter",
+        templates=_service().templates(actor=request.user, archive_id=chart.archive_id, kind="encounter"),
     )
-    if not form.is_valid():
-        raise Http404
-    template = form.cleaned_data["template"]
-    try:
-        with transaction.atomic():
-            info = _service().start_encounter(
-                actor=request.user,
-                chart_id=chart_id,
-                kind=form.cleaned_data["kind"],
-                template_id=_uuid(template) if template else None,
-                idempotency_key=_key(request),
-            )
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    return redirect("med_records:encounter_edit", organization_id, info.header.sysid)
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            template = form.cleaned_data["template"]
+            try:
+                with transaction.atomic():
+                    info = _service().start_encounter(
+                        actor=request.user,
+                        chart_id=chart_id,
+                        kind=form.cleaned_data["kind"],
+                        template_id=_uuid(template) if template else None,
+                        idempotency_key=_key(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error, NEW_DRAFT_ALIASES)
+            else:
+                return redirect("med_records:encounter_edit", organization_id, info.header.sysid)
+    return render(request, "med_records/encounter_new.html", {**context, "form": form}, status=status)
 
 
 @require_POST
@@ -1763,27 +1980,46 @@ def addendum(request: HttpRequest, organization_id: UUID, encounter_id: UUID) ->
 
 
 LIST_ADDERS = {"allergy": "add_allergy", "medication": "add_medication"}
+LIST_FORMS = {"allergy": record_forms.AllergyForm, "medication": record_forms.MedicationForm}
 
 
 @never_cache
+@require_GET
 @clinic_page()
 def lists_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """The allergies and the medications of the chart; adding one has its own page (#240)."""
     try:
         chart = _service().chart(actor=request.user, chart_id=chart_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    page_forms = {
-        "allergy": record_forms.AllergyForm(prefix="allergy"),
-        "medication": record_forms.MedicationForm(prefix="medication"),
-    }
+    allergies = _service().allergies(actor=request.user, chart_id=chart_id)
+    return render(
+        request,
+        "med_records/lists.html",
+        _context(
+            organization_id,
+            chart=chart,
+            patient=_patient(request, chart.patient_id),
+            allergies=allergies,
+            strip_allergies=tuple(row for row in allergies if row.status == "active"),
+            medications=_service().medications(actor=request.user, chart_id=chart_id),
+        ),
+    )
+
+
+@never_cache
+@clinic_page()
+def list_add(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: str) -> HttpResponse:
+    """Add an allergy or a medication to the chart (#240): its own page; refused, the error on its field (#158)."""
+    from django.urls import reverse
+
+    if kind not in LIST_FORMS:
+        raise Http404
+    context = _writable_chart_context(request, organization_id, chart_id)
+    form = LIST_FORMS[kind](_posted(request), prefix=kind)
     status = 200
     if request.method == "POST":
-        kind = request.POST.get("form", "")
-        if kind not in page_forms:
-            raise Http404
         status = 400
-        # The form posted comes back bound, with the refusal of the form or of the service on it (#158).
-        form = page_forms[kind] = type(page_forms[kind])(request.POST, prefix=kind)
         if form.is_valid():
             try:
                 with transaction.atomic():
@@ -1797,25 +2033,13 @@ def lists_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> H
             except Conflict as error:
                 form.add_error(None, conflict_text(error))
             else:
+                messages.success(
+                    request,
+                    gettext("Alergia registrada.") if kind == "allergy" else gettext("Medicamento registrado."),
+                )
                 return redirect("med_records:lists", organization_id, chart_id)
-    allergy_form, medication_form = page_forms["allergy"], page_forms["medication"]
-    allergies = _service().allergies(actor=request.user, chart_id=chart_id)
-    return render(
-        request,
-        "med_records/lists.html",
-        _context(
-            organization_id,
-            chart=chart,
-            patient=_patient(request, chart.patient_id),
-            allergies=allergies,
-            strip_allergies=tuple(row for row in allergies if row.status == "active"),
-            medications=_service().medications(actor=request.user, chart_id=chart_id),
-            allergy_form=allergy_form,
-            medication_form=medication_form,
-            idempotency_key=uuid.uuid4().hex,
-        ),
-        status=status,
-    )
+    context["back_url"] = reverse("med_records:lists", args=(organization_id, chart_id))
+    return render(request, "med_records/list_add.html", {**context, "form": form, "kind": kind}, status=status)
 
 
 LIST_ENDINGS = {
@@ -1901,34 +2125,39 @@ def list_end(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: 
 # ------------------------------------------------------------------------------------ documents
 
 
-@require_POST
+@never_cache
 @clinic_page()
 def document_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """Draft a document in the chart (#240): its own page with the kind and the template, then the editor."""
+    context = _writable_chart_context(request, organization_id, chart_id)
+    chart = context["chart"]
     form = record_forms.NewDocumentForm(
-        request.POST,
+        _posted(request),
         prefix="document",
         kinds=active_document_kinds(request.user),
-        templates=_service().templates(actor=request.user, kind="document"),
+        templates=_service().templates(actor=request.user, archive_id=chart.archive_id, kind="document"),
     )
-    if not form.is_valid():
-        raise Http404
-    template = form.cleaned_data["template"]
-    try:
-        with transaction.atomic():
-            info = _service().draft_document(
-                actor=request.user,
-                chart_id=chart_id,
-                kind=form.cleaned_data["kind"],
-                template_id=_uuid(template) if template else None,
-                idempotency_key=_key(request),
-            )
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    except InvalidInput as error:
-        messages.error(request, _errors(error))
-        chart = _service().chart(actor=request.user, chart_id=chart_id)
-        return redirect("med_records:patient_section", organization_id, chart.patient_id)
-    return redirect("med_records:document_edit", organization_id, info.header.sysid)
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            template = form.cleaned_data["template"]
+            try:
+                with transaction.atomic():
+                    info = _service().draft_document(
+                        actor=request.user,
+                        chart_id=chart_id,
+                        kind=form.cleaned_data["kind"],
+                        template_id=_uuid(template) if template else None,
+                        idempotency_key=_key(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error, NEW_DRAFT_ALIASES)
+            else:
+                return redirect("med_records:document_edit", organization_id, info.header.sysid)
+    return render(request, "med_records/document_new.html", {**context, "form": form}, status=status)
 
 
 def _document_context(
@@ -2129,26 +2358,30 @@ def lab_scope_text() -> str:
     return gettext("Um ou mais exames estão fora do que uma regra da clínica deixa você pedir.")
 
 
-@require_POST
+@never_cache
 @clinic_page()
 def lab_order_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
-    """Start a lab order draft from the chart tab or, with ``encounter`` in the POST, from the encounter."""
-    encounter = request.POST.get("encounter") or ""
-    try:
-        with transaction.atomic():
-            info = _service().draft_lab_order(
-                actor=request.user,
-                chart_id=chart_id,
-                encounter_id=_uuid(encounter) if encounter else None,
-                idempotency_key=_key(request),
-            )
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    except InvalidInput as error:
-        messages.error(request, _errors(error))
-        chart = _service().chart(actor=request.user, chart_id=chart_id)
-        return redirect("med_records:patient_section", organization_id, chart.patient_id)
-    return redirect("med_records:lab_order_edit", organization_id, info.header.sysid)
+    """Start a lab order draft (#187): its own page from the patient's tabs (#240) or, with ``encounter``
+    in the POST, the button of the encounter's editor. The exams are chosen in the draft's editor."""
+    context = _writable_chart_context(request, organization_id, chart_id)
+    status, error = 200, ""
+    if request.method == "POST":
+        encounter = request.POST.get("encounter") or ""
+        try:
+            with transaction.atomic():
+                info = _service().draft_lab_order(
+                    actor=request.user,
+                    chart_id=chart_id,
+                    encounter_id=_uuid(encounter) if encounter else None,
+                    idempotency_key=_key(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as refused:
+            status, error = 400, _errors(refused)
+        else:
+            return redirect("med_records:lab_order_edit", organization_id, info.header.sysid)
+    return render(request, "med_records/lab_order_new.html", {**context, "error": error}, status=status)
 
 
 def _item_groups(items: tuple[Any, ...]) -> list[dict[str, Any]]:
@@ -2811,18 +3044,46 @@ def lab_results_supersede(request: HttpRequest, organization_id: UUID, result_se
 # ------------------------------------------------------------------------------------ templates and trail
 
 
+def _templates_of(request: HttpRequest, *, personal: bool) -> list[Any]:
+    """The active templates the actor sees: the own personal ones ("Meus modelos") or the clinic's (#240)."""
+    return [item for item in _service().templates(actor=request.user) if item.personal == personal]
+
+
 @clinic_page()
 def templates_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    if not _service().archives(actor=request.user):
+    """ "Meus modelos" (#240): the professional's personal templates; the clinic's are in Configurações."""
+    archives = _service().archives(actor=request.user)
+    if not archives:
         raise Http404
-    form = record_forms.TemplateForm(request.POST or None, kinds=active_document_kinds(request.user))
+    return render(
+        request,
+        "med_records/templates.html",
+        _context(
+            organization_id,
+            records_section="templates",
+            templates=_templates_of(request, personal=True),
+            writable=any(item.writable for item in archives),
+        ),
+    )
+
+
+def _template_new(request: HttpRequest, organization_id: UUID, *, personal: bool) -> HttpResponse:
+    """A new template of a document, in its own page (#240): personal from "Meus modelos", else the clinic's.
+
+    Only who writes an archive opens it (the template goes to the default archive the actor writes).
+    """
+    archives = _service().archives(actor=request.user)
+    if not any(item.writable for item in archives):
+        raise Http404
+    back = "med_records:templates" if personal else "med_records:settings_templates"
+    form = record_forms.TemplateForm(_posted(request), kinds=active_document_kinds(request.user))
     status = 200
     if request.method == "POST":
         status = 400
-        try:
-            with transaction.atomic():
-                if form.is_valid():
-                    values = form.cleaned_data
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
                     _service().create_template(
                         actor=request.user,
                         name=values["name"],
@@ -2830,36 +3091,129 @@ def templates_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                         specialty=values["specialty"],
                         document_kind=values["document_kind"],
                         body=values["body"],
-                        personal=values["personal"],
+                        personal=personal,
                         idempotency_key=_key(request),
                     )
-                    messages.success(request, gettext("Modelo salvo."))
-                    return redirect("med_records:templates", organization_id)
-        except (NotFound, Forbidden):
-            raise Http404 from None
-        except InvalidInput as error:
-            record_forms.apply_service_errors(form, error)
-        except Conflict as error:
-            messages.error(request, conflict_text(error))
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Modelo salvo."))
+                return redirect(back, organization_id)
+    values = {"form": form, "idempotency_key": request.POST.get("idempotency_key") or uuid.uuid4().hex}
+    if personal:
+        context = _context(organization_id, records_section="templates", **values)
+        return render(request, "med_records/template_new.html", context, status=status)
+    context = _settings_context(request, organization_id, "templates", **values)
+    return render(request, "med_records/settings_template_new.html", context, status=status)
+
+
+@clinic_page()
+def template_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    return _template_new(request, organization_id, personal=True)
+
+
+@never_cache
+@clinic_page()
+def settings_templates(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Prontuário › Modelos da clínica (#240): the templates every professional of the archive uses."""
+    archives = _service().archives(actor=request.user)
+    if not archives:
+        raise Http404
+    writable = {item.sysid for item in archives if item.writable}
     return render(
         request,
-        "med_records/templates.html",
-        _context(
+        "med_records/settings_templates.html",
+        _settings_context(
+            request,
             organization_id,
-            templates=_service().templates(actor=request.user),
+            "templates",
+            rows=[
+                {"item": item, "writable": item.archive_id in writable}
+                for item in _templates_of(request, personal=False)
+            ],
+            writable=bool(writable),
+        ),
+    )
+
+
+@never_cache
+@clinic_page()
+def settings_template_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    return _template_new(request, organization_id, personal=False)
+
+
+@never_cache
+@clinic_page()
+def settings_template(request: HttpRequest, organization_id: UUID, template_id: UUID) -> HttpResponse:
+    """A template of the clinic, changed in its own page (#240): name, specialty and a document's text, with CAS."""
+    writable = {item.sysid for item in _service().archives(actor=request.user) if item.writable}
+    item = next((row for row in _templates_of(request, personal=False) if row.sysid == template_id), None)
+    if item is None or item.archive_id not in writable:
+        raise Http404
+    document = item.kind == "document"
+    form = record_forms.TemplateEditForm(
+        _posted(request),
+        document=document,
+        initial={"name": item.name, "specialty": item.specialty, "body": item.body},
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid():
+            values = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    _service().update_template(
+                        actor=request.user,
+                        template_id=item.sysid,
+                        expected_revision=_revision(request),
+                        name=values["name"],
+                        specialty=values["specialty"],
+                        body=values["body"] if document else None,
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                record_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
+            else:
+                messages.success(request, gettext("Modelo salvo."))
+                return redirect("med_records:settings_templates", organization_id)
+    return render(
+        request,
+        "med_records/settings_template.html",
+        _settings_context(
+            request,
+            organization_id,
+            "templates",
+            item=item,
             form=form,
-            idempotency_key=uuid.uuid4().hex,
+            revision=request.POST.get("revision") or item.revision,
         ),
         status=status,
     )
 
 
-def _describe_template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> Confirmation:
+# The confirmation of a page of Configurações › Prontuário keeps the settings menu (#240).
+SETTINGS_CONFIRM = "med_records/settings_confirm.html"
+
+
+def _template_confirmation(request: HttpRequest, organization_id: UUID, template_id: UUID, *, personal: bool) -> Any:
     from django.urls import reverse
 
-    item = next((row for row in _service().templates(actor=request.user) if row.sysid == template_id), None)
+    item = next((row for row in _templates_of(request, personal=personal) if row.sysid == template_id), None)
     if item is None:
         raise Http404
+    shown = (
+        {}
+        if personal
+        else {"template": SETTINGS_CONFIRM, "context": _settings_context(request, organization_id, "templates")}
+    )
     return Confirmation(
         title=gettext("Desativar o modelo"),
         subject=item.name,
@@ -2867,16 +3221,25 @@ def _describe_template_deactivate(request: HttpRequest, organization_id: UUID, t
             "O modelo deixa de aparecer ao iniciar atendimentos e documentos. O que já foi escrito não muda."
         ),
         submit_label=gettext("Desativar o modelo"),
-        cancel_url=reverse("med_records:templates", args=(organization_id,)),
+        cancel_url=reverse(
+            "med_records:templates" if personal else "med_records:settings_templates", args=(organization_id,)
+        ),
         hidden={"revision": item.revision},
+        **shown,
     )
 
 
-@clinic_page()
-@confirmation_step(_describe_template_deactivate)
-@require_POST
-def template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> HttpResponse:
-    _describe_template_deactivate(request, organization_id, template_id)
+def _describe_template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> Confirmation:
+    return _template_confirmation(request, organization_id, template_id, personal=True)
+
+
+def _describe_settings_template_deactivate(
+    request: HttpRequest, organization_id: UUID, template_id: UUID
+) -> Confirmation:
+    return _template_confirmation(request, organization_id, template_id, personal=False)
+
+
+def _deactivate_template(request: HttpRequest, template_id: UUID) -> None:
     try:
         with transaction.atomic():
             _service().update_template(
@@ -2888,7 +3251,27 @@ def template_deactivate(request: HttpRequest, organization_id: UUID, template_id
         messages.error(request, conflict_text(error))
     else:
         messages.success(request, gettext("Modelo desativado."))
+
+
+@clinic_page()
+@confirmation_step(_describe_template_deactivate)
+@require_POST
+def template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> HttpResponse:
+    """Deactivate one of "Meus modelos" (#119, #240)."""
+    _describe_template_deactivate(request, organization_id, template_id)
+    _deactivate_template(request, template_id)
     return redirect("med_records:templates", organization_id)
+
+
+@never_cache
+@clinic_page()
+@confirmation_step(_describe_settings_template_deactivate)
+@require_POST
+def settings_template_deactivate(request: HttpRequest, organization_id: UUID, template_id: UUID) -> HttpResponse:
+    """Deactivate a template of the clinic (#119, #240)."""
+    _describe_settings_template_deactivate(request, organization_id, template_id)
+    _deactivate_template(request, template_id)
+    return redirect("med_records:settings_templates", organization_id)
 
 
 def _origin(entry: Any) -> str:
