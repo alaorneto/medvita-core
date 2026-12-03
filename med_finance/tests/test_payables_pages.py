@@ -133,7 +133,6 @@ def test_the_file_keeps_the_code_not_the_name_sent(ready, tmp_path, settings):
 
 def test_bill_payments_csv_neutralizes_formulas_and_refuses_long_periods(ready):
     supplier = new_supplier(ready, name="=SUM(A1:A2) Ltda")
-    today = timezone.localdate()
     (bill,) = new_bill(ready, supplier, amount=10000)
     with ready.as_user(ready.a.finance) as actor:
         service_pay = FinanceService().pay_bill(
@@ -145,8 +144,9 @@ def test_bill_payments_csv_neutralizes_formulas_and_refuses_long_periods(ready):
             idempotency_key="p-csv",
         )
         assert service_pay.amount == 10000
+    paid_day = service_pay.paid_on.isoformat()
     finance = client_for(ready.a.finance)
-    period = f"start={today.isoformat()}&end={today.isoformat()}"
+    period = f"start={paid_day}&end={paid_day}"
     csv = finance.get(url(ready, "bill_payments_report_csv") + "?" + period)
     assert csv.status_code == 200
     assert "'=SUM(A1:A2) Ltda" in csv.content.decode("utf-8")
@@ -179,7 +179,7 @@ def test_recurrence_page_generates_and_the_reports_link_and_export(ready):
     assert "Vencem em até 7 dias" in report and "R$" in report
     with ready.as_user(ready.a.finance) as actor:
         (bill,) = FinanceService().bills(actor=actor).items
-        FinanceService().pay_bill(
+        payment = FinanceService().pay_bill(
             actor=actor,
             bill_id=bill.sysid,
             method="bank_transfer",
@@ -187,13 +187,12 @@ def test_recurrence_page_generates_and_the_reports_link_and_export(ready):
             expected_revision=bill.revision,
             idempotency_key="pay",
         )
-    period = f"start={today.isoformat()}&end={today.isoformat()}"
+    paid_day = payment.paid_on.isoformat()
+    period = f"start={paid_day}&end={paid_day}"
     page = finance.get(url(ready, "bill_payments_report") + "?" + period).content.decode()
     assert bill.code in page and "Transferência" in page
     csv = finance.get(url(ready, "bill_payments_report_csv") + "?" + period)
-    assert (
-        csv["Content-Disposition"] == f'attachment; filename="pagamentos-{today.isoformat()}-a-{today.isoformat()}.csv"'
-    )
+    assert csv["Content-Disposition"] == f'attachment; filename="pagamentos-{paid_day}-a-{paid_day}.csv"'
     body = csv.content.decode("utf-8")
     assert body.startswith("﻿Pago em;") and bill.code in body and "3000,00" in body.replace(".", "")
     assert finance.get(url(ready, "bill_payments_report") + "?start=2026-01-10&end=2026-01-01").status_code == 400
