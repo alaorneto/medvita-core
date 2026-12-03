@@ -18,13 +18,19 @@ from skeleton.system.app_registry import get_app
 from .journey import set_up
 
 # (app, screen, label, the page the entry is), in the order the core lists them: the apps by label
-# (``all_apps``), then each app's screens by ``order``.
+# (``all_apps``), then each app's screens by ``order``. Since core v0.19.0 (#247), the core libraries
+# (skeleton_calendar and skeleton_ledger) also appear in Configurações → Apps while a suite app depends on them.
 SCREENS = (
     ("med_finance", "settings", "Financeiro", "med_finance:settings"),
     ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
     ("med_patients", "settings", "Pacientes", "med_patients:settings"),
     ("med_records", "settings", "Prontuário", "med_records:settings"),
     ("med_scheduling", "settings", "Agenda médica", "med_scheduling:settings"),
+)
+LIBRARY_SCREENS = (
+    ("skeleton_calendar", "settings", "Agenda"),
+    ("skeleton_ledger", "settings", "Livro contábil"),
+    ("skeleton_ledger", "accounts", "Plano de contas"),
 )
 
 # Where the hub of each app leads the administrator: its first tab.
@@ -78,7 +84,7 @@ def test_the_administrator_sees_the_cards_and_each_opens_in_the_settings_area(cl
     assert group is not None
     expected = [
         (label, get_app(app).label, entry_url(app, screen, clinic.org_a.pk)) for app, screen, label, _ in SCREENS
-    ]
+    ] + [(label, get_app(app).label, entry_url(app, screen, clinic.org_a.pk)) for app, screen, label in LIBRARY_SCREENS]
     assert [(item["label"], item["description"], item["url"]) for item in group["items"]] == expected
     html = page_of_hub.content.decode()
     admin = client_for(clinic.a.admin)
@@ -103,7 +109,8 @@ def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clini
     with clinic.app_disabled("med_finance"):
         group = apps_group(hub(clinic.a.admin, clinic.org_a.pk))
         labels = [item["label"] for item in group["items"]]
-        assert labels == ["Configuração da clínica", "Pacientes", "Prontuário", "Agenda médica"]
+        # Disabling med_finance drops Financeiro and skeleton_ledger's screens, while skeleton_calendar stays active.
+        assert labels == ["Configuração da clínica", "Pacientes", "Prontuário", "Agenda médica", "Agenda"]
         assert client_for(clinic.a.finance).get(prices).status_code == 403
     labels = [item["label"] for item in apps_group(hub(clinic.a.admin, clinic.org_a.pk))["items"]]
     assert labels[0] == "Financeiro"

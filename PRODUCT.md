@@ -14,7 +14,7 @@ Roles inside a practice, as the suite models them (the access profiles Recepçã
 
 - **Recepção:** books and reschedules on the phone, registers arrivals, runs the walk-in queue and the waiting list, takes payments and prints receipts. Works with the phone ringing and the patient in front of the desk.
 - **Profissional de saúde:** opens the patient, starts or resumes the encounter between consultations, writes the chart, issues certificates and simple prescriptions, signs.
-- **Financeiro:** prices, accounts receivable ("Contas a receber"), daily cash, and the clinic's accounts payable ("Contas a pagar"): suppliers, bills, installments, recurring bills and what falls due. The reception never sees the payables.
+- **Financeiro:** prices, accounts receivable ("Contas a receber"), daily cash, accounts payable ("Contas a pagar": suppliers, bills, installments, recurring bills and what falls due), and read-only accounting consultation ("Contabilidade": ledger entries, trial balance, income statement, cash flow and account statement). The reception never sees the payables or the accounting section unless granted access.
 - **Administrador (dono):** sets up the practice, schedules, types of appointment, access and privacy requests.
 - **Paciente (portal):** books what a schedule published; reaches the suite only through the patient portal.
 
@@ -39,7 +39,7 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 
 ## Capabilities and Constraints
 
-- Server-rendered Django pages on the Skeleton core v0.18.0; JavaScript optional (every page works without it); no CDN.
+- Server-rendered Django pages on the Skeleton core v0.19.0; JavaScript optional (every page works without it); no CDN. Every user-facing screen lives in the four Medvita apps: core libraries (`calendar`, `ledger`) provide services and settings screens only.
 - Interface uses only the core's component classes and tokens plus each app's own CSS; an instance theme (the Medvita theme ships with `med_patients`) changes tokens, fonts, logo and CSS over stable component classes, never layout or components.
 - pt-BR interface text (gettext msgids in pt-BR); dates and times in the practice's time zone; money in integer centavos.
 - Personal and health data never in URLs, titles, event payloads, logs or error messages. Nothing is physically deleted.

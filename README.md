@@ -7,11 +7,11 @@ Suíte proprietária de apps para consultórios e pequenas clínicas sobre o [Sk
 | Pacote e label | `app_id` | Nome exibido | Depende de |
 |---|---|---|---|
 | `med_patients` | `io.medvita.patients` | Pacientes | — |
-| `med_scheduling` | `io.medvita.scheduling` | Agenda médica | Pacientes, agenda do núcleo (`org.skeleton.calendar`) |
+| `med_scheduling` | `io.medvita.scheduling` | Agenda médica | Pacientes, biblioteca de agenda do núcleo (`org.skeleton.calendar`) |
 | `med_records` | `io.medvita.records` | Prontuário | Pacientes, Agenda médica |
-| `med_finance` | `io.medvita.finance` | Financeiro | Pacientes, Agenda médica, livro contábil do núcleo (`org.skeleton.ledger`) |
+| `med_finance` | `io.medvita.finance` | Financeiro | Pacientes, Agenda médica, biblioteca contábil do núcleo (`org.skeleton.ledger`) |
 
-O núcleo não é copiado para cá: ele vem instalado no ambiente virtual (wheel de uma release ou commit fixo do repositório do Skeleton).
+Agenda (`org.skeleton.calendar`) e livro contábil (`org.skeleton.ledger`) são bibliotecas do núcleo (tabelas, serviços, APIs e telas de configuração em **Configurações → Apps**, sem entrada no menu nem telas de uso diário): toda função usada pela clínica está nas quatro apps da suíte. O núcleo não é copiado para cá: ele vem instalado no ambiente virtual (wheel de uma release ou commit fixo do repositório do Skeleton).
 
 ## Como implantar
 
