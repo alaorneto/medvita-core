@@ -2,6 +2,26 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.6.0](https://github.com/alaorneto/medvita-core/compare/v0.5.1...v0.6.0) — 2026-12-03
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** declare io.medvita.core suite in v3 catalog and bump core to v0.18.0 (PR [#250](https://github.com/alaorneto/medvita-core/pull/250)) — BREAKING CHANGE em 34cbe74: The suite now requires Skeleton >=0.18.0,<0.19.0 and publishes; `!` em título do PR: declare io.medvita.core suite in v3 catalog and bump core to v0.18.0; label `breaking-change`; A suíte passa a exigir o núcleo Skeleton >=0.18.0,<0.19.0 e publica o índice skeleton-index.json no formato 3 (catalog_version: 3) com a suíte io.medvita.core (suite.json), formato recusado por agentes anteriores à v0.17.0 (catalogue_verification_failed); nenhuma API de serviços ou migration das apps muda.
+
+### Funcionalidades
+
+- Criar a carteira de contas a pagar, as despesas do livro e os fornecedores ([#230](https://github.com/alaorneto/medvita-core/issues/230)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+- Lançar, pagar, estornar e cancelar contas a pagar ([#231](https://github.com/alaorneto/medvita-core/issues/231)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+- Parcelar e repetir contas a pagar ([#232](https://github.com/alaorneto/medvita-core/issues/232)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+- Anexar boleto e nota às contas a pagar ([#233](https://github.com/alaorneto/medvita-core/issues/233)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+- Relatórios de contas a pagar ([#234](https://github.com/alaorneto/medvita-core/issues/234)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+- API REST das contas a pagar ([#235](https://github.com/alaorneto/medvita-core/issues/235)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+- Declarar o Medvita Core como suíte no catálogo v3 e subir o núcleo para v0.18.0 ([#243](https://github.com/alaorneto/medvita-core/issues/243)) — PR [#250](https://github.com/alaorneto/medvita-core/pull/250)
+
+### Melhorias
+
+- Chamar de "Contas a receber" as contas do paciente ([#229](https://github.com/alaorneto/medvita-core/issues/229)) — PR [#244](https://github.com/alaorneto/medvita-core/pull/244)
+
 ## [0.5.1](https://github.com/alaorneto/medvita-core/compare/v0.5.0...v0.5.1) — 2026-12-02
 
 ### Correções
