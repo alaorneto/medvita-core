@@ -58,7 +58,9 @@ Para rodar em paralelo (`-n N`), provisione também um banco por worker: `med_gw
 
 Sem PostgreSQL instalado, o script `dev_postgres.py` da pasta `tools` de um clone do Skeleton sobe um servidor descartável (sem Docker) com `local_skeleton_test` e um banco por worker (`--workers 8`); `python tools/dev_postgres.py env` mostra as URLs a copiar para o `.env`.
 
-A fixture migra o schema uma vez por worker e, antes de cada teste, o recria a partir de um `pg_dump` dele. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero, como a fixture do núcleo.
+A fixture migra o schema uma vez por execução (o primeiro worker migra e os outros leem o `pg_dump` dele) e, antes de cada teste, o recria a partir desse `pg_dump`. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero, como a fixture do núcleo.
+
+Retratos (#252): o primeiro teste de um worker que monta a `clinic`, e depois um fixture simples feito só sobre ela (`ready(clinic)`, depois `chart(ready)`), guarda um `pg_dump` do schema logo depois de cada um e uma cópia do valor. Os testes seguintes do worker que pedem o mesmo fixture recriam o schema a partir desse retrato e recebem uma cópia do valor, sem rodar o fixture: cada teste continua começando de um schema recriado do zero, só que já com as linhas que o fixture escreveria. Entra no retrato só o fixture de escopo de função, sem `yield`, sem `params` e cujo único argumento é o elo anterior, e só quando nada antes dele no teste mexe no banco ou no relógio (`tests/snapshots.py`); o resto roda como sempre. Um `ready` que precisa de estado fora do banco (`override_settings`, `monkeypatch`, arquivos) pede esse fixture ou usa `yield`, e fica fora do retrato. `MED_TEST_SNAPSHOTS=0` desliga os retratos.
 
 ## Comandos
 
@@ -70,7 +72,8 @@ Todos a partir da raiz, com o virtualenv e as variáveis carregados.
 | Criar migration | `python -m django makemigrations <label>`, depois `python -m django record_infrastructure <label> --write`, depois `migrations.leaves` do manifesto |
 | Conferir que não falta migration | `python -m django makemigrations --check --dry-run` |
 | Testes de uma app | `python -m pytest med_patients/tests -q` |
-| Suíte inteira | `python -m pytest -q -n auto` |
+| Suíte inteira | `python -m pytest -q -n auto --dist loadfile` (`loadfile` monta o retrato de cada módulo uma vez por worker) |
+| Uma fatia da suíte, como no CI | `python -m pytest -q -n 4 --dist loadfile --shard 1/4` |
 | Lint | `ruff check .` e `ruff format --check .` |
 | Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_patients --git-ref HEAD` (só enxerga o que está commitado) |
 
@@ -91,7 +94,7 @@ Ninguém edita `version` dos manifestos nem o `CHANGELOG.md`: a automação do `
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
-| `test` | PostgreSQL 16 de serviço; instala o núcleo da tag `SKELETON_REF`; provisiona `ci_skeleton_test` e um banco por worker; `django check --fail-level WARNING`; `makemigrations --check`; `pytest -n 4`. Em Python 3.12 e 3.14 |
+| `test` | Em Python 3.12 e 3.14, quatro fatias cada (`--shard I/4`: arquivos inteiros, equilibrados pelo custo, que juntos são a suíte; `tests/shards.py`). PostgreSQL 16 de serviço com os dados em `tmpfs`; instala o wheel do núcleo anexado à release `SKELETON_REF`, conferido pelo `SHA256SUMS` (`tools/install_core.sh`); provisiona `ci_skeleton_test` e um banco por worker; na primeira fatia, `django check --fail-level WARNING` e `makemigrations --check`; `pytest -n 4 --dist loadfile`. Para mudar o número de fatias, mude a lista `shard` e `SHARDS` juntos |
 | `packages` | `package doctor <pacote> --git-ref HEAD` dos quatro pacotes, validação do tema e ensaio de publicação do catálogo v3 com `--suite suite.json` |
 | `CI` | agregador: falha se qualquer job falhar. É o check que o ruleset da `main` exige, ao lado de "Verificação do PR" |
 
@@ -107,7 +110,7 @@ Mesclar um PR empilhado leva o código só para a branch de base. Para ele chega
 
 | Fixture (`conftest.py` da raiz) | O que entrega |
 |---|---|
-| `skeleton_db` | O banco isolado da seção acima, com o schema recém-migrado e as asserções na role runtime |
+| `skeleton_db` | O banco isolado da seção acima, com o schema recém-migrado (ou o retrato da `clinic` e do `ready` do teste) e as asserções na role runtime |
 | `clinic` | As organizações A e B com as quatro apps, `skeleton_calendar` e `skeleton_ledger` abertas e ativas; em cada uma, `admin` (dono), `reception`, `doctor` e `finance`, e os grupos dos perfis da suíte com as pessoas neles: Recepção (`reception`), Profissional de saúde (`professionals`) e Médico (`physicians`) com o `doctor`, Financeiro (`finance`) e Administrador da clínica (`clinic_admins`) com o `admin` (`clinic.a.groups["reception"]` etc.). `clinic.as_user(user, organization)` abre o contexto de requisição do ator. Nenhum contêiner: cada app cria os seus pelo próprio `setup` |
 
 Regras:
