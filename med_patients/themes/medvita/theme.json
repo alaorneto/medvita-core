@@ -6,7 +6,7 @@
   "description": "Tema da marca Medvita: o logo, neutros em ardósia e o azul do logo nas ações, claro e escuro, tudo em IBM Plex Sans.",
   "publisher": "katua-tech",
   "compatibility": {
-    "skeleton": ">=0.16.0,<0.17.0"
+    "skeleton": ">=0.16.0,<0.18.0"
   },
   "tokens": {
     "brand_color": "#1273c4",
