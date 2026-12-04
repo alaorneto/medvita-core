@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.5.2](https://github.com/alaorneto/medvita-core/compare/v0.5.1...v0.5.2) — 2026-12-04
+
+### Correções
+
+- Instâncias no núcleo 0.16 não atualizam: falta Medvita compatível com o núcleo 0.17 ([#258](https://github.com/alaorneto/medvita-core/issues/258)) — PR [#261](https://github.com/alaorneto/medvita-core/pull/261)
+
 ## [0.5.1](https://github.com/alaorneto/medvita-core/compare/v0.5.0...v0.5.1) — 2026-12-02
 
 ### Correções
