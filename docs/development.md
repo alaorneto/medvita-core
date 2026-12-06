@@ -10,15 +10,16 @@ medvita-core/         <- raiz do repositório git; não é pacote Python
   med_patients/  med_scheduling/  med_records/  med_finance/   <- um pacote por app
 ```
 
-O núcleo entra no virtualenv como pacote instalado, nunca por cópia de código. Ele vem do repositório público do Skeleton, na tag de uma release publicada; a mesma tag está em `SKELETON_REF` no `.github/workflows/ci.yml` (hoje `v0.19.0`):
+O núcleo entra no virtualenv como pacote instalado, nunca por cópia de código. Ele vem dos wheels anexados a uma release publicada do Skeleton; a tag está em `SKELETON_REF` no `.github/workflows/ci.yml` (hoje `v0.21.0`). Desde a `v0.21.0` o núcleo depende da biblioteca de protocolo (`skeleton-protocol`), que não está no PyPI: o wheel dela vem da mesma release, na versão que o `SHA256SUMS` da release lista (na `v0.21.0`, `skeleton_protocol-0.20.0`). Por isso a instalação pela URL do git (`django-skeleton @ git+…`) não resolve mais:
 
 ```bash
 uv venv --python 3.14 .venv
-uv pip install --python .venv/Scripts/python.exe "django-skeleton @ git+https://github.com/alaorneto/skeleton@<SKELETON_REF>"
+release=https://github.com/alaorneto/skeleton/releases/download/v0.21.0
+uv pip install --python .venv/Scripts/python.exe "$release/django_skeleton-0.21.0-py3-none-any.whl" "$release/skeleton_protocol-0.20.0-py3-none-any.whl"
 uv pip install --python .venv/Scripts/python.exe pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
 ```
 
-Quando a release do núcleo anexar o wheel (`django_skeleton-<versão>-py3-none-any.whl`), a primeira instalação pode usá-lo no lugar da tag.
+Num shell POSIX, `SKELETON_REPOSITORY=alaorneto/skeleton SKELETON_REF=v0.21.0 bash tools/install_core.sh` faz o mesmo no Python do `PATH`, conferindo os dois wheels contra o `SHA256SUMS` (é o que o CI usa).
 
 Para ler o código do núcleo, use o que está instalado em `.venv/Lib/site-packages/skeleton/` ou um clone do Skeleton na mesma tag.
 
@@ -68,14 +69,15 @@ Todos a partir da raiz, com o virtualenv e as variáveis carregados.
 
 | Para | Comando |
 |---|---|
-| Checks do Django e do núcleo | `python -m django check` |
+| Checks do Django e do núcleo | `python tools/system_checks.py`: o `django check --fail-level WARNING` que tolera só o `skeleton.W063` (as apps de `SKELETON_DEV_APPS` declaram a suíte, que só existe numa instalação) |
 | Criar migration | `python -m django makemigrations <label>`, depois `python -m django record_infrastructure <label> --write`, depois `migrations.leaves` do manifesto |
 | Conferir que não falta migration | `python -m django makemigrations --check --dry-run` |
 | Testes de uma app | `python -m pytest med_patients/tests -q` |
 | Suíte inteira | `python -m pytest -q -n auto --dist loadfile` (`loadfile` monta o retrato de cada módulo uma vez por worker) |
 | Uma fatia da suíte, como no CI | `python -m pytest -q -n 4 --dist loadfile --shard 1/4` |
 | Lint | `ruff check .` e `ruff format --check .` |
-| Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_patients --git-ref HEAD` (só enxerga o que está commitado) |
+| Diagnóstico da suíte | `python -m skeleton.system.packages suite-doctor . --git-ref HEAD`: o `suite.json`, a mesma versão e o mesmo publicador nos quatro manifestos, as faixas e o `package doctor` de cada app (só enxerga o que está commitado; sem `--git-ref`, reprova o `.gitattributes` de cada app, que é `export-ignore`). Passa antes de cada commit |
+| Diagnóstico de um pacote | `python -m skeleton.system.packages doctor med_patients --git-ref HEAD` |
 
 Se `python -m django <comando>` não achar um comando do núcleo com os settings do hospedeiro, é defeito a relatar, não a contornar copiando um `manage.py`.
 
@@ -85,7 +87,7 @@ O hospedeiro dos testes não serve páginas. Para navegar nas apps, use um clone
 
 ## Versão
 
-Ninguém edita `version` dos manifestos nem o `CHANGELOG.md`: a automação do `dev-workflow` escreve o mesmo número nos quatro manifestos, no `theme.json` e nas faixas entre as apps (`.github/dev-workflow.toml`, `[[versioning.files]]`). `suite.json` não tem campo de versão próprio: a versão da suíte `io.medvita.core` no índice v3 sai da versão comum dos quatro `.skapp` na publicação. O trem começa em 0.0.0; a primeira release sai 0.1.0.
+Ninguém edita `version` do `suite.json`, dos manifestos nem o `CHANGELOG.md`: a automação do `dev-workflow` escreve o mesmo número no `suite.json` (a versão da suíte `io.medvita.core`), nos quatro manifestos, no `theme.json` e nas faixas entre as apps (`.github/dev-workflow.toml`, `[[versioning.files]]`), o mesmo que `package suite-version` faria, e o `suite-doctor` confere. O `suite-version` do núcleo recusa uma versão que as faixas entre as apps, presas ao minor corrente, deixariam de aceitar; por isso a automação, que reescreve essas faixas junto, é quem versiona. O trem começa em 0.0.0; a primeira release sai 0.1.0.
 
 ## CI
 
@@ -94,11 +96,11 @@ Ninguém edita `version` dos manifestos nem o `CHANGELOG.md`: a automação do `
 | Job | O que faz |
 |---|---|
 | `lint` | `ruff check .` e `ruff format --check .` |
-| `test` | Em Python 3.12 e 3.14, oito fatias cada (`--shard I/8`: arquivos inteiros, equilibrados pelo custo, que juntos são a suíte; `tests/shards.py`). PostgreSQL 16 de serviço com os dados em `tmpfs`; instala o wheel do núcleo anexado à release `SKELETON_REF`, conferido pelo `SHA256SUMS` (`tools/install_core.sh`); provisiona `ci_skeleton_test` e um banco por worker; na primeira fatia, `django check --fail-level WARNING` e `makemigrations --check`; `pytest -n 4 --dist loadfile`. Para mudar o número de fatias, mude a lista `shard` e `SHARDS` juntos |
-| `packages` | `package doctor <pacote> --git-ref HEAD` dos quatro pacotes, validação do tema e ensaio de publicação do catálogo v3 com `--suite suite.json` |
+| `test` | Em Python 3.12 e 3.14, oito fatias cada (`--shard I/8`: arquivos inteiros, equilibrados pelo custo, que juntos são a suíte; `tests/shards.py`). PostgreSQL 16 de serviço com os dados em `tmpfs`; instala os wheels do núcleo e da biblioteca de protocolo anexados à release `SKELETON_REF`, conferidos pelo `SHA256SUMS` (`tools/install_core.sh`); provisiona `ci_skeleton_test` e um banco por worker; na primeira fatia, `tools/system_checks.py` (o `django check --fail-level WARNING`, tolerando só o `W063`) e `makemigrations --check`; `pytest -n 4 --dist loadfile`. Para mudar o número de fatias, mude a lista `shard` e `SHARDS` juntos |
+| `packages` | `package suite-doctor . --git-ref HEAD`, validação do tema e ensaio de publicação: `build-suite` (quatro `.skapp` e o `.sksuite`) e o índice formato 4 ([publicação](releasing.md#ensaio)) |
 | `CI` | agregador: falha se qualquer job falhar. É o check que o ruleset da `main` exige, ao lado de "Verificação do PR" |
 
-Trocar o núcleo é uma mudança própria: suba na mesma mudança `SKELETON_REF` no `ci.yml` e no `publish.yml`, a faixa `compatibility.skeleton` dos manifestos (quatro apps, tema Medvita em `med_patients/themes/medvita/theme.json` e `tests/apps/med_example/manifest.json`; piso na versão da tag, teto no minor seguinte), as faixas de `org.skeleton.calendar` e `org.skeleton.ledger`, que acompanham a versão do núcleo, e os links fixados na tag (`AGENTS.md` da raiz, guia de implantação, documentação geral e `docs/service-api.md` de cada app).
+Trocar o núcleo é uma mudança própria: suba na mesma mudança `SKELETON_REF` no `ci.yml` e no `publish.yml`, a faixa `compatibility.skeleton` dos manifestos e da suíte (quatro apps, `suite.json`, tema Medvita em `med_patients/themes/medvita/theme.json` e `tests/apps/med_example/manifest.json`; piso na versão da tag, teto no minor seguinte), as faixas de `org.skeleton.calendar` e `org.skeleton.ledger`, que acompanham a versão do núcleo, e os links fixados na tag (`AGENTS.md` da raiz, guia de implantação, documentação geral e `docs/service-api.md` de cada app).
 
 ## PRs empilhados
 
