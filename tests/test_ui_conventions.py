@@ -240,3 +240,40 @@ def test_nothing_new_asks_for_a_script():
     assert (
         '<a href="#schedule-{{ column.schedule.sysid }}">' in day and 'id="schedule-{{ column.schedule.sysid }}"' in day
     )
+
+
+# ------------------------------------------------------------------ tabs are sections, buttons are actions (#263)
+
+NAV_TAB = re.compile(r"<a href=\"\{% url '(?P<route>[\w:-]+)'")
+PRIMARY_BUTTON = re.compile(r"class=\"btn btn-primary\b[^\"]*\" href=\"\{% url '(?P<route>[\w:-]+)'")
+
+
+def menu_tabs(nav: str) -> set[str]:
+    """The routes a row of tabs (``_nav.html``, ``_settings*_nav.html``) leads to."""
+    return set(NAV_TAB.findall(nav))
+
+
+def actions_in_the_menu(html: str, tabs: set[str]) -> list[str]:
+    """Routes of a page's primary buttons that are also a tab: one action offered twice (#263)."""
+    return sorted({route for route in PRIMARY_BUTTON.findall(html) if route in tabs})
+
+
+def test_a_menu_never_repeats_the_action_of_a_button():
+    """A tab leads to a section of the work (a list, a board); what a button does is never a tab too.
+
+    "Marcar consulta" is the action of the Dia and the Recepção, so the agenda's menu has no "Marcar".
+    """
+    navs = sorted(path for app in APPS for path in (ROOT / app / "templates").rglob("_*nav.html"))
+    assert navs
+    tabs = set().union(*(menu_tabs(path.read_text(encoding="utf-8")) for path in navs))
+    assert "med_scheduling:day" in tabs and "med_finance:charges" in tabs
+    problems = {
+        relative(path): found
+        for path in TEMPLATES
+        if (found := actions_in_the_menu(path.read_text(encoding="utf-8"), tabs))
+    }
+    assert problems == {}
+    button = '<a class="btn btn-primary" href="{% url \'med_x:book\' organization_id %}">Marcar consulta</a>'
+    assert actions_in_the_menu(button, {"med_x:book"}) == ["med_x:book"]
+    assert actions_in_the_menu(button.replace("btn-primary", "btn-secondary"), {"med_x:book"}) == []
+    assert actions_in_the_menu(button, {"med_x:day"}) == []

@@ -247,7 +247,9 @@ def test_the_routine_menu_has_no_way_to_the_settings(ready, subtests):
             html = page_of(admin.get(address))
             nav = routine_nav(html)
             assert "/settings/" not in nav and "Configuração" not in nav
-            assert len(re.findall(r"<a href=", nav)) == 6
+            # Day, Reception, Waitlist, Returns and Schedules: booking is the button "Marcar consulta", never a tab (#263).
+            assert len(re.findall(r"<a href=", nav)) == 5
+            assert f'href="{url(ready, "book")}"' not in nav
             assert ROUTINE_SIDEBAR in html and SETTINGS_SIDEBAR not in html
 
 
