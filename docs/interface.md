@@ -14,6 +14,7 @@ Como as telas da suíte se organizam (epic [#236](https://github.com/alaorneto/m
 Regras:
 
 - O `_nav.html` de uma app nunca leva a uma rota `settings*` (`tests/test_settings_area.py`).
+- Aba é seção, botão é ação: as abas (`_nav.html`, `_settings*_nav.html`, abas do paciente) levam a seções do trabalho (quadros e listas); o que um botão de ação faz ("Marcar consulta", "Novo …", "Incluir …", "Alterar cadastro") nunca aparece também como aba, em nenhuma tela. Por isso a agenda médica não tem a aba "Marcar": a marcação é o botão "Marcar consulta" do Dia e da Recepção, os horários livres do quadro e as ações das linhas (#263, `tests/test_ui_conventions.py`).
 - Cada app declara **uma** tela no manifesto (`runtime.administration.screens`, `url_name` = `<app>:settings`). O núcleo exige `apps.manage` nessa rota, então ela só leva à primeira aba que a pessoa pode abrir; as abas (`settings/<conceito>/…`) mantêm a autorização própria. É assim que quem gere a agenda sem administrar a organização (a Recepção, por padrão) continua configurando, pelo link explícito da rotina.
 - Toda rota de configuração tem nome que começa com `settings` (`settings`, `settings-types`, `settings_prices`…) e responde com o menu de configuração.
 - O menu de configuração vem de `settings_base.html`, que liga `settings_area` enquanto o núcleo não o faz sozinho para as telas das apps ([skeleton#1103](https://github.com/alaorneto/skeleton/issues/1103)).

@@ -416,7 +416,7 @@ Quiet and certain: the colour of a button says what it does, never where it sits
 
 ### Navigation
 - **Left rail:** links at 14 / 20 px, 500, ink text, 8 px corners; hover takes the wash; the current item takes the mist fill, blue text and 600 (`aria-current`). Rail headings are labels in sentence case.
-- **Tabs between sibling screens** (`link-tabs`): a bottom-ruled row; the active tab is blue. A second row (`patient-subtabs`) sits right under the first for the pages of one tab (the patient's Cadastro). No row ever hides a tab without a cue (see Layout).
+- **Tabs between sibling screens** (`link-tabs`): a bottom-ruled row; the active tab is blue. A second row (`patient-subtabs`) sits right under the first for the pages of one tab (the patient's Cadastro). No row ever hides a tab without a cue (see Layout). A tab is a section of the work, never an action: what a page's button does ("Marcar consulta", "Novo …") is not a tab too.
 - **Location line** (the core's `page-eyebrow`): a quiet trail above the `h1` in secondary grey, 13 px, 500, sentence case; its link turns blue and underlined only on hover. It is a breadcrumb, never a coloured kicker.
 - **Header:** the Medvita logo (with its dark variant through `<picture>`); the product name next to it is kept only for screen readers, since the logo already carries the wordmark.
 
