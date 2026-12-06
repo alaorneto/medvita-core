@@ -1,11 +1,26 @@
 {
+  "manifest_version": 1,
+  "kind": "suite",
   "suite_id": "io.medvita.core",
   "name": "Medvita Core",
   "description": "Suíte base para consultórios e pequenas clínicas: pacientes, agenda médica, prontuário e financeiro.",
-  "members": [
-    "io.medvita.patients",
-    "io.medvita.scheduling",
-    "io.medvita.records",
-    "io.medvita.finance"
-  ]
+  "version": "0.8.0",
+  "publisher": "katua-tech",
+  "compatibility": {
+    "skeleton": ">=0.21.0,<0.22.0",
+    "python": ">=3.12,<3.15"
+  },
+  "members": {
+    "required": [
+      "io.medvita.patients",
+      "io.medvita.scheduling",
+      "io.medvita.records",
+      "io.medvita.finance"
+    ],
+    "optional": []
+  },
+  "dependencies": {},
+  "conflicts": {},
+  "documentation_root": "docs",
+  "configuration": []
 }
