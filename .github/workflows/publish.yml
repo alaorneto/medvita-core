@@ -18,7 +18,7 @@
 # (artifact "<tag>/<arquivo>"). Uma tag com o suite.json do núcleo v0.21.0 (kind "suite") é montada
 # por build-suite, que gera também o .sksuite. Com INDEX_SIGNED_SUITES "yes", o índice sai no formato 4
 # (catalog_version: 4), com a suíte io.medvita.core como componente, que exige agente 0.21.0 ou mais
-# novo; com "no" (agora, #268), o .sksuite só é anexado e o índice sai no formato 2, só com as apps.
+# novo; com "no" (emergência, #268), o .sksuite só é anexado e o índice sai no formato 2, só com as apps.
 # O índice anterior é sempre reassinado sem as suítes que não devem continuar nele
 # (tools/drop_legacy_suites.py): as do formato 3 das versões até a 0.8.x, que o núcleo não republica
 # ao lado de uma assinada, e, com "no", também as assinadas. As versões antigas continuam nele como
@@ -61,13 +61,13 @@ env:
   SUITE_ID: io.medvita.core
   INDEX: skeleton-index.json
   INDEX_DAYS: "120"
-  # Suíte assinada no índice (#268). Com "no", o .sksuite é montado e anexado à release, mas o índice
-  # sai sem suítes (formato 2) e o anterior é reassinado sem elas, porque agentes anteriores à 0.21.0
-  # não leem o formato 4 (catalogue_verification_failed) e as instâncias no núcleo 0.19 precisam da
-  # fonte para chegar à 0.21 pela ponte 0.8.1. Passe a "yes" num PR quando as instâncias que leem a
-  # fonte estiverem no agente 0.21.0 ou mais novo: a publicação seguinte (ou a renovação) devolve a
-  # suíte ao índice, e "Completar a suíte" adota as apps (docs/releasing.md).
-  INDEX_SIGNED_SUITES: "no"
+  # Suíte assinada no índice (#268, #271). Com "yes", o índice sai no formato 4, com o .sksuite como
+  # componente, que só o agente 0.21.0 ou mais novo lê. Com "no", o .sksuite é montado e anexado à
+  # release, mas o índice sai sem suítes (formato 2) e o anterior é reassinado sem elas. "no" serviu
+  # enquanto instâncias tinham o agente 0.19; o agente se atualiza para a 0.21 pelo pacote próprio, e o
+  # agente 0.21 só move uma app que declara a suíte num plano que leve a suíte (suite_member), o que
+  # exige o formato 4 (docs/releasing.md).
+  INDEX_SIGNED_SUITES: "yes"
 
 jobs:
   publish:
