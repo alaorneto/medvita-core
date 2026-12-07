@@ -213,3 +213,14 @@ Não rodou: a instalação pela aba "Fontes" numa instância em containers. Apro
   - 2ª execução na mesma tag, com os pacotes já publicados e o índice v4 como anterior: não monta nada, não envia nenhum arquivo e a transição não grava nada.
 
 Não rodou: os workflows no GitHub Actions (rodam no PR), a publicação real e a instalação da suíte por um agente v0.21.0 numa instância em containers.
+
+## Orçamento de 300 ms nas telas das apps (#278, 2026-12-07)
+
+Local: Windows 11, Python 3.14, núcleo v0.21.0 (wheels da release), PostgreSQL descartável do `dev_postgres.py` de um clone do núcleo, asserções na role runtime, nada mais rodando no banco do teste.
+
+- `python -m pytest tests/test_page_budget.py -q -s` → 221 telas medidas (rota × pessoa: recepção, profissional, financeiro e administrador, com os dados de `tools/demo_data.py`). Na primeira rodada, sem lista de exceções, 23 passaram do orçamento, todas páginas do paciente (cabeçalho e abas comuns às quatro apps) ou do caixa e da agenda; as mais lentas foram `med_patients:timeline` (732 ms) e `med_patients:detail` (530 ms). Diagnóstico por forma de SQL: 80 a 155 instruções por página, com o mesmo dado relido na requisição (arquivos clínicos legíveis 12×, permissões de tabela 10–12×, consultório até 19×, estado da configuração da clínica 8×). A correção é a [#283](https://github.com/alaorneto/medvita-core/issues/283).
+- Com `KNOWN_OVER` (as rotas acima do orçamento ou a menos de 15% dele em alguma das rodadas) → 1 passed em 5 min 27 s. Numa rodada intermediária, sem `med_finance:desk` na lista, o teste reprovou com `reception med_finance:desk: 307 ms`.
+- `python -m pytest tests/test_page_budget.py -q -n 2` → 1 skipped (o tempo só é medido sem `-n`).
+- `python -m django check --fail-level WARNING` → sem `skeleton.W062` (só o W063 das apps de desenvolvimento, sem a suíte instalada).
+
+Não rodou: a medição no CI Linux (roda no PR, no passo depois da fatia 1) e o tempo em produção (proxy, Gunicorn e navegador), que é do log `http.slow_request` do núcleo.

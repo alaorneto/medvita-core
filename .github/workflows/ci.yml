@@ -110,6 +110,10 @@ jobs:
       - name: Testes (fatia ${{ matrix.shard }})
         # loadfile: os testes de um arquivo ficam num worker, que monta o retrato do módulo uma vez.
         run: python -m pytest -q -n "${WORKERS}" --dist loadfile --shard "${{ matrix.shard }}/${SHARDS}" --durations=10
+      - name: Orçamento de tempo das telas (sozinho, depois da fatia)
+        # Sob -n o teste se pula: o tempo só é medido com a máquina livre (#278, docs/interface.md §4).
+        if: matrix.shard == 1 && matrix.python == '3.14'
+        run: python -m pytest tests/test_page_budget.py -q -s
 
   packages:
     runs-on: ubuntu-latest
