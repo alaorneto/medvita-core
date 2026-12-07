@@ -4,5 +4,5 @@
 {% translate "Novo documento" as page_heading %}{% translate "Escolha o tipo e, se quiser, um modelo; o rascunho abre no editor." as page_description %}{% include "med_records/_chart_page_header.html" %}
 <form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "clinical_document" "size-4" %}{% translate "Redigir documento" %}</button><a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "clinical_document" "size-4" %}{% translate "Redigir documento" %}</button><a class="btn btn-ghost" href="{{ back_url }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

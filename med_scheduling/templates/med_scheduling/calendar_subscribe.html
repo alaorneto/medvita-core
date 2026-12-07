@@ -2,7 +2,7 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{{ back_url }}">{% if entry.schedule_id %}{{ entry.name }}{% else %}{% translate "Agendas" %}{% endif %}</a></p><h1>{% translate "Assinar no celular" %}</h1><p class="page-description">{{ entry.name }}</p></div>
-<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{{ ics_url }}">{% translate "Baixar .ics" %}</a><a class="btn btn-secondary" href="{{ ics_busy_url }}">{% translate "Baixar só ocupado (.ics)" %}</a><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Voltar" %}</a></nav></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{{ ics_url }}">{% med_action_icon "download" "size-4" %}{% translate "Baixar .ics" %}</a><a class="btn btn-secondary" href="{{ ics_busy_url }}">{% med_action_icon "download" "size-4" %}{% translate "Baixar só ocupado (.ics)" %}</a><a class="btn btn-secondary" href="{{ back_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar" %}</a></nav></div>
 {% include "med_scheduling/_nav.html" %}
 {% if error %}<div class="message error mb-6" role="alert">{% include "skeleton/web/components/icon.html" with name="warning" %}<p>{{ error }}</p></div>{% endif %}
 {% if url %}
@@ -22,7 +22,7 @@
 <li>{% translate "Vale por 1 ano e acompanha o seu acesso: se você deixar de ler a agenda, o aplicativo para de receber os eventos na próxima atualização." %}</li>
 <li>{% translate "Você pode revogar o link a qualquer momento em Tokens de API na sua conta." %}</li>
 </ul>
-<form method="post" action="{% url 'med_scheduling:calendar-subscribe' organization_id entry.calendar_id %}">{% csrf_token %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Gerar link de assinatura" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Voltar" %}</a></div></form>
+<form method="post" action="{% url 'med_scheduling:calendar-subscribe' organization_id entry.calendar_id %}">{% csrf_token %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Gerar link de assinatura" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar" %}</a></div></form>
 </section>
 {% endif %}
 {% endblock %}

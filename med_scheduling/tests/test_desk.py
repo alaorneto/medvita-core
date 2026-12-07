@@ -350,10 +350,10 @@ def test_the_slot_plan_moves_by_day_and_says_the_time_on_the_button(ready):
     # The grid is on Mondays: the day before and the day after are the Mondays around it (#206).
     for day in (ready.monday - timedelta(days=7), ready.monday + timedelta(days=7)):
         assert f"day={day.isoformat()}" in html
-    assert re.search(r"data-slot-submit[^>]*>Marcar consulta</button>", html)
+    assert re.search(r"data-slot-submit[^>]*><span data-slot-text>Marcar consulta</span></button>", html)
     assert 'data-submit-label="Marcar consulta às 10:00"' in html
     picked = page(client, url(ready, "book"), **query, slot=at(ready, 10).isoformat())
-    assert re.search(r"data-slot-submit[^>]*>Marcar consulta às 10:00</button>", picked)
+    assert re.search(r"data-slot-submit[^>]*><span data-slot-text>Marcar consulta às 10:00</span></button>", picked)
     # The time of a fit-in folds with the box (optional script); the server still checks it.
     assert "data-fit-in-toggle" in html and re.search(
         r'<div class="field-span-3" data-fit-in-only>.*?name="fit_in_time"', html, re.S

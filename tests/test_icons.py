@@ -90,6 +90,47 @@ def test_each_rule_catches_what_it_is_for():
     assert unknown_in_templates('{% med_icon "professional" class="size-4" %}', {"professional": "x"}, set()) == []
 
 
+BUTTON = re.compile(r"<(a|button)\b([^>]*)>(.*?)</\1>", re.S)
+NAV_ROW = re.compile(r'<nav class="(?:link-tabs|day-nav)[^"]*"[^>]*>(.*?)</nav>', re.S)
+NAV_LINK = re.compile(r"<a\b[^>]*>(.*?)</a>", re.S)
+DRAWS_ICON = re.compile(r"\{%\s*med_(?:action_)?icon\s|icon\.html|<svg")
+
+
+def without_icon(html: str) -> list[str]:
+    """The buttons (`.btn`) and the links of tab and day-nav rows that draw no icon before their words."""
+    missing = []
+    for match in BUTTON.finditer(html):
+        classes = re.search(r'class="([^"]*)"', match.group(2))
+        names = classes.group(1).split() if classes else []
+        if "sr-only" in names or not any(name == "btn" or name.startswith("btn-") for name in names):
+            continue
+        if not DRAWS_ICON.search(match.group(3)):
+            missing.append(re.sub(r"\s+", " ", match.group(3)).strip()[:60])
+    for row in NAV_ROW.finditer(html):
+        missing += [body.strip()[:60] for body in NAV_LINK.findall(row.group(1)) if not DRAWS_ICON.search(body)]
+    return missing
+
+
+def test_every_button_and_tab_draws_an_icon():
+    """#277: a button, a tab and a day-nav link show the icon of their concept or action before the words."""
+    problems = {}
+    for path in TEMPLATES:
+        found = without_icon(path.read_text(encoding="utf-8"))
+        if found:
+            problems[path.relative_to(ROOT).as_posix()] = found
+    assert problems == {}
+
+
+def test_the_icon_rule_catches_a_bare_button():
+    assert without_icon('<a class="btn btn-secondary" href="#">{% translate "Cancelar" %}</a>') != []
+    assert without_icon('<button type="submit" class="btn">Salvar</button>') != []
+    assert without_icon('<nav class="link-tabs"><a href="#">Faixas</a></nav>') != []
+    assert without_icon('<nav class="day-nav mb-4"><a href="#">Hoje</a></nav>') != []
+    assert without_icon('<a class="btn" href="#">{% med_action_icon "close" "size-4" %}Cancelar</a>') == []
+    assert without_icon('<button class="sr-only" tabindex="-1">Salvar</button>') == []
+    assert without_icon('<a class="cell-primary" href="#">P000001</a>') == []
+
+
 def test_icons_held_in_data_name_known_concepts(skeleton_db):
     """Tabs, panels and appointment buttons carry a concept; the views' own maps too.
 

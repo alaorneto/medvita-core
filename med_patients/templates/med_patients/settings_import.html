@@ -1,4 +1,4 @@
-{% extends "med_patients/patients_settings_page.html" %}{% load i18n skeleton_format med_patients_labels %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
+{% extends "med_patients/patients_settings_page.html" %}{% load i18n skeleton_format med_patients_labels med_icons %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
 {% block eyebrow %} · <a href="{% url 'med_patients:settings-imports' organization_id %}">{% translate "Importações" %}</a>{% endblock %}
 {% block heading %}{% translate "Importação de pacientes" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "enviada em" %} {{ batch.created_at|moment }}{% if batch.finished_at %} · {% translate "encerrada em" %} {{ batch.finished_at|moment }}{% endif %}</p>{% endblock %}
@@ -22,10 +22,10 @@
 <section class="card max-w-3xl mb-6" aria-labelledby="mapping-heading"><h2 id="mapping-heading">{% translate "Colunas do arquivo" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Conferir as linhas" %}</button></div></form></section>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check-circle" "size-4" %}{% translate "Conferir as linhas" %}</button></div></form></section>
 {% endif %}
 {% if batch.status == "validated" %}{% if batch.valid_rows %}
-<form method="post" action="{% url 'med_patients:settings-import-apply' organization_id batch.sysid %}" class="mb-6">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}"><button type="submit" class="btn btn-primary">{% blocktranslate count total=batch.valid_rows %}Importar {{ total }} paciente{% plural %}Importar {{ total }} pacientes{% endblocktranslate %}</button></form>
+<form method="post" action="{% url 'med_patients:settings-import-apply' organization_id batch.sysid %}" class="mb-6">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}"><button type="submit" class="btn btn-primary">{% med_icon "transfers" "size-4" %}{% blocktranslate count total=batch.valid_rows %}Importar {{ total }} paciente{% plural %}Importar {{ total }} pacientes{% endblocktranslate %}</button></form>
 {% else %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhuma linha válida para importar. Confira o relatório e as colunas." %}</div></div>{% endif %}
 {% endif %}
 {% if batch.report %}

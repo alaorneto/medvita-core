@@ -25,6 +25,7 @@ Cada app tem um `settings_page.html` que estende a base e desenha o cabeçalho (
 - Uma lista mostra os itens e, no cabeçalho, o botão primário "Novo <conceito>" (ícone `plus`), que abre a página do formulário. Nada de formulário de criação sob a lista, nem cartões de formulário um depois do outro.
 - Editar tem página própria, aberta pelo nome do item ou por "Editar" na linha. Salvar volta para a lista com a mensagem; "Cancelar" volta sem salvar.
 - Formulário recusado devolve a mesma página com status 400 e o erro no campo (`docs/development.md`).
+- Todo botão, aba e link de `day-nav` leva ícone antes do rótulo (#277): `{% med_icon "<conceito>" "size-4" %}` quando leva a um conceito, `{% med_action_icon "<ação>" "size-4" %}` quando executa um verbo, sempre o mesmo ícone para o mesmo verbo (lista em `DESIGN.md`, seção Icons). `tests/test_icons.py` reprova o que vier sem.
 - Continuam na página, sem formulário de campos: busca e filtro (GET, ou POST de busca para não pôr termo na URL), ações de linha de um clique (`data-reversible` ou confirmação) e os botões de transição (confirmar, chegou, iniciar).
 - Exceções, cada uma com motivo em `tests/test_settings_area.py` (`SEVERAL_FORMS`): o editor do atendimento (um fluxo único que salva cada seção e assina), a marcação e a lista de espera (a busca do paciente e a inclusão são dois passos da mesma tela), a conta a receber (itens, pagamento e estorno) e a conta nova (a busca do paciente e a conta).
 

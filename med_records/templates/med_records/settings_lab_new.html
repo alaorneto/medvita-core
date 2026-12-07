@@ -1,9 +1,9 @@
-{% extends "med_records/settings_page.html" %}{% load i18n %}{% block title %}{{ heading }} · {{ site_name }}{% endblock %}
+{% extends "med_records/settings_page.html" %}{% load i18n med_icons %}{% block title %}{{ heading }} · {{ site_name }}{% endblock %}
 {# #240: a new item of the archive's own lab catalog, one form; saved, back to its list. #}
 {% block eyebrow %} · {% translate "Catálogo de exames" %}{% endblock %}
 {% block heading %}{{ heading }}{% endblock %}
 {% block description %}<p class="page-description">{% blocktranslate with name=archive.name %}No catálogo próprio do arquivo {{ name }}.{% endblocktranslate %}</p>{% endblock %}
 {% block body %}<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="archive" value="{{ archive.sysid }}"><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{{ submit_label }}</button><a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{{ submit_label }}</button><a class="btn btn-ghost" href="{{ back_url }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

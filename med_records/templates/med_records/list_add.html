@@ -4,5 +4,5 @@
 {% if kind == "allergy" %}{% translate "Adicionar alergia" as page_heading %}{% else %}{% translate "Adicionar medicamento" as page_heading %}{% endif %}{% include "med_records/_chart_page_header.html" %}
 <form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
-<div class="form-actions">{% if kind == "allergy" %}<button type="submit" class="btn btn-primary">{% med_icon "allergy" "size-4" %}{% translate "Registrar alergia" %}</button>{% else %}<button type="submit" class="btn btn-primary">{% med_icon "medication" "size-4" %}{% translate "Registrar medicamento" %}</button>{% endif %}<a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+<div class="form-actions">{% if kind == "allergy" %}<button type="submit" class="btn btn-primary">{% med_icon "allergy" "size-4" %}{% translate "Registrar alergia" %}</button>{% else %}<button type="submit" class="btn btn-primary">{% med_icon "medication" "size-4" %}{% translate "Registrar medicamento" %}</button>{% endif %}<a class="btn btn-ghost" href="{{ back_url }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

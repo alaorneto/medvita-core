@@ -1,4 +1,4 @@
-{% extends "med_scheduling/settings_schedule.html" %}{% load i18n %}
+{% extends "med_scheduling/settings_schedule.html" %}{% load i18n med_icons %}
 {% block tab %}
 <h2 class="section-heading">{% translate "Acesso da agenda" %}</h2>
 <p class="helptext mb-4">{% translate "Quem marca e quem só consulta esta agenda. A mudança vale para a agenda e para o calendário dela, juntos, a partir da próxima página aberta. O dono da agenda (o profissional) sempre marca." %}</p>
@@ -9,5 +9,5 @@
 </dl>
 <form method="post" class="card max-w-3xl mb-6" action="{% url 'med_scheduling:settings-schedule-access' organization_id schedule.sysid %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ access.revision }}">
 {% include "skeleton/web/components/form-errors.html" with form=access_form %}{% include "med_scheduling/_fields.html" with form=access_form summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar o acesso" %}</button></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar o acesso" %}</button></div></form>
 {% endblock %}

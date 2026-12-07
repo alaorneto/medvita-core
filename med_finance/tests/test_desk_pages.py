@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html as markup
+import re
 from datetime import timedelta
 
 from ..service_api import ChargeItemInput, FinanceService
@@ -50,7 +51,11 @@ def test_paying_opens_the_receipt_with_print_first(ready):
     assert response["Location"] == url(ready, "receipt", receipt.sysid)
     page = assert_safe(client.get(response["Location"]))
     printing = url(ready, "receipt_print", receipt.sysid)
-    assert f'<a class="btn btn-primary" href="{printing}">Imprimir recibo</a>' in page
+    assert re.search(
+        rf'<a class="btn btn-primary" href="{re.escape(printing)}"><svg\b[^>]*>(?:(?!</svg>).)*</svg>Imprimir recibo</a>',
+        page,
+        re.S,
+    )
     assert page.count("btn-primary") == 1
     assert url(ready, "charge", charge.sysid) in page  # Back to the charge, for a partial payment.
     assert "Pagamento recebido e recibo emitido." in page

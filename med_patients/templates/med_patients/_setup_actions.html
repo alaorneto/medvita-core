@@ -1,4 +1,4 @@
-{% load i18n %}{% comment %}
+{% load i18n med_icons %}{% comment %}
 The way on of a step of the clinic setup assistant (#242): "Continuar" once the step is done (it
 leads to the next pending step) and "Voltar ao passo anterior" when there is one.
-{% endcomment %}<div class="form-actions">{% if setup_flow.current.done %}<a class="btn btn-primary" href="{% url 'med_patients:clinic_setup' organization_id %}">{% translate "Continuar" %}</a>{% endif %}{% with before=setup_flow.current.number|add:"-1" %}{% for step in setup_flow.steps %}{% if step.number == before %}<a class="btn btn-secondary" href="{% url step.url_name organization_id %}">{% translate "Voltar ao passo anterior" %}</a>{% endif %}{% endfor %}{% endwith %}</div>
+{% endcomment %}<div class="form-actions">{% if setup_flow.current.done %}<a class="btn btn-primary" href="{% url 'med_patients:clinic_setup' organization_id %}">{% med_action_icon "arrow-right" "size-4" %}{% translate "Continuar" %}</a>{% endif %}{% with before=setup_flow.current.number|add:"-1" %}{% for step in setup_flow.steps %}{% if step.number == before %}<a class="btn btn-secondary" href="{% url step.url_name organization_id %}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar ao passo anterior" %}</a>{% endif %}{% endfor %}{% endwith %}</div>

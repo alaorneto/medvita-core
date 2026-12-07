@@ -1,4 +1,4 @@
-{% extends "med_scheduling/settings_schedule.html" %}{% load i18n skeleton_format med_scheduling_labels %}
+{% extends "med_scheduling/settings_schedule.html" %}{% load i18n skeleton_format med_scheduling_labels med_icons %}
 {% block tab %}
 <h2 class="section-heading">{% translate "Tipos atendidos nesta agenda" %}</h2>
 {% if every_kind %}<p class="helptext">{% translate "Esta agenda atende todos os tipos de atendimento ativos do consultório." %}</p>{% endif %}
@@ -14,7 +14,7 @@
 <div class="table-scroll mb-4"><table><caption class="sr-only">{% translate "Tipos de atendimento desta agenda" %}</caption>
 <thead><tr><th scope="col">{% translate "Atende" %}</th><th scope="col">{% translate "Tipo de atendimento" %}</th><th scope="col">{% translate "Forma de pagamento" %}</th><th scope="col" class="col-num">{% translate "Duração do tipo" %}</th><th scope="col">{% translate "Duração nesta agenda (minutos)" %}</th><th scope="col">{% translate "Hora marcada" %}</th><th scope="col">{% translate "Ordem de chegada" %}</th></tr></thead>
 <tbody>{% for row in types_form.rows %}<tr><td>{{ row.on }}<label class="sr-only" for="{{ row.on.id_for_label }}">{{ row.on.label }}</label></td><td>{{ row.kind.name }}</td><td>{{ row.kind.payment_kind|scheduling_label:"payment_kind" }}</td><td class="col-num">{% blocktranslate with minutes=row.kind.duration_minutes %}{{ minutes }} min{% endblocktranslate %}</td><td><label class="sr-only" for="{{ row.minutes.id_for_label }}">{{ row.minutes.label }}</label>{{ row.minutes }}{{ row.minutes.errors }}</td><td>{{ row.booked }}<label class="sr-only" for="{{ row.booked.id_for_label }}">{{ row.booked.label }}</label>{{ row.booked.errors }}</td><td>{{ row.walk_in }}<label class="sr-only" for="{{ row.walk_in.id_for_label }}">{{ row.walk_in.label }}</label></td></tr>{% endfor %}</tbody></table></div>
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar tipos" %}</button></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar tipos" %}</button></div></form>
 {% else %}<p class="mt-3">{% translate "O consultório ainda não tem tipos de atendimento ativos." %} <a href="{% url 'med_scheduling:settings-types' organization_id %}">{% translate "Cadastrar tipos de atendimento" %}</a></p>{% endif %}</section>
 {% endif %}
 {% endblock %}

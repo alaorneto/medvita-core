@@ -120,7 +120,9 @@ def test_the_booking_page_asks_before_a_fit_in_over_others_and_books_at_the_fit_
         )
         assert "Encaixar mesmo assim" in html
     with subtests.test("the button says the time the fit-in is booked at"):
-        assert re.search(r"data-slot-submit[^>]*>Marcar encaixe às 09:15</button>", html)
+        assert re.search(
+            r"data-slot-submit[^>]*><svg.*?</svg><span data-slot-text>Marcar encaixe às 09:15</span></button>", html
+        )
         assert 'data-fit-in-label="Marcar encaixe às {time}"' in html
         assert 'data-slot-label="Marcar consulta às 10:00"' in html
     with subtests.test("confirmed: booked at the fit-in time"):
