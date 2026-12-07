@@ -514,7 +514,7 @@ Write one section of the actor's draft (the section at ``section_type`` and ``po
 
 #### `search_icd10(*, actor, query, limit=20) -> tuple[Icd10Info, ...]`
 
-ICD-10 codes by code prefix (``J45``) or by the words of the description (``asma``).
+ICD-10 codes by code prefix (``J45``) or by words and parts of words of the description (``lepto``).
 
 - **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
 - **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
