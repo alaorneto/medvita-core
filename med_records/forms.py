@@ -14,6 +14,8 @@ from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from skeleton.web.markdown_widget import MarkdownTextarea
+
 from .models import Allergy, Archive, Encounter, LabCategory, LabPregnancy, LabSex, Medication
 
 
@@ -422,6 +424,11 @@ class StatusForm(forms.Form):
     status = forms.CharField(max_length=10)
 
 
+# The formatting a document's text offers (the Markdown editor's toolbar); the pages that show the text render
+# it with the same list (`|markdown:"emphasis,underline,heading,lists,quote"`): no link, no code, no strike.
+DOCUMENT_TEXT_FEATURES = ("emphasis", "underline", "heading", "lists", "quote")
+
+
 class NewDocumentForm(forms.Form):
     kind = forms.ChoiceField(label=_("Tipo de documento"))
     template = forms.ChoiceField(label=_("Modelo"), required=False)
@@ -434,7 +441,9 @@ class NewDocumentForm(forms.Form):
 
 class DocumentForm(PrivateForm):
     title = forms.CharField(label=_("Título"), max_length=200)
-    body = forms.CharField(label=_("Texto"), widget=forms.Textarea(attrs={"rows": 12}), required=False)
+    body = forms.CharField(
+        label=_("Texto"), widget=MarkdownTextarea(attrs={"rows": 12}, features=DOCUMENT_TEXT_FEATURES), required=False
+    )
 
 
 class TemplateForm(PrivateForm):
@@ -443,7 +452,7 @@ class TemplateForm(PrivateForm):
     document_kind = forms.ChoiceField(label=_("Tipo de documento"))
     body = forms.CharField(
         label=_("Texto"),
-        widget=forms.Textarea(attrs={"rows": 6}),
+        widget=MarkdownTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
         help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
     )
 
@@ -459,7 +468,7 @@ class TemplateEditForm(PrivateForm):
     specialty = forms.CharField(label=_("Especialidade"), max_length=80, required=False)
     body = forms.CharField(
         label=_("Texto"),
-        widget=forms.Textarea(attrs={"rows": 6}),
+        widget=MarkdownTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
         help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
     )
 

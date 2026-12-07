@@ -26,6 +26,9 @@
 /* The seal and the stacked cells (#121, #123): one line per paragraph; a code under a clinical name on its own line. */
 .seal-box p + p { margin-top: 0.25rem; }
 .clinical-text .cell-secondary { display: block; white-space: normal; }
+/* A document's text is Markdown: the core's renderer turns each line break into <br>, so the blocks it writes
+   must not keep the newlines between them (pre-wrap would show them as blank lines). */
+.clinical-text .markdown { white-space: normal; }
 /* An unsigned draft is a state, not a field: the attention tint (finish review). */
 .seal-draft { background: var(--color-warning-soft); border-color: var(--color-warning-medium); color: var(--color-fg-warning); }
 
