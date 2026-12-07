@@ -1,7 +1,7 @@
 {% extends "med_scheduling/settings_page.html" %}{% load i18n %}{% block title %}{% translate "Consultório" %} · {% translate "Agenda médica" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "Consultório" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "Os dados do consultório: nome, razão social, documento e contatos." %}</p>{% endblock %}
-{% block body %}<section class="card max-w-3xl" aria-labelledby="practice-heading"><h2 id="practice-heading">{% translate "Dados do consultório" %}</h2>
+{% block body %}<section class="card" aria-labelledby="practice-heading"><h2 id="practice-heading">{% translate "Dados do consultório" %}</h2>
 {% if practice.writable %}<form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ practice.revision }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar os dados do consultório" %}</button></div></form>

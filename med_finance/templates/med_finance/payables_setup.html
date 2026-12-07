@@ -2,8 +2,8 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
 {% block heading %}{% translate "Contas a pagar" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "Cria a carteira das contas da clínica, liga as despesas e o cartão de crédito da clínica ao livro contábil e diz quem lança e paga. A Recepção não vê as contas a pagar, a menos que você marque o grupo dela." %}</p>{% endblock %}
-{% block body %}{% if wallet %}<section class="card max-w-3xl mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ wallet.name }}</h2><p>{% translate "As contas a pagar estão configuradas." %}</p></section>
-{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}
+{% block body %}{% if wallet %}<section class="card mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ wallet.name }}</h2><p>{% translate "As contas a pagar estão configuradas." %}</p></section>
+{% else %}<form method="post" class="card mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
 {% include "med_patients/_setup_actions.html" %}

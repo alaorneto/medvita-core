@@ -4,11 +4,11 @@
 {% block actions %}{% if not form %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'web:access-list' organization_id 'record-grants' %}">{% translate "Concessões de registro" %}</a><a class="btn btn-primary" href="{% url 'web:access-create' organization_id 'record-grants' %}">{% med_action_icon "plus" "size-4" %}{% translate "Conceder acesso" %}</a></nav>{% endif %}{% endblock %}
 {% block body %}
 {% if form %}{# #241: without a registry yet, the one form that creates it (the setup's own form). #}
-<form method="post" class="card max-w-3xl">{% csrf_token %}
+<form method="post" class="card">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "configuration" "size-4" %}{% translate "Criar o cadastro" %}</button></div></form>
 {% else %}
-{% for row in rows %}<section class="card max-w-3xl mb-6" aria-labelledby="registry-{{ forloop.counter }}"><h2 class="section-heading" id="registry-{{ forloop.counter }}">{{ row.registry.name }}{% if row.registry.is_default %} {{ "default"|marker }}{% endif %}</h2>
+{% for row in rows %}<section class="card mb-6" aria-labelledby="registry-{{ forloop.counter }}"><h2 class="section-heading" id="registry-{{ forloop.counter }}">{{ row.registry.name }}{% if row.registry.is_default %} {{ "default"|marker }}{% endif %}</h2>
 <dl class="meta-list">
 <dt>{% translate "Cadastram e alteram" %}</dt><dd>{{ row.writers|join:", "|default:"—" }}</dd>
 <dt>{% translate "Só consultam" %}</dt><dd>{{ row.readers|join:", "|default:"—" }}</dd>

@@ -2,8 +2,8 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block heading %}{% translate "Prontuário" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "Escolha se a clínica tem um prontuário único ou um por profissional. A recepção não recebe acesso ao conteúdo clínico." %}</p>{% endblock %}
-{% block body %}{% if archive %}<section class="card max-w-3xl mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ archive.name }}</h2><p>{% translate "O prontuário está criado. O nome e quem escreve nele mudam depois em Configurações › Prontuário." %}</p></section>
-{% else %}<form method="post" class="card max-w-3xl mb-6">{% csrf_token %}
+{% block body %}{% if archive %}<section class="card mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ archive.name }}</h2><p>{% translate "O prontuário está criado. O nome e quem escreve nele mudam depois em Configurações › Prontuário." %}</p></section>
+{% else %}<form method="post" class="card mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
 {% include "med_patients/_setup_actions.html" %}
