@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.8.1](https://github.com/alaorneto/medvita-core/compare/v0.8.0...v0.8.1) — 2026-12-07
+
+### Correções
+
+- Ponte 0.8.1: aceitar os núcleos 0.20 e 0.21 para instâncias no 0.19 alcançarem a 0.9.0 ([#267](https://github.com/alaorneto/medvita-core/issues/267)) — PR [#270](https://github.com/alaorneto/medvita-core/pull/270)
+
 ## [0.8.0](https://github.com/alaorneto/medvita-core/compare/v0.7.0...v0.8.0) — 2026-12-03
 
 ### ⚠ Mudanças incompatíveis
