@@ -1,6 +1,7 @@
 # CI do Medvita Core: lint, checks do Django, testes no PostgreSQL com a role runtime e diagnóstico
-# dos quatro pacotes. O núcleo vem do repositório público do Skeleton, na tag de uma release
-# publicada (SKELETON_REF); o repositório não contém cópia dele.
+# da suíte e dos quatro pacotes. O núcleo vem dos wheels anexados a uma release publicada do
+# Skeleton (SKELETON_REF: o do núcleo e o da biblioteca de protocolo, tools/install_core.sh); o
+# repositório não contém cópia dele.
 # As senhas abaixo são de um container descartável do próprio job, não segredos.
 name: CI
 
@@ -18,9 +19,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Tag da release do núcleo instalada: é a versão mínima de compatibility.skeleton dos manifestos
-  # e a referência do AGENTS.md da raiz; as três sobem na mesma mudança.
-  SKELETON_REF: v0.19.0
+  # Tag da release do núcleo instalada: é a versão mínima de compatibility.skeleton dos manifestos e
+  # do suite.json e a referência do AGENTS.md da raiz; todas sobem na mesma mudança.
+  SKELETON_REF: v0.21.0
   SKELETON_REPOSITORY: alaorneto/skeleton
   RUFF_VERSION: "0.17.4"
 
@@ -37,23 +38,32 @@ jobs:
       - run: ruff format --check .
 
   test:
+    # A suíte é dividida em fatias de arquivos equilibradas pelo custo (--shard, tests/shards.py):
+    # juntas, as fatias de um Python são a suíte inteira. Para mudar o número de fatias, mude a
+    # lista "shard" e SHARDS juntos.
+    name: test (${{ matrix.python }}, fatia ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.14"]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres:16.15
         env:
           POSTGRES_PASSWORD: ci-superuser-only
-          # Container descartável: não espera o disco, e a tabela de locks comporta um worker por
-          # vCPU recriando o schema ao mesmo tempo a partir do modelo (pg_dump).
+          # Container descartável: não espera o disco nem guarda WAL para réplica, e a tabela de
+          # locks comporta um worker por vCPU recriando o schema ao mesmo tempo a partir do modelo.
           POSTGRES_INITDB_ARGS: >-
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+            -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=4GB
             -c max_locks_per_transaction=2048
         ports: ["5432:5432"]
+        # Os dados em memória: cada teste recria ~1.400 arquivos de tabela e índice (#252).
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=6g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 20
     env:
@@ -68,33 +78,42 @@ jobs:
       TEST_DATABASE_URL: postgres://skeleton_runtime:ci-runtime@127.0.0.1:5432/ci_skeleton_test
       TEST_MIGRATION_DATABASE_URL: postgres://skeleton_owner:ci-owner@127.0.0.1:5432/ci_skeleton_test
       WORKERS: "4"
+      SHARDS: "8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
       - name: Cliente PostgreSQL (pg_dump do modelo do schema)
-        # O cliente da distribuição pode ser mais novo que o servidor: pg_dump lê servidores
-        # antigos, e o conftest descarta o ajuste de sessão que o servidor 16 não conhece.
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
-      - name: Instalar o núcleo e as ferramentas de teste
+        # A imagem do runner já traz o cliente; sem ele, cada teste migraria do zero. O cliente pode ser
+        # mais novo que o servidor: pg_dump lê servidores antigos, e o conftest descarta o ajuste de
+        # sessão que o servidor 16 não conhece.
         run: |
-          python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${SKELETON_REF}"
-          python -m pip install pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0
-      # Quando a release do núcleo anexar o wheel:
-      # - run: python -m pip install "https://github.com/${SKELETON_REPOSITORY}/releases/download/v${SKELETON_VERSION}/django_skeleton-${SKELETON_VERSION}-py3-none-any.whl"
+          if ! command -v pg_dump > /dev/null; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+          pg_dump --version
+      - name: Instalar o núcleo (wheel da release) e as ferramentas de teste
+        run: bash tools/install_core.sh pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0
       - name: Provisionar os bancos de teste (um por worker)
-        run: |
-          python -m skeleton.testing.database provision --database ci_skeleton_test
-          for worker in $(seq 0 $((WORKERS - 1))); do
-            python -m skeleton.testing.database provision --database "ci_gw${worker}_skeleton_test"
-          done
+        run: python -m skeleton.testing.database provision --database ci_skeleton_test --workers "${WORKERS}"
       - name: Checks do Django e do núcleo
-        run: python -m django check --fail-level WARNING
-      - name: Nenhuma migration pendente
-        run: python -m django makemigrations --check --dry-run
-      - name: Testes
-        run: python -m pytest -q -n "${WORKERS}"
+        # Uma vez por Python: não dependem da fatia.
+        if: matrix.shard == 1
+        # tools/system_checks.py é o django check --fail-level WARNING, tolerando só o W063: as apps de
+        # SKELETON_DEV_APPS declaram a suíte, que só existe numa instalação (#265).
+        run: |
+          python tools/system_checks.py
+          python -m django makemigrations --check --dry-run
+      - name: Testes (fatia ${{ matrix.shard }})
+        # loadfile: os testes de um arquivo ficam num worker, que monta o retrato do módulo uma vez.
+        run: python -m pytest -q -n "${WORKERS}" --dist loadfile --shard "${{ matrix.shard }}/${SHARDS}" --durations=10
+      - name: Orçamento de tempo das telas (sozinho, depois da fatia)
+        # Sob -n o teste se pula: o tempo só é medido com a máquina livre (#278, docs/interface.md §4).
+        if: matrix.shard == 1 && matrix.python == '3.14'
+        run: python -m pytest tests/test_page_budget.py -q -s
 
   packages:
     runs-on: ubuntu-latest
@@ -103,43 +122,53 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
-      - run: python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${SKELETON_REF}"
-      - name: Diagnóstico de cada pacote na revisão commitada
-        run: |
-          for package in med_patients med_scheduling med_records med_finance; do
-            python -m skeleton.system.packages doctor "${package}" --git-ref HEAD
-          done
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
+      - run: bash tools/install_core.sh
+      - name: Diagnóstico da suíte na revisão commitada
+        # suite.json e os quatro membros: mesma versão e publicador, faixas que cobrem a da suíte,
+        # dependências que aceitam a versão da suíte e o package doctor de cada app (#265).
+        run: python -m skeleton.system.packages suite-doctor . --git-ref HEAD
       - name: Tema Medvita da instância (o mesmo leitor da instalação; sem banco, por isso --skip-checks)
         env:
           DJANGO_SETTINGS_MODULE: skeleton.testing.host.settings
         run: |
           python -m django appearance --skip-checks check-package med_patients/themes/medvita
           python -m django appearance --skip-checks build-package med_patients/themes/medvita --output "${RUNNER_TEMP}/medvita-theme.zip"
-      - name: Pacotes de teste sem os arquivos de desenvolvimento
-        # Chave descartável do próprio job: o pacote não é publicado, só conferido.
+      - name: Pacotes da suíte sem os arquivos de desenvolvimento
+        # Chave descartável do próprio job: os pacotes não são publicados, só conferidos. build-suite gera
+        # um .skapp por app (<app_id>-<versão>.skapp) e o .sksuite assinado que fixa o digest de cada um
+        # (#265, skeleton#1148).
         run: |
           python -m skeleton.system.packages keygen --private-key "${RUNNER_TEMP}/ci.pem" --public-key "${RUNNER_TEMP}/ci.pub.pem"
+          python -m skeleton.system.packages build-suite . --git-ref HEAD --output-dir "${RUNNER_TEMP}/dist" \
+            --private-key "${RUNNER_TEMP}/ci.pem"
+          version="$(python -c 'import json; print(json.load(open("suite.json"))["version"])')"
           for package in med_patients med_scheduling med_records med_finance; do
-            python -m skeleton.system.packages build --app-root "${package}" --git-ref HEAD               --output "${RUNNER_TEMP}/${package}.skapp" --private-key "${RUNNER_TEMP}/ci.pem"
-            python tools/check_package.py "${RUNNER_TEMP}/${package}.skapp" "${package}"
+            app_id="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["app_id"])' "${package}/manifest.json")"
+            python tools/check_package.py "${RUNNER_TEMP}/dist/${app_id}-${version}.skapp" "${package}"
           done
+          ls -l "${RUNNER_TEMP}/dist"
       - name: Ensaio da publicação (validar, inspecionar, extrair e indexar com a chave descartável)
         run: |
           printf '{"katua-tech": "ci.pub.pem"}' > "${RUNNER_TEMP}/trust.json"
-          for package in med_patients med_scheduling med_records med_finance; do
-            python -m skeleton.system.packages validate --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/${package}.skapp"
-            python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/${package}.skapp" > /dev/null
-            python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json"               --destination "${RUNNER_TEMP}/extracted/${package}" "${RUNNER_TEMP}/${package}.skapp" > /dev/null
-            test -f "${RUNNER_TEMP}/extracted/${package}/manifest.json" || find "${RUNNER_TEMP}/extracted/${package}" -name manifest.json | grep -q .
+          for file in "${RUNNER_TEMP}"/dist/*.skapp; do
+            name="$(basename "${file}" .skapp)"
+            python -m skeleton.system.packages validate --trust-store "${RUNNER_TEMP}/trust.json" "${file}"
+            python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${file}" > /dev/null
+            python -m skeleton.system.packages extract --trust-store "${RUNNER_TEMP}/trust.json" \
+              --destination "${RUNNER_TEMP}/extracted/${name}" "${file}" > /dev/null
+            find "${RUNNER_TEMP}/extracted/${name}" -name manifest.json | grep -q .
           done
-          # O índice como a publicação o monta para a fonte GitHub do núcleo (#171, #243): catálogo v3
-          # com a suíte io.medvita.core (--suite suite.json) e artifact "<tag>/<arquivo>", depois
-          # renovado com --previous e sem pacotes nem --suite, mantendo entradas e suíte e subindo a geração.
+          python -m skeleton.system.packages inspect --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}"/dist/*.sksuite > /dev/null
+          # O índice como a publicação o monta para a fonte GitHub do núcleo (#171, #265): catálogo v4
+          # com a suíte io.medvita.core como componente (o .sksuite) e artifact "<tag>/<arquivo>",
+          # depois renovado com --previous e sem pacotes, mantendo entradas e suíte e subindo a geração.
           expires="$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)"
           python -m skeleton.system.packages index --output "${RUNNER_TEMP}/first-index.json" \
             --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
             --expires-at "${expires}" --generation 1 --channel stable --artifact-base v0.0.0-ci \
-            --suite suite.json "${RUNNER_TEMP}"/med_*.skapp
+            "${RUNNER_TEMP}"/dist/*.skapp "${RUNNER_TEMP}"/dist/*.sksuite
           python -m skeleton.system.packages index --output "${RUNNER_TEMP}/skeleton-index.json" \
             --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
             --expires-at "${expires}" --generation 2 --previous "${RUNNER_TEMP}/first-index.json"
@@ -147,7 +176,7 @@ jobs:
           python - "${RUNNER_TEMP}/skeleton-index.json" <<'PY'
           import json, sys
           catalog = json.load(open(sys.argv[1]))["catalog"]
-          assert catalog["catalog_version"] == 3, catalog["catalog_version"]
+          assert catalog["catalog_version"] == 4, catalog["catalog_version"]
           entries = catalog["entries"]
           assert len(entries) == 4, entries
           for entry in entries:
@@ -158,20 +187,43 @@ jobs:
           suite = suites[0]
           assert suite["suite_id"] == "io.medvita.core", suite
           assert suite["channel"] == "stable", suite
-          assert set(suite["members"]) == {
+          assert suite["artifact"] == f"v0.0.0-ci/io.medvita.core-{suite['version']}.sksuite", suite["artifact"]
+          members = suite["members"]
+          assert set(members) == {
               "io.medvita.patients",
               "io.medvita.scheduling",
               "io.medvita.records",
               "io.medvita.finance",
-          }, suite["members"]
-          assert set(suite["members"].values()) == {suite["version"]}, suite
+          }, members
+          digests = {entry["component_id"]: entry["digest"] for entry in entries}
+          for app_id, member in members.items():
+              assert member["version"] == suite["version"] and not member["optional"], member
+              assert member["digest"] == digests[app_id], (app_id, member)
           print(
-              "índice acumulado (v3):",
+              "índice acumulado (v4):",
               sorted(entry["artifact"] for entry in entries),
               "suíte:",
               suite["suite_id"],
               suite["version"],
+              suite["artifact"],
           )
+          PY
+          # O caminho de emergência INDEX_SIGNED_SUITES: "no" do publish.yml (#268, #271): o mesmo índice reassinado sem a
+          # suíte assinada e renovado sai no formato 2, só com as apps.
+          python tools/drop_legacy_suites.py "${RUNNER_TEMP}/skeleton-index.json" --signed \
+            --output "${RUNNER_TEMP}/apps-transition.json" --trust-store "${RUNNER_TEMP}/trust.json" \
+            --private-key "${RUNNER_TEMP}/ci.pem" --expires-at "${expires}"
+          python -m skeleton.system.packages index --output "${RUNNER_TEMP}/apps-index.json" \
+            --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
+            --expires-at "${expires}" --generation 4 --previous "${RUNNER_TEMP}/apps-transition.json"
+          python -m skeleton.system.packages validate-index --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/apps-index.json"
+          python - "${RUNNER_TEMP}/skeleton-index.json" "${RUNNER_TEMP}/apps-index.json" <<'PY'
+          import json, sys
+          signed, apps = (json.load(open(path))["catalog"] for path in sys.argv[1:])
+          assert apps["catalog_version"] == 2 and "suites" not in apps, apps.get("catalog_version")
+          key = lambda entry: (entry["component_id"], entry["version"], entry["digest"])  # noqa: E731
+          assert sorted(map(key, apps["entries"])) == sorted(map(key, signed["entries"])), "as entradas mudaram"
+          print("índice sem a suíte assinada (v2):", len(apps["entries"]), "entradas, geração", apps["generation"])
           PY
 
   # Agregador exigido pelo ruleset da main: falha se qualquer job acima falhar.

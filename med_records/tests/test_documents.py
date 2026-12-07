@@ -196,3 +196,27 @@ def test_a_document_prints_the_council_by_region(ready, chart):
         )
     issued = issue(ready, draft(ready, chart, key="crn"))
     assert issued.header.author_council == "CRN-3 123456"
+
+
+def test_the_text_of_a_document_is_formatted_with_the_markdown_editor(ready, chart):
+    """The draft is written in the core's Markdown editor, across the page; the issued text is rendered with
+    the same features (no link: its label stays text) and still escapes whatever a person typed."""
+    from django.test import Client
+    from django.urls import reverse
+
+    body = "**Repouso** por 2 dias.\n\n- Hidratação\n- Dipirona <b>se dor</b>\n\n[site](https://example.com)"
+    info = draft(ready, chart, key="md", body=body)
+    client = Client()
+    client.force_login(ready.a.doctor)
+    edit = client.get(reverse("med_records:document_edit", args=(ready.org_a.pk, info.header.sysid))).content.decode()
+    assert (
+        'data-markdown-editor=""' in edit and 'data-markdown-features="emphasis underline heading lists quote"' in edit
+    )
+    assert '<form method="post" class="card" data-unsaved-warning>' in edit, "the draft uses the page's whole width"
+    issued = issue(ready, info)
+    for name in ("document", "document_print"):
+        html = client.get(reverse(f"med_records:{name}", args=(ready.org_a.pk, issued.header.sysid))).content.decode()
+        assert "<strong>Repouso</strong> por 2 dias." in html, name
+        assert "<li>Dipirona &lt;b&gt;se dor&lt;/b&gt;</li>" in html, name
+        text = html.split('<div class="markdown">', 1)[1].split("</div>", 1)[0]
+        assert "<a " not in text and "site" in text, name

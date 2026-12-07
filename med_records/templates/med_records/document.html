@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_records_labels med_icons %}{% block title %}{{ header.code }} · {% translate "Documento" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format skeleton_markdown med_records_labels med_icons %}{% block title %}{{ header.code }} · {% translate "Documento" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if patient %}<a href="{% url 'med_records:patient_section' organization_id header.patient_id %}" translate="no">{{ patient.code }}</a> · {% endif %}<span translate="no">{{ header.code }}</span> · {{ kind_label }}</p><h1>{{ header.title }}</h1>{% if header.replaced_by_code %}<p class="page-description">{% blocktranslate with code=header.replaced_by_code asvar replaced_label %}Substituído por {{ code }}{% endblocktranslate %}{{ "replaced"|records_state:"document"|status_badge:replaced_label }}</p>{% endif %}</div>
@@ -6,6 +6,6 @@
 {% include "med_records/_seal.html" with signed=header.issued signed_at=header.issued_at author_name=header.author_name author_council=header.author_council digest=header.seal_digest %}
 {% if info.notice %}<p class="helptext mb-4">{{ info.notice }}</p>{% endif %}
 {% if header.allergy_confirmed %}<p class="helptext mb-4" data-allergy-confirmed>{% translate "Emitido depois de o autor confirmar o aviso de alergia do texto." %}</p>{% endif %}
-<div class="card clinical-text">{{ info.body }}</div>
+<div class="card clinical-text">{{ info.body|markdown:"emphasis,underline,heading,lists,quote" }}</div>
 {% include "med_records/_panels.html" %}
 {% endblock %}

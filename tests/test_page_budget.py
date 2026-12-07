@@ -1,0 +1,214 @@
+"""Every page of the four apps answers within the core's time budget (#278).
+
+The core (v0.21.0, alaorneto/skeleton#1170) holds every page, in the core and in the apps, to
+``SKELETON_REQUEST_BUDGET_MS`` (300 ms by default) on the server. In production a page over it
+leaves ``http.slow_request`` in the log; ``skeleton.W062`` catches before a view that calls the
+agent or ``outbound_http`` while drawing a page. Neither sees a slow query of an app before a person
+feels it, so this test measures the pages here.
+
+The clinic gets the demonstration data of ``tools/demo_data.py`` (professionals, 40 patients, two
+weeks of agenda, encounters and charges). Then each person of the clinic opens the home page and the
+configuration of each app and follows their links, as far as they go inside the four apps. A *page*
+is what the core counts: a ``GET`` answered with HTML that is not a region asked by ``site.js``. One
+URL of each route is measured per person: requested once to warm up, then ``REPEAT`` times, and the
+median must stay within the budget. A route over it is measured once more before it counts, so a
+passing hiccup of the machine does not fail the test.
+
+Time is measured only with the machine to itself: under ``pytest -n`` the test is skipped, and the
+CI runs it alone after the suite (``.github/workflows/ci.yml``).
+
+What may take longer never runs in the page: it goes to a deferred region (``render_fragment``), an
+operation with a status route, a ``POST`` that starts a job, or a job (``AGENTS.md``,
+``docs/interface.md``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import statistics
+import time
+from collections import deque
+from datetime import datetime
+from datetime import time as clock
+from html.parser import HTMLParser
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urldefrag, urlsplit
+
+import pytest
+from django.conf import settings
+from django.test import Client
+from django.urls import Resolver404, resolve, reverse
+
+from .journey import set_up_containers
+
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("demo_data", ROOT / "tools" / "demo_data.py")
+demo = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(demo)
+
+APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
+# Where the crawl starts: the home of each app (its menu entry), the hub of its configuration and
+# the clinic setup assistant (both reached from Configurações → Apps, a page of the core).
+STARTS = (
+    "med_patients:list",
+    "med_scheduling:home",
+    "med_records:home",
+    "med_finance:home",
+    *(f"{app}:settings" for app in APPS),
+    "med_patients:clinic_setup",
+)
+PEOPLE = ("reception", "doctor", "finance", "admin")
+# The core's default; SKELETON_REQUEST_BUDGET_MS changes it (deployment guide of the core).
+DEFAULT_BUDGET_MS = 300
+REPEAT = 3
+FRAGMENT_HEADER = "X-Skeleton-Fragment"
+
+pytestmark = pytest.mark.skipif(
+    bool(os.environ.get("PYTEST_XDIST_WORKER")),
+    reason="Time is measured with the machine to itself: run this file without -n.",
+)
+
+# Routes measured over the budget, or within 15% of it, when the check arrived, each with the issue
+# that brings it back under with room to spare. The list only shrinks: a route leaves it with the
+# change that makes it fast, and a route not listed here fails the test.
+KNOWN_OVER = {
+    # The patient pages: header and tabs of every app re-read the patient, the readable archives,
+    # the practice and the permissions in the same request (#283).
+    "med_patients:detail": 283,
+    "med_patients:registration": 283,
+    "med_patients:timeline": 283,
+    "med_patients:guardians": 283,
+    "med_patients:guardian-new": 283,
+    "med_patients:coverages": 283,
+    "med_patients:coverage-new": 283,
+    "med_patients:consents": 283,
+    "med_patients:consent-new": 283,
+    "med_patients:privacy": 283,
+    "med_scheduling:patient_section": 283,
+    "med_records:patient_section": 283,
+    "med_records:patient_labs": 283,
+    "med_finance:patient_section": 283,
+    # The desk and its day, a new charge, the schedules, rescheduling and the setups that re-read the practice and
+    # the state of the clinic setup (#283).
+    "med_finance:desk": 283,
+    "med_finance:daily": 283,
+    "med_finance:charge_new": 283,
+    "med_finance:payables_setup": 283,
+    "med_scheduling:schedules": 283,
+    "med_scheduling:reschedule": 283,
+    "med_scheduling:setup-professionals": 283,
+    "med_scheduling:setup-schedules": 283,
+    "med_scheduling:setup-types": 283,
+}
+# Shown with ``pytest -s``: every page above this share of the budget, for the evidence of a change.
+REPORT_SHARE = 0.8
+
+
+class _Links(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        href = dict(attrs).get("href")
+        if tag == "a" and href:
+            self.hrefs.append(href)
+
+
+def budget_ms() -> int:
+    return int(getattr(settings, "SKELETON_REQUEST_BUDGET_MS", DEFAULT_BUDGET_MS))
+
+
+def app_route(path: str) -> str | None:
+    """The route name of ``path`` when it is a page of one of the four apps."""
+    try:
+        match = resolve(urlsplit(path).path)
+    except Resolver404:
+        return None
+    return match.view_name if match.namespace.split(":")[0] in APPS else None
+
+
+def links(response) -> list[str]:
+    parser = _Links()
+    parser.feed(response.content.decode())
+    hrefs = (urldefrag(href)[0] for href in parser.hrefs)
+    return [href for href in hrefs if href.startswith("/") and not href.startswith("//")]
+
+
+def is_page(response) -> bool:
+    return (
+        response.status_code == 200
+        and response.get("Content-Type", "").startswith("text/html")
+        and response.get(FRAGMENT_HEADER) != "1"
+    )
+
+
+def median_ms(client: Client, path: str) -> float:
+    timings = []
+    for _ in range(REPEAT):
+        started = time.perf_counter()
+        client.get(path)
+        timings.append((time.perf_counter() - started) * 1000)
+    return statistics.median(timings)
+
+
+def crawl(user, organization_id) -> dict[str, float]:
+    """The median of each route the person reaches from the starting pages (one URL per route)."""
+    client = Client()
+    client.force_login(user)
+    queue = deque(reverse(start, kwargs={"organization_id": organization_id}) for start in STARTS)
+    seen: set[str] = set()
+    timings: dict[str, float] = {}
+    while queue:
+        path = queue.popleft()
+        route = app_route(path)
+        if path in seen or route is None or route in timings:
+            continue
+        seen.add(path)
+        response = client.get(path)
+        if not is_page(response):
+            continue
+        elapsed = median_ms(client, path)
+        if elapsed > budget_ms():
+            elapsed = min(elapsed, median_ms(client, path))
+        timings[route] = elapsed
+        queue.extend(links(response))
+    return timings
+
+
+def test_every_page_of_the_apps_answers_within_the_budget(clinic):
+    side = clinic.a
+    set_up_containers(clinic, side)
+    today = datetime.now(demo.SP).date()
+    # Early on the day: the arrivals of the queue are registered on their day (#205).
+    with mock.patch("django.utils.timezone.now", return_value=datetime.combine(today, clock(7), tzinfo=demo.SP)):
+        demo.run(side.organization, side.admin, confirm=True, today=today)
+
+    budget = budget_ms()
+    reached: dict[str, set[str]] = {}
+    timings: list[tuple[float, str, str]] = []
+    for person in PEOPLE:
+        for route, elapsed in crawl(getattr(side, person), side.pk).items():
+            reached.setdefault(route.split(":")[0], set()).add(route)
+            timings.append((elapsed, person, route))
+    timings.sort(reverse=True)
+    print(
+        f"{len(timings)} pages (route x person); medians above {REPORT_SHARE:.0%} of {budget} ms:",
+        *(
+            f"{ms:6.1f} ms  {person} {route}{' (known)' if route in KNOWN_OVER else ''}"
+            for ms, person, route in timings
+            if ms > budget * REPORT_SHARE
+        ),
+        sep="\n",
+    )
+
+    # The crawl reached the routine and the settings of every app: an empty crawl proves nothing.
+    for app in APPS:
+        assert len(reached.get(app, ())) >= 5, (app, sorted(reached.get(app, ())))
+        assert any(":settings" in route for route in reached[app]), app
+    over = [
+        f"{person} {route}: {ms:.0f} ms" for ms, person, route in timings if ms > budget and route not in KNOWN_OVER
+    ]
+    assert not over, f"Pages over the {budget} ms budget:\n" + "\n".join(over)

@@ -5,14 +5,14 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.19.0,<0.20.0"
+    "skeleton": ">=0.21.0,<0.22.0"
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.finance": ">=0.7.0,<0.8.0",
-    "io.medvita.patients": ">=0.7.0,<0.8.0",
-    "io.medvita.records": ">=0.7.0,<0.8.0",
-    "io.medvita.scheduling": ">=0.7.0,<0.8.0"
+    "io.medvita.finance": ">=0.9.0,<0.10.0",
+    "io.medvita.patients": ">=0.9.0,<0.10.0",
+    "io.medvita.records": ">=0.9.0,<0.10.0",
+    "io.medvita.scheduling": ">=0.9.0,<0.10.0"
   },
   "description": "App de referência dos testes: mostra como um add-on se pluga nas quatro apps sem alterá-las. Nunca é publicada.",
   "files": [],

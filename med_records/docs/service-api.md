@@ -1,6 +1,6 @@
 # API de serviços: Prontuário
 
-Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/service-api.md).
+Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -514,7 +514,7 @@ Write one section of the actor's draft (the section at ``section_type`` and ``po
 
 #### `search_icd10(*, actor, query, limit=20) -> tuple[Icd10Info, ...]`
 
-ICD-10 codes by code prefix (``J45``) or by the words of the description (``asma``).
+ICD-10 codes by code prefix (``J45``) or by words and parts of words of the description (``lepto``).
 
 - **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
 - **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
@@ -1339,7 +1339,7 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 
 ## Encaixes do prontuário
 
-As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.19.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|

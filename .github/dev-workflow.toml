@@ -150,6 +150,12 @@ search = '"version": "{current}"'
 path = "med_finance/manifest.json"
 search = '"version": "{current}"'
 
+# The suite manifest (kind "suite", core >= 0.21.0) carries the suite version, which every member
+# repeats: package suite-doctor fails when they diverge (#265).
+[[versioning.files]]
+path = "suite.json"
+search = '"version": "{current}"'
+
 # The Medvita theme of the instance ships with med_patients and moves with the suite (#65).
 [[versioning.files]]
 path = "med_patients/themes/medvita/theme.json"

@@ -20,7 +20,7 @@ from applications.med_patients.service_api import PatientService
 from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import SchedulingService
 from applications.med_scheduling.tests.helpers import on_the_day
-from skeleton.testing.slots import render_slot_for
+from skeleton.testing.slots import resolve_slot_for
 
 from .journey import monday_at, new_patient, set_up
 
@@ -45,8 +45,24 @@ def client_for(user):
 
 
 def card(clinic, user, organization=None):
+    """The home cards as ``user`` sees them once loaded.
+
+    Since core v0.21.0 a dashboard card is a deferred panel (skeleton#1166): the page draws only
+    its region, and the browser loads the card through the panel route, with the page's guards.
+    The test does the same, as ``user``.
+    """
     organization = organization or clinic.org_a
-    return render_slot_for("skeleton.dashboard", actor=user, organization=organization, organization_id=organization.pk)
+    items = resolve_slot_for(
+        "skeleton.dashboard", actor=user, organization=organization, organization_id=organization.pk
+    )
+    client = client_for(user)
+    html = []
+    for item in items:
+        assert item.deferred_url, item.contribution.name
+        response = client.get(item.deferred_url, HTTP_X_SKELETON_FRAGMENT="1")
+        assert response.status_code == 200, (item.contribution.name, response.status_code)
+        html.append(response.content.decode())
+    return "\n".join(html)
 
 
 def send(client, url, chosen=None):

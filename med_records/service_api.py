@@ -61,7 +61,6 @@ from .models import (
     EncounterConsumption,
     EncounterSection,
     EntryTemplate,
-    Icd10Code,
     LabCategory,
     LabMarker,
     LabOrder,
@@ -3543,29 +3542,24 @@ class RecordsService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def search_icd10(self, *, actor: Any, query: str, limit: int = 20) -> tuple[Icd10Info, ...]:
-        """ICD-10 codes by code prefix (``J45``) or by the words of the description (``asma``).
+        """ICD-10 codes by code prefix (``J45``) or by words and parts of words of the description (``lepto``).
 
-        Sem catálogo carregado, devolve vazio: o diagnóstico aceita código e descrição digitados.
+        Busca de texto completo em português (prefixo e radical), parte de palavra em qualquer
+        posição e, com ``pg_trgm``, palavra parecida (erro de digitação); sem acento nem caixa.
+        Os melhores resultados vêm primeiro. Sem catálogo carregado, devolve vazio: o diagnóstico
+        aceita código e descrição digitados.
         Autorização: qualquer ator da organização com a app ativa (o catálogo é público e global).
         Erros: InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
         Efeitos: nenhum.
         """
-        import re
-
-        from .services import fold
+        from .services import search_icd10_codes
 
         if not isinstance(query, str) or not query.strip() or len(query) > 100:
             raise InvalidInput({"query": [gettext("Informe de 1 a 100 caracteres.")]})
         if type(limit) is not int or not 1 <= limit <= 50:
             raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
-        text = query.strip()
-        rows = Icd10Code.objects.all()
-        if re.fullmatch(r"[A-Za-z][0-9][0-9A-Za-z.]{0,4}", text):
-            rows = rows.filter(code__startswith=text.upper())
-        else:
-            for word in fold(text).split()[:5]:
-                rows = rows.filter(search_text__contains=word)
-        return tuple(Icd10Info(row.code, row.description, row.is_category) for row in rows.order_by("code")[:limit])
+        rows = search_icd10_codes(query, limit)
+        return tuple(Icd10Info(row.code, row.description, row.is_category) for row in rows)
 
     # ------------------------------------------------------------------ lab catalog (#186)
 

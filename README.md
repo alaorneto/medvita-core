@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/alaorneto/medvita-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alaorneto/medvita-core/actions/workflows/ci.yml)
 
-Suíte proprietária de apps para consultórios e pequenas clínicas sobre o [Skeleton](https://github.com/alaorneto/skeleton). O repositório guarda as quatro apps do plano base; cada uma é publicada como um pacote `.skapp` assinado e declarada em [`suite.json`](suite.json) como a suíte `io.medvita.core` no índice assinado (catálogo v3), para instalação e atualização conjuntas pelo fluxo de atualizações do núcleo.
+Suíte proprietária de apps para consultórios e pequenas clínicas sobre o [Skeleton](https://github.com/alaorneto/skeleton). O repositório guarda as quatro apps do plano base; cada uma é um pacote `.skapp` assinado, e as quatro formam a suíte `io.medvita.core` ([`suite.json`](suite.json)), publicada com o pacote assinado da suíte (`.sksuite`) e instalada, atualizada e ativada inteira pelo fluxo de atualizações do núcleo.
 
 | Pacote e label | `app_id` | Nome exibido | Depende de |
 |---|---|---|---|
@@ -11,7 +11,7 @@ Suíte proprietária de apps para consultórios e pequenas clínicas sobre o [Sk
 | `med_records` | `io.medvita.records` | Prontuário | Pacientes, Agenda médica |
 | `med_finance` | `io.medvita.finance` | Financeiro | Pacientes, Agenda médica, biblioteca contábil do núcleo (`org.skeleton.ledger`) |
 
-Agenda (`org.skeleton.calendar`) e livro contábil (`org.skeleton.ledger`) são bibliotecas do núcleo (tabelas, serviços, APIs e telas de configuração em **Configurações → Apps**, sem entrada no menu nem telas de uso diário): toda função usada pela clínica está nas quatro apps da suíte. O núcleo não é copiado para cá: ele vem instalado no ambiente virtual (wheel de uma release ou commit fixo do repositório do Skeleton).
+Agenda (`org.skeleton.calendar`) e livro contábil (`org.skeleton.ledger`) são bibliotecas do núcleo (tabelas, serviços, APIs e telas de configuração em **Configurações → Apps**, sem entrada no menu nem telas de uso diário): toda função usada pela clínica está nas quatro apps da suíte. O núcleo não é copiado para cá: ele vem instalado no ambiente virtual (wheels de uma release do Skeleton).
 
 ## Como implantar
 

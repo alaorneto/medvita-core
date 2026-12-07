@@ -264,7 +264,11 @@ def test_the_board_at_both_widths(ready):
     assert re.search(r"\.day-board \{ display: flex; flex-direction: column;", css)
     assert re.search(r"\.board-axis \{ display: none; \}", css)
     wide = css[css.index("@media (min-width: 40rem) {\n  .board-scroll") :]
-    assert re.search(r"\.day-board \{ display: grid;", wide) and "grid-template-rows: subgrid" in wide
+    day_board_rule = re.search(r"\.day-board \{([^}]*)\}", wide)
+    assert day_board_rule and "display: grid;" in day_board_rule.group(1) and "grid-template-rows: subgrid" in wide
+    # On an empty day without .board-axis, the first schedule column must not fall into a fixed 3rem axis track.
+    assert "grid-template-columns: 3rem" not in day_board_rule.group(1)
+    assert re.search(r"\.day-board:has\(> \.board-axis\) \{ grid-template-columns: 3rem; \}", wide)
     # So a phone reads each schedule in time order: the items of a column come in the order of their rows.
     rows = [row for _kind, row, _span, _rest, _markup in items(html)]
     assert rows == sorted(rows)

@@ -244,6 +244,8 @@ def register_icd10() -> None:
             read_fields=("code", "description", "is_category"),
             write_fields=(),
             sensitive_fields=(),
+            # The index of migration 0031 (InstallSearchIndex); the deployment check compares them.
+            search_fields=("code", "description"),
             expose_api=False,
         )
     )
