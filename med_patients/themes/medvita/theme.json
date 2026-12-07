@@ -1,7 +1,7 @@
 {
   "format": 1,
   "id": "io.medvita.patients.theme.medvita",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "name": "Medvita",
   "description": "Tema da marca Medvita: o logo, neutros em ardósia e o azul do logo nas ações, claro e escuro, tudo em IBM Plex Sans.",
   "publisher": "katua-tech",
