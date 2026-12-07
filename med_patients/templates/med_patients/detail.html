@@ -3,7 +3,7 @@
 {% block content %}
 {% include "med_patients/_patient_header.html" %}
 {# The registration in the sections, labels and widths of its edit form (#162); "—" when empty. #}
-<div class="card max-w-3xl mb-6">{% include "skeleton/web/components/value-grid.html" with form=reading values=reading_values %}
+<div class="card mb-6">{% include "skeleton/web/components/value-grid.html" with form=reading values=reading_values %}
 {% if patient.deceased_on %}<dl class="meta-list mt-4"><dt>{% translate "Data do óbito" %}</dt><dd>{{ patient.deceased_on|moment:"date" }}</dd></dl>{% endif %}</div>
 {% if patient.writable and not patient.anonymized_at %}
 {# The status change is rare and one choice registers a death: it waits behind a disclosure (#134); the death still asks for confirmation. #}

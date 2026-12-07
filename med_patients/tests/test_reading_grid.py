@@ -31,7 +31,9 @@ def test_the_registration_reads_in_the_sections_and_widths_of_its_form(ready):
     assert '<div class="field field-span-7"><dt>Cidade</dt><dd>Recife</dd></div>' in html
     assert '<dt>Telefone</dt><dd><a href="tel:81988887777">(81) 98888-7777</a></dd>' in html
     assert "<dt>Outro telefone</dt><dd>—</dd>" in html
-    assert "meta-list" not in html.split('class="card max-w-3xl mb-6"', 1)[1].split("</div>", 1)[0]
+    assert "meta-list" not in html.split('class="card mb-6"', 1)[1].split("</div>", 1)[0]
+    # Every screen uses the full width of the grid (DESIGN.md, Layout): the reading card is not capped.
+    assert 'class="card max-w-' not in html
 
 
 def test_the_guardians_coverages_and_consents_show_what_was_collected(ready):
