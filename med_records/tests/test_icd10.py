@@ -30,6 +30,9 @@ M54.5;Dor lombar baixa
 N39.0;Infecção do trato urinário de localização não especificada
 R51;Cefaléia
 Z00.0;Exame médico geral
+A27;Leptospirose
+A27.0;Leptospirose icterohemorrágica
+A27.9;Leptospirose não especificada
 """
 
 
@@ -44,7 +47,7 @@ def test_load_is_idempotent_and_validated(skeleton_db, sample, tmp_path, capsys)
     call_command("load_icd10", str(sample))
     assert Icd10Code.objects.count() == 0
     call_command("load_icd10", str(sample), "--confirm")
-    assert Icd10Code.objects.count() == 20 and "20 created" in capsys.readouterr().out
+    assert Icd10Code.objects.count() == 23 and "23 created" in capsys.readouterr().out
     call_command("load_icd10", str(sample), "--confirm")
     assert "0 created, 0 updated" in capsys.readouterr().out
     assert Icd10Code.objects.get(code="J45").is_category and not Icd10Code.objects.get(code="J45.0").is_category
@@ -73,3 +76,55 @@ def test_search_by_code_and_words(clinic, sample):
         for query, limit in (("", 20), ("asma", 0), ("asma", 51)):
             with pytest.raises(InvalidInput):
                 RecordsService().search_icd10(actor=doctor, query=query, limit=limit)
+
+
+def test_search_by_parts_of_words_stems_and_rank(clinic, sample):
+    """Full-text with the word as a prefix and Portuguese stems, plus parts of words anywhere."""
+    ready = prepare(clinic)
+    call_command("load_icd10", str(sample), "--confirm")
+
+    def codes(query, limit=20):
+        return [item.code for item in RecordsService().search_icd10(actor=actor, query=query, limit=limit)]
+
+    with ready.as_user(ready.a.doctor) as actor:
+        assert codes("lepto") == ["A27", "A27.0", "A27.9"]
+        assert codes("LEPTO") == codes("lepto") == codes("Lépto")
+        assert codes("spirose") == ["A27", "A27.0", "A27.9"]
+        assert codes("lepto icterohem") == ["A27.0"]
+        assert codes("leptospirose não") == ["A27.9"]
+        assert codes("diabetico") == ["E11", "E11.9"]
+        assert codes("cefaléia") == codes("cefaleia") == ["R51"]
+        assert codes("infec urin") == ["N39.0"]
+        # The shortest description of the best matches comes first.
+        assert codes("asma")[0] == "J45"
+        assert codes("depressivo") == ["F32", "F32.9"]
+        assert codes("lepto", limit=1) == ["A27"]
+        # Operators of the full-text syntax are only text, never a query.
+        assert codes("lepto & !asma | (x:*)") == []
+        assert codes("asma)") == codes("asma")
+        assert codes("zzzz") == []
+        assert codes("!!!") == []
+
+
+def test_search_uses_the_full_text_index(clinic, sample):
+    """The vector of the query is the expression of the index of migration 0031, so the index is used."""
+    from django.db import connection, transaction
+
+    from ..services import search_icd10_codes
+
+    prepare(clinic)
+    call_command("load_icd10", str(sample), "--confirm")
+    executed = []
+
+    def record(execute, sql, params, many, context):
+        executed.append((sql, params))
+        return execute(sql, params, many, context)
+
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SET LOCAL enable_seqscan = off")
+        with connection.execute_wrapper(record):
+            assert [row.code for row in search_icd10_codes("lepto", 5)] == ["A27", "A27.0", "A27.9"]
+        sql, params = executed[-1]
+        cursor.execute("EXPLAIN " + sql, params)
+        plan = " ".join(row[0] for row in cursor.fetchall())
+    assert "med_records_icd10code_sk_search" in plan

@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0030_lab_order_discarded"
+      "0031_icd10_search"
     ]
   },
   "name": "Prontuário",

@@ -14,6 +14,8 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
    python -m django load_icd10 cid10.csv --confirm  # grava; repetir só atualiza descrições
    ```
 
+   A busca de CID-10 usa texto completo em português e partes de palavras. Para usar o índice trigram nos trechos e tolerar erro de digitação, a extensão `pg_trgm` (o `bootstrap.sql` do núcleo a cria quando o servidor a tem) precisa existir **antes** da migração 0031 do `med_records`, que só cria o índice trigram se a encontrar. Sem ela, a busca continua funcionando, sem tolerância a erro de digitação, e o trecho no meio de uma palavra só é procurado quando a busca indexada não acha nada.
+
 5. Carregue o catálogo de exames de referência (#186), que vem no pacote do prontuário (`med_records/refdata/lab_catalog_v1.csv`; numa instalação pelo pacote, na pasta `refdata` da app instalada). As faixas são valores de referência genéricos de adultos, cada uma com a fonte; o laboratório da clínica pode sobrepô-las na página "Catálogo de exames" ([origem e formato](../med_records/refdata/README.md)):
 
    ```bash
