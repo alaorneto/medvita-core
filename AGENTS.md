@@ -2,7 +2,7 @@
 
 ## Contrato do núcleo
 
-Tudo que é do núcleo (bases de modelo, `TableSpec`, autorização, contexto, auditoria, exclusão, API de serviços, migrations, testes e rastreabilidade) está no `AGENTS.md` do Skeleton, que vale integralmente aqui e não é repetido: <https://github.com/alaorneto/skeleton/blob/v0.19.0/AGENTS.md>. A referência é a tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`), que é a versão mínima de `compatibility.skeleton` dos manifestos e é atualizada na mesma mudança que sobe a faixa. A documentação do núcleo (`docs/` do mesmo repositório e da mesma referência) completa o contrato. Em divergência entre este arquivo e o do núcleo, vale o do núcleo.
+Tudo que é do núcleo (bases de modelo, `TableSpec`, autorização, contexto, auditoria, exclusão, API de serviços, migrations, testes e rastreabilidade) está no `AGENTS.md` do Skeleton, que vale integralmente aqui e não é repetido: <https://github.com/alaorneto/skeleton/blob/v0.21.0/AGENTS.md>. A referência é a tag da release do núcleo instalada (`SKELETON_REF` em `.github/workflows/ci.yml`), que é a versão mínima de `compatibility.skeleton` dos manifestos e do `suite.json` e é atualizada na mesma mudança que sobe a faixa. A documentação do núcleo (`docs/` do mesmo repositório e da mesma referência) completa o contrato. Em divergência entre este arquivo e o do núcleo, vale o do núcleo.
 
 Este arquivo guarda só o que é comum às quatro apps. O que é de uma app está no `AGENTS.md` dela.
 
@@ -19,7 +19,17 @@ Este arquivo guarda só o que é comum às quatro apps. O que é de uma app est�
 - Dependências entre as apps só no sentido `med_patients` ← `med_scheduling` ← `med_records`, e `med_finance` sobre pacientes e agenda. A agenda usa a biblioteca `org.skeleton.calendar` e o financeiro a biblioteca `org.skeleton.ledger`. Toda dependência está declarada em `dependencies` do manifesto.
 - **Bibliotecas do núcleo não têm telas para o usuário (#247):** `org.skeleton.calendar` e `org.skeleton.ledger` entregam tabelas, serviços, APIs e apenas telas de configuração em **Configurações → Apps**; não aparecem no menu nem têm páginas de membro. Toda função de uso diário da clínica fica nas quatro apps da suíte, e nenhuma app faz `reverse` ou `{% url %}` de rotas de biblioteca (`skeleton_calendar:*`, `skeleton_calendar_me:*`, `skeleton_ledger:*` — conferido por `tests/test_library_routes.py`).
 - Uma app só importa de outra o `service_api` dela. O sentido contrário ao da dependência é feito por eventos de domínio do núcleo, pelos registries que cada app exporta no `service_api` e pelos encaixes de interface que cada app declara nas telas (`docs/extension-points.md`).
-- `tests/` da raiz guarda os cenários que cruzam apps; `tools/` guarda scripts de desenvolvimento e `suite.json` declara a suíte `io.medvita.core` no catálogo v3 — nenhum deles entra num pacote `.skapp`.
+- `tests/` da raiz guarda os cenários que cruzam apps e `tools/` guarda scripts de desenvolvimento; nenhum deles entra num pacote. `suite.json` é o manifesto da suíte (abaixo) e vai só no `.sksuite`, nunca num `.skapp`.
+
+## A suíte `io.medvita.core`
+
+As quatro apps formam uma [suíte do núcleo](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/concepts.md#suíte-de-apps): `suite.json` na raiz (`kind: "suite"`, versão, publicador, compatibilidade e membros) e `"suite": "io.medvita.core"` no manifesto de cada app ([criar uma suíte](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/extending.md#criar-uma-suíte-de-apps)). A suíte é instalada, atualizada e removida inteira, e é publicada com o pacote assinado `.sksuite`, que fixa o digest de cada `.skapp`.
+
+- **Uma versão para todas.** O `suite.json` e os quatro manifestos têm sempre a mesma `version`, escrita só pela automação de versão (o mesmo que `package suite-version` faria); nunca edite a versão de uma app sozinha.
+- **Mesmo publicador e mesma faixa.** Toda app tem o `publisher` da suíte (`katua-tech`) e uma `compatibility` que cobre a do `suite.json`.
+- **Membros obrigatórios.** Os quatro estão em `members.required`. Um membro opcional nunca é exigido por um obrigatório: a suíte se instala sem os opcionais.
+- **Integração só pela API de serviços**, com a dependência declarada numa faixa que aceite a versão da suíte (aqui, presa ao minor corrente). Estar no mesmo repositório não libera modelos, `services.py`, forms nem views de outra app.
+- **Antes de commitar e de publicar**, os testes de todas as apps e `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` passam (`docs/development.md`).
 
 ## Regras da suíte
 
@@ -29,6 +39,7 @@ Este arquivo guarda só o que é comum às quatro apps. O que é de uma app est�
 - **Dinheiro** em inteiros da menor unidade (`skeleton.common.money`). **Datas** com fuso; DTO em UTC.
 - **Texto visível** por gettext com msgid em pt-BR; identificadores, modelos, campos e métodos em inglês.
 - **Interface:** só as classes de componente do núcleo e o CSS próprio em `static/<label>/<label>.css`; JavaScript só em arquivo estático e opcional (a página funciona sem ele).
+- **Orçamento de tempo das páginas:** toda página responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (300 ms). O que pode passar disso (outra app lenta, agregação grande, serviço externo) nunca roda na requisição que desenha a página: vai para uma região adiada (`render_fragment`), uma operação acompanhada, uma ação `POST` que dispara um job, ou um job ([orçamento de tempo das páginas](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)). O check `skeleton.W062` confere as views.
 - **Rotina × configuração** (`docs/interface.md`): o menu de uma app só leva ao trabalho do dia; configuração mora em `<app>/settings/…` (rotas `settings…`), abre com o menu de configuração (`settings_page.html` da app) e só é alcançada da rotina por link explícito. Uma página, um formulário: lista com "Novo …" no cabeçalho, criar e editar em página própria. O que a rotina exige para funcionar é passo do assistente "Configuração da clínica".
 - **Dados pessoais e de saúde:** campo pessoal em `personal_fields`; conteúdo clínico em `sensitive_fields`. Nenhum dado pessoal ou de saúde em payload de evento, snapshot de notificação, título de evento da agenda, log, mensagem de erro, URL ou nome de arquivo: esses levam `sysid`, código e situação.
 - **Retenção:** nada é apagado fisicamente. Exclusão e anonimização de paciente passam pelas guardas de retenção registradas pelas apps (`docs/compliance.md`).
@@ -39,7 +50,7 @@ Este arquivo guarda só o que é comum às quatro apps. O que é de uma app est�
 O skill `dev-workflow` (`.claude/skills/dev-workflow/`, configurado em `.github/dev-workflow.toml`) vale aqui como no núcleo. Próprio deste repositório:
 
 - Issues e PRs têm a seção "Segurança e contrato do AGENTS.md"; o label `security` marca impacto em isolamento, autorização, dados de saúde, auditoria ou segredos.
-- As quatro apps andam num só trem de versão: a automação escreve o mesmo número nos quatro manifestos e prende ao minor corrente as faixas entre elas. Ninguém edita `version` nem o changelog.
+- As quatro apps andam num só trem de versão, a versão da suíte: a automação escreve o mesmo número no `suite.json` e nos quatro manifestos e prende ao minor corrente as faixas entre elas. Ninguém edita `version` nem o changelog.
 - Um PR por epic; cada epic parte da branch do anterior enquanto o anterior não está na `main`.
 
 ## Proibido
