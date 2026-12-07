@@ -204,6 +204,23 @@ jobs:
               suite["artifact"],
           )
           PY
+          # Enquanto INDEX_SIGNED_SUITES do publish.yml for "no" (#268), a publicação reassina o índice sem a
+          # suíte assinada e o renova: formato 2, só com as apps, legível por agentes anteriores à 0.21.0.
+          python tools/drop_legacy_suites.py "${RUNNER_TEMP}/skeleton-index.json" --signed \
+            --output "${RUNNER_TEMP}/apps-transition.json" --trust-store "${RUNNER_TEMP}/trust.json" \
+            --private-key "${RUNNER_TEMP}/ci.pem" --expires-at "${expires}"
+          python -m skeleton.system.packages index --output "${RUNNER_TEMP}/apps-index.json" \
+            --private-key "${RUNNER_TEMP}/ci.pem" --trust-store "${RUNNER_TEMP}/trust.json" --publisher katua-tech \
+            --expires-at "${expires}" --generation 4 --previous "${RUNNER_TEMP}/apps-transition.json"
+          python -m skeleton.system.packages validate-index --trust-store "${RUNNER_TEMP}/trust.json" "${RUNNER_TEMP}/apps-index.json"
+          python - "${RUNNER_TEMP}/skeleton-index.json" "${RUNNER_TEMP}/apps-index.json" <<'PY'
+          import json, sys
+          signed, apps = (json.load(open(path))["catalog"] for path in sys.argv[1:])
+          assert apps["catalog_version"] == 2 and "suites" not in apps, apps.get("catalog_version")
+          key = lambda entry: (entry["component_id"], entry["version"], entry["digest"])  # noqa: E731
+          assert sorted(map(key, apps["entries"])) == sorted(map(key, signed["entries"])), "as entradas mudaram"
+          print("índice sem a suíte assinada (v2):", len(apps["entries"]), "entradas, geração", apps["generation"])
+          PY
 
   # Agregador exigido pelo ruleset da main: falha se qualquer job acima falhar.
   ci:

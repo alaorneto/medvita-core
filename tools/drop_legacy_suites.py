@@ -1,7 +1,7 @@
-"""Reassina o índice anterior sem as suítes do formato 3, para a primeira publicação com `.sksuite`.
+"""Reassina o índice anterior sem as suítes do formato 3 (ou sem nenhuma suíte, com `--signed`).
 
     python tools/drop_legacy_suites.py previous/skeleton-index.json --output previous/transition.json \
-        --trust-store dist/trust.json --private-key <chave> --expires-at 2027-04-01T00:00:00Z
+        --trust-store dist/trust.json --private-key <chave> --expires-at 2027-04-01T00:00:00Z [--signed]
 
 Até a v0.8.x o índice declarava a suíte `io.medvita.core` no formato 3 (`index --suite suite.json`,
 sem pacote próprio). Desde o núcleo v0.21.0 a suíte é publicada com o seu `.sksuite` assinado
@@ -11,8 +11,12 @@ uma assinada; o `index --previous` sempre leva as suítes do índice anterior. E
 entradas e só as suítes assinadas, na geração seguinte, para servir de `--previous` (#265). As
 versões antigas continuam no índice como apps; só a instalação delas "como suíte" sai.
 
-Usa só a superfície pública de pacotes do núcleo (`skeleton.system.packages`). Sem suíte do formato
-3 no índice anterior, não grava nada e termina com sucesso: quem chama usa o índice anterior como está.
+Com `--signed`, retira também as suítes assinadas (o índice volta ao formato 2, só com as apps): é o que
+a publicação faz enquanto houver instâncias com agente anterior à 0.21.0, que não leem o formato 4
+(`INDEX_SIGNED_SUITES` no `publish.yml`, #268). O `.sksuite` continua anexado à release.
+
+Usa só a superfície pública de pacotes do núcleo (`skeleton.system.packages`). Sem suíte a retirar do
+índice anterior, não grava nada e termina com sucesso: quem chama usa o índice anterior como está.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--trust-store", required=True)
     parser.add_argument("--private-key", required=True)
     parser.add_argument("--expires-at", required=True)
+    parser.add_argument("--signed", action="store_true", help="retira também as suítes assinadas (.sksuite)")
     options = parser.parse_args(argv)
 
     envelope = json.loads(Path(options.previous).read_text(encoding="utf-8"))
@@ -43,10 +48,11 @@ def main(argv: list[str]) -> int:
         allow_expired=True,
         channels=tuple(sorted(channel for channel in channels if channel)),
     )
-    signed = [suite for suite in catalog["suites"] if "artifact" in suite]
-    legacy = [suite for suite in catalog["suites"] if "artifact" not in suite]
-    if not legacy:
-        print("O índice anterior não tem suíte do formato 3: nada a retirar.")
+    kept = [] if options.signed else [suite for suite in catalog["suites"] if "artifact" in suite]
+    dropped = [suite for suite in catalog["suites"] if suite not in kept]
+    if not dropped:
+        what = "suíte" if options.signed else "suíte do formato 3"
+        print(f"O índice anterior não tem {what}: nada a retirar.")
         return 0
     build_catalog(
         catalog["entries"],
@@ -55,10 +61,10 @@ def main(argv: list[str]) -> int:
         publisher=catalog["publisher"],
         generation=catalog["generation"] + 1,
         expires_at=options.expires_at,
-        suites=signed,
+        suites=kept,
     )
-    dropped = ", ".join(sorted(f"{suite['suite_id']} {suite['version']} ({suite['channel']})" for suite in legacy))
-    print(f"{len(catalog['entries'])} entrada(s) mantida(s); suítes do formato 3 retiradas: {dropped}.")
+    names = ", ".join(sorted(f"{suite['suite_id']} {suite['version']} ({suite['channel']})" for suite in dropped))
+    print(f"{len(catalog['entries'])} entrada(s) mantida(s); suítes retiradas: {names}.")
     return 0
 
 

@@ -243,6 +243,48 @@ def test_drop_legacy_suites_resigns_the_previous_index_without_v3_suites(tmp_pat
     assert not again.exists()
 
 
+def test_drop_legacy_suites_signed_returns_the_index_to_format_2(tmp_path, capsys):
+    """#268: agents before 0.21.0 read formats 1 to 3 only, so the publication can drop the .sksuite."""
+    drop_legacy_suites = _tool("drop_legacy_suites")
+    suite = _load_json(ROOT / "suite.json")
+    manifests = [_load_json(ROOT / app / "manifest.json") for app in APPS]
+    private_key, _, trust_store = _keys(tmp_path)
+    entries = [_dummy_entry(item) for item in manifests]
+    previous = tmp_path / "previous.json"
+    packages.build_catalog(
+        entries,
+        previous,
+        private_key,
+        publisher=PUBLISHER,
+        generation=3,
+        expires_at=_expires_at(),
+        suites=[_signed_suite(suite, entries)],
+    )
+    args = ["--trust-store", str(trust_store), "--private-key", str(private_key), "--expires-at", _expires_at()]
+
+    # Without --signed, a signed suite stays: nothing is written.
+    kept = tmp_path / "kept.json"
+    assert drop_legacy_suites.main([str(previous), "--output", str(kept), *args]) == 0
+    assert "nada a retirar" in capsys.readouterr().out
+    assert not kept.exists()
+
+    output = tmp_path / "apps.json"
+    assert drop_legacy_suites.main([str(previous), "--output", str(output), "--signed", *args]) == 0
+    assert f"io.medvita.core {suite['version']} (stable)" in capsys.readouterr().out
+    envelope = _load_json(output)
+    assert envelope["catalog"]["catalog_version"] == 2
+    after = packages.validate_catalog(envelope, packages.load_trust_store(trust_store))
+    assert after["entries"] == _load_json(previous)["catalog"]["entries"]
+    assert after["suites"] == []
+    assert after["generation"] == 4
+
+    # An index without suites has nothing to drop, even with --signed.
+    again = tmp_path / "again.json"
+    assert drop_legacy_suites.main([str(output), "--output", str(again), "--signed", *args]) == 0
+    assert "nada a retirar" in capsys.readouterr().out
+    assert not again.exists()
+
+
 def test_check_package_rejects_suite_json():
     check_package = _tool("check_package")
 
