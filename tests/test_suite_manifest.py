@@ -130,8 +130,11 @@ def test_core_ref_matches_manifests_and_theme():
     publish_ref = re.search(r"^\s*SKELETON_REF:\s*(\S+)", publish, re.M).group(1)
     assert ci_ref == publish_ref
 
+    # The 0.8 line is the bridge for instances on core 0.19 (#267): their agent climbs one minor line at a
+    # time, so the apps accept 0.19 (the core of this line), 0.20 and 0.21 (the core of 0.9.0), never 0.22.
     major, minor, _ = (int(part) for part in ci_ref.lstrip("v").split("."))
-    expected_range = f">={major}.{minor}.0,<{major}.{minor + 1}.0"
+    expected_range = f">={major}.{minor}.0,<{major}.{minor + 3}.0"
+    assert expected_range == ">=0.19.0,<0.22.0"
 
     for app in APPS:
         data = _load_json(ROOT / app / "manifest.json")
