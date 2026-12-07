@@ -277,3 +277,16 @@ def test_a_menu_never_repeats_the_action_of_a_button():
     assert actions_in_the_menu(button, {"med_x:book"}) == ["med_x:book"]
     assert actions_in_the_menu(button.replace("btn-primary", "btn-secondary"), {"med_x:book"}) == []
     assert actions_in_the_menu(button, {"med_x:day"}) == []
+
+
+CONFIG_BASES = re.compile(
+    r'extends "med_[a-z_]+/(setup_step|settings_page|patients_settings_page|settings_schedule|settings_base)\.html"'
+)
+
+
+def test_config_screens_use_the_full_width_of_the_grid():
+    """Every screen uses the full width of the grid (DESIGN.md, Layout): no config card is capped (#282)."""
+    config = [path for path in TEMPLATES if CONFIG_BASES.search(path.read_text(encoding="utf-8"))]
+    assert config
+    capped = [relative(path) for path in config if re.search(r'class="card max-w-', path.read_text(encoding="utf-8"))]
+    assert capped == []

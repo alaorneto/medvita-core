@@ -3,7 +3,7 @@
 {% block heading %}{% translate "Profissionais" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "Quem atende no consultório. Ligue cada profissional à pessoa da organização que entra no sistema; quem ainda não foi convidado entra em Configurações › Pessoas." %}</p>{% endblock %}
 {% block body %}{% if professionals %}<h2 class="section-heading">{% translate "Cadastrados" %}</h2><ul class="mb-6">{% for item in professionals %}<li>{{ item.display_name }}{% if item.council_label %} · {{ item.council_label }}{% endif %}{% if item.specialty %} · {{ item.specialty }}{% endif %}</li>{% endfor %}</ul>{% endif %}
-<section class="card max-w-3xl mb-6" aria-labelledby="form-heading"><h2 id="form-heading">{% if professionals %}{% translate "Outro profissional" %}{% else %}{% translate "Primeiro profissional" %}{% endif %}</h2>
+<section class="card mb-6" aria-labelledby="form-heading"><h2 id="form-heading">{% if professionals %}{% translate "Outro profissional" %}{% else %}{% translate "Primeiro profissional" %}{% endif %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn {% if professionals %}btn-secondary{% else %}btn-primary{% endif %}">{% med_action_icon "plus" "size-4" %}{% translate "Cadastrar profissional" %}</button></div></form></section>
