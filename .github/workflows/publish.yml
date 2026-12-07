@@ -16,11 +16,13 @@
 # Fonte GitHub do núcleo (#171, #243, #265): o agente lê o anexo skeleton-index.json da release
 # marcada Latest no GitHub (/releases/latest) e baixa cada pacote da release que a entrada aponta
 # (artifact "<tag>/<arquivo>"). Uma tag com o suite.json do núcleo v0.21.0 (kind "suite") é montada
-# por build-suite, e o índice sai no formato 4 (catalog_version: 4), com a suíte io.medvita.core como
-# componente (o .sksuite), que exige agente 0.21.0 ou mais novo. O núcleo recusa republicar ao lado
-# dela as suítes do formato 3 das versões até a 0.8.x: na primeira publicação com .sksuite, o índice
-# anterior é reassinado sem elas (tools/drop_legacy_suites.py), e as versões antigas continuam nele
-# como apps. Uma tag mais antiga (suite.json no primeiro formato) publica só as apps. O índice é
+# por build-suite, que gera também o .sksuite. Com INDEX_SIGNED_SUITES "yes", o índice sai no formato 4
+# (catalog_version: 4), com a suíte io.medvita.core como componente, que exige agente 0.21.0 ou mais
+# novo; com "no" (agora, #268), o .sksuite só é anexado e o índice sai no formato 2, só com as apps.
+# O índice anterior é sempre reassinado sem as suítes que não devem continuar nele
+# (tools/drop_legacy_suites.py): as do formato 3 das versões até a 0.8.x, que o núcleo não republica
+# ao lado de uma assinada, e, com "no", também as assinadas. As versões antigas continuam nele como
+# apps. Uma tag mais antiga (suite.json no primeiro formato) publica só as apps. O índice é
 # acumulado (--previous, o da release Latest ou, se ela não tiver, o mais novo que existe, preservando
 # entradas e suítes) e vai sempre para a release Latest. Uma versão de manutenção (v0.5.2 depois da
 # v0.8.0, #257) é a release criada por último, mas não a Latest: os pacotes vão para ela e o índice
@@ -59,6 +61,13 @@ env:
   SUITE_ID: io.medvita.core
   INDEX: skeleton-index.json
   INDEX_DAYS: "120"
+  # Suíte assinada no índice (#268). Com "no", o .sksuite é montado e anexado à release, mas o índice
+  # sai sem suítes (formato 2) e o anterior é reassinado sem elas, porque agentes anteriores à 0.21.0
+  # não leem o formato 4 (catalogue_verification_failed) e as instâncias no núcleo 0.19 precisam da
+  # fonte para chegar à 0.21 pela ponte 0.8.1. Passe a "yes" num PR quando as instâncias que leem a
+  # fonte estiverem no agente 0.21.0 ou mais novo: a publicação seguinte (ou a renovação) devolve a
+  # suíte ao índice, e "Completar a suíte" adota as apps (docs/releasing.md).
+  INDEX_SIGNED_SUITES: "no"
 
 jobs:
   publish:
@@ -233,14 +242,7 @@ jobs:
                 artifacts+=("dist/${file}")
               done
               python -m skeleton.system.packages inspect --trust-store dist/trust.json "dist/${suite_file}" > /dev/null
-              artifacts+=("dist/${suite_file}")
-              # Primeira publicação com .sksuite: o índice anterior ainda traz as suítes do formato 3, que o
-              # núcleo não republica ao lado de uma assinada. Reassina-o sem elas, mantendo as entradas.
-              if [ -f "previous/${INDEX}" ]; then
-                "${INDEX_PYTHON}" .publish-tools/tools/drop_legacy_suites.py "previous/${INDEX}" \
-                  --output previous/transition.json --trust-store dist/trust.json --private-key "${key}" --expires-at "${expires}"
-                if [ -f previous/transition.json ]; then previous=(--previous previous/transition.json); fi
-              fi
+              if [ "${INDEX_SIGNED_SUITES}" = "yes" ]; then artifacts+=("dist/${suite_file}"); fi
             else
               # Tag anterior ao núcleo v0.21.0 (suite.json no primeiro formato): um .skapp por app, montado com o
               # núcleo da tag. O índice leva só as apps: o núcleo do índice não gera mais suíte do formato 3.
@@ -260,16 +262,27 @@ jobs:
               done
             fi
           fi
+          # O index --previous leva as suítes do índice anterior. As do formato 3 (até a 0.8.x) o núcleo não
+          # republica ao lado de uma assinada (#265); com INDEX_SIGNED_SUITES diferente de "yes", nem as
+          # assinadas ficam (#268). Reassina o anterior sem elas, mantendo as entradas; nada a retirar, segue.
+          if [ -f "previous/${INDEX}" ]; then
+            drop=()
+            if [ "${INDEX_SIGNED_SUITES}" != "yes" ]; then drop=(--signed); fi
+            "${INDEX_PYTHON}" .publish-tools/tools/drop_legacy_suites.py "previous/${INDEX}" \
+              --output previous/transition.json --trust-store dist/trust.json --private-key "${key}" \
+              --expires-at "${expires}" "${drop[@]}"
+            if [ -f previous/transition.json ]; then previous=(--previous previous/transition.json); fi
+          fi
           "${INDEX_PYTHON}" -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
             --trust-store dist/trust.json --publisher "${PUBLISHER}" \
             --expires-at "${expires}" --generation "$(date -u +%s)" \
             --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${artifacts[@]}"
           rm -f "${key}"
           "${INDEX_PYTHON}" -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
-          "${INDEX_PYTHON}" - "dist/${INDEX}" "${suite_package}" "${version:-}" "${SUITE_ID}" "${TAG}" <<'PY'
+          "${INDEX_PYTHON}" - "dist/${INDEX}" "${suite_package}" "${version:-}" "${SUITE_ID}" "${TAG}" "${INDEX_SIGNED_SUITES}" <<'PY'
           import json, sys
           catalog = json.load(open(sys.argv[1]))["catalog"]
-          suite_package, version, suite_id, tag = sys.argv[2:]
+          suite_package, version, suite_id, tag, signed_suites = sys.argv[2:]
           entries = catalog["entries"]
           print("catálogo", catalog["catalog_version"], "geração", catalog["generation"])
           for entry in sorted(entries, key=lambda item: (item["component_id"], item["version"])):
@@ -279,7 +292,10 @@ jobs:
           suites = catalog.get("suites", [])
           for suite in sorted(suites, key=lambda item: (item["suite_id"], item["version"], item["channel"])):
               print("suite", suite["suite_id"], suite["version"], suite["channel"], suite.get("artifact"), sorted(suite["members"]))
-          if suite_package == "yes":
+          if signed_suites != "yes":
+              # Legível por agentes anteriores à 0.21.0, que só conhecem os formatos 1 a 3 (#268).
+              assert not suites and catalog["catalog_version"] == 2, (catalog["catalog_version"], suites)
+          elif suite_package == "yes":
               from skeleton.versioning import normalize_version
 
               expected = normalize_version(version)
