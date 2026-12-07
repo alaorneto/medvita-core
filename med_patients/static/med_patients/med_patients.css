@@ -21,8 +21,9 @@
   }
 }
 
-/* #136: the "Resumo" tab, where the patient opens: the panels of the apps side by side, one per line on a phone. */
-.patient-summary { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; }
+/* #136: the "Resumo" tab, where the patient opens: the panels of the apps side by side, one per line on a phone;
+   the panels of a row stretch to the same height (#275). */
+.patient-summary { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: stretch; }
 .patient-summary-panel .section-heading { margin-top: 0; }
 
 /* Icons (#144): a tab shows the icon of its concept before the label (buttons already align it). */
