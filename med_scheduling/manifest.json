@@ -150,6 +150,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Agenda médica",
         "table_key": "med_scheduling.practice",
         "url_name": "med_scheduling:home"
