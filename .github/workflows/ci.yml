@@ -204,8 +204,8 @@ jobs:
               suite["artifact"],
           )
           PY
-          # Enquanto INDEX_SIGNED_SUITES do publish.yml for "no" (#268), a publicação reassina o índice sem a
-          # suíte assinada e o renova: formato 2, só com as apps, legível por agentes anteriores à 0.21.0.
+          # O caminho de emergência INDEX_SIGNED_SUITES: "no" do publish.yml (#268, #271): o mesmo índice reassinado sem a
+          # suíte assinada e renovado sai no formato 2, só com as apps.
           python tools/drop_legacy_suites.py "${RUNNER_TEMP}/skeleton-index.json" --signed \
             --output "${RUNNER_TEMP}/apps-transition.json" --trust-store "${RUNNER_TEMP}/trust.json" \
             --private-key "${RUNNER_TEMP}/ci.pem" --expires-at "${expires}"
