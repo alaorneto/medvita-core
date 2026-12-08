@@ -2,6 +2,42 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.9.0](https://github.com/alaorneto/medvita-core/compare/v0.8.0...v0.9.0) — 2026-12-07
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** bump Skeleton core to v0.21.0 and publish the suite as a signed .sksuite (PR [#266](https://github.com/alaorneto/medvita-core/pull/266)) — `!` em 86346c0: bump Skeleton core to v0.21.0 and declare the suite manifest; BREAKING CHANGE em 86346c0: the suite requires the Skeleton core >=0.21.0,<0.22.0. Update; `!` em título do PR: bump Skeleton core to v0.21.0 and publish the suite as a signed .sksuite; label `breaking-change`; A suíte passa a exigir o núcleo >=0.21.0,<0.22.0 e o índice com .sksuite (formato 4) só é lido por agente 0.21.0 ou mais novo; suite.json muda para o manifesto de suíte fechado e cada app declara a suíte. Sem mudança de dados ou de API de serviço.
+
+### Correções
+
+- Cartão da agenda espremido no Dia quando o dia não tem horários ([#262](https://github.com/alaorneto/medvita-core/issues/262)) — PR [#264](https://github.com/alaorneto/medvita-core/pull/264)
+- Menu de abas repete ação de botão: aba "Marcar" na agenda médica ([#263](https://github.com/alaorneto/medvita-core/issues/263)) — PR [#264](https://github.com/alaorneto/medvita-core/pull/264)
+
+### Manutenção
+
+- Reduzir o CI e a suíte de testes para menos de 10 minutos ([#252](https://github.com/alaorneto/medvita-core/issues/252)) — PR [#254](https://github.com/alaorneto/medvita-core/pull/254)
+- Dividir a suíte em oito fatias por Python para o CI ficar abaixo de 10 minutos ([#255](https://github.com/alaorneto/medvita-core/issues/255)) — PR [#256](https://github.com/alaorneto/medvita-core/pull/256)
+- Publicar versão de manutenção sem tirar o índice da release Latest ([#257](https://github.com/alaorneto/medvita-core/issues/257)) — PR [#260](https://github.com/alaorneto/medvita-core/pull/260)
+- Subir o núcleo para a v0.21.0 e adotar o manifesto de suíte e o .sksuite ([#265](https://github.com/alaorneto/medvita-core/issues/265)) — PR [#266](https://github.com/alaorneto/medvita-core/pull/266)
+
+## [0.8.0](https://github.com/alaorneto/medvita-core/compare/v0.7.0...v0.8.0) — 2026-12-03
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** telas de agenda e contabilidade nas apps e núcleo v0.19.0 (PR [#253](https://github.com/alaorneto/medvita-core/pull/253)) — `!` em 2f72140: bump Skeleton core to v0.19.0 and document library-only contract; BREAKING CHANGE em 2f72140: The suite now requires Skeleton >=0.19.0,<0.20.0 (core libraries org.skeleton.calendar and org.skeleton.ledger no longer expose member pages or menu entries).; `!` em título do PR: telas de agenda e contabilidade nas apps e núcleo v0.19.0; label `breaking-change`; A suíte passa a exigir o núcleo Skeleton >=0.19.0,<0.20.0 (em que org.skeleton.calendar e org.skeleton.ledger não expõem páginas de membro nem entradas de menu); deprecia SchedulingService.calendar_pages/CalendarPages mantendo compatibilidade, adiciona export_calendar e issue_calendar_link em SchedulingService e métodos de leitura contábil em FinanceService.
+
+### Funcionalidades
+
+- Consultar lançamentos e demonstrativos do livro no financeiro ([#246](https://github.com/alaorneto/medvita-core/issues/246)) — PR [#253](https://github.com/alaorneto/medvita-core/pull/253)
+
+### Melhorias
+
+- Baixar o .ics e assinar o calendário nas telas da agenda médica, sem páginas do núcleo ([#245](https://github.com/alaorneto/medvita-core/issues/245)) — PR [#253](https://github.com/alaorneto/medvita-core/pull/253)
+
+### Manutenção
+
+- Documentar que as bibliotecas do núcleo não têm telas e subir o núcleo ([#247](https://github.com/alaorneto/medvita-core/issues/247)) — PR [#253](https://github.com/alaorneto/medvita-core/pull/253)
+
 ## [0.7.0](https://github.com/alaorneto/medvita-core/compare/v0.6.0...v0.7.0) — 2026-12-03
 
 ### Funcionalidades

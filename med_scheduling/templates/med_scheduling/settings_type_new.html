@@ -2,7 +2,7 @@
 {% block eyebrow %} · {% translate "Tipos de atendimento" %}{% endblock %}
 {% block heading %}{% translate "Novo tipo de atendimento" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "O tipo particular é cobrado pelo código de cobrança, que liga o tipo ao preço na tabela do financeiro." %}</p>{% endblock %}
-{% block body %}<section class="card max-w-3xl" aria-labelledby="form-heading"><h2 id="form-heading">{% translate "Dados do tipo de atendimento" %}</h2>
+{% block body %}<section class="card" aria-labelledby="form-heading"><h2 id="form-heading">{% translate "Dados do tipo de atendimento" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Cadastrar tipo de atendimento" %}</button><a class="btn btn-secondary" href="{{ back }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form></section>

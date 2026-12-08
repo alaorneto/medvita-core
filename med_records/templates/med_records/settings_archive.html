@@ -3,7 +3,7 @@
 {% block eyebrow %} · {% translate "Arquivos clínicos" %}{% endblock %}
 {% block heading %}{% translate "Renomear o arquivo clínico" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "O nome aparece para quem lê o arquivo. Quem lê e quem escreve não muda." %}</p>{% endblock %}
-{% block body %}<form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ revision }}">
+{% block body %}<form method="post" class="card">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ revision }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "pencil" "size-4" %}{% translate "Renomear o arquivo" %}</button><a class="btn btn-ghost" href="{% url 'med_records:settings_archives' organization_id %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

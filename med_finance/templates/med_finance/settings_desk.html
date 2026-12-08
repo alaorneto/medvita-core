@@ -4,5 +4,5 @@
 {% block heading %}{% translate "Renomear o caixa" %}{% endblock %}
 {% block description %}<p class="page-description">{{ desk.name }}</p>{% endblock %}
 {% block body %}
-<form method="post" class="card max-w-xl">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ expected_revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar o nome" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:settings_desks' organization_id %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
+<form method="post" class="card">{% csrf_token %}<input type="hidden" name="expected_revision" value="{{ expected_revision }}">{% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar o nome" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:settings_desks' organization_id %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

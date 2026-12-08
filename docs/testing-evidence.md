@@ -186,3 +186,41 @@ Depois do merge do #172. O código do agente veio do `deployment_agent` da tag `
 - Os digests dos pacotes não mudaram, e o log não tem nenhuma ocorrência de `PRIVATE KEY`.
 
 Não rodou: a instalação pela aba "Fontes" numa instância em containers. Aprovar `katua-tech` ainda exige editar o `agent.json` até alaorneto/skeleton#1042.
+
+## Núcleo v0.21.0 e a suíte como `.sksuite` (2026-12-06, #265)
+
+**Local.** Windows 11, CPython 3.14.7, núcleo v0.21.0 instalado das rodas anexadas à release (`django_skeleton-0.21.0` e `skeleton_protocol-0.20.0`, conferidas pelo `SHA256SUMS`), PostgreSQL descartável do `dev_postgres.py` da tag v0.21.0, variáveis do `tools/devenv.py`.
+
+- `python -m pytest -q -n 8 --dist loadfile` → 2167 passed, 1200 subtests passed em 1034 s.
+- Antes das correções, a mesma execução deu 3 falhas: o quadro da suíte no painel, que desde o núcleo v0.21.0 é região adiada (skeleton#1166) e o teste passou a carregar pela rota com `X-Skeleton-Fragment`, e os dois testes de `suite.json`, que ainda esperavam o formato 3 e passaram a validar o manifesto de suíte, o componente assinado do índice v4 e o `tools/drop_legacy_suites.py`.
+- `python tools/system_checks.py` → 4 mensagens, 0 reprovando. As quatro são `skeleton.W063`, uma por app (suíte declarada e não instalada), toleradas porque uma suíte só existe no inventário de uma instalação.
+- `python -m django makemigrations --check --dry-run` → sem mudanças.
+- `package suite-doctor . --git-ref HEAD` → sem problemas. Sem `--git-ref`, aponta o `.gitattributes` de cada app como arquivo privado da árvore de trabalho.
+- `ruff check .` e `ruff format --check .` → limpos.
+- `tools/install_core.sh v0.21.0` num venv descartável → instala as duas rodas depois do `sha256sum --check --strict`.
+
+**Ensaio da publicação (WSL).** No Windows a verificação de artefato do núcleo exige `O_NOFOLLOW`, que só existe em POSIX; os ensaios rodaram no WSL Debian 13 com CPython 3.13.5, num venv com o núcleo v0.19.0 e outro com o v0.21.0, sobre um clone da branch e uma chave descartável.
+
+- Índice anterior: o núcleo v0.19.0 montou os quatro pacotes da `main` (v0.8.0) e o índice formato 3 com `index --suite suite.json`, como a release atual.
+- Com o núcleo v0.21.0, a branch com as versões em 0.9.0 (como a automação escreve):
+  - `suite-doctor . --git-ref HEAD` passa; com `med_records` em 0.9.1 ele recusa com `suite_version_mismatch`;
+  - `build-suite` gera os quatro `.skapp` e o `io.medvita.core-0.9.0.sksuite`; `check_package.py` e `validate` passam nos quatro e `inspect` no `.sksuite`;
+  - `index --previous` com o índice formato 3 como está → recusado ("A suite without its signed package cannot be republished beside a signed one");
+  - `drop_legacy_suites.py` → índice reassinado sem as suítes do formato 3; o `index --previous` sobre ele gera o formato 4 com a suíte assinada, a renovação sem artefatos mantém tudo, a transição sobre o índice renovado não grava nada e `validate-index` aceita.
+- Passos do job `packages` do `ci.yml` executados como estão no arquivo (menos a instalação do núcleo, feita antes) → todos passaram, inclusive as asserções do índice v4.
+- Passo "Pacotes assinados e índice" do `publish.yml` executado como está, em modo `publish`, sobre o índice formato 3 do ensaio:
+  - 1ª execução: monta a suíte com `build-suite`, retira a suíte do formato 3 e grava o índice formato 4 com o `.sksuite` em `v0.9.0/`;
+  - 2ª execução na mesma tag, com os pacotes já publicados e o índice v4 como anterior: não monta nada, não envia nenhum arquivo e a transição não grava nada.
+
+Não rodou: os workflows no GitHub Actions (rodam no PR), a publicação real e a instalação da suíte por um agente v0.21.0 numa instância em containers.
+
+## Orçamento de 300 ms nas telas das apps (#278, 2026-12-07)
+
+Local: Windows 11, Python 3.14, núcleo v0.21.0 (wheels da release), PostgreSQL descartável do `dev_postgres.py` de um clone do núcleo, asserções na role runtime, nada mais rodando no banco do teste.
+
+- `python -m pytest tests/test_page_budget.py -q -s` → 221 telas medidas (rota × pessoa: recepção, profissional, financeiro e administrador, com os dados de `tools/demo_data.py`). Na primeira rodada, sem lista de exceções, 23 passaram do orçamento, todas páginas do paciente (cabeçalho e abas comuns às quatro apps) ou do caixa e da agenda; as mais lentas foram `med_patients:timeline` (732 ms) e `med_patients:detail` (530 ms). Diagnóstico por forma de SQL: 80 a 155 instruções por página, com o mesmo dado relido na requisição (arquivos clínicos legíveis 12×, permissões de tabela 10–12×, consultório até 19×, estado da configuração da clínica 8×). A correção é a [#283](https://github.com/alaorneto/medvita-core/issues/283).
+- Com `KNOWN_OVER` (as rotas acima do orçamento ou a menos de 15% dele em alguma das rodadas) → 1 passed em 5 min 27 s. Numa rodada intermediária, sem `med_finance:desk` na lista, o teste reprovou com `reception med_finance:desk: 307 ms`.
+- `python -m pytest tests/test_page_budget.py -q -n 2` → 1 skipped (o tempo só é medido sem `-n`).
+- `python -m django check --fail-level WARNING` → sem `skeleton.W062` (só o W063 das apps de desenvolvimento, sem a suíte instalada).
+
+Não rodou: a medição no CI Linux (roda no PR, no passo depois da fatia 1) e o tempo em produção (proxy, Gunicorn e navegador), que é do log `http.slow_request` do núcleo.

@@ -6,7 +6,7 @@
 <p class="helptext">{% translate "O CPF é de um só paciente: abra o cadastro dele ou corrija o CPF digitado." %}</p>{% else %}<h2 id="duplicates-heading">{% translate "Possível paciente já cadastrado" %}</h2>
 <p class="helptext">{% translate "Confira se não é a mesma pessoa antes de criar outro cadastro." %}</p>{% endif %}
 <ul class="mt-2">{% for item in duplicates %}<li>{% if same_cpf %}<strong>{% blocktranslate with code=item.code %}Mesmo CPF de {{ code }}{% endblocktranslate %}</strong>: {% endif %}<a href="{% url 'med_patients:detail' organization_id item.sysid %}">{{ item.display_name }}</a> · <span translate="no">{{ item.code }}</span>{% if item.birth_date %} · {% translate "nascimento" %} {{ item.birth_date|moment:"date" }}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
-<form method="post" class="card max-w-3xl">{% csrf_token %}
+<form method="post" class="card">{% csrf_token %}
   {% if patient %}<input type="hidden" name="revision" value="{{ patient.revision }}">{% else %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% endif %}
   {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
   {% include "skeleton/web/components/form-errors.html" %}

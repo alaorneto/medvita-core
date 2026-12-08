@@ -95,7 +95,7 @@ def test_the_archives_list_and_the_rename_page(ready):
     assert "Prontuário da clínica" in listing and page in listing and 'name="name"' not in listing
     form = in_settings(admin.get(page))
     # The core's header menu has a form of its own with an expected_revision: look at the page's form.
-    card = form.split('<form method="post" class="card max-w-3xl">', 1)[1].split("</form>", 1)[0]
+    card = form.split('<form method="post" class="card">', 1)[1].split("</form>", 1)[0]
     assert card.count(f'name="expected_revision" value="{archive.revision}"') == 1
     assert 'value="Prontuário da clínica"' in form
     refused = admin.post(page, {"name": "", "expected_revision": archive.revision})

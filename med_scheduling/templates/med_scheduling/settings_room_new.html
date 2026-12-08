@@ -2,7 +2,7 @@
 {% block eyebrow %} · {% translate "Salas" %}{% endblock %}
 {% block heading %}{% translate "Nova sala" %}{% endblock %}
 {% block description %}{% endblock %}
-{% block body %}<section class="card max-w-3xl" aria-labelledby="form-heading"><h2 id="form-heading">{% translate "Dados da sala ou equipamento" %}</h2>
+{% block body %}<section class="card" aria-labelledby="form-heading"><h2 id="form-heading">{% translate "Dados da sala ou equipamento" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Cadastrar sala" %}</button><a class="btn btn-secondary" href="{{ back }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form></section>

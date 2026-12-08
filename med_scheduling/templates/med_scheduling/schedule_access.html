@@ -7,7 +7,7 @@
 <dt>{% translate "Grupos que só consultam" %}</dt><dd>{% for name in reader_names %}{{ name }}{% if not forloop.last %}, {% endif %}{% empty %}{% translate "Nenhum grupo." %}{% endfor %}</dd>
 {% if access.writer_user_ids %}<dt>{% translate "Pessoas que marcam" %}</dt><dd>{% blocktranslate count counter=access.writer_user_ids|length %}{{ counter }} pessoa, que continua como está.{% plural %}{{ counter }} pessoas, que continuam como estão.{% endblocktranslate %}</dd>{% endif %}
 </dl>
-<form method="post" class="card max-w-3xl mb-6" action="{% url 'med_scheduling:settings-schedule-access' organization_id schedule.sysid %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ access.revision }}">
+<form method="post" class="card mb-6" action="{% url 'med_scheduling:settings-schedule-access' organization_id schedule.sysid %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ access.revision }}">
 {% include "skeleton/web/components/form-errors.html" with form=access_form %}{% include "med_scheduling/_fields.html" with form=access_form summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar o acesso" %}</button></div></form>
 {% endblock %}

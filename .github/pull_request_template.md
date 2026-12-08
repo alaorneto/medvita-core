@@ -18,7 +18,8 @@ Closes #
 -
 
 ## Segurança e contrato do AGENTS.md
-<!-- Itens verificados (tenant, autorização, CAS, auditoria, segredos...), ou "Sem impacto — motivo". -->
+<!-- Itens verificados (tenant, autorização, CAS, auditoria, segredos...), ou "Sem impacto — motivo".
+     Criou ou mudou uma tela: ela abre dentro do orçamento de 300 ms (tests/test_page_budget.py, docs/interface.md §4). -->
 -
 
 ## Versão

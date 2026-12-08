@@ -1,6 +1,7 @@
-# Publica os quatro pacotes .skapp, assinados pela chave do publicador katua-tech, numa tag de versão.
-# A tag e a GitHub Release são criadas pelo workflow "Versão e release" (dev-workflow); este só anexa
-# os pacotes, o tema, o índice assinado e a chave pública. A chave privada vem do secret
+# Publica a suíte numa tag de versão: os quatro pacotes .skapp e o pacote da suíte (.sksuite), assinados
+# pela chave do publicador katua-tech. A tag e a GitHub Release são criadas pelo workflow "Versão e
+# release" (dev-workflow); este só anexa os pacotes, o tema, o índice assinado e a chave pública.
+# A chave privada vem do secret
 # SKAPP_SIGNING_KEY, vive só num arquivo temporário com permissão restrita e é apagada no fim; nunca é
 # impressa.
 #
@@ -8,14 +9,24 @@
 # isso este roda quando "Versão e release" termina (workflow_run) e publica a release mais nova que
 # ainda não tem os pacotes (#49). Sem a chave configurada, o disparo automático avisa e não falha; a
 # execução manual (uma tag antiga, ou de novo depois de uma falha) falha. O núcleo instalado é o que a
-# própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época.
+# própria tag fixa no ci.yml dela, para uma tag antiga montar com o núcleo da época; o índice é montado
+# e validado com o núcleo de SKELETON_REF deste arquivo, num ambiente à parte, porque o índice acumulado
+# tem o formato de agora (#257).
 #
-# Fonte GitHub do núcleo (#171, #243): o agente lê o anexo skeleton-index.json da release mais
-# recente e baixa cada pacote da release que a entrada aponta (artifact "<tag>/<arquivo>"). A partir
-# da versão com suite.json, o índice sai no formato 3 (catalog_version: 3) declarando a suíte
-# io.medvita.core (--suite suite.json), que exige agente do núcleo >= 0.17.0. Por isso o índice é
-# acumulado (--previous, o da release mais recente que já tem um, preservando entradas e suítes) e
-# vai sempre para a release mais recente. Uma versão publicada não muda: numa tag que já tem pacotes,
+# Fonte GitHub do núcleo (#171, #243, #265): o agente lê o anexo skeleton-index.json da release
+# marcada Latest no GitHub (/releases/latest) e baixa cada pacote da release que a entrada aponta
+# (artifact "<tag>/<arquivo>"). Uma tag com o suite.json do núcleo v0.21.0 (kind "suite") é montada
+# por build-suite, que gera também o .sksuite. Com INDEX_SIGNED_SUITES "yes", o índice sai no formato 4
+# (catalog_version: 4), com a suíte io.medvita.core como componente, que exige agente 0.21.0 ou mais
+# novo; com "no" (emergência, #268), o .sksuite só é anexado e o índice sai no formato 2, só com as apps.
+# O índice anterior é sempre reassinado sem as suítes que não devem continuar nele
+# (tools/drop_legacy_suites.py): as do formato 3 das versões até a 0.8.x, que o núcleo não republica
+# ao lado de uma assinada, e, com "no", também as assinadas. As versões antigas continuam nele como
+# apps. Uma tag mais antiga (suite.json no primeiro formato) publica só as apps. O índice é
+# acumulado (--previous, o da release Latest ou, se ela não tiver, o mais novo que existe, preservando
+# entradas e suítes) e vai sempre para a release Latest. Uma versão de manutenção (v0.5.2 depois da
+# v0.8.0, #257) é a release criada por último, mas não a Latest: os pacotes vão para ela e o índice
+# continua na Latest. Uma versão publicada não muda: numa tag que já tem pacotes,
 # eles são baixados, validados e indexados, nunca montados de novo. O índice vale 120 dias e é
 # renovado todo mês (schedule, ou a execução manual sem tag), com geração maior e as mesmas entradas
 # e suítes.
@@ -45,10 +56,18 @@ concurrency:
 
 env:
   SKELETON_REPOSITORY: alaorneto/skeleton
-  SKELETON_REF: v0.19.0
+  SKELETON_REF: v0.21.0
   PUBLISHER: katua-tech
+  SUITE_ID: io.medvita.core
   INDEX: skeleton-index.json
   INDEX_DAYS: "120"
+  # Suíte assinada no índice (#268, #271). Com "yes", o índice sai no formato 4, com o .sksuite como
+  # componente, que só o agente 0.21.0 ou mais novo lê. Com "no", o .sksuite é montado e anexado à
+  # release, mas o índice sai sem suítes (formato 2) e o anterior é reassinado sem elas. "no" serviu
+  # enquanto instâncias tinham o agente 0.19; o agente se atualiza para a 0.21 pelo pacote próprio, e o
+  # agente 0.21 só move uma app que declara a suíte num plano que leve a suíte (suite_member), o que
+  # exige o formato 4 (docs/releasing.md).
+  INDEX_SIGNED_SUITES: "yes"
 
 jobs:
   publish:
@@ -65,13 +84,17 @@ jobs:
           ASKED: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
-          latest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          # newest: a release final criada por último (a que "Versão e release" acabou de criar, inclusive
+          # uma versão de manutenção). latest: a marcada Latest no GitHub, a que o agente lê (#257).
+          newest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          latest="$(gh api "repos/${GH_REPO}/releases/latest" --jq '.tag_name // ""' 2>/dev/null || true)"
+          latest="${latest:-${newest}}"
           tag="${ASKED}"
           mode="publish"
           if [ "${EVENT}" = "schedule" ] || { [ "${EVENT}" = "workflow_dispatch" ] && [ -z "${tag}" ]; }; then
             mode="renew"; tag="${latest}"
           elif [ "${EVENT}" = "workflow_run" ]; then
-            tag="${latest}"
+            tag="${newest}"
             if [ -z "${tag}" ] || gh release view "${tag}" --json assets --jq '.assets[].name' | grep -q '\.skapp$'; then
               echo "Nenhuma release nova sem pacotes."; tag=""
             fi
@@ -84,7 +107,7 @@ jobs:
           echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
           echo "latest=${latest}" >> "${GITHUB_OUTPUT}"
           echo "mode=${mode}" >> "${GITHUB_OUTPUT}"
-          echo "Modo ${mode}, tag ${tag:-nenhuma}, release mais recente ${latest:-nenhuma}."
+          echo "Modo ${mode}, tag ${tag:-nenhuma}, release Latest ${latest:-nenhuma}."
       - if: steps.tag.outputs.tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -95,25 +118,57 @@ jobs:
         with:
           python-version: "3.14"
       - if: steps.tag.outputs.tag != ''
+        # As ferramentas da publicação vêm do commit deste workflow, não da tag: uma tag antiga não tem
+        # a instalação dos wheels com a biblioteca de protocolo nem a transição do índice (#265).
+        name: Ferramentas da publicação
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tools
+          sparse-checkout: |
+            tools/install_core.sh
+            tools/drop_legacy_suites.py
+          sparse-checkout-cone-mode: false
+      - if: steps.tag.outputs.tag != ''
         name: Núcleo fixado pela tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           ref="$(sed -n 's/^  SKELETON_REF: *//p' .github/workflows/ci.yml | head -1)"
-          echo "Núcleo da tag: ${ref:-${SKELETON_REF}}"
-          python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${ref:-${SKELETON_REF}}"
+          ref="${ref:-${SKELETON_REF}}"
+          echo "Núcleo da tag: ${ref}"
+          # Desde a v0.21.0 o núcleo depende da biblioteca de protocolo, que só existe como wheel da release:
+          # instala pelos wheels quando a release os tem (SHA256SUMS); uma release antiga, pelo git.
+          if gh release view "${ref}" -R "${SKELETON_REPOSITORY}" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS; then
+            SKELETON_REF="${ref}" bash .publish-tools/tools/install_core.sh
+          else
+            python -m pip install "django-skeleton @ git+https://github.com/${SKELETON_REPOSITORY}@${ref}"
+          fi
+      - if: steps.tag.outputs.tag != ''
+        name: Núcleo do índice
+        run: |
+          set -euo pipefail
+          # O índice acumulado tem o formato de agora: monta e valida com o núcleo de SKELETON_REF deste
+          # arquivo, num ambiente à parte do núcleo da tag (#257).
+          python -m venv "${RUNNER_TEMP}/index-core"
+          PATH="${RUNNER_TEMP}/index-core/bin:${PATH}" bash .publish-tools/tools/install_core.sh --quiet
+          echo "INDEX_PYTHON=${RUNNER_TEMP}/index-core/bin/python" >> "${GITHUB_ENV}"
       - if: steps.tag.outputs.tag != ''
         name: Pacotes já publicados e índice anterior
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.tag.outputs.tag }}
+          LATEST: ${{ steps.tag.outputs.latest }}
         run: |
           set -euo pipefail
           mkdir -p published previous
-          gh release download "${TAG}" --pattern '*.skapp' --pattern 'medvita-theme-*.zip' --dir published 2>/dev/null \
+          gh release download "${TAG}" --pattern '*.skapp' --pattern '*.sksuite' --pattern 'medvita-theme-*.zip' --dir published 2>/dev/null \
             || echo "A release ${TAG} ainda não tem pacotes."
-          # O índice que o agente lê é o da release mais recente; o anterior é o mais novo que existe.
-          for release in $(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '.[].tagName'); do
+          # O índice que o agente lê é o da release Latest; o anterior é o dela ou, se ela não tiver, o mais
+          # novo que existe.
+          for release in ${LATEST} $(gh release list --exclude-drafts --exclude-pre-releases --limit 50 --json tagName --jq '.[].tagName'); do
             if gh release download "${release}" --pattern "${INDEX}" --dir previous 2>/dev/null; then
               echo "Índice anterior: ${release}."; break
             fi
@@ -147,54 +202,110 @@ jobs:
           # Uma pré-release (v0.4.0-beta.1) entra no canal dela; a fonte do núcleo lê só "stable" por padrão.
           channel="stable"
           case "${TAG}" in *-alpha*) channel="alpha" ;; *-beta*) channel="beta" ;; *-rc*) channel="rc" ;; esac
+          expires="$(date -u -d "+${INDEX_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)"
           artifacts=()
-          suite_args=()
+          suite_package="no"
           if [ "${MODE}" = "publish" ]; then
             version="${TAG#v}"
-            for package in med_patients med_scheduling med_records med_finance; do
-              file="${package}-${version}.skapp"
-              if [ -f "published/${file}" ]; then
-                echo "${file}: já publicado, não é montado de novo."
-                cp "published/${file}" "dist/${file}"
+            if python -c 'import json, sys; sys.exit(json.load(open("suite.json")).get("kind") != "suite")' 2>/dev/null; then
+              # Suíte do núcleo v0.21.0 (#265): build-suite monta os quatro .skapp e o .sksuite de uma vez,
+              # na versão do suite.json, que é a da tag.
+              suite_package="yes"
+              version="$(python -c 'import json; print(json.load(open("suite.json"))["version"])')"
+              python - "${version}" "${TAG#v}" <<'PY'
+          import sys
+          from skeleton.versioning import normalize_version
+
+          suite, tag = sys.argv[1:]
+          assert normalize_version(suite) == normalize_version(tag), f"suite.json {suite} não é a versão da tag {tag}"
+          PY
+              suite_file="${SUITE_ID}-${version}.sksuite"
+              if [ -f "published/${suite_file}" ]; then
+                echo "${suite_file}: já publicada, nada é montado de novo."
+                cp "published/${suite_file}" "dist/${suite_file}"
+              elif compgen -G 'published/*.skapp' > /dev/null; then
+                # O .sksuite fixa o digest de cada membro: não se monta uma suíte sobre pacotes de outra montagem.
+                echo "::error::A release ${TAG} tem .skapp sem o ${suite_file}; retire os anexos e publique de novo."
+                exit 1
               else
-                python -m skeleton.system.packages build --app-root "${package}" --git-ref "${TAG}" \
-                  --output "dist/${file}" --private-key "${key}"
-                cp "dist/${file}" "upload/${file}"
+                python -m skeleton.system.packages build-suite . --git-ref "${TAG}" \
+                  --output-dir "${RUNNER_TEMP}/suite-build" --private-key "${key}"
+                cp "${RUNNER_TEMP}"/suite-build/* dist/
+                cp "${RUNNER_TEMP}"/suite-build/* upload/
               fi
-              python tools/check_package.py "dist/${file}" "${package}"
-              python -m skeleton.system.packages validate --trust-store dist/trust.json "dist/${file}"
-              artifacts+=("dist/${file}")
-            done
-            if [ -f "suite.json" ]; then
-              suite_args=(--suite suite.json)
+              for package in med_patients med_scheduling med_records med_finance; do
+                app_id="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["app_id"])' "${package}/manifest.json")"
+                file="${app_id}-${version}.skapp"
+                if [ ! -f "dist/${file}" ]; then cp "published/${file}" "dist/${file}"; fi
+                python tools/check_package.py "dist/${file}" "${package}"
+                python -m skeleton.system.packages validate --trust-store dist/trust.json "dist/${file}"
+                artifacts+=("dist/${file}")
+              done
+              python -m skeleton.system.packages inspect --trust-store dist/trust.json "dist/${suite_file}" > /dev/null
+              if [ "${INDEX_SIGNED_SUITES}" = "yes" ]; then artifacts+=("dist/${suite_file}"); fi
+            else
+              # Tag anterior ao núcleo v0.21.0 (suite.json no primeiro formato): um .skapp por app, montado com o
+              # núcleo da tag. O índice leva só as apps: o núcleo do índice não gera mais suíte do formato 3.
+              for package in med_patients med_scheduling med_records med_finance; do
+                file="${package}-${version}.skapp"
+                if [ -f "published/${file}" ]; then
+                  echo "${file}: já publicado, não é montado de novo."
+                  cp "published/${file}" "dist/${file}"
+                else
+                  python -m skeleton.system.packages build --app-root "${package}" --git-ref "${TAG}" \
+                    --output "dist/${file}" --private-key "${key}"
+                  cp "dist/${file}" "upload/${file}"
+                fi
+                python tools/check_package.py "dist/${file}" "${package}"
+                python -m skeleton.system.packages validate --trust-store dist/trust.json "dist/${file}"
+                artifacts+=("dist/${file}")
+              done
             fi
           fi
-          python -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
+          # O index --previous leva as suítes do índice anterior. As do formato 3 (até a 0.8.x) o núcleo não
+          # republica ao lado de uma assinada (#265); com INDEX_SIGNED_SUITES diferente de "yes", nem as
+          # assinadas ficam (#268). Reassina o anterior sem elas, mantendo as entradas; nada a retirar, segue.
+          if [ -f "previous/${INDEX}" ]; then
+            drop=()
+            if [ "${INDEX_SIGNED_SUITES}" != "yes" ]; then drop=(--signed); fi
+            "${INDEX_PYTHON}" .publish-tools/tools/drop_legacy_suites.py "previous/${INDEX}" \
+              --output previous/transition.json --trust-store dist/trust.json --private-key "${key}" \
+              --expires-at "${expires}" "${drop[@]}"
+            if [ -f previous/transition.json ]; then previous=(--previous previous/transition.json); fi
+          fi
+          "${INDEX_PYTHON}" -m skeleton.system.packages index --output "dist/${INDEX}" --private-key "${key}" \
             --trust-store dist/trust.json --publisher "${PUBLISHER}" \
-            --expires-at "$(date -u -d "+${INDEX_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)" --generation "$(date -u +%s)" \
-            --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${suite_args[@]}" "${artifacts[@]}"
+            --expires-at "${expires}" --generation "$(date -u +%s)" \
+            --channel "${channel}" --artifact-base "${TAG}" "${previous[@]}" "${artifacts[@]}"
           rm -f "${key}"
-          python -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
-          python - "dist/${INDEX}" "${MODE}" "${TAG#v}" <<'PY'
-          import json, os, sys
+          "${INDEX_PYTHON}" -m skeleton.system.packages validate-index --trust-store dist/trust.json "dist/${INDEX}"
+          "${INDEX_PYTHON}" - "dist/${INDEX}" "${suite_package}" "${version:-}" "${SUITE_ID}" "${TAG}" "${INDEX_SIGNED_SUITES}" <<'PY'
+          import json, sys
           catalog = json.load(open(sys.argv[1]))["catalog"]
-          mode, version = sys.argv[2], sys.argv[3]
+          suite_package, version, suite_id, tag, signed_suites = sys.argv[2:]
           entries = catalog["entries"]
+          print("catálogo", catalog["catalog_version"], "geração", catalog["generation"])
           for entry in sorted(entries, key=lambda item: (item["component_id"], item["version"])):
-              tag, _, name = entry["artifact"].partition("/")
-              assert tag and name and "/" not in name, f"artifact fora de <tag>/<arquivo>: {entry['artifact']}"
+              base, _, name = entry["artifact"].partition("/")
+              assert base and name and "/" not in name, f"artifact fora de <tag>/<arquivo>: {entry['artifact']}"
               print(entry["component_id"], entry["version"], entry["artifact"], entry["digest"])
           suites = catalog.get("suites", [])
           for suite in sorted(suites, key=lambda item: (item["suite_id"], item["version"], item["channel"])):
-              print("suite", suite["suite_id"], suite["version"], suite["channel"], sorted(suite["members"]))
-          if mode == "publish" and os.path.isfile("suite.json"):
+              print("suite", suite["suite_id"], suite["version"], suite["channel"], suite.get("artifact"), sorted(suite["members"]))
+          if signed_suites != "yes":
+              # Legível por agentes anteriores à 0.21.0, que só conhecem os formatos 1 a 3 (#268).
+              assert not suites and catalog["catalog_version"] == 2, (catalog["catalog_version"], suites)
+          elif suite_package == "yes":
               from skeleton.versioning import normalize_version
 
               expected = normalize_version(version)
-              assert catalog["catalog_version"] == 3, catalog["catalog_version"]
+              assert catalog["catalog_version"] == 4, catalog["catalog_version"]
               assert any(
-                  s["suite_id"] == "io.medvita.core" and s["version"] == expected for s in suites
-              ), f"suíte io.medvita.core {expected} ausente do índice"
+                  s["suite_id"] == suite_id
+                  and s["version"] == expected
+                  and s["artifact"] == f"{tag}/{suite_id}-{version}.sksuite"
+                  for s in suites
+              ), f"suíte {suite_id} {expected} ausente do índice"
           PY
       - if: steps.tag.outputs.tag != '' && steps.tag.outputs.mode == 'publish'
         name: Tema Medvita como zip, para instâncias que preferem enviar o pacote

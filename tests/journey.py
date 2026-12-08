@@ -122,6 +122,15 @@ def set_up(clinic: Any, side: Any, *, pages: bool = False) -> Clinic:
     return Clinic(side, professional, kind, schedule)
 
 
+def set_up_containers(clinic: Any, side: Any) -> None:
+    """Only the four containers, by the services and with the groups of ``set_up``: the agenda stays empty.
+
+    For ``tools/demo_data.py``, which registers the professionals, types and schedules itself.
+    """
+    with clinic.as_user(side.admin, side.organization) as admin:
+        _set_up_by_services(admin, side.groups)
+
+
 def _set_up_by_services(admin: Any, groups: dict[str, Any]) -> None:
     """The setups called directly, with the groups the tests choose."""
     PatientService().setup(

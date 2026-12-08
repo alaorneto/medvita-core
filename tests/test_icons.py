@@ -155,6 +155,37 @@ def test_icons_held_in_data_name_known_concepts(skeleton_db):
     assert all(icon_of(item) for item in tabs if item.owner_app in suite)
 
 
+MENU_CONCEPTS = {
+    "med_patients": "patient",
+    "med_scheduling": "schedule",
+    "med_records": "chart",
+    "med_finance": "cash_desk",
+}
+SVG_INNER = re.compile(r"\A<svg [^>]*>(.*)</svg>\n?\Z", re.S)
+
+
+def test_each_app_menu_draws_the_icon_of_its_concept():
+    """The core's menu draws the app's own SVG (#842 of the core); it is the concept's icon (#144)."""
+    import json
+
+    icons = suite()
+    drawn = {}
+    for app in MENU_CONCEPTS:
+        manifest = json.loads((ROOT / app / "manifest.json").read_text(encoding="utf-8"))
+        for entry in manifest["runtime"]["navigation"]:
+            assert "icon" not in entry, app
+            inner = SVG_INNER.match((ROOT / app / entry["icon_svg"]).read_text(encoding="utf-8"))
+            drawn[app] = inner.group(1) if inner else ""
+    assert drawn == {app: icons.ICON_SHAPES[icons.MED_CONCEPT_ICONS[c]] for app, c in MENU_CONCEPTS.items()}
+
+
+def test_the_core_draws_every_menu_icon(skeleton_db):
+    """skeleton.E051 names a menu icon the core refuses (not its stroke format, or another's icon)."""
+    from django.core.checks import run_checks
+
+    assert [message.msg for message in run_checks() if message.id == "skeleton.E051"] == []
+
+
 def test_one_tag_draws_suite_and_core_icons(skeleton_db):
     icons = suite()
     assert icons.med_icon("encounter", "size-4").startswith('<svg aria-hidden="true"')

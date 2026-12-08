@@ -5,7 +5,7 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.19.0,<0.20.0"
+    "skeleton": ">=0.21.0,<0.22.0"
   },
   "conflicts": {},
   "dependencies": {},
@@ -148,6 +148,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Pacientes",
         "table_key": "med_patients.patientregistry",
         "url_name": "med_patients:list"
@@ -161,5 +162,6 @@
     },
     "urls": "applications.med_patients.urls"
   },
-  "version": "0.7.0"
+  "suite": "io.medvita.core",
+  "version": "0.9.0"
 }
