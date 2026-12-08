@@ -91,6 +91,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Prontuário",
         "table_key": "med_records.archive",
         "url_name": "med_records:home"

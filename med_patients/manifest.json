@@ -148,6 +148,7 @@
     "navigation": [
       {
         "action": "read",
+        "icon_svg": "icons/menu.svg",
         "label": "Pacientes",
         "table_key": "med_patients.patientregistry",
         "url_name": "med_patients:list"

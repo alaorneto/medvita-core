@@ -7,6 +7,7 @@ A suíte é um repositório com quatro apps do Skeleton. Cada app é um pacote p
 ```text
 medvita-core/                     <- raiz do repositório git; não é pacote Python
   AGENTS.md  LICENSE  README.md  pyproject.toml  conftest.py  suite.json
+  icon.svg                        <- marca da suíte, declarada em `icon` do `suite.json` (ícone de traço)
   .github/                        <- dev-workflow, CI, modelos de issue e PR
   .claude/skills/dev-workflow/    <- cópia instalada pelo bootstrap
   docs/                           <- documentação da suíte
@@ -17,6 +18,7 @@ medvita-core/                     <- raiz do repositório git; não é pacote Py
     apps.py  registration.py  models.py  policies.py  services.py
     service_api.py  extension.py  slots.py  forms.py  views.py  urls.py  api_urls.py
     migrations/  templates/med_patients/  static/med_patients/
+    icons/menu.svg                <- ícone da app no menu do núcleo (`icon_svg` de `navigation`)
     themes/medvita/               <- o tema Medvita da instância (pacote de tema do núcleo)
     docs/spec.md  docs/adr.md  docs/service-api.md
     tests/
