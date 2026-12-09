@@ -184,6 +184,9 @@ class AppointmentType(OrganizationRecord):
     modality = models.CharField(max_length=10, choices=Modality.choices, default=Modality.IN_PERSON)
     # Offered for online booking in the patient portal, on the schedules published for it.
     online_booking = models.BooleanField(default=False)
+    # Its name says something of the patient's health ("Psiquiatria"): a notice to the patient leaves
+    # it out (#295, ``SchedulingService.appointment_notice``).
+    discreet = models.BooleanField(default=False)
     immutable_fields = ("practice_id",)
 
     class Meta(OrganizationRecord.Meta):
@@ -232,6 +235,9 @@ class Schedule(SecuredRecord):
     online_booking = models.BooleanField(default=False)
     online_min_notice_hours = models.PositiveSmallIntegerField(default=24)
     online_horizon_days = models.PositiveSmallIntegerField(default=30)
+    # The reception lets a time cancelled here be offered to the waitlist, the first patient who
+    # accepts taking it (#298); off, nobody is booked without the reception (invariant 6).
+    offer_waitlist = models.BooleanField(default=False)
     immutable_fields = ("practice_id", "calendar_id")
 
     class Meta(SecuredRecord.Meta):
@@ -415,6 +421,12 @@ class Appointment(OrganizationRecord):
         RESCHEDULED = "rescheduled", gettext_lazy("Remarcada")
         OTHER = "other", gettext_lazy("Outro")
 
+    class Via(models.TextChoices):
+        """Who confirmed or cancelled (#296): the staff on the pages, or the patient through a link."""
+
+        STAFF = "staff", gettext_lazy("Pela clínica")
+        PATIENT_LINK = "patient_link", gettext_lazy("Pelo paciente")
+
     schedule = models.ForeignKey(Schedule, on_delete=models.PROTECT, related_name="+")
     code = models.CharField(max_length=20)
     patient = models.ForeignKey(
@@ -442,6 +454,13 @@ class Appointment(OrganizationRecord):
     cancel_reason = models.CharField(max_length=12, choices=CancelReason.choices, blank=True)
     cancel_note = models.CharField(max_length=200, blank=True)
     rescheduled_from = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # Moved to another schedule (#297): the new appointment, set when this one is cancelled for it.
+    rescheduled_to = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # Who confirmed and who cancelled (#296); empty before they happened (and before the column existed).
+    confirmed_via = models.CharField(max_length=12, choices=Via.choices, blank=True)
+    cancelled_via = models.CharField(max_length=12, choices=Via.choices, blank=True)
+    # Booked by the patient accepting a time offered from the waitlist (#298); empty: by the clinic.
+    booked_via = models.CharField(max_length=12, choices=Via.choices, blank=True)
     mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.BOOKED)
     duration_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
     arrival_number = models.PositiveIntegerField(null=True, blank=True)

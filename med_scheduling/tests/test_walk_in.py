@@ -584,7 +584,8 @@ def test_reschedule_to_another_schedule_keeps_the_mode(ready):
     appointment = arrive(ready, key="a")
     with capture_events() as events:
         moved = move(ready, appointment, 15, schedule_id=other.sysid)
-    assert [event.event_type.rsplit("_", 1)[1] for event in events] == ["cancelled", "booked"]
+    # #297: the new appointment first, so the cancellation of the old one can name it.
+    assert [event.event_type.rsplit("_", 1)[1] for event in events] == ["booked", "cancelled"]
     assert (moved.mode, moved.schedule_id, moved.starts_at) == ("walk_in", other.sysid, at(ready, 14))
     assert moved.rescheduled_from_id == appointment.sysid and moved.code != appointment.code
     assert session_event(ready) is None

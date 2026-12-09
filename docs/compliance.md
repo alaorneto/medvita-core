@@ -42,6 +42,8 @@ O que o produto faz e o que não faz em relação às normas que se aplicam a um
 
 O tratamento de dados para a assistência à saúde em si tem base legal própria (tutela da saúde) e não depende de consentimento. O `med_patients` registra consentimento para finalidades adicionais, declaradas em código pelas apps (por exemplo `med_patients.contact`, contato por telefone, mensagem e email): quem coletou, como (presencial, papel, digital, verbal), a versão do termo e o termo digitalizado anexo. Revogar guarda a linha com a hora; conceder de novo cria outra linha, então o histórico de cada finalidade é completo.
 
+O próprio paciente concede ou revoga pelo link de uma mensagem (#300): a forma de coleta fica "pelo paciente, por link", que a equipe não pode escolher, e a revogação vale já para o aviso seguinte, porque todo aviso pergunta antes ao `contact_for` se pode sair (consentimento vivo, tratamento não restrito, paciente vivo e não anonimizado, responsável legal do menor). O aviso nunca leva o nome de um tipo de atendimento marcado como discreto.
+
 ### Direitos do titular
 
 O `med_patients` gera o relatório dos dados de um paciente (cadastro, responsáveis, convênios, consentimentos e as seções que as outras apps declaram), restringe o tratamento e anonimiza o cadastro quando nenhuma guarda de retenção veta. Limites:

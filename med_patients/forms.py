@@ -216,7 +216,8 @@ class ConsentForm(forms.Form):
     # No option checked: how the consent was collected is a fact to tell, never a default (#161).
     collected_via = forms.ChoiceField(
         label=_("Forma de coleta"),
-        choices=Consent.CollectedVia.choices,
+        # "Pelo paciente, por link" is only the patient's own (#300): the staff never records it.
+        choices=[choice for choice in Consent.CollectedVia.choices if choice[0] != Consent.CollectedVia.LINK],
         widget=Radios,
         error_messages={"required": _("Escolha a forma de coleta.")},
     )

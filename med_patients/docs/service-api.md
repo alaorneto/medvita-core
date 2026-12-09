@@ -6,7 +6,7 @@ Referência de `PatientService` (`applications.med_patients.service_api`). O con
 
 `PatientService` dá às outras apps e às superfícies desta app o cadastro de pacientes da organização atual, com a autorização do ator do contexto. Todos os métodos exigem a app ativa (`Unavailable`), contexto de organização aberto pelo chamador e `actor` igual ao ator do contexto (`Forbidden`, código `actor_mismatch`). Comandos rodam num savepoint da transação do chamador: um erro não deixa nada gravado. Paciente inexistente, de outra organização ou ilegível respondem o mesmo `NotFound`.
 
-Para listar pacientes de outra app, use `PatientSummary` (`summary`, `summaries`, `search`): ele não traz contato, documento nem endereço. Para o cabeçalho de uma página do paciente, use `PatientHeader` (`header`) com o template `med_patients/templates/med_patients/_patient_header.html`, que já desenha os destaques e os avisos dos encaixes. `PatientInfo` (`get`) é para a tela do cadastro. Para pôr algo na página do paciente, contribua nos [encaixes](#encaixes-da-página-do-paciente).
+Para listar pacientes de outra app, use `PatientSummary` (`summary`, `summaries`, `search`): ele não traz contato, documento nem endereço. Para avisar o paciente de um job ou consumidor, use os [métodos de aviso](#avisos-ao-paciente-em-contexto-de-sistema). Para o cabeçalho de uma página do paciente, use `PatientHeader` (`header`) com o template `med_patients/templates/med_patients/_patient_header.html`, que já desenha os destaques e os avisos dos encaixes. `PatientInfo` (`get`) é para a tela do cadastro. Para pôr algo na página do paciente, contribua nos [encaixes](#encaixes-da-página-do-paciente).
 
 ## Dependência
 
@@ -58,6 +58,14 @@ Create the patients of a validated batch, by jobs of 200 rows, with CAS.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision"); Conflict("import_state") fora de "validado".
 - **Efeitos:** muda a situação para "importando" e enfileira o primeiro job.
 
+#### `birthday_patients(*, actor, month, day=None, year=None, cursor=None, page_size=100) -> Page[UUID]`
+
+The ids of the patients born on ``day`` of ``month`` (the whole month without ``day``) (#301).
+
+- **Autorização:** só em ``system_context`` (``actor=None``): é uma lista para avisos, não uma busca.
+- **Erros:** Forbidden com um ator; InvalidInput para mês, dia, ano, cursor ou página inválidos.
+- **Efeitos:** nenhum.
+
 #### `consent_purposes(*, actor) -> tuple[ConsentPurposeInfo, ...]`
 
 Consent purposes declared by the apps active in the organization.
@@ -72,6 +80,14 @@ Every consent of a patient, granted and revoked, the most recent first.
 
 - **Autorização:** leitura do cadastro do paciente.
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `contact_for(*, actor, patient_id, purpose) -> PatientContact`
+
+Whether a notice of ``purpose`` may go to the patient, and by which channel and contact (#294).
+
+- **Autorização:** leitura do cadastro do paciente; ``actor=None`` em ``system_context`` (um job ou consumidor), com o paciente vivo na organização do contexto.
+- **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível; InvalidInput para finalidade não registrada ou de app desativada.
 - **Efeitos:** nenhum.
 
 #### `coverages(*, actor, patient_id) -> tuple[CoverageInfo, ...]`
@@ -130,6 +146,14 @@ Record a granted consent for a purpose; the digitized term goes as an attachment
 - **Erros:** NotFound; Forbidden se só lê; InvalidInput para finalidade não registrada (ou de app desativada) e forma de coleta desconhecida; Conflict("already_granted") com um consentimento vivo para a mesma finalidade; Conflict("processing_restricted", "anonymized").
 - **Efeitos:** grava o consentimento e publica ``med_patients.consent_changed``; a mesma chave do mesmo ator devolve o já criado.
 
+#### `grant_consent_by_patient(*, actor, patient_id, purpose, term_version='') -> ConsentInfo`
+
+Record the consent the patient gave through a link (#300), ``collected_via="link"``.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), com o paciente vivo na organização.
+- **Erros:** Forbidden com um ator; NotFound para paciente inexistente ou de outra organização; InvalidInput para finalidade não registrada ou termo longo; Conflict("anonymized", "processing_restricted").
+- **Efeitos:** grava o consentimento e publica ``med_patients.consent_changed``.
+
 #### `guardians(*, actor, patient_id) -> tuple[GuardianInfo, ...]`
 
 Guardians and contact people of a patient, in the order they were added.
@@ -185,6 +209,14 @@ Say which column feeds which patient field, with CAS, and queue the validation o
 - **Autorização:** alteração no cadastro do lote.
 - **Erros:** NotFound; Forbidden; InvalidInput para coluna inexistente, campo que não é de ``PatientInput``, campo repetido ou ``full_name`` sem coluna; Conflict("stale_revision"); Conflict("import_state") fora de "enviado" ou "validado".
 - **Efeitos:** grava o mapeamento e enfileira o job de validação (situação "validando").
+
+#### `notice_candidates(*, actor, patient_ids) -> tuple[UUID, ...]`
+
+Of ``patient_ids``, the patients a notice may consider (#301): alive, active, not restricted.
+
+- **Autorização:** leitura do cadastro; ``actor=None`` em ``system_context``.
+- **Erros:** InvalidInput para identificador inválido ou mais de 200.
+- **Efeitos:** nenhum.
 
 #### `page_tabs(*, actor, patient_id) -> tuple[PatientSectionInfo, ...]`
 
@@ -256,6 +288,14 @@ Revoke a granted consent, with CAS; the row stays, with the revocation time.
 
 - **Autorização:** alteração no cadastro do paciente.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision"); Conflict("already_revoked").
+- **Efeitos:** grava a revogação e publica ``med_patients.consent_changed``.
+
+#### `revoke_consent_by_patient(*, actor, patient_id, purpose) -> ConsentInfo`
+
+Revoke, through a link the patient opened (#300), the live consent of a purpose.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), com o paciente vivo na organização.
+- **Erros:** Forbidden com um ator; NotFound para paciente inexistente ou de outra organização; InvalidInput para finalidade não registrada; Conflict("anonymized"); Conflict("not_granted") sem consentimento vivo para a finalidade.
 - **Efeitos:** grava a revogação e publica ``med_patients.consent_changed``.
 
 #### `search(*, actor, query='', status=None, cursor=None, page_size=25) -> Page[PatientSummary]`
@@ -494,6 +534,20 @@ A CSV import: counts and a report of (row, error code); never the cells.
 | `revision` | `int` |
 | `created_at` | `datetime` |
 | `finished_at` | `datetime | None` |
+
+### `PatientContact`
+
+How to reach a patient for a notice of one purpose (#294): the minimum, and only when allowed.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `allowed` | `bool` |
+| `reason` | `str` |
+| `channel` | `str` |
+| `phone` | `str` |
+| `email` | `str` |
+| `first_name` | `str` |
 
 ### `PatientDataReport`
 
@@ -801,6 +855,16 @@ Um provedor que levanta exceção não derruba a página: a falha vai para o log
 
 `summary_panel_context(actor=..., patient_id=..., code=...)` devolve o que o painel `code` da aba Resumo mostra: roda, sem a requisição, o `context` da contribuição a `med_patients.summary` cujo código na página é `code`, e devolve `None` quando o painel não existe, a app dele está desligada ou o `context` é recusado, falha, nada tem a mostrar ou não devolve um mapeamento de nomes (nem usa `panel`, `organization_id`, `patient_id`). A página não o usa: ela roda o encaixe pelo núcleo.
 
+## Avisos ao paciente, em contexto de sistema
+
+Uma app que avisa o paciente (lembrete, campanha, pesquisa) roda num job ou num consumidor de evento, sem pessoa: `actor=None` dentro de `system_context`, na organização do evento (#293). Para isso há métodos `allow_system` de propósito declarado, nenhum `get` de sistema:
+
+- **`contact_for(actor, patient_id, purpose)`** decide, a cada aviso, se ele pode sair: paciente vivo no cadastro (nem anonimizado nem falecido), tratamento não restrito, consentimento vivo para a finalidade (registrada com `register_consent_purpose`), responsável legal quando é menor e contato do canal preferido. Recusado, os campos de contato vêm vazios e `reason` diz o motivo, um de `CONTACT_REASONS`: `anonymized`, `deceased`, `restricted`, `no_consent`, `guardian_required`, `no_channel`, nessa ordem. Permitido, vem só o contato do canal preferido (o telefone para `phone` e `whatsapp`, o e-mail para `email`) e o primeiro nome. Nunca endereço, documento nem dado clínico.
+- **`grant_consent_by_patient` e `revoke_consent_by_patient`** gravam o aceite e a revogação que o paciente fez pelo link de uma mensagem, com `collected_via="link"`. Quem confere o link é o núcleo (links públicos de uso único); a app chama o método depois. A revogação vale já para o `contact_for` seguinte. A equipe nunca grava a forma "link" (`grant_consent` a recusa).
+- **`birthday_patients`** e **`notice_candidates`** dão só ids, sem contato: os aniversariantes de um dia ou mês (29 de fevereiro aparece no dia 28 em ano comum) e, de uma lista de ids de outra app, os que um aviso pode considerar. Os dois deixam de fora o anonimizado, o falecido, o inativo e o restrito. A lista de inativos fica na agenda (`SchedulingService.inactive_patients`), que é quem sabe da última consulta.
+
+Os métodos "pelo paciente" e as listas recusam uma pessoa (`Forbidden`), até o administrador: são de tarefas do sistema. `contact_for` e `notice_candidates` aceitam também um ator, com a leitura do cadastro.
+
 ## Encaixes da página do paciente
 
 A página do paciente declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
@@ -830,7 +894,7 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | `med_patients.patient_created` | `create` |
 | `med_patients.patient_updated` | `update` com mudança real |
 | `med_patients.patient_status_changed` | `set_status` com mudança real |
-| `med_patients.consent_changed` | `grant_consent` e `revoke_consent`; payload `patient`, `purpose`, `status` |
+| `med_patients.consent_changed` | `grant_consent`, `revoke_consent`, `grant_consent_by_patient` e `revoke_consent_by_patient`; payload `patient`, `purpose`, `status` |
 
 ## Histórico de versões
 | Versão | Mudança |
@@ -844,3 +908,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.4.0 | Encaixes da página do paciente (#175): `med_patients.header_highlights`, `med_patients.notices`, `med_patients.summary` e `med_patients.tabs`; `page_tabs`, `patient_sections` e `summary_panels` listam também as contribuições dos encaixes, com os mesmos códigos de antes para as abas e os painéis da suíte |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_patient_section` (use `med_patients.tabs`) e `register_summary_panel` (use `med_patients.summary`), que viram envelopes do encaixe com `DeprecationWarning`; `page_tabs`, `patient_sections`, `summary_panels` e `summary_panel_context` passam a ler só os encaixes, e o template de um painel não recebe mais `panel` |
 | 0.5.0 | Busca (#220): `search` acha pelos 4 dígitos finais do telefone e pelo nome do responsável, e `lookup` (`PatientLookup`, `PatientHit`) dá à página do cadastro o final do telefone e o responsável que casou. Relógio da clínica (#217): `register_clinic_timezone`, `clinic_timezone` (`ClinicTimezone`), `clinic_today` e `clinic_page`; as páginas desta app mostram as horas no fuso da clínica |
+| 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `contact_for` (`PatientContact`, `CONTACT_REASONS`, #294), `notice_candidates` e `birthday_patients` (#301), `grant_consent_by_patient` e `revoke_consent_by_patient` com a forma de coleta `link` (#300). As contribuições dos registries (`ConsentPurpose` e os demais) passam a ser lidas também em `system_context` |

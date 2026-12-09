@@ -78,7 +78,9 @@ def test_the_professional_asks_a_return_the_desk_sees_it(ready):
     appointment = attended(ready)
     with capture_events() as events:
         asked = ask(ready, appointment, 30, note="Trazer os exames")
-    assert events == []  # No event: the request is the desk's work, not a fact of the appointment.
+    # #299: one event, only ids, the target date and the state; never the note to the desk.
+    assert [event.event_type for event in events] == ["med_scheduling.return_requested"]
+    assert "Trazer" not in repr(dict(events[0].data))
     assert asked.target_date == ready.monday + timedelta(days=30)
     assert (asked.origin_id, asked.origin_code, asked.days, asked.status) == (
         appointment.sysid,

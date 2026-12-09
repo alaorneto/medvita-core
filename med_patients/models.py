@@ -211,6 +211,8 @@ class Consent(OrganizationRecord):
         PAPER = "paper", gettext_lazy("Termo em papel")
         DIGITAL = "digital", gettext_lazy("Digital")
         VERBAL = "verbal", gettext_lazy("Verbal")
+        # By the patient, through the link of a message (#300): only ``*_consent_by_patient`` writes it.
+        LINK = "link", gettext_lazy("Pelo paciente, por link")
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
     purpose = models.CharField(max_length=80)

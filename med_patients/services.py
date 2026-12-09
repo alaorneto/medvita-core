@@ -304,5 +304,9 @@ def needs_guardian(patient: Patient, actor: Any) -> bool:
     age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
     if age >= 18:
         return False
-    rows = authorized_queryset(PatientGuardian, user=actor, action="read")
+    if actor is None:
+        # In system_context (a notice, #294): the guardians of the patient found in the organization.
+        rows = PatientGuardian.objects.all()
+    else:
+        rows = authorized_queryset(PatientGuardian, user=actor, action="read")
     return not rows.filter(patient=patient, is_legal_representative=True).exists()

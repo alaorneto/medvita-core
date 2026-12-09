@@ -29,7 +29,8 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 |---|---|---|
 | `med_patients.patient_created`, `patient_updated`, `patient_status_changed` | `med_patients.patient` | `code`, `status`, `registry` |
 | `med_patients.consent_changed` | `med_patients.consent` | `patient`, `purpose`, `status` |
-| `med_scheduling.appointment_booked`, `_rescheduled`, `_confirmed`, `_arrived`, `_arrival_undone`, `_started`, `_completed`, `_no_show`, `_cancelled`, `_modality_changed` | `med_scheduling.appointment` | `code`, `schedule`, `patient`, `appointment_type`, `billing_code`, `starts_at`, `ends_at`, `status`, `mode`, `modality` |
+| `med_scheduling.appointment_booked`, `_rescheduled`, `_confirmed`, `_arrived`, `_arrival_undone`, `_started`, `_completed`, `_no_show`, `_cancelled`, `_modality_changed` | `med_scheduling.appointment` | `code`, `schedule`, `patient`, `appointment_type`, `billing_code`, `starts_at`, `ends_at`, `status`, `mode`, `modality`; na versão 2, `_confirmed` acrescenta `confirmed_via` e `_cancelled`, `cancel_reason`, `cancelled_via` e `rescheduled_to` (#297) |
+| `med_scheduling.return_requested` | `med_scheduling.returnrequest` | `schedule`, `origin`, `patient`, `appointment_type`, `target_date`, `status` |
 | `med_records.encounter_signed` | `med_records.encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `med_records.clinicaldocument` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
 | `med_records.items_consumed` | `med_records.encounterconsumption` | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
@@ -43,7 +44,7 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 - `mode` da consulta é `booked` (hora marcada) ou `walk_in` (ordem de chegada): na ordem de chegada, `starts_at` e `ends_at` são os limites do período. Quem mostra ou agenda algo pela hora da consulta olha `mode` antes.
 - `modality` é `in_person` ou `telehealth`: a consulta copia a do tipo na marcação e a troca até o início, com `appointment_modality_changed`. Uma app de telemedicina abre a sala pelos eventos de uma consulta `telehealth` e a fecha quando ela é cancelada ou volta a ser presencial.
 - Os eventos do financeiro não levam pagador, documento nem descrição. Uma app que emite documento fiscal (Receita Saúde, NFS-e) parte de `payment_registered`, registra o pendente na própria app e lê o resto numa ação de quem lê o caixa, por `FinanceService().fiscal_data(actor=..., payment_id=...)`: o consumidor roda sem ator.
-- Consumidores rodam em contexto de sistema e precisam ser idempotentes; não há como numerar nem chamar serviços de ator nesse contexto (alaorneto/skeleton#577).
+- Consumidores rodam em contexto de sistema e precisam ser idempotentes. Nesse contexto só valem os métodos marcados `allow_system`, com `actor=None`: a numeração e o livro do núcleo (alaorneto/skeleton#577) e, para avisar o paciente (#293), `PatientService.contact_for`, `notice_candidates`, `birthday_patients`, `grant_consent_by_patient` e `revoke_consent_by_patient`, e `SchedulingService.appointment_notice`, `confirm_by_patient`, `cancel_by_patient`, `waitlist_offer_candidates`, `book_from_waitlist_by_patient`, `return_notice` e `inactive_patients`. Cada um devolve só o que o uso declarado precisa e decide ali o que pode sair (consentimento, restrição, óbito, anonimização); a referência está no `docs/service-api.md` de cada app.
 
 ## Encaixes de interface
 
@@ -64,6 +65,7 @@ Todos são `audience="member"` (telas da organização). O sujeito é só `sysid
 | `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | 6 | Barra do editor do atendimento em rascunho, só para o autor | `<app>.<nome>` | — |
 | `med_records.encounter_panels` | `panel` | `encounter_id` | 12 | Página do atendimento assinado, por `order` (rascunho não tem) | `<app>.<nome>` | — |
 | `med_records.document_panels` | `panel` | `document_id` | 12 | Página do documento emitido, por `order` | `<app>.<nome>` | — |
+| `med_scheduling.appointment_panels` | `panel` | `appointment_id` | 4 | Página da consulta, depois dos dados da marcação (#302) | `<app>.<nome>` | — |
 | `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra da página da consulta (a primeira habilitada é a principal) e linha da consulta no quadro da Recepção, da chegada até realizada | `<app>.<nome>` | Atender (`med_records.attend`, 10: chegou e em atendimento, sem rascunho do ator), Continuar atendimento (`med_records.resume`, 10: o mesmo, com o rascunho do ator, #199), Receber (`med_finance.collect`, 20: da chegada até realizada) |
 | `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Fim da página da conta | `<app>.<nome>` | — |
 | `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Fim da página do recibo; nunca na impressão | `<app>.<nome>` | — |

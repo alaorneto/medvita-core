@@ -35,6 +35,7 @@ TYPE_FIELDS = (
     "requires_room",
     "is_active",
     "online_booking",
+    "discreet",
 )
 LIMITS = {
     "name": 120,
@@ -232,7 +233,7 @@ def clean_type(values: dict[str, Any], *, partial: bool) -> dict[str, Any]:
         clean["modality"] = _text(values["modality"]) if "modality" in values else "in_person"
         if clean["modality"] not in Modality.values:
             errors["modality"] = [gettext("Modalidade desconhecida.")]
-    for name in ("requires_room", "is_active", "online_booking"):
+    for name in ("requires_room", "is_active", "online_booking", "discreet"):
         if name in values:
             clean[name] = bool(values[name])
     if (not partial or "name" in values) and not clean.get("name"):

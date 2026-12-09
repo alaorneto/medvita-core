@@ -31,6 +31,7 @@ from skeleton.tenancy.context import current_context
 
 from . import common
 from .extension import AppointmentAction, CompletionWarning, _caller_label
+from .interface_slots import APPOINTMENT_PANELS
 from .models import (
     Appointment,
     AppointmentMove,
@@ -103,6 +104,10 @@ __all__ = [
     "CompletionWarningInfo",
     "register_completion_warning",
     "ReturnRequestInfo",
+    "APPOINTMENT_PANELS",
+    "AppointmentNotice",
+    "ReturnNotice",
+    "WaitlistOffer",
 ]
 
 
@@ -210,6 +215,8 @@ class AppointmentTypeInfo:
     payment_kind: str = "private"
     modality: str = "in_person"
     online_booking: bool = False
+    # The name is left out of a notice to the patient (#295).
+    discreet: bool = False
 
 
 def type_info(row: AppointmentType) -> AppointmentTypeInfo:
@@ -227,6 +234,7 @@ def type_info(row: AppointmentType) -> AppointmentTypeInfo:
         str(row.payment_kind),
         str(row.modality),
         row.online_booking,
+        row.discreet,
     )
 
 
@@ -272,6 +280,8 @@ class ScheduleInfo:
     online_booking: bool = False
     online_min_notice_hours: int = 24
     online_horizon_days: int = 30
+    # A time cancelled here may be offered to the waitlist by message (#298).
+    offer_waitlist: bool = False
 
 
 def schedule_info(row: Schedule, *, writable: bool = False) -> ScheduleInfo:
@@ -290,6 +300,7 @@ def schedule_info(row: Schedule, *, writable: bool = False) -> ScheduleInfo:
         row.online_booking,
         row.online_min_notice_hours,
         row.online_horizon_days,
+        row.offer_waitlist,
     )
 
 
@@ -565,6 +576,10 @@ class AppointmentDetail:
     # The appointment this one is the return of, when it was booked from a return request (#203).
     return_of_id: UUID | None = None
     return_of_code: str = ""
+    # Who confirmed and who cancelled (#296): "staff", "patient_link", or empty.
+    confirmed_via: str = ""
+    cancelled_via: str = ""
+    booked_via: str = ""
 
 
 def appointment_detail(
@@ -589,6 +604,9 @@ def appointment_detail(
         moves,
         return_of.pk if return_of is not None else None,
         return_of.code if return_of is not None else "",
+        row.confirmed_via,
+        row.cancelled_via,
+        row.booked_via,
     )
 
 
@@ -821,6 +839,73 @@ def waitlist_info(row: WaitlistEntry) -> WaitlistInfo:
         as_utc(row.created_at),
         row.revision,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AppointmentNotice:
+    """What a notice to the patient says of an appointment (#295): when, where and with whom.
+
+    Never the notes, the priority mark nor anything clinical; ``type_label`` is empty for a kind
+    marked discreet. A walk-in appointment (``mode``) has the bounds of its period as the times.
+    The clinic is the practice: name, address and phone as registered there.
+    """
+
+    appointment_id: UUID
+    patient_id: UUID
+    code: str
+    status: str
+    starts_at: datetime
+    ends_at: datetime
+    mode: str
+    modality: str
+    schedule_id: UUID
+    schedule_name: str
+    professional_name: str
+    clinic_name: str
+    clinic_address: str
+    clinic_city: str
+    clinic_state: str
+    clinic_phone: str
+    timezone: str
+    type_label: str
+    confirmed_via: str
+
+
+@dataclass(frozen=True, slots=True)
+class WaitlistOffer:
+    """A waiting patient a cancelled time may be offered to (#298), with the time freed.
+
+    ``starts_at`` and ``ends_at`` are the cancelled appointment's; the patient is booked for that
+    time with ``book_from_waitlist_by_patient`` and the kind of the entry.
+    """
+
+    entry_id: UUID
+    patient_id: UUID
+    appointment_type_id: UUID
+    schedule_id: UUID
+    starts_at: datetime
+    ends_at: datetime
+    priority: str
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnNotice:
+    """A return asked for (#299), as a notice to the patient needs it: the target date and whether it is booked.
+
+    ``has_appointment`` is true when the return was booked from the request or the patient already
+    has an appointment to come in the same schedule. Never the note to the desk.
+    """
+
+    request_id: UUID
+    patient_id: UUID
+    schedule_id: UUID
+    origin_id: UUID
+    appointment_type_id: UUID | None
+    target_date: date
+    status: str
+    booked_appointment_id: UUID | None
+    has_appointment: bool
 
 
 # ----------------------------------------------------- deprecated registry of the appointment (#178)
@@ -1094,17 +1179,13 @@ def _schedule_type_rows(actor: Any, schedule: Schedule) -> dict[UUID, ScheduleAp
 def _schedule_windows(actor: Any, schedule: Schedule) -> list[Any]:
     """Every window of a schedule, of the weekly grid and of the exceptions of its days, each with its kinds,
     mode and capacity. Which of them a day follows is ``slots.windows_on``."""
-    from skeleton.access.policies import authorized_queryset
-
-    return _windows(actor, authorized_queryset(AvailabilityRule, user=actor, action="read").filter(schedule=schedule))
+    return _windows(actor, common.readable(actor, AvailabilityRule).filter(schedule=schedule))
 
 
 def _blocked(actor: Any, schedule: Schedule, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
     """The blocks of a schedule that overlap an interval."""
-    from skeleton.access.policies import authorized_queryset
-
     return list(
-        authorized_queryset(ScheduleBlock, user=actor, action="read")
+        common.readable(actor, ScheduleBlock)
         .filter(schedule=schedule, starts_at__lt=end, ends_at__gt=start)
         .values_list("starts_at", "ends_at")
     )
@@ -1197,9 +1278,9 @@ def _taken(actor: Any, schedule: Schedule, start: datetime, end: datetime) -> li
     )
     taken += _appointments_taken(actor, schedule, start, end)
     user_id = schedule.professional.user_id if schedule.professional_id else None
-    # The core does not open people's free/busy in the portal: there, the schedule's own blocks and
-    # appointments decide (med_scheduling/docs/adr.md, ADR-017).
-    if user_id is not None and not current_context().external:
+    # The core does not open people's free/busy in the portal nor to the system (a patient's answer to
+    # a message, #298): there, the schedule's own blocks and appointments decide (ADR-017).
+    if user_id is not None and actor is not None and not current_context().external:
         taken += [
             (block.starts_at, block.ends_at)
             for block in calendar_bridge.busy_of_people(actor, user_ids=(user_id,), start=start, end=end)
@@ -1366,9 +1447,14 @@ def _payload(row: Appointment) -> tuple[tuple[str, str], ...]:
 def _publish(actor: Any, suffix: str, row: Appointment) -> None:
     from skeleton.service_api.events import EventService
 
-    EventService().publish(
-        actor=actor, event_type=f"{APP_LABEL}.appointment_{suffix}", record_id=row.pk, data=_payload(row)
-    )
+    data = _payload(row)
+    if suffix == "confirmed":
+        data += (("confirmed_via", row.confirmed_via),)
+    elif suffix == "cancelled":
+        # Version 2 (#297): why, by whom and, moved to another schedule, the new appointment.
+        moved = str(row.rescheduled_to_id) if row.rescheduled_to_id else ""
+        data += (("cancel_reason", row.cancel_reason), ("cancelled_via", row.cancelled_via), ("rescheduled_to", moved))
+    EventService().publish(actor=actor, event_type=f"{APP_LABEL}.appointment_{suffix}", record_id=row.pk, data=data)
 
 
 def _project_session(actor: Any, schedule: Schedule, starts_at: datetime) -> None:
@@ -1858,8 +1944,9 @@ def _transition(
     if stamp is not None:
         values[stamp] = now
     if action == "confirm":
-        # Who confirmed, with the time (#205): the appointment page shows both.
+        # Who confirmed, with the time (#205): the appointment page shows both; the patient by link (#296).
         values["confirmed_by_id"] = actor.pk
+        values["confirmed_via"] = Appointment.Via.STAFF
     if extra is not None:
         values.update(extra(schedule, row))
     common.apply_changes(row, values)
@@ -2345,6 +2432,105 @@ def _refuse_mode_conflicts(
         )
 
 
+def _system_only(actor: Any) -> None:
+    """A method made for jobs and consumers (#293): a person never calls it, not even an admin."""
+    if actor is not None:
+        raise Forbidden(gettext("Operação só para tarefas do sistema."))
+
+
+def _system_appointment(appointment_id: object) -> Appointment:
+    """An appointment of the system context's organization, with what a notice reads of it."""
+    row = (
+        Appointment.objects.select_related("schedule__practice", "appointment_type", "professional")
+        .filter(pk=as_uuid(appointment_id, field="appointment_id"))
+        .first()
+    )
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def _locked_for_patient(appointment_id: object) -> tuple[Schedule, Appointment]:
+    """The schedule and then the appointment, locked in the order every operation uses (system context)."""
+    pk = as_uuid(appointment_id, field="appointment_id")
+    schedule_id = Appointment.objects.filter(pk=pk).values_list("schedule_id", flat=True).first()
+    if schedule_id is None:
+        raise NotFound()
+    schedule = Schedule.objects.select_for_update(of=("self",)).select_related("practice").get(pk=schedule_id)
+    row = (
+        Appointment.objects.select_for_update(of=("self",))
+        .select_related("schedule__practice", "appointment_type", "professional")
+        .get(pk=pk)
+    )
+    return schedule, row
+
+
+def _check_patient_answer(row: Appointment, expected: datetime) -> None:
+    """The patient answers the appointment the message announced, before it starts (#296)."""
+    from django.utils import timezone
+
+    from .transitions import ARRIVED, COMPLETED, IN_PROGRESS, NO_SHOW
+
+    if row.starts_at != expected:
+        raise Conflict("rescheduled", gettext("O horário desta consulta mudou."))
+    if row.status in (ARRIVED, IN_PROGRESS, COMPLETED, NO_SHOW):
+        raise Conflict("invalid_transition", gettext("Esta consulta não pode mais mudar."))
+    if row.starts_at <= timezone.now():
+        raise Conflict("started", gettext("A consulta já começou."))
+
+
+def _notice(row: Appointment) -> AppointmentNotice:
+    schedule = row.schedule
+    practice = schedule.practice
+    kind = row.appointment_type
+    return AppointmentNotice(
+        row.pk,
+        row.patient_id,
+        row.code,
+        row.status,
+        as_utc(row.starts_at),
+        as_utc(row.ends_at),
+        str(row.mode),
+        str(row.modality),
+        schedule.pk,
+        schedule.name,
+        row.professional.display_name if row.professional_id else "",
+        practice.name,
+        practice.address,
+        practice.city,
+        practice.state,
+        practice.phone,
+        practice.timezone,
+        "" if kind.discreet else kind.name,
+        row.confirmed_via,
+    )
+
+
+def _patient_of(row: dict[str, Any]) -> UUID:
+    return row["patient_id"]
+
+
+def _publish_return(actor: Any, row: ReturnRequest) -> None:
+    """``med_scheduling.return_requested`` (#299): ids, the target date and the state, never the note."""
+    from skeleton.service_api.events import EventService
+
+    from .registration import RETURN_EVENT
+
+    EventService().publish(
+        actor=actor,
+        event_type=RETURN_EVENT,
+        record_id=row.pk,
+        data=(
+            ("schedule", str(row.schedule_id)),
+            ("origin", str(row.origin_id)),
+            ("patient", str(row.patient_id)),
+            ("appointment_type", str(row.appointment_type_id) if row.appointment_type_id else ""),
+            ("target_date", row.target_date.isoformat()),
+            ("status", row.status),
+        ),
+    )
+
+
 def _fits_period(period: str, starts_at: datetime, timezone: str) -> bool:
     from zoneinfo import ZoneInfo
 
@@ -2721,8 +2907,12 @@ class SchedulingService(ServiceAPI):
         payment_kind: str = "private",
         modality: str = "in_person",
         online_booking: bool = False,
+        discreet: bool = False,
     ) -> AppointmentTypeInfo:
         """Add a kind of appointment; the code is unique in the practice.
+
+        ``discreet`` (since 0.10.0, #295) marks a kind whose name says something of the patient's
+        health: a notice to the patient leaves the name out (``appointment_notice``).
 
         The kind says how it is paid for ("private", "insurance" or "courtesy") and where the patient
         is seen ("in_person" or "telehealth"): an appointment booked with it starts with both.
@@ -2741,6 +2931,7 @@ class SchedulingService(ServiceAPI):
                 "payment_kind": payment_kind,
                 "modality": modality,
                 "online_booking": online_booking,
+                "discreet": discreet,
                 "color": color,
                 "billing_code": billing_code,
                 "requires_room": requires_room,
@@ -3084,8 +3275,13 @@ class SchedulingService(ServiceAPI):
         expected_revision: int,
         min_notice_hours: int = 24,
         horizon_days: int = 30,
+        offer_waitlist: bool | None = None,
     ) -> ScheduleInfo:
         """Publish a schedule for online booking in the patient portal, or take it off, with CAS.
+
+        ``offer_waitlist`` (since 0.10.0, #298), when given, lets a time cancelled in the schedule be
+        offered to the waitlist by message, the first patient who accepts taking it
+        (``waitlist_offer_candidates``, ``book_from_waitlist_by_patient``); ``None`` keeps it as is.
 
         The portal books only the kinds also published (``online_booking`` of the kind), from
         ``min_notice_hours`` (0 to 720) from now to ``horizon_days`` (1 to 365) ahead, never beyond
@@ -3095,20 +3291,22 @@ class SchedulingService(ServiceAPI):
         Efeitos: grava a publicação da agenda.
         """
         _check_flag(enabled, "enabled")
+        if offer_waitlist is not None:
+            _check_flag(offer_waitlist, "offer_waitlist")
         if type(min_notice_hours) is not int or not 0 <= min_notice_hours <= 720:
             raise InvalidInput({"min_notice_hours": [gettext("Use de 0 a 720 horas.")]})
         if type(horizon_days) is not int or not 1 <= horizon_days <= 365:
             raise InvalidInput({"horizon_days": [gettext("Use de 1 a 365 dias.")]})
         schedule = _schedule(actor, schedule_id, write=True, lock=True)
         common.check_revision(schedule, expected_revision)
-        common.apply_changes(
-            schedule,
-            {
-                "online_booking": enabled,
-                "online_min_notice_hours": min_notice_hours,
-                "online_horizon_days": horizon_days,
-            },
-        )
+        values: dict[str, Any] = {
+            "online_booking": enabled,
+            "online_min_notice_hours": min_notice_hours,
+            "online_horizon_days": horizon_days,
+        }
+        if offer_waitlist is not None:
+            values["offer_waitlist"] = offer_waitlist
+        common.apply_changes(schedule, values)
         return schedule_info(schedule, writable=True)
 
     @service_method(read_only=True, since="0.5.0")
@@ -3928,12 +4126,12 @@ class SchedulingService(ServiceAPI):
             row.status = CANCELLED
             row.cancel_reason = Appointment.CancelReason.RESCHEDULED
             row.cancelled_at = dj_timezone.now()
-            row.save(update_fields={"status", "cancel_reason", "cancelled_at"})
+            row.cancelled_via = Appointment.Via.STAFF
+            row.save(update_fields={"status", "cancel_reason", "cancelled_at", "cancelled_via"})
             if left[0] == WALK_IN:
                 _project_session(actor, locked[row.schedule_id], left[1])
             else:
                 calendar_bridge.remove_event(actor, source_key=str(row.pk))
-            _publish(actor, "cancelled", row)
             moved = _book(
                 actor,
                 schedule_id=target_id,
@@ -3953,6 +4151,10 @@ class SchedulingService(ServiceAPI):
                 coverage_id=row.coverage_id,
                 coverage_checked=True,
             )
+            # The cancellation names the new appointment (#297): a consumer tells a move from a cancellation.
+            row.rescheduled_to = moved
+            row.save(update_fields={"rescheduled_to"})
+            _publish(actor, "cancelled", row)
             if moved.rescheduled_from_id == row.pk and not _moves(moved).exists():
                 # The new appointment keeps the history of the old one, and this move (#206).
                 for earlier in _moves(row):
@@ -4035,6 +4237,7 @@ class SchedulingService(ServiceAPI):
                 "cancel_reason": reason,
                 "cancel_note": str(note).strip(),
                 "cancelled_at": timezone.now(),
+                "cancelled_via": Appointment.Via.STAFF,
             },
         )
         if row.mode == WALK_IN:
@@ -4583,7 +4786,8 @@ class SchedulingService(ServiceAPI):
         Erros: NotFound para consulta ou tipo ilegíveis; Forbidden se só lê a agenda; InvalidInput
         para dias fora de 1 a 365, recado longo ou tipo inativo; Conflict("not_attended") para
         consulta que não chegou, "return_requested" com outro pedido aberto da mesma consulta.
-        Efeitos: grava o pedido; nenhum evento nem notificação. A mesma chave devolve o mesmo pedido.
+        Efeitos: grava o pedido e publica ``med_scheduling.return_requested`` (desde 0.10.0, #299),
+        sem notificação. A mesma chave devolve o mesmo pedido.
         """
         from datetime import timedelta
         from zoneinfo import ZoneInfo
@@ -4626,6 +4830,7 @@ class SchedulingService(ServiceAPI):
             note=note.strip(),
         )
         request.save()
+        _publish_return(actor, request)
         return return_info(request)
 
     @service_method(read_only=True, since="0.5.0")
@@ -4896,3 +5101,357 @@ class SchedulingService(ServiceAPI):
         )
         common.apply_changes(entry, {"status": WaitlistEntry.Status.BOOKED, "booked_appointment_id": appointment.pk})
         return appointment_info(appointment)
+
+    # ------------------------------------------------------------------ notices to the patient (#293)
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def appointment_notice(self, *, actor: Any, appointment_id: UUID) -> AppointmentNotice:
+        """What a notice to the patient says of an appointment (#295): when, where, with whom.
+
+        Never the notes, the priority mark nor the name of a kind marked discreet.
+        Autorização: leitura da agenda; ``actor=None`` em ``system_context`` (um job ou consumidor),
+        com a consulta na organização do contexto.
+        Erros: NotFound para consulta inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        if actor is None:
+            row = _system_appointment(appointment_id)
+        else:
+            row = _appointment(actor, appointment_id)
+        return _notice(row)
+
+    @service_method(read_only=False, since="0.10.0", allow_system=True)
+    def confirm_by_patient(
+        self, *, actor: Any, appointment_id: UUID, expected_starts_at: datetime
+    ) -> AppointmentNotice:
+        """Confirm the appointment for the patient, who answered a message (#296).
+
+        The app that sent the message checked the patient's link (the core's public link) and calls
+        this in ``system_context``. ``expected_starts_at`` is the time the message announced: moved
+        since, the answer is refused. Confirming again an appointment the patient or the clinic
+        already confirmed returns it unchanged: a link may be opened twice.
+        Autorização: só em ``system_context`` (``actor=None``): a resposta do paciente, não de uma pessoa.
+        Erros: Forbidden com um ator; NotFound; InvalidInput para horário sem fuso;
+        Conflict("rescheduled") quando o horário mudou, "started" quando a consulta já começou,
+        "invalid_transition" para consulta cancelada, com chegada ou encerrada.
+        Efeitos: grava a situação, a hora e a origem ``patient_link`` e publica
+        ``med_scheduling.appointment_confirmed`` (versão 2, com ``confirmed_via``).
+        """
+        from django.utils import timezone
+
+        from .transitions import CONFIRMED, SCHEDULED
+
+        _system_only(actor)
+        expected = _aware(expected_starts_at, "expected_starts_at")
+        _schedule_row, row = _locked_for_patient(appointment_id)
+        _check_patient_answer(row, expected)
+        if row.status == CONFIRMED:
+            return _notice(row)
+        if row.status != SCHEDULED:
+            raise Conflict("invalid_transition", gettext("Esta consulta não pode mais ser confirmada."))
+        common.apply_changes(
+            row,
+            {"status": CONFIRMED, "confirmed_at": timezone.now(), "confirmed_via": Appointment.Via.PATIENT_LINK},
+        )
+        _publish(None, "confirmed", row)
+        return _notice(row)
+
+    @service_method(read_only=False, since="0.10.0", allow_system=True)
+    def cancel_by_patient(self, *, actor: Any, appointment_id: UUID, expected_starts_at: datetime) -> AppointmentNotice:
+        """Cancel the appointment for the patient, who answered a message (#296).
+
+        As ``confirm_by_patient``: called in ``system_context`` once the patient's link was checked,
+        refused when the time changed since the message. The reason is "patient" and the origin
+        ``patient_link``; the time goes back to the schedule (``waitlist_offer_candidates``).
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator; NotFound; InvalidInput para horário sem fuso;
+        Conflict("rescheduled", "started"); Conflict("invalid_transition") para consulta já
+        cancelada, com chegada ou encerrada.
+        Efeitos: grava a situação, o motivo e a origem, tira a consulta do calendário (a de ordem de
+        chegada conta uma a menos na sessão) e publica ``med_scheduling.appointment_cancelled``.
+        """
+        from django.utils import timezone
+
+        from . import calendar_bridge
+        from .transitions import CANCELLED, CONFIRMED, SCHEDULED
+
+        _system_only(actor)
+        expected = _aware(expected_starts_at, "expected_starts_at")
+        schedule, row = _locked_for_patient(appointment_id)
+        _check_patient_answer(row, expected)
+        if row.status not in (SCHEDULED, CONFIRMED):
+            raise Conflict("invalid_transition", gettext("Esta consulta não pode ser cancelada."))
+        common.apply_changes(
+            row,
+            {
+                "status": CANCELLED,
+                "cancel_reason": Appointment.CancelReason.PATIENT,
+                "cancelled_at": timezone.now(),
+                "cancelled_via": Appointment.Via.PATIENT_LINK,
+            },
+        )
+        if row.mode == WALK_IN:
+            _project_session(None, schedule, row.starts_at)
+        else:
+            calendar_bridge.remove_event(None, source_key=str(row.pk))
+        _publish(None, "cancelled", row)
+        return _notice(row)
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def waitlist_offer_candidates(self, *, actor: Any, appointment_id: UUID) -> tuple[WaitlistOffer, ...]:
+        """The waiting patients a cancelled time may be offered to (#298), in the order of the list.
+
+        Only in a schedule where the reception turned on "offer cancelled times to the waitlist"
+        (``set_online_booking(offer_waitlist=True)``): the reception decided there, once, that the
+        first patient who accepts takes the time (the waitlist's invariant). The time must still be
+        free and to come; a walk-in appointment frees no time. The entries are those of
+        ``waitlist_candidates`` with a kind the schedule takes that fits the time: high priority
+        first, then the oldest; at most 200.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator; NotFound; Conflict("offer_disabled") com a opção desligada.
+        Efeitos: nenhum.
+        """
+        from zoneinfo import ZoneInfo
+
+        from django.db.models import Q
+        from django.utils import timezone
+
+        from .transitions import CANCELLED
+
+        _system_only(actor)
+        row = _system_appointment(appointment_id)
+        schedule = row.schedule
+        if not (schedule.offer_waitlist and schedule.is_active):
+            raise Conflict("offer_disabled", gettext("Esta agenda não oferece vagas à lista de espera."))
+        if row.status != CANCELLED or row.mode == WALK_IN or row.starts_at <= timezone.now():
+            return ()
+        if _appointments_taken(None, schedule, row.starts_at, row.ends_at):
+            return ()
+        tz = schedule.practice.timezone
+        day = row.starts_at.astimezone(ZoneInfo(tz)).date()
+        minutes = int((row.ends_at - row.starts_at).total_seconds() // 60)
+        entries = (
+            WaitlistEntry.objects.filter(
+                Q(schedule__isnull=True) | Q(schedule=schedule),
+                Q(latest_date__isnull=True) | Q(latest_date__gte=day),
+                practice_id=schedule.practice_id,
+                status=WaitlistEntry.Status.WAITING,
+                earliest_date__lte=day,
+                appointment_type__isnull=False,
+            )
+            .select_related("appointment_type")
+            .order_by(_priority_first(), "created_at", "sysid")[:200]
+        )
+        found = []
+        for entry in entries:
+            duration = _type_duration(None, schedule, entry.appointment_type)
+            if duration is None or duration > minutes or not _fits_period(entry.preferred_period, row.starts_at, tz):
+                continue
+            found.append(
+                WaitlistOffer(
+                    entry.pk,
+                    entry.patient_id,
+                    entry.appointment_type_id,
+                    schedule.pk,
+                    as_utc(row.starts_at),
+                    as_utc(row.ends_at),
+                    entry.priority,
+                    entry.revision,
+                )
+            )
+        return tuple(found)
+
+    @service_method(read_only=False, since="0.10.0", allow_system=True)
+    def book_from_waitlist_by_patient(
+        self, *, actor: Any, entry_id: UUID, schedule_id: UUID, starts_at: datetime
+    ) -> AppointmentInfo:
+        """Book the time a waiting patient accepted from a message (#298); the first to accept takes it.
+
+        Only in a schedule with the waitlist offer on. The schedule is locked as in ``book``: of two
+        acceptances of the same time, one books and the other gets ``Conflict("slot_taken")``, its
+        entry still waiting. The appointment is of the entry's kind, with the duration the schedule
+        gives it, booked by the patient (``booked_via`` "patient_link"). The same entry accepting
+        again returns the appointment it already got.
+        Autorização: só em ``system_context`` (``actor=None``), com a opção da agenda ligada.
+        Erros: Forbidden com um ator; NotFound para agenda, entrada ou tipo de outra organização ou
+        que não cabe na agenda; InvalidInput para horário sem fuso ou entrada sem tipo;
+        Conflict("offer_disabled"), Conflict("invalid_transition") para entrada que não aguarda,
+        Conflict("expired") para entrada vencida, Conflict("type_not_allowed"),
+        Conflict("patient_inactive"), Conflict("slot_taken").
+        Efeitos: código da sequência, consulta gravada e no calendário, a entrada em "agendado",
+        ``med_scheduling.appointment_booked``.
+        """
+        import uuid
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import APPOINTMENT_SEQUENCE
+
+        _system_only(actor)
+        starts_at = _aware(starts_at, "starts_at")
+        schedule = (
+            Schedule.objects.select_for_update(of=("self",))
+            .select_related("practice")
+            .filter(pk=as_uuid(schedule_id, field="schedule_id"), is_active=True)
+            .first()
+        )
+        if schedule is None:
+            raise NotFound()
+        if not schedule.offer_waitlist:
+            raise Conflict("offer_disabled", gettext("Esta agenda não oferece vagas à lista de espera."))
+        entry = (
+            WaitlistEntry.objects.select_for_update(of=("self",))
+            .select_related("appointment_type")
+            .filter(pk=as_uuid(entry_id, field="entry_id"))
+            .first()
+        )
+        if entry is None or entry.practice_id != schedule.practice_id:
+            raise NotFound()
+        if entry.schedule_id is not None and entry.schedule_id != schedule.pk:
+            raise NotFound()
+        organization = current_context().organization_id
+        sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-scheduling:waitlist-offer:{organization}:{entry.pk}")
+        existing = Appointment.objects.filter(pk=sysid).first()
+        if existing is not None:
+            # The same acceptance again gets the same appointment; another time is refused.
+            if existing.schedule_id == schedule.pk and existing.starts_at == starts_at:
+                return appointment_info(existing)
+            raise Conflict("invalid_transition", gettext("Esta entrada não está mais na lista de espera."))
+        if entry.status != WaitlistEntry.Status.WAITING:
+            raise Conflict("invalid_transition", gettext("Esta entrada não está mais na lista de espera."))
+        kind = entry.appointment_type
+        if kind is None:
+            raise InvalidInput({"appointment_type_id": [gettext("Escolha o tipo de atendimento da entrada.")]})
+        day = starts_at.astimezone(ZoneInfo(schedule.practice.timezone)).date()
+        if entry.latest_date is not None and entry.latest_date < day:
+            raise Conflict("expired", gettext("A entrada da lista de espera venceu."))
+        duration = _type_duration(None, schedule, kind)
+        if duration is None or (kind.requires_room and schedule.room_id is None):
+            raise _type_not_taken(BOOKED)
+        if not PatientService().notice_candidates(actor=None, patient_ids=(entry.patient_id,)):
+            raise Conflict("patient_inactive", gettext("O paciente não está ativo."))
+        ends_at = starts_at + timedelta(minutes=duration)
+        try:
+            if starts_at <= timezone.now() or entry.earliest_date > day:
+                raise Conflict("slot_unavailable")
+            _check_interval(None, schedule, kind, starts_at, ends_at, fit_in=False, room=schedule.room)
+        except Conflict:
+            raise Conflict("slot_taken", gettext("Este horário não está mais livre.")) from None
+        number = SequenceService().next_number(actor=None, key=APPOINTMENT_SEQUENCE)
+        row = Appointment(
+            sysid=sysid,
+            organization_id=schedule.organization_id,
+            schedule=schedule,
+            code=number.formatted,
+            patient_id=entry.patient_id,
+            appointment_type=kind,
+            professional_id=schedule.professional_id,
+            room_id=schedule.room_id,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            billing_code=kind.billing_code,
+            payment_kind=str(kind.payment_kind),
+            modality=str(kind.modality),
+            mode=Mode.BOOKED,
+            duration_minutes=duration,
+            booked_via=Appointment.Via.PATIENT_LINK,
+        )
+        row.save()
+        _project(None, row, schedule)
+        _publish(None, "booked", row)
+        common.apply_changes(entry, {"status": WaitlistEntry.Status.BOOKED, "booked_appointment_id": row.pk})
+        return appointment_info(row)
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def return_notice(self, *, actor: Any, request_id: UUID) -> ReturnNotice:
+        """A return asked for, as a notice to the patient needs it (#299): the target date and whether booked.
+
+        Autorização: alteração na agenda do pedido; ``actor=None`` em ``system_context``.
+        Erros: NotFound para pedido inexistente, de outra organização ou de agenda que o ator não altera.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        from .transitions import CONFIRMED, SCHEDULED
+
+        if actor is None:
+            row = ReturnRequest.objects.filter(pk=as_uuid(request_id, field="request_id")).first()
+            if row is None:
+                raise NotFound()
+        else:
+            row = _return_request(actor, request_id)
+        booked = row.booked_appointment_id is not None or (
+            Appointment.objects.filter(
+                patient_id=row.patient_id,
+                schedule_id=row.schedule_id,
+                status__in=(SCHEDULED, CONFIRMED),
+                starts_at__gt=timezone.now(),
+            )
+            .exclude(pk=row.origin_id)
+            .exists()
+        )
+        return ReturnNotice(
+            row.pk,
+            row.patient_id,
+            row.schedule_id,
+            row.origin_id,
+            row.appointment_type_id,
+            row.target_date,
+            row.status,
+            row.booked_appointment_id,
+            booked,
+        )
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def inactive_patients(
+        self, *, actor: Any, since: date, cursor: str | None = None, page_size: int = 100
+    ) -> Page[UUID]:
+        """The ids of the patients whose last appointment attended was before ``since`` (#301).
+
+        Attended is "realizada"; a patient with an appointment to come (scheduled or confirmed) is
+        left out, and so are those the registry leaves out of notices (``notice_candidates``:
+        anonymized, deceased, inactive, restricted), so a page may come with fewer ids. ``since``
+        is a day on the practice's clock. Only ids: the contact comes by ``contact_for``.
+        Autorização: só em ``system_context`` (``actor=None``): é uma lista para avisos.
+        Erros: Forbidden com um ator; InvalidInput para data, cursor ou página inválidos.
+        Efeitos: nenhum.
+        """
+        from datetime import time
+        from zoneinfo import ZoneInfo
+
+        from django.db.models import Max
+        from django.utils import timezone
+
+        from applications.med_patients.service_api import PatientService
+
+        from .transitions import COMPLETED, CONFIRMED, SCHEDULED
+
+        _system_only(actor)
+        if not isinstance(since, date) or isinstance(since, datetime):
+            raise InvalidInput({"since": [gettext("Informe uma data.")]})
+        if type(page_size) is not int or not 1 <= page_size <= 100:
+            raise InvalidInput({"page_size": [gettext("Use de 1 a 100 por página.")]})
+        practice = Practice.objects.first()
+        zone = ZoneInfo(practice.timezone if practice is not None else "UTC")
+        boundary = datetime.combine(since, time(), tzinfo=zone)
+        upcoming = Appointment.objects.filter(status__in=(SCHEDULED, CONFIRMED), starts_at__gte=timezone.now())
+        rows = (
+            Appointment.objects.filter(status=COMPLETED)
+            .values("patient_id")
+            .annotate(last=Max("starts_at"))
+            .filter(last__lt=boundary)
+            .exclude(patient_id__in=upcoming.values("patient_id"))
+            .order_by("patient_id")
+        )
+        page = paginate(rows, convert=_patient_of, cursor=cursor, page_size=page_size)
+        keep = set(PatientService().notice_candidates(actor=None, patient_ids=page.items)) if page.items else set()
+        return Page(
+            items=tuple(item for item in page.items if item in keep),
+            next_cursor=page.next_cursor,
+            page_size=page.page_size,
+        )
