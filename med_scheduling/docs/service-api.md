@@ -1,6 +1,6 @@
 # API de serviços: Agenda médica
 
-Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/service-api.md).
+Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.22.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -1234,7 +1234,7 @@ Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pesso
 
 ## Encaixe da consulta
 
-A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.22.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|

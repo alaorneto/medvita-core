@@ -1,6 +1,6 @@
 # Interface: rotina, configuração e formulários
 
-Como as telas da suíte se organizam (epic [#236](https://github.com/alaorneto/medvita-core/issues/236)). A linguagem visual e os componentes são os do núcleo ([interface](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/ui-design.md)) e do [`DESIGN.md`](../DESIGN.md); as regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, **quantos** formulários ela tem e **quanto tempo** ela pode levar para abrir.
+Como as telas da suíte se organizam (epic [#236](https://github.com/alaorneto/medvita-core/issues/236)). A linguagem visual e os componentes são os do núcleo ([interface](https://github.com/alaorneto/skeleton/blob/v0.22.0/docs/ui-design.md)) e do [`DESIGN.md`](../DESIGN.md); as regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, **quantos** formulários ela tem e **quanto tempo** ela pode levar para abrir.
 
 ## 1. Rotina e configuração não se misturam
 
@@ -37,7 +37,7 @@ Cada app tem um `settings_page.html` que estende a base e desenha o cabeçalho (
 
 ## 4. Toda tela abre dentro do orçamento de tempo
 
-O orçamento de tempo das páginas do núcleo ([skeleton#1170](https://github.com/alaorneto/skeleton/issues/1170), [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.21.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)) vale para as telas das quatro apps, de rotina e de configuração: cada uma responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms). *Tela* é o que a pessoa espera: um `GET` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos (`.ics`, impressão em arquivo) e ações `POST` ficam de fora.
+O orçamento de tempo das páginas do núcleo ([skeleton#1170](https://github.com/alaorneto/skeleton/issues/1170), [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.22.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)) vale para as telas das quatro apps, de rotina e de configuração: cada uma responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms). *Tela* é o que a pessoa espera: um `GET` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos (`.ics`, impressão em arquivo) e ações `POST` ficam de fora.
 
 O que pode passar disso nunca roda na requisição que desenha a tela:
 
