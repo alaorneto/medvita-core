@@ -7,6 +7,6 @@
 {% else %}
 <form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "bill" "size-4" %}{% translate "Lançar a conta" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:bills' organization_id %}">{% translate "Voltar" %}</a></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "bill" "size-4" %}{% translate "Lançar a conta" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:bills' organization_id %}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar" %}</a></div></form>
 {% endif %}
 {% endblock %}

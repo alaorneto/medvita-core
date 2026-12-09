@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import html as markup
 import io
+import re
 from datetime import UTC, date, datetime, timedelta
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -210,7 +211,8 @@ def test_the_page_and_the_csv_carry_the_same_lines_and_totals_and_no_patient(rea
     assert page.status_code == 200
     for label in ("Recebido (bruto)", "Estornado", "Líquido", "Contas canceladas", "Por profissional"):
         assert label in html
-    assert "Este mês" in html and "Mês passado" in html and 'aria-current="page">Este mês' in html
+    assert "Este mês" in html and "Mês passado" in html
+    assert re.search(r'aria-current="page"><svg\b[^>]*>(?:(?!</svg>).)*</svg>Este mês', html, re.S)
     exported = client.get(reverse("med_finance:receipts_report_csv", args=(ready.org_a.pk,)), query)
     assert exported.status_code == 200 and exported["Content-Type"].startswith("text/csv")
     disposition = exported["Content-Disposition"]

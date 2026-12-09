@@ -1,10 +1,10 @@
-{% extends "med_patients/setup_step.html" %}{% load static i18n %}{% block title %}{% translate "Preços" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% extends "med_patients/setup_step.html" %}{% load static i18n med_icons %}{% block title %}{% translate "Preços" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
 {% block heading %}{% translate "Preços" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "O valor de cada tipo de atendimento particular. A conta da consulta sai com este preço, pelo código de cobrança do tipo." %}</p>{% endblock %}
 {% block body %}{% if form %}<form method="post" class="card mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_finance/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar e continuar" %}</button></div></form>
 {% else %}<section class="card mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{% translate "Todos os tipos têm preço" %}</h2><p>{% translate "Cada tipo de atendimento particular já tem o preço na tabela. Os preços mudam depois em Configurações › Financeiro › Tabela de preços." %}</p></section>{% endif %}
 {% include "med_patients/_setup_actions.html" %}
 {% endblock %}

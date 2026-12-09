@@ -1,4 +1,4 @@
-{% extends "med_patients/setup_step.html" %}{% load static i18n %}{% block title %}{% translate "Cadastro de pacientes" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
+{% extends "med_patients/setup_step.html" %}{% load static i18n med_icons %}{% block title %}{% translate "Cadastro de pacientes" %} · {% translate "Configuração da clínica" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
 {% block heading %}{% translate "Cadastro de pacientes" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "O cadastro guarda os pacientes da clínica. Escolha quais grupos cadastram e quais só consultam." %}</p>{% endblock %}
@@ -6,6 +6,6 @@
 {% else %}<p class="helptext mb-4">{% translate "Antes, ponha as pessoas nos grupos Recepção, Profissional de saúde, Médico, Financeiro e Administrador da clínica em Configurações › Pessoas. Cada passo já vem com esses grupos marcados." %}</p>
 <form method="post" class="card mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
 {% include "med_patients/_setup_actions.html" %}
 {% endblock %}

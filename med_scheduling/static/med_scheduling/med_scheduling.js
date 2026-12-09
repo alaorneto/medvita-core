@@ -102,16 +102,18 @@ for (const group of document.querySelectorAll("[data-period-lines]")) {
 // each choice carries the words in data-submit-label, and the server writes them for a choice it already knows.
 // A fit-in with a time is booked at that time (#205): while "Encaixe" is ticked with a time typed, the
 // button says it (data-fit-in-label, "{time}" replaced), and goes back to the choice once it is not.
+// Only the words change (data-slot-text): the icon before them stays.
 for (const button of document.querySelectorAll("[data-slot-submit]")) {
   const form = button.form;
   if (!form) continue;
-  let chosen = button.dataset.slotLabel || button.textContent;
+  const words = button.querySelector("[data-slot-text]") || button;
+  let chosen = button.dataset.slotLabel || words.textContent;
   const box = form.querySelector("[data-fit-in-toggle]");
   const time = form.querySelector('input[name="fit_in_time"]');
   const fitIn = button.dataset.fitInLabel || "";
   const say = () => {
     const typed = box && box.checked && time && time.value && fitIn;
-    button.textContent = typed ? fitIn.replace("{time}", time.value) : chosen;
+    words.textContent = typed ? fitIn.replace("{time}", time.value) : chosen;
   };
   form.addEventListener("change", event => {
     const choice = event.target;

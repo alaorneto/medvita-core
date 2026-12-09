@@ -24,6 +24,6 @@
 <div class="filter-bar" data-enter-action><div class="field"><label for="{{ form.query.id_for_label }}">{{ form.query.label }}</label>{{ form.query }}<p class="helptext" id="query-hint" data-script-hides>{% translate "Use o botão Buscar: Enter salva os valores." %}</p>{{ form.query.errors }}</div><div class="filter-actions"><button type="submit" name="action" value="search" class="btn btn-secondary">{% med_action_icon "search" "size-4" %}{% translate "Buscar" %}</button></div></div>
 {% if found_none %}<p class="message info mt-3" role="status" data-found-none>{% translate "Nenhum marcador encontrado." %}</p>{% elif searched %}<p class="helptext mt-3">{% translate "Os marcadores encontrados entram como linhas novas na tabela de valores; só os preenchidos são lançados." %}</p>{% endif %}
 </section>
-<div class="form-actions editor-actions"><button type="submit" name="action" value="confirm" class="btn btn-primary">{% med_icon "diagnosis" "size-4" %}{% translate "Revisar e confirmar" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% translate "Salvar rascunho" %}</button></div>
+<div class="form-actions editor-actions"><button type="submit" name="action" value="confirm" class="btn btn-primary">{% med_icon "diagnosis" "size-4" %}{% translate "Revisar e confirmar" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% med_action_icon "check" "size-4" %}{% translate "Salvar rascunho" %}</button></div>
 </form>
 {% endblock %}

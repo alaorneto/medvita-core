@@ -5,6 +5,6 @@
 {% block body %}{% if practice %}<section class="card mb-6" aria-labelledby="done-heading"><h2 id="done-heading">{{ practice.name }}</h2><p>{% translate "O consultório está criado. Os dados dele mudam depois em Configurações › Agenda médica." %}</p></section>
 {% else %}<form method="post" class="card mb-6">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_scheduling/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar e continuar" %}</button></div></form>{% endif %}
 {% include "med_patients/_setup_actions.html" %}
 {% endblock %}

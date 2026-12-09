@@ -12,5 +12,5 @@
 <div class="form-stack">{% include "med_scheduling/_field.html" with field=form.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=form.capacity %}</div></div>
 {% if form.kinds.field.choices %}{% include "med_scheduling/_boxes.html" with field=form.kinds %}{% endif %}
 <div class="form-stack">{% include "med_scheduling/_field.html" with field=form.valid_from %}{% include "med_scheduling/_field.html" with field=form.valid_until %}</div>
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Adicionar à grade" %}</button><a class="btn btn-secondary" href="{{ back }}">{% translate "Cancelar" %}</a></div></form></section>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Adicionar à grade" %}</button><a class="btn btn-secondary" href="{{ back }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form></section>
 {% endblock %}

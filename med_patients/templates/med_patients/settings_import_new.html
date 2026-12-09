@@ -1,8 +1,8 @@
-{% extends "med_patients/patients_settings_page.html" %}{% load i18n %}{% block title %}{% translate "Nova importação" %} · {{ site_name }}{% endblock %}
+{% extends "med_patients/patients_settings_page.html" %}{% load i18n med_icons %}{% block title %}{% translate "Nova importação" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "Nova importação" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "Envie o arquivo; depois escolha qual coluna vai para cada campo e confira as linhas antes de importar." %}</p>{% endblock %}
 {% block body %}
 <form method="post" enctype="multipart/form-data" class="card">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Enviar e mapear colunas" %}</button><a class="btn btn-secondary" href="{% url 'med_patients:settings-imports' organization_id %}">{% translate "Cancelar" %}</a></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "arrow-up-tray" "size-4" %}{% translate "Enviar e mapear colunas" %}</button><a class="btn btn-secondary" href="{% url 'med_patients:settings-imports' organization_id %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

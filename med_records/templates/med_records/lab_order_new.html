@@ -4,5 +4,5 @@
 {% translate "Pedir exames" as page_heading %}{% translate "Escolha painéis e marcadores do catálogo de exames no rascunho do pedido; emitido, o pedido vira um documento do prontuário." as page_description %}{% include "med_records/_chart_page_header.html" %}
 {% if error %}{% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível começar o pedido") extra_class="mb-4" %}{% endif %}
 <form method="post" class="card max-w-3xl">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "diagnosis" "size-4" %}{% translate "Começar o pedido" %}</button><a class="btn btn-ghost" href="{{ back_url }}">{% translate "Cancelar" %}</a></div></form>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_icon "diagnosis" "size-4" %}{% translate "Começar o pedido" %}</button><a class="btn btn-ghost" href="{{ back_url }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
 {% endblock %}

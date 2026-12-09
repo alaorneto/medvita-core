@@ -460,7 +460,11 @@ def test_the_reception_runs_the_queue_of_today(ready, subtests):
         assert waiting() == [(2, True), (1, False)]
     with subtests.test("who arrives without a booking is booked and numbered in one step"):
         html = assert_safe(client.get(reception))
-        link = re.search(r'href="([^"]+)">Chegou agora', html).group(1).replace("&amp;", "&")
+        link = (
+            re.search(r'href="([^"]+)">(?:<svg\b[^>]*>(?:(?!</svg>).)*</svg>)?Chegou agora', html, re.S)
+            .group(1)
+            .replace("&amp;", "&")
+        )
         asked = {name: values[0] for name, values in parse_qs(urlsplit(link).query).items()}
         assert asked == {
             "schedule": str(ready.schedule.sysid),
