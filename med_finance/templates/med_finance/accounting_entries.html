@@ -3,7 +3,7 @@
 {% block content %}
 <article class="print-page">
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Contabilidade" %}</p><h1>{% translate "Lançamentos" %}</h1><p class="page-description">{% if has_results %}{% blocktranslate with name=book.name start=start|moment:"date" end=end|moment:"date" %}{{ name }} · de {{ start }} a {{ end }}.{% endblocktranslate %}{% else %}{% translate "Escolha um período de até 366 dias." %}{% endif %}</p></div>
-<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if has_results %}<button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if has_results %}<button type="button" class="btn btn-secondary" data-print hidden>{% med_icon "documents" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
 {% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
 {% with current="accounting" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
 {% include "med_finance/_accounting_nav.html" %}

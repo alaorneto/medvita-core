@@ -12,17 +12,15 @@ from applications.med_records.service_api import RecordsService
 from skeleton.access.models import AccessGroup, TablePermission
 from skeleton.service_api import Forbidden, NotFound
 from skeleton.service_api.access import AccessService
-from skeleton.system.applications import configure_application
-from skeleton.testing.applications import activation_revision
 from skeleton.testing.people import make_organization, make_person
 from skeleton.testing.service_api import acting_as
 
 from .journey import new_patient, set_up
-from .support import APPS
 
 REGISTRY = "med_patients.patientregistry"
 PRACTICE, SCHEDULE = "med_scheduling.practice", "med_scheduling.schedule"
 ARCHIVE = "med_records.archive"
+SUITE = "io.medvita.core"
 DESK, PRICES = "med_finance.cashdesk", "med_finance.pricelist"
 PAYABLES = "med_finance.payablewallet"
 RW, R = ("read", "update"), ("read",)
@@ -62,10 +60,11 @@ def permissions(profile_id):
     )
 
 
-def switch(admin, app_label, enabled):
-    configure_application(
-        app_label, user=admin, enabled=enabled, configuration={}, revision=activation_revision(app_label)
-    )
+def switch_suite(admin, enabled):
+    """The four apps form the suite: they come on and go off together (skeleton#1150)."""
+    from skeleton.system.suites import configure_suite, suite_state
+
+    configure_suite(SUITE, user=admin, enabled=enabled, revision=suite_state(SUITE)["revision"])
 
 
 @pytest.fixture
@@ -80,8 +79,7 @@ def test_activating_the_apps_creates_the_profile_groups_with_their_permissions(n
     organization, admin = new_clinic
     with acting_as(admin, organization, source="test:profiles") as actor:
         assert not AccessGroup.objects.filter(profile_id__isnull=False).exists()
-        for label in APPS:
-            switch(actor, label, True)
+        switch_suite(actor, True)
         groups = {group.profile_id: group for group in AccessGroup.objects.filter(profile_id__isnull=False)}
         assert set(groups) == set(EXPECTED)
         for profile_id, (name, tables) in EXPECTED.items():
@@ -91,18 +89,17 @@ def test_activating_the_apps_creates_the_profile_groups_with_their_permissions(n
                 assert AccessService().profile_group(actor=actor, profile_id=profile_id).sysid == groups[profile_id].pk
 
 
-def test_turning_the_records_off_takes_the_chart_from_the_profiles(new_clinic):
+def test_turning_the_suite_off_empties_the_profiles_and_keeps_the_groups(new_clinic):
     organization, admin = new_clinic
     with acting_as(admin, organization, source="test:profiles") as actor:
-        for label in APPS:
-            switch(actor, label, True)
+        switch_suite(actor, True)
         groups = set(AccessGroup.objects.filter(profile_id__isnull=False).values_list("pk", flat=True))
-        switch(actor, "med_records", False)
-        for profile_id, (_name, tables) in EXPECTED.items():
-            assert permissions(profile_id) == pairs({table: tables[table] for table in tables if table != ARCHIVE})
+        switch_suite(actor, False)
+        for profile_id in EXPECTED:
+            assert permissions(profile_id) == []
         # The groups and their people stay for a reactivation.
         assert set(AccessGroup.objects.filter(profile_id__isnull=False).values_list("pk", flat=True)) == groups
-        switch(actor, "med_records", True)
+        switch_suite(actor, True)
         for profile_id, (_name, tables) in EXPECTED.items():
             assert permissions(profile_id) == pairs(tables)
 

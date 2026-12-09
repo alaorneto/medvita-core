@@ -90,17 +90,33 @@ class Clinic:
 
     @contextmanager
     def app_disabled(self, app_label: str, organization: Any | None = None):
-        """Disable ``app_label`` (and the apps that depend on it) in ``organization``, A by default; enable after."""
+        """Disable ``app_label`` (and the apps that depend on it) in ``organization``, A by default; enable after.
+
+        Since core v0.22.0 the suite is registered in the tests too (skeleton#1192): a member of the
+        suite goes off only with the whole suite, and an app outside it that depends on a member
+        (the reference app) goes off first and comes back after.
+        """
+        from skeleton.system.app_registry import dependent_app_labels
+        from skeleton.system.applications import application_state
         from skeleton.testing.service_api import _set_enabled, acting_as
 
         side = self.side(organization or self.org_a)
+        outside = []
+        if app_label in APPS:
+            dependents = {label for member in APPS for label in dependent_app_labels(member)} - set(APPS)
+            with acting_as(side.admin, side.organization, source="test:clinic-state"):
+                outside = sorted(label for label in dependents if application_state(label)["enabled"])
         with acting_as(side.admin, side.organization, source="test:clinic-disable"):
+            for label in outside:
+                _set_enabled(label, side.admin, enabled=False)
             _set_enabled(app_label, side.admin, enabled=False)
         try:
             yield
         finally:
             with acting_as(side.admin, side.organization, source="test:clinic-enable"):
                 _set_enabled(app_label, side.admin, enabled=True)
+                for label in reversed(outside):
+                    _set_enabled(label, side.admin, enabled=True)
 
     def shared_person(self, key: str, groups: tuple[str, ...]) -> Any:
         """A new person, member of A and of B, in the same profile groups of both (``groups`` by key).

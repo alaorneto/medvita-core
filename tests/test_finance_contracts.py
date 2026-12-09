@@ -10,7 +10,8 @@ from skeleton.testing.derived import assert_derived_access_contract
 from skeleton.testing.service_api import build_service_scenario
 
 NUMBERS = count(1)
-APPS = ("med_patients", "med_scheduling", "med_finance")
+# The suite comes on whole (skeleton#1150), so every member is offered.
+APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
 
 
 def _patient(organization, owner):

@@ -7,6 +7,7 @@ import pytest
 
 from skeleton.service_api import Conflict, Forbidden
 from skeleton.system.slots import contribute
+from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.slots import isolated_slots
 
 from ..extension import (
@@ -29,6 +30,10 @@ BASE = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 @pytest.fixture
 def ready(clinic):
     setup_registry(clinic)
+    # The contributions of an app turned off are the reference app's: the four apps of the suite only
+    # go off together (skeleton#1150).
+    open_app("med_example")
+    activate_app("med_example", clinic.org_a.pk)
     # Without the contributions the installed apps registered, in the registries and in the slots (#175);
     # the tabs and panels of another app are its slot contributions, as the deprecated registries make them (#178).
     with isolated_registries(empty=True), isolated_slots(keep_existing=False):
@@ -81,8 +86,8 @@ def test_failing_and_disabled_providers(ready, caplog):
         raise RuntimeError("boom")
 
     TIMELINE_PROVIDERS.add("med_patients.broken", broken, caller=None)
-    TIMELINE_PROVIDERS.add("med_scheduling.other", make_provider("med_scheduling.other", [2]), caller=None)
-    with caplog.at_level(logging.WARNING), ready.app_disabled("med_scheduling"):
+    TIMELINE_PROVIDERS.add("med_example.other", make_provider("med_example.other", [2]), caller=None)
+    with caplog.at_level(logging.WARNING), ready.app_disabled("med_example"):
         with ready.as_user(ready.a.reception) as actor:
             page = PatientService().timeline(actor=actor, patient_id=patient.sysid)
     assert [item.source for item in page.items] == ["med_patients.ok"]
@@ -94,7 +99,7 @@ def test_failing_and_disabled_providers(ready, caplog):
 
 def test_sections_and_setup_steps_follow_active_apps(ready):
     contribute(section_contribution(PatientSection("med_patients.x", "Própria", "a:b", order=50)))
-    contribute(section_contribution(PatientSection("med_scheduling.y", "Agenda", "c:d", order=10)))
+    contribute(section_contribution(PatientSection("med_example.y", "Agenda", "c:d", order=10)))
     SETUP_STEPS.add("med_patients.s", SetupStep("med_patients.s", "Passo", "a:b", lambda **kw: True), caller=None)
 
     def explode(**kwargs):
@@ -103,12 +108,12 @@ def test_sections_and_setup_steps_follow_active_apps(ready):
     SETUP_STEPS.add("med_patients.t", SetupStep("med_patients.t", "Quebrado", "a:b", explode, order=200), caller=None)
     with ready.as_user(ready.a.reception) as actor:
         assert [row.code for row in PatientService().patient_sections(actor=actor)] == [
-            "med_scheduling.y",
+            "med_example.y",
             "med_patients.x",
         ]
         with pytest.raises(Forbidden):
             PatientService().setup_steps(actor=actor)
-    with ready.app_disabled("med_scheduling"), ready.as_user(ready.a.reception) as actor:
+    with ready.app_disabled("med_example"), ready.as_user(ready.a.reception) as actor:
         assert [row.code for row in PatientService().patient_sections(actor=actor)] == ["med_patients.x"]
     with ready.as_user(ready.a.admin) as admin:
         steps = PatientService().setup_steps(actor=admin)
@@ -146,7 +151,7 @@ def test_summary_panels_follow_active_apps_and_hide_what_fails(ready, caplog):
 
     for panel in (
         SummaryPanel("med_patients.own", "Própria", template, order=50, context=lambda **kw: {"coverage": None}),
-        SummaryPanel("med_scheduling.first", "Primeira", template, order=10),
+        SummaryPanel("med_example.first", "Primeira", template, order=10),
         SummaryPanel("med_patients.hidden", "Escondida", template, visible=lambda **kw: False),
         SummaryPanel("med_patients.blind", "Cega", template, visible=explode),
         SummaryPanel("med_patients.broken", "Quebrada", template, order=60, context=explode),
@@ -157,7 +162,7 @@ def test_summary_panels_follow_active_apps_and_hide_what_fails(ready, caplog):
     with caplog.at_level(logging.WARNING), ready.as_user(ready.a.reception) as actor:
         rows = PatientService().summary_panels(actor=actor, patient_id=patient.sysid)
         assert [row.code for row in rows] == [
-            "med_scheduling.first",
+            "med_example.first",
             "med_patients.own",
             "med_patients.broken",
             "med_patients.bad",
@@ -168,7 +173,7 @@ def test_summary_panels_follow_active_apps_and_hide_what_fails(ready, caplog):
             row.code: summary_panel_context(actor=actor, patient_id=patient.sysid, code=row.code) for row in rows
         }
     assert contexts == {
-        "med_scheduling.first": {},
+        "med_example.first": {},
         "med_patients.own": {"coverage": None},
         "med_patients.broken": None,
         "med_patients.bad": None,
@@ -177,10 +182,10 @@ def test_summary_panels_follow_active_apps_and_hide_what_fails(ready, caplog):
     logged = " ".join(f"{record.getMessage()} {record.__dict__}" for record in caplog.records)
     assert "med_patients.broken" in logged and "med_patients.bad" in logged and "med_patients.blind" in logged
     assert "Nome Que" not in logged
-    with ready.app_disabled("med_scheduling"), ready.as_user(ready.a.reception) as actor:
+    with ready.app_disabled("med_example"), ready.as_user(ready.a.reception) as actor:
         rows = PatientService().summary_panels(actor=actor, patient_id=patient.sysid)
-        assert "med_scheduling.first" not in [row.code for row in rows]
-        assert summary_panel_context(actor=actor, patient_id=patient.sysid, code="med_scheduling.first") is None
+        assert "med_example.first" not in [row.code for row in rows]
+        assert summary_panel_context(actor=actor, patient_id=patient.sysid, code="med_example.first") is None
 
 
 def test_the_summary_page_survives_a_panel_whose_template_fails(ready):

@@ -28,7 +28,8 @@ def service():
 
 @pytest.mark.parametrize("model", [PatientGuardian, PatientCoverage])
 def test_rows_follow_the_registry(skeleton_db, model):
-    open_app("med_patients")
+    for label in ("med_patients", "med_scheduling", "med_records", "med_finance"):
+        open_app(label)
     scenario = build_service_scenario(model, slug=f"rows-{model._meta.model_name}")
     numbers = count(1)
 
