@@ -6,6 +6,7 @@ waitlist) run there once the app checked the patient's link.
 """
 
 from datetime import date, timedelta
+from uuid import uuid4
 
 import pytest
 
@@ -15,7 +16,7 @@ from skeleton.testing.events import capture_events
 from ..service_api import SchedulingService
 from .booking import at, book, prepare
 from .helpers import new_patient, on_the_day
-from .test_reschedule_and_waitlist import other_schedule, wait
+from .test_reschedule_and_waitlist import client_for, other_schedule, url, wait
 
 
 @pytest.fixture
@@ -63,6 +64,9 @@ def test_the_notice_reads_when_where_and_with_whom(ready, subtests):
     with subtests.test("another organization"), ready.as_system(ready.b.organization) as actor:
         with pytest.raises(NotFound):
             service().appointment_notice(actor=actor, appointment_id=appointment.sysid)
+    with subtests.test("an appointment that does not exist"), ready.as_system() as actor:
+        with pytest.raises(NotFound):
+            service().appointment_notice(actor=actor, appointment_id=uuid4())
 
 
 def test_a_discreet_kind_leaves_its_name_out_of_the_notice(ready):
@@ -96,6 +100,8 @@ def test_the_patient_confirms_by_the_message(ready):
     found = detail(ready, appointment.sysid)
     assert (found.confirmed_via, found.confirmed_by_id) == ("patient_link", None)
     assert found.confirmed_at is not None
+    page = client_for(ready.a.reception).get(url(ready, "appointment", appointment.sysid))
+    assert page.status_code == 200 and "pelo paciente, pela mensagem" in page.content.decode()
 
 
 def test_the_patient_cancels_by_the_message_once(ready):
@@ -259,6 +265,12 @@ def test_the_first_who_accepts_takes_the_time(ready):
         taken = service().waitlist(actor=actor, status="booked").items
     assert first.sysid in waiting
     assert [(row.sysid, row.booked_appointment_id) for row in taken] == [(second.sysid, booked.sysid)]
+    # The entry already booked takes no other time.
+    other_slot = cancelled_slot(ready, 10)
+    with ready.as_system() as actor, pytest.raises(Conflict):
+        service().book_from_waitlist_by_patient(
+            actor=actor, entry_id=second.sysid, schedule_id=ready.schedule.sysid, starts_at=other_slot.starts_at
+        )
 
 
 def test_an_entry_expired_of_another_schedule_or_a_person_is_refused(ready, subtests):
