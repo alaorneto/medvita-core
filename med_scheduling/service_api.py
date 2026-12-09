@@ -5318,7 +5318,10 @@ class SchedulingService(ServiceAPI):
         sysid = uuid.uuid5(uuid.NAMESPACE_URL, f"med-scheduling:waitlist-offer:{organization}:{entry.pk}")
         existing = Appointment.objects.filter(pk=sysid).first()
         if existing is not None:
-            return appointment_info(existing)
+            # The same acceptance again gets the same appointment; another time is refused.
+            if existing.schedule_id == schedule.pk and existing.starts_at == starts_at:
+                return appointment_info(existing)
+            raise Conflict("invalid_transition", gettext("Esta entrada não está mais na lista de espera."))
         if entry.status != WaitlistEntry.Status.WAITING:
             raise Conflict("invalid_transition", gettext("Esta entrada não está mais na lista de espera."))
         kind = entry.appointment_type
