@@ -480,6 +480,14 @@ class TypeForm(forms.Form):
             "O paciente marca este tipo pelo portal, nas agendas publicadas. Tipo que exige sala não é oferecido."
         ),
     )
+    discreet = forms.BooleanField(
+        label=_("Tipo discreto"),
+        required=False,
+        help_text=_(
+            "O nome do tipo não aparece nas mensagens ao paciente. Use quando ele revela algo da saúde, "
+            "como uma especialidade."
+        ),
+    )
 
     sections = (
         (_("Identificação"), (("code", 4), ("name", 8))),
@@ -493,6 +501,7 @@ class TypeForm(forms.Form):
                 ("payment_kind", 12),
                 ("requires_room", 6),
                 ("online_booking", 6),
+                ("discreet", 12),
             ),
         ),
     )
@@ -521,7 +530,19 @@ class OnlineBookingForm(forms.Form):
         help_text=_("Até quantos dias à frente; nunca além do horizonte de marcação da agenda."),
     )
 
-    sections = ((_("Agendamento online"), (("enabled", 12), ("min_notice_hours", 6), ("horizon_days", 6))),)
+    offer_waitlist = forms.BooleanField(
+        label=_("Oferecer vagas canceladas à lista de espera"),
+        required=False,
+        help_text=_(
+            "Quando uma consulta desta agenda é cancelada, quem espera recebe a vaga por mensagem e o primeiro "
+            "que aceitar fica com ela, sem passar pela recepção."
+        ),
+    )
+
+    sections = (
+        (_("Agendamento online"), (("enabled", 12), ("min_notice_hours", 6), ("horizon_days", 6))),
+        (_("Lista de espera"), (("offer_waitlist", 12),)),
+    )
 
 
 class TypeEditForm(TypeForm):

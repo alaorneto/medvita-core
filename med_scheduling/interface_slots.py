@@ -9,6 +9,7 @@ not ``slots.py``: that one holds the free time slots of a schedule.)
 | Slot | Kind | Subject | Where |
 |---|---|---|---|
 | ``med_scheduling.appointment_actions`` | action | ``appointment_id`` | Appointment page toolbar; the reception board row of an appointment that arrived, is in progress or is over |
+| ``med_scheduling.appointment_panels`` | panel | ``appointment_id`` | Appointment page, below the details (#302); drawn by the core |
 
 The subject is only the appointment's ``sysid``. A contribution says in which states of the
 appointment it fits through ``visible(*, actor, appointment_id)``, reading the state by
@@ -40,6 +41,7 @@ from skeleton.system.slots import Slot, SlotContribution
 logger = logging.getLogger(__name__)
 
 APPOINTMENT_ACTIONS = "med_scheduling.appointment_actions"
+APPOINTMENT_PANELS = "med_scheduling.appointment_panels"
 
 SLOTS = (
     Slot(
@@ -54,6 +56,19 @@ SLOTS = (
         ),
         audience="member",
         limit=6,
+    ),
+    # Panels about the appointment (#302): the state of a reminder, a confirmation, a payment of
+    # another app. The core draws them (``{% render_slot %}``) with the subject only; each ``context``
+    # authorizes through a service, as the actions do.
+    Slot(
+        name=APPOINTMENT_PANELS,
+        owner_app="med_scheduling",
+        kind="panel",
+        subject=("appointment_id",),
+        label=gettext_lazy("Painéis da consulta"),
+        description=gettext_lazy("Painéis de outras apps na página da consulta, abaixo dos dados da consulta."),
+        audience="member",
+        limit=4,
     ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}

@@ -6,7 +6,7 @@ Regras do núcleo: `AGENTS.md` do Skeleton (link no [`AGENTS.md` da raiz](../AGE
 
 Configuração do consultório (profissionais, salas, tipos de atendimento), grade de horários com períodos de hora marcada e de ordem de chegada, bloqueios, consultas com situação, encaixe, fila de chegada, lista de espera e recepção. Projeta as consultas no `skeleton_calendar`.
 
-**Não faz:** dado clínico, valores (só guarda o `billing_code` opaco que o financeiro resolve), agendamento online pelo paciente, lembretes.
+**Não faz:** dado clínico, valores (só guarda o `billing_code` opaco que o financeiro resolve), agendamento online pelo paciente, lembretes. O envio de avisos é de outra app; esta só dá o que eles leem e registra a resposta do paciente (#293).
 
 ## Tabelas
 
@@ -16,8 +16,9 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 
 ## Serviços e pontos de extensão
 
-- Oferece `SchedulingService`, o encaixe `med_scheduling.appointment_actions` (`interface_slots.py`; `slots.py` é a conta dos horários livres) e, depreciado até a 0.5.0, `register_appointment_action`, que contribui nele (#178).
-- Publica `appointment_booked`, `_rescheduled`, `_confirmed`, `_arrived`, `_arrival_undone`, `_started`, `_completed`, `_no_show`, `_cancelled` e `_modality_changed`.
+- Oferece `SchedulingService`, os encaixes `med_scheduling.appointment_actions` e `med_scheduling.appointment_panels` (`interface_slots.py`; `slots.py` é a conta dos horários livres) e, depreciado até a 0.5.0, `register_appointment_action`, que contribui nele (#178).
+- Publica `appointment_booked`, `_rescheduled`, `_confirmed`, `_arrived`, `_arrival_undone`, `_started`, `_completed`, `_no_show`, `_cancelled`, `_modality_changed` e `return_requested`.
+- Os métodos `allow_system` (#293) só aceitam `actor=None` dentro de `system_context` (job ou consumidor de outra app); os "pelo paciente" e as listas recusam uma pessoa. Nenhum deles devolve observação, prioridade ou dado clínico.
 - Consome `PatientService` e o `CalendarService` do núcleo.
 - Contribui para a página do paciente (aba, linha do tempo, relatório do titular) e para a lista de configuração, em `integration.py`.
 - Superfícies: páginas em `views.py` e API REST em `api.py`; nenhuma consulta modelo, só os serviços.
@@ -30,7 +31,8 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 3. O evento projetado no calendário nunca leva nome, telefone ou observação do paciente.
 4. O acesso de uma agenda e o do calendário dela mudam juntos, só por `set_schedule_access`.
 5. A observação da recepção só sai no detalhe de uma consulta; nunca em lista, evento, notificação, linha do tempo ou log.
-6. A lista de espera é do grupo de gestão do consultório; ninguém é marcado a partir dela sem decisão da recepção.
+6. A lista de espera é do grupo de gestão do consultório; ninguém é marcado a partir dela sem decisão da recepção. A decisão pode ser tomada uma vez, na agenda: com `offer_waitlist` ligada (desligada por padrão), a vaga cancelada é oferecida a quem espera e o primeiro que aceitar pelo link é marcado (`book_from_waitlist_by_patient`, `booked_via="patient_link"`).
+6a. Confirma ou cancela uma consulta quem escreve na agenda, ou o próprio paciente pela mensagem (`confirm_by_patient`, `cancel_by_patient`), que grava a origem `patient_link` em vez de uma pessoa e só vale para o horário que a mensagem mostrou, antes de a consulta começar.
 7. A agenda sem linha em `ScheduleAppointmentType` atende todos os tipos ativos; com linhas, só os listados. Toda marcação passa por essa conferência (`_type_duration`), inclusive encaixe, lista de espera e remarcação para outra agenda.
 8. A duração de uma marcação é a informada, depois a da agenda para o tipo, depois a do tipo. A consulta guarda a cópia da forma de pagamento e do código de cobrança do tipo: mudar o tipo não muda consulta marcada.
 9. Grade e tipos da agenda usam a revisão da agenda como CAS; quem troca um deles dá revisão nova à agenda.

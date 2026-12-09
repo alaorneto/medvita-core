@@ -103,6 +103,7 @@ def register_practice_tables() -> None:
                 "is_active",
                 "modality",
                 "online_booking",
+                "discreet",
             ),
             write_fields=(),
             sensitive_fields=(),
@@ -140,6 +141,7 @@ def register_schedule_tables() -> None:
                 "online_booking",
                 "online_min_notice_hours",
                 "online_horizon_days",
+                "offer_waitlist",
             ),
             write_fields=(),
             sensitive_fields=(),
@@ -238,6 +240,14 @@ APPOINTMENT_PAYLOAD = (
     "mode",
     "modality",
 )
+# Version 2 of these two (#296, #297), additive: who confirmed or cancelled, why it was cancelled and,
+# moved to another schedule, the new appointment. A consumer of version 1 reads what it always read.
+EVENT_PAYLOAD_V2 = {
+    "confirmed": (*APPOINTMENT_PAYLOAD, "confirmed_via"),
+    "cancelled": (*APPOINTMENT_PAYLOAD, "cancel_reason", "cancelled_via", "rescheduled_to"),
+}
+RETURN_EVENT = "med_scheduling.return_requested"
+RETURN_PAYLOAD = ("schedule", "origin", "patient", "appointment_type", "target_date", "status")
 
 
 def register_appointments() -> None:
@@ -283,6 +293,10 @@ def register_appointments() -> None:
                 "modality",
                 "booked_online",
                 "coverage_id",
+                "rescheduled_to",
+                "confirmed_via",
+                "cancelled_via",
+                "booked_via",
             ),
             write_fields=(),
             # The priority mark lets one infer age, pregnancy or disability: it never leaves in an event.
@@ -312,8 +326,9 @@ def register_appointments() -> None:
             EventType(
                 code=f"{APP_LABEL}.appointment_{name}",
                 table_key="med_scheduling.appointment",
-                payload_fields=APPOINTMENT_PAYLOAD,
+                payload_fields=EVENT_PAYLOAD_V2.get(name, APPOINTMENT_PAYLOAD),
                 owner_app=APP_LABEL,
+                version=2 if name in EVENT_PAYLOAD_V2 else 1,
             )
         )
 
@@ -406,6 +421,7 @@ def register_waitlist() -> None:
 
 def register_returns() -> None:
     """The returns asked for at an appointment (#203): derived from the schedule; the note is sensitive."""
+    from skeleton.events.registry import EventType, register_event_type
     from skeleton.system.registry import TableSpec, register
 
     from .models import ReturnRequest
@@ -432,6 +448,15 @@ def register_returns() -> None:
             sensitive_fields=("note", "dismiss_reason"),
             expose_api=False,
             access_parent="schedule",
+        )
+    )
+    # A return asked for (#299): ids, the target date and the state; never the note to the desk.
+    register_event_type(
+        EventType(
+            code=RETURN_EVENT,
+            table_key="med_scheduling.returnrequest",
+            payload_fields=RETURN_PAYLOAD,
+            owner_app=APP_LABEL,
         )
     )
 

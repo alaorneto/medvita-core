@@ -3571,6 +3571,7 @@ def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UU
                 enabled=values["enabled"],
                 min_notice_hours=values["min_notice_hours"],
                 horizon_days=values["horizon_days"],
+                offer_waitlist=values["offer_waitlist"],
                 expected_revision=_revision(request),
             )
     except (NotFound, Forbidden):
@@ -3759,6 +3760,7 @@ def _schedule_page(
                     "enabled": schedule.online_booking,
                     "min_notice_hours": schedule.online_min_notice_hours,
                     "horizon_days": schedule.online_horizon_days,
+                    "offer_waitlist": schedule.offer_waitlist,
                 }
             ),
             online_kinds=[item["kind"] for item in taken if item["kind"].online_booking],
