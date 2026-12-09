@@ -414,6 +414,7 @@ CONTRACTS = {
     "med_example.signature": (encounter_subject, "reception"),
     "med_example.document": (document_subject, "reception"),
     "med_example.look": (appointment_subject, "reception"),
+    "med_example.appointment_notes": (appointment_subject, "reception"),
     "med_example.fiscal": (charge_subject, "doctor"),
     "med_example.receipt": (receipt_subject, "doctor"),
 }
@@ -626,3 +627,18 @@ def test_the_action_keeps_the_slot_contract_on_the_appointment_page(both, subtes
         assert failures
     with subtests.test("7. the form posts to the route with only the organization and the appointment's sysid"):
         assert _example_links(html(person), "action") == [route] and "?" not in route
+
+
+def test_the_panel_shows_on_the_appointment_page_to_who_reads_the_notes(both, subtests):
+    """#302: the core draws the panel after the appointment's data; the reception, refused by its context, sees none."""
+    clinic, person = both.clinic, both.person
+    appointment = appointment_subject(both, clinic.org_a)["appointment_id"]
+    page = reverse("med_scheduling:appointment", args=(clinic.org_a.pk, appointment))
+    with subtests.test("visible"):
+        response = _get(person, page)
+        assert response.status_code == 200 and 'class="example-panel"' in response.content.decode()
+    with subtests.test("hidden to the reception"):
+        response = _get(clinic.a.reception, page)
+        assert response.status_code == 200 and 'class="example-panel"' not in response.content.decode()
+    with subtests.test("hidden with the example app disabled"), clinic.app_disabled("med_example"):
+        assert 'class="example-panel"' not in _get(person, page).content.decode()

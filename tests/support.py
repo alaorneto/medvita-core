@@ -176,6 +176,18 @@ class Clinic:
         with acting_as(user, organization or self.org_a, source="test:clinic") as actor:
             yield actor
 
+    @contextmanager
+    def as_system(self, organization: Any | None = None):
+        """The context a job or an event consumer runs in (#293): no actor, the organization's tenant.
+
+        Yields ``None``, the actor the ``allow_system`` methods take there. The core kit has no
+        public helper for it; the app tests reach it only through the ``clinic`` fixture.
+        """
+        from skeleton.tenancy.context import system_context
+
+        with system_context(reason="test:clinic-job", organization_id=(organization or self.org_a).pk):
+            yield None
+
 
 def _identity(email: str) -> Any:
     from allauth.account.models import EmailAddress

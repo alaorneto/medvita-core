@@ -20,6 +20,7 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_records.encounter_panels`` | ``med_example.signature`` | panel |
 | ``med_records.document_panels`` | ``med_example.document`` | panel |
 | ``med_scheduling.appointment_actions`` | ``med_example.look`` | action (POST) |
+| ``med_scheduling.appointment_panels`` | ``med_example.appointment_notes`` | panel |
 | ``med_finance.charge_panels`` | ``med_example.fiscal`` | panel |
 | ``med_finance.receipt_panels`` | ``med_example.receipt`` | panel |
 """
@@ -131,6 +132,14 @@ def _look_fits(*, actor: Any, appointment_id: UUID) -> bool:
     return True
 
 
+def _appointment_notes(*, actor: Any, appointment_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Panel of the appointment (#302): the appointment read by the agenda, then the notes of its patient."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    detail = SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    return {"note_count": len(_notes(actor, detail.appointment.patient_id))}
+
+
 def _fiscal_situation(*, actor: Any, charge_id: UUID, request: Any = None) -> dict[str, Any]:
     """Panel of the charge: what the app would read from its own service, after the cash desk's read."""
     from applications.med_finance.service_api import FinanceService
@@ -209,6 +218,13 @@ def contributions() -> tuple[Any, ...]:
             visible=_look_fits,
             url_name="med_example:look",
             method="post",
+        ),
+        made(
+            "med_scheduling.appointment_panels",
+            "med_example.appointment_notes",
+            "Notas da consulta de exemplo",
+            context=_appointment_notes,
+            template="med_example/summary_panel.html",
         ),
         made(
             "med_finance.charge_panels",
