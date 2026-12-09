@@ -2,11 +2,11 @@
 
 from skeleton.service_api.inspection import app_slots
 
-from ...interface_slots import ACTION_ICONS, APPOINTMENT_ACTIONS
+from ...interface_slots import ACTION_ICONS, APPOINTMENT_ACTIONS, APPOINTMENT_PANELS
 
 
 def test_the_appointment_declares_its_actions_slot():
-    (slot,) = app_slots()["med_scheduling"].slots
+    slot = next(item for item in app_slots()["med_scheduling"].slots if item.name == APPOINTMENT_ACTIONS)
     assert APPOINTMENT_ACTIONS == "med_scheduling.appointment_actions" == slot.name
     assert (slot.owner_app, slot.kind, slot.subject, slot.audience, slot.limit) == (
         "med_scheduling",
@@ -14,6 +14,20 @@ def test_the_appointment_declares_its_actions_slot():
         ("appointment_id",),
         "member",
         6,
+    )
+    assert str(slot.label) and str(slot.description)
+
+
+def test_the_appointment_declares_its_panels_slot():
+    """#302: the panels of other apps on the appointment page, by the sysid only."""
+    slot = next(item for item in app_slots()["med_scheduling"].slots if item.name == APPOINTMENT_PANELS)
+    assert {item.name for item in app_slots()["med_scheduling"].slots} == {APPOINTMENT_ACTIONS, APPOINTMENT_PANELS}
+    assert (slot.owner_app, slot.kind, slot.subject, slot.audience, slot.limit) == (
+        "med_scheduling",
+        "panel",
+        ("appointment_id",),
+        "member",
+        4,
     )
     assert str(slot.label) and str(slot.description)
 
