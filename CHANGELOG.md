@@ -2,6 +2,44 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.10.0](https://github.com/alaorneto/medvita-core/compare/v0.9.0...v0.10.0) — 2026-12-09
+
+### Funcionalidades
+
+- Ler o contato do paciente para um aviso, em contexto de sistema ([#294](https://github.com/alaorneto/medvita-core/issues/294)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Ler o resumo da consulta para avisar o paciente e marcar tipos discretos ([#295](https://github.com/alaorneto/medvita-core/issues/295)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Confirmar e cancelar a consulta pelo paciente ([#296](https://github.com/alaorneto/medvita-core/issues/296)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Oferecer a vaga cancelada à lista de espera pelo paciente, quando a agenda permitir ([#298](https://github.com/alaorneto/medvita-core/issues/298)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Publicar o pedido de retorno e lê-lo em contexto de sistema ([#299](https://github.com/alaorneto/medvita-core/issues/299)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Registrar o aceite e a revogação de consentimento pelo paciente ([#300](https://github.com/alaorneto/medvita-core/issues/300)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Listar aniversariantes e pacientes inativos para avisos ([#301](https://github.com/alaorneto/medvita-core/issues/301)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+- Abrir um encaixe de painel na consulta ([#302](https://github.com/alaorneto/medvita-core/issues/302)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+
+### Melhorias
+
+- Redigir documentos no editor Markdown, em largura total ([#280](https://github.com/alaorneto/medvita-core/issues/280)) — PR [#286](https://github.com/alaorneto/medvita-core/pull/286)
+- Buscar CID-10 por partes de palavras com texto completo e trigram ([#284](https://github.com/alaorneto/medvita-core/issues/284)) — PR [#290](https://github.com/alaorneto/medvita-core/pull/290)
+- Dar a cada app da suíte um ícone próprio no menu do núcleo ([#279](https://github.com/alaorneto/medvita-core/issues/279)) — PR [#291](https://github.com/alaorneto/medvita-core/pull/291)
+- Usar ícones em todos os botões e abas das quatro apps ([#277](https://github.com/alaorneto/medvita-core/issues/277)) — PR [#289](https://github.com/alaorneto/medvita-core/pull/289)
+- Publicar o motivo do cancelamento e a nova consulta no evento de cancelamento ([#297](https://github.com/alaorneto/medvita-core/issues/297)) — PR [#304](https://github.com/alaorneto/medvita-core/pull/304)
+
+### Correções
+
+- Publicar o índice sem a suíte assinada enquanto houver agente anterior à 0.21 ([#268](https://github.com/alaorneto/medvita-core/issues/268)) — PR [#269](https://github.com/alaorneto/medvita-core/pull/269)
+- Voltar a suíte assinada ao índice: o agente 0.21 exige a suíte para mover as apps ([#271](https://github.com/alaorneto/medvita-core/issues/271)) — PR [#272](https://github.com/alaorneto/medvita-core/pull/272)
+- Igualar a altura dos painéis do Resumo do paciente ([#275](https://github.com/alaorneto/medvita-core/issues/275)) — PR [#276](https://github.com/alaorneto/medvita-core/pull/276)
+- Usar a largura inteira no cadastro do paciente ([#281](https://github.com/alaorneto/medvita-core/issues/281)) — PR [#285](https://github.com/alaorneto/medvita-core/pull/285)
+- Usar a largura inteira nas telas de configuração ([#282](https://github.com/alaorneto/medvita-core/issues/282)) — PR [#287](https://github.com/alaorneto/medvita-core/pull/287)
+
+### Documentação
+
+- Corrigir o caminho da seção 15 do guia: apps para a 0.8.1 antes do núcleo ([#273](https://github.com/alaorneto/medvita-core/issues/273)) — PR [#274](https://github.com/alaorneto/medvita-core/pull/274)
+
+### Manutenção
+
+- Conferir o orçamento de 300 ms nas telas das apps ([#278](https://github.com/alaorneto/medvita-core/issues/278)) — PR [#288](https://github.com/alaorneto/medvita-core/pull/288)
+- **deps:** bump anthropics/claude-code-action from 1.0.290 to 1.0.296 (PR [#303](https://github.com/alaorneto/medvita-core/pull/303))
+
 ## [0.9.0](https://github.com/alaorneto/medvita-core/compare/v0.8.0...v0.9.0) — 2026-12-07
 
 ### ⚠ Mudanças incompatíveis

@@ -9,8 +9,8 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.9.0,<0.10.0",
-    "io.medvita.scheduling": ">=0.9.0,<0.10.0"
+    "io.medvita.patients": ">=0.10.0,<0.11.0",
+    "io.medvita.scheduling": ">=0.10.0,<0.11.0"
   },
   "description": "Prontuário: arquivos clínicos, atendimentos selados, alergias, medicamentos e documentos simples.",
   "files": [],
@@ -106,5 +106,5 @@
     "urls": "applications.med_records.urls"
   },
   "suite": "io.medvita.core",
-  "version": "0.9.0"
+  "version": "0.10.0"
 }

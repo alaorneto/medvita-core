@@ -9,7 +9,7 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.9.0,<0.10.0",
+    "io.medvita.patients": ">=0.10.0,<0.11.0",
     "org.skeleton.calendar": ">=0.21.0,<0.22.0"
   },
   "description": "Agenda médica: consultório, profissionais, salas, grade de horários, consultas e lista de espera.",
@@ -165,5 +165,5 @@
     "urls": "applications.med_scheduling.urls"
   },
   "suite": "io.medvita.core",
-  "version": "0.9.0"
+  "version": "0.10.0"
 }
