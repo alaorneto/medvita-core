@@ -1,0 +1,252 @@
+"""Notices to the patient (#293): what a job or a consumer reads and records, with no actor.
+
+``clinic.as_system`` is the context a job or an event consumer of an app runs in: ``actor=None``
+in the organization's tenant. Each method decides there what may leave about the patient.
+"""
+
+from datetime import date
+
+import pytest
+
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.testing.events import capture_events
+
+from ..service_api import CONTACT_REASONS, GuardianInput, PatientService
+from .helpers import new_patient, setup_registry
+
+PURPOSE = "med_patients.contact"
+
+
+@pytest.fixture
+def ready(clinic):
+    setup_registry(clinic)
+    setup_registry(clinic, clinic.b)
+    return clinic
+
+
+def service():
+    return PatientService()
+
+
+def grant(clinic, patient, side=None):
+    side = side or clinic.a
+    with clinic.as_user(side.reception, side.organization) as actor:
+        return service().grant_consent(
+            actor=actor,
+            patient_id=patient.sysid,
+            purpose=PURPOSE,
+            collected_via="paper",
+            idempotency_key=f"grant-{patient.sysid}",
+        )
+
+
+def contact(clinic, patient, organization=None, purpose=PURPOSE):
+    with clinic.as_system(organization) as actor:
+        return service().contact_for(actor=actor, patient_id=patient.sysid, purpose=purpose)
+
+
+def test_contact_for_gives_the_preferred_channel_only_with_consent(ready):
+    """Acceptance (#294): without consent nothing leaves; with it, the preferred channel and its contact."""
+    patient = new_patient(
+        ready,
+        full_name="Maria Aparecida da Silva",
+        social_name="Cida Silva",
+        phone="61999990000",
+        email="cida@example.test",
+        contact_preference="whatsapp",
+    )
+    refused = contact(ready, patient)
+    assert (refused.allowed, refused.reason, refused.phone, refused.email, refused.first_name) == (
+        False,
+        "no_consent",
+        "",
+        "",
+        "",
+    )
+    grant(ready, patient)
+    found = contact(ready, patient)
+    assert (found.allowed, found.reason, found.channel, found.phone, found.email, found.first_name) == (
+        True,
+        "",
+        "whatsapp",
+        "61999990000",
+        "",
+        "Cida",
+    )
+
+
+def test_contact_for_by_email_and_without_a_contact_of_the_channel(ready):
+    by_email = new_patient(ready, full_name="Ana Souza", email="ana@example.test", contact_preference="email")
+    no_phone = new_patient(ready, full_name="Bia Souza", email="bia@example.test", contact_preference="phone")
+    nothing = new_patient(ready, full_name="Caio Souza", phone="61999990001", contact_preference="none")
+    for patient in (by_email, no_phone, nothing):
+        grant(ready, patient)
+    found = contact(ready, by_email)
+    assert (found.allowed, found.channel, found.email, found.phone) == (True, "email", "ana@example.test", "")
+    assert contact(ready, no_phone).reason == "no_channel"
+    assert contact(ready, nothing).reason == "no_channel"
+
+
+def test_contact_for_refuses_restricted_deceased_anonymized_and_minor_without_guardian(ready, subtests):
+    """Negative (#294): each reason of its own, with no contact."""
+    patients = {
+        reason: new_patient(ready, full_name=f"Paciente {reason}", phone="61999990002")
+        for reason in ("restricted", "deceased", "anonymized")
+    }
+    minor = new_patient(ready, full_name="Pedro Menor", phone="61999990003", birth_date=date(2020, 1, 1))
+    for patient in (*patients.values(), minor):
+        grant(ready, patient)
+    with ready.as_user(ready.a.admin) as admin:
+        service().restrict_processing(
+            actor=admin, patient_id=patients["restricted"].sysid, restricted=True, expected_revision=1
+        )
+        service().set_status(
+            actor=admin,
+            patient_id=patients["deceased"].sysid,
+            status="deceased",
+            deceased_on=date(2026, 1, 2),
+            expected_revision=1,
+        )
+        service().anonymize(actor=admin, patient_id=patients["anonymized"].sysid, expected_revision=1)
+    for reason, patient in patients.items():
+        with subtests.test(reason=reason):
+            found = contact(ready, patient)
+            assert (found.allowed, found.reason, found.phone, found.first_name) == (False, reason, "", "")
+    with subtests.test(reason="guardian_required"):
+        assert contact(ready, minor).reason == "guardian_required"
+        with ready.as_user(ready.a.reception) as actor:
+            service().add_guardian(
+                actor=actor,
+                patient_id=minor.sysid,
+                data=GuardianInput(name="Ana Menor", relationship="mother", is_legal_representative=True),
+            )
+        assert contact(ready, minor).allowed is True
+    assert set(CONTACT_REASONS) >= {*patients, "guardian_required", "no_consent", "no_channel"}
+
+
+def test_contact_for_refuses_an_unknown_purpose_and_another_organization(ready):
+    patient = new_patient(ready, phone="61999990004")
+    with pytest.raises(InvalidInput):
+        contact(ready, patient, purpose="med_patients.unknown")
+    with pytest.raises(NotFound):
+        contact(ready, patient, organization=ready.b.organization)
+
+
+def test_contact_for_with_an_actor_needs_the_read_of_the_patient(ready):
+    patient = new_patient(ready, phone="61999990005")
+    grant(ready, patient)
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().contact_for(actor=actor, patient_id=patient.sysid, purpose=PURPOSE).allowed is True
+    with ready.as_user(ready.b.reception, ready.b.organization) as actor, pytest.raises(NotFound):
+        service().contact_for(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+
+
+def test_the_patient_grants_and_revokes_by_link(ready):
+    """Acceptance (#300): collected by link, idempotent, shown in the history, and the next contact refused."""
+    patient = new_patient(ready, phone="61999990006")
+    with ready.as_system() as actor, capture_events() as events:
+        granted = service().grant_consent_by_patient(
+            actor=actor, patient_id=patient.sysid, purpose=PURPOSE, term_version="campanhas-v1"
+        )
+        again = service().grant_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+    assert granted.sysid == again.sysid and granted.collected_via == "link"
+    assert [dict(event.data)["status"] for event in events] == ["granted"]
+    assert contact(ready, patient).allowed is True
+    with ready.as_system() as actor:
+        revoked = service().revoke_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+        with pytest.raises(Conflict) as error:
+            service().revoke_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+    assert error.value.code == "not_granted"
+    assert revoked.status == "revoked" and revoked.revoked_at is not None
+    assert contact(ready, patient).reason == "no_consent"
+    with ready.as_user(ready.a.reception) as actor:
+        history = service().consents(actor=actor, patient_id=patient.sysid)
+    assert [(row.collected_via, row.status) for row in history] == [("link", "revoked")]
+
+
+def test_by_patient_methods_refuse_a_person_unknown_purpose_and_anonymized(ready, subtests):
+    patient = new_patient(ready, phone="61999990007")
+    with subtests.test("a person"), ready.as_user(ready.a.admin) as admin:
+        with pytest.raises(Forbidden):
+            service().grant_consent_by_patient(actor=admin, patient_id=patient.sysid, purpose=PURPOSE)
+        with pytest.raises(Forbidden):
+            service().revoke_consent_by_patient(actor=admin, patient_id=patient.sysid, purpose=PURPOSE)
+    with subtests.test("unknown purpose"), ready.as_system() as actor, pytest.raises(InvalidInput):
+        service().grant_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose="med_patients.nope")
+    with subtests.test("another organization"), ready.as_system(ready.b.organization) as actor:
+        with pytest.raises(NotFound):
+            service().grant_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+    with subtests.test("anonymized"):
+        with ready.as_user(ready.a.admin) as admin:
+            service().anonymize(actor=admin, patient_id=patient.sysid, expected_revision=1)
+        with ready.as_system() as actor:
+            with pytest.raises(Conflict) as error:
+                service().grant_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+            assert error.value.code == "anonymized"
+            with pytest.raises(Conflict) as error:
+                service().revoke_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+            assert error.value.code == "anonymized"
+
+
+def test_the_staff_never_records_a_consent_as_by_link(ready):
+    patient = new_patient(ready)
+    with ready.as_user(ready.a.reception) as actor, pytest.raises(InvalidInput):
+        service().grant_consent(
+            actor=actor, patient_id=patient.sysid, purpose=PURPOSE, collected_via="link", idempotency_key="link"
+        )
+
+
+def birthdays(clinic, month, day=None, year=2027, organization=None, cursor=None, page_size=100):
+    with clinic.as_system(organization) as actor:
+        return service().birthday_patients(
+            actor=actor, month=month, day=day, year=year, cursor=cursor, page_size=page_size
+        )
+
+
+def test_birthdays_by_day_and_month_and_the_29th_of_february(ready, subtests):
+    """Acceptance (#301): only ids; the 29th of February comes on the 28th of a common year."""
+    june = new_patient(ready, full_name="Joana Junho", birth_date=date(1990, 6, 15))
+    june_other = new_patient(ready, full_name="Jorge Junho", birth_date=date(1985, 6, 16))
+    leap = new_patient(ready, full_name="Lia Bissexta", birth_date=date(2000, 2, 29))
+    february = new_patient(ready, full_name="Fábio Fevereiro", birth_date=date(1970, 2, 28))
+    new_patient(ready, full_name="Sem Data")
+    with subtests.test("by day"):
+        assert birthdays(ready, 6, 15).items == (june.sysid,)
+    with subtests.test("the whole month"):
+        assert set(birthdays(ready, 6).items) == {june.sysid, june_other.sysid}
+    with subtests.test("29 February in a common year"):
+        assert set(birthdays(ready, 2, 28, year=2027).items) == {leap.sysid, february.sysid}
+    with subtests.test("in a leap year, on its own day"):
+        assert birthdays(ready, 2, 28, year=2028).items == (february.sysid,)
+        assert birthdays(ready, 2, 29, year=2028).items == (leap.sysid,)
+    with subtests.test("pages of at most 100"):
+        first = birthdays(ready, 6, page_size=1)
+        second = birthdays(ready, 6, page_size=1, cursor=first.next_cursor)
+        assert {*first.items, *second.items} == {june.sysid, june_other.sysid}
+        with pytest.raises(InvalidInput):
+            birthdays(ready, 6, page_size=101)
+    with subtests.test("another organization"):
+        assert birthdays(ready, 6, 15, organization=ready.b.organization).items == ()
+
+
+def test_birthdays_and_candidates_leave_out_who_a_notice_never_reaches(ready, subtests):
+    """Negative (#301): anonymized, deceased and restricted are out; a person cannot list."""
+    alive = new_patient(ready, full_name="Viva", birth_date=date(1990, 3, 10))
+    restricted = new_patient(ready, full_name="Restrita", birth_date=date(1990, 3, 10))
+    deceased = new_patient(ready, full_name="Falecida", birth_date=date(1990, 3, 10))
+    anonymized = new_patient(ready, full_name="Anônima", birth_date=date(1990, 3, 10))
+    with ready.as_user(ready.a.admin) as admin:
+        service().restrict_processing(actor=admin, patient_id=restricted.sysid, restricted=True, expected_revision=1)
+        service().set_status(
+            actor=admin, patient_id=deceased.sysid, status="deceased", deceased_on=date(2026, 1, 2), expected_revision=1
+        )
+        service().anonymize(actor=admin, patient_id=anonymized.sysid, expected_revision=1)
+        with pytest.raises(Forbidden):
+            service().birthday_patients(actor=admin, month=3)
+    with subtests.test("birthdays"):
+        assert birthdays(ready, 3, 10).items == (alive.sysid,)
+    with subtests.test("candidates"), ready.as_system() as actor:
+        ids = (anonymized.sysid, alive.sysid, restricted.sysid, deceased.sysid)
+        assert service().notice_candidates(actor=actor, patient_ids=ids) == (alive.sysid,)
+    with subtests.test("candidates of another organization"), ready.as_system(ready.b.organization) as actor:
+        assert service().notice_candidates(actor=actor, patient_ids=(alive.sysid,)) == ()

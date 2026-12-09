@@ -24,7 +24,7 @@
       "med_patients"
     ],
     "leaves": [
-      "0009_record_infrastructure"
+      "0010_consent_collected_by_link"
     ]
   },
   "name": "Pacientes",

@@ -43,6 +43,26 @@ def _caller_label() -> str | None:
     return None
 
 
+def _app_enabled(actor: Any, app: str) -> bool:
+    """Whether ``app`` is active in the organization: by the actor, or by the system context's tenant."""
+    if actor is None:
+        from django.core.exceptions import PermissionDenied
+
+        from skeleton.system.applications import require_application_enabled
+        from skeleton.tenancy.context import current_context
+
+        if not current_context().system:
+            return False
+        try:
+            require_application_enabled(app)
+        except PermissionDenied:
+            return False
+        return True
+    from skeleton.service_api.applications import ApplicationService
+
+    return ApplicationService().is_enabled(actor=actor, app_id=app)
+
+
 class Registry:
     """Contributions of the apps, by code; read back only for the apps active in the organization."""
 
@@ -66,16 +86,17 @@ class Registry:
         return tuple(sorted(self._items.items()))
 
     def active(self, actor: Any) -> tuple[tuple[str, Any], ...]:
-        """The contributions of apps active in the organization (the actor's context)."""
-        from skeleton.service_api.applications import ApplicationService
+        """The contributions of apps active in the organization (the actor's context).
 
-        service = ApplicationService()
+        With ``actor=None`` (a job or a consumer, in ``system_context``, #293) the activation is
+        read from the organization of the context.
+        """
         enabled: dict[str, bool] = {}
         result = []
         for code, value in self.all():
             app = code.split(".", 1)[0]
             if app not in enabled:
-                enabled[app] = service.is_enabled(actor=actor, app_id=app)
+                enabled[app] = _app_enabled(actor, app)
             if enabled[app]:
                 result.append((code, value))
         return tuple(result)

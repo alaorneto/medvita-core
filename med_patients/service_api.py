@@ -75,6 +75,8 @@ __all__ = [
     "GuardianInfo",
     "GuardianInput",
     "ImportStatus",
+    "CONTACT_REASONS",
+    "PatientContact",
     "PatientDataReport",
     "PatientHeader",
     "ReportSection",
@@ -415,6 +417,29 @@ def consent_info(row: Consent) -> ConsentInfo:
         row.evidence_note,
         row.revision,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PatientContact:
+    """How to reach a patient for a notice of one purpose (#294): the minimum, and only when allowed.
+
+    ``allowed`` is false with the reason in ``reason`` (``CONTACT_REASONS``), and then every
+    contact field is empty. When allowed, ``channel`` is the patient's preference (``phone``,
+    ``whatsapp`` or ``email``) and only the contact of that channel comes: ``phone`` for the first
+    two, ``email`` for the last. ``first_name`` is the first word of the name the patient goes by.
+    """
+
+    patient_id: UUID
+    allowed: bool
+    reason: str = ""
+    channel: str = ""
+    phone: str = ""
+    email: str = ""
+    first_name: str = ""
+
+
+# Why a notice cannot go to the patient (``PatientContact.reason``), in the order they are checked.
+CONTACT_REASONS = ("anonymized", "deceased", "restricted", "no_consent", "guardian_required", "no_channel")
 
 
 @dataclass(frozen=True, slots=True)
@@ -813,6 +838,34 @@ def _timeline_cursor(cursor: object) -> tuple[datetime | None, str]:
     if parsed.tzinfo is None:
         raise InvalidInput({"cursor": [gettext("Cursor inválido.")]})
     return parsed, source
+
+
+def _system_only(actor: Any) -> None:
+    """A method made for jobs and consumers (#293): a person never calls it, not even an admin."""
+    if actor is not None:
+        raise Forbidden(gettext("Operação só para tarefas do sistema."))
+
+
+def _patient_for_notice(actor: Any, patient_id: object, *, lock: bool = False) -> Patient:
+    """The patient a notice is about: readable by the actor, or alive in the system context's tenant."""
+    if actor is not None:
+        return _readable(actor, patient_id)
+    rows = Patient.objects.select_related("registry")
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    patient = rows.filter(pk=as_uuid(patient_id, field="patient_id")).first()
+    if patient is None:
+        raise NotFound()
+    return patient
+
+
+def _reachable(rows: Any) -> Any:
+    """The patients a notice may consider: active, not anonymized, not restricted (#301)."""
+    return rows.filter(status=Patient.Status.ACTIVE, anonymized_at__isnull=True, processing_restricted=False)
+
+
+def _pk(row: Any) -> UUID:
+    return row.pk
 
 
 def _require_privacy_manager(actor: Any, patient: Patient) -> None:
@@ -1577,7 +1630,8 @@ class PatientService(ServiceAPI):
         key = _key(idempotency_key)
         if purpose not in dict(CONSENT_PURPOSES.active(actor)):
             raise InvalidInput({"purpose": [gettext("Finalidade não registrada.")]})
-        if collected_via not in Consent.CollectedVia.values:
+        if collected_via not in Consent.CollectedVia.values or collected_via == Consent.CollectedVia.LINK:
+            # "link" is the patient's own (``grant_consent_by_patient``, #300).
             raise InvalidInput({"collected_via": [gettext("Escolha uma das opções.")]})
         if len(str(term_version)) > 40 or len(str(evidence_note)) > 2000:
             raise InvalidInput({"evidence_note": [gettext("Texto longo demais.")]})
@@ -1622,6 +1676,197 @@ class PatientService(ServiceAPI):
         _check_revision(row, expected_revision)
         if row.status == Consent.Status.REVOKED:
             raise Conflict("already_revoked")
+        row.status = Consent.Status.REVOKED
+        row.revoked_at = timezone.now()
+        row.save(update_fields={"status", "revoked_at"})
+        _publish_consent(actor, row)
+        return consent_info(row)
+
+    # ------------------------------------------------------------------ notices (#293)
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def contact_for(self, *, actor: Any, patient_id: UUID, purpose: str) -> PatientContact:
+        """Whether a notice of ``purpose`` may go to the patient, and by which channel and contact (#294).
+
+        The check is made here, every time: the patient alive in the registry (not anonymized nor
+        deceased), processing not restricted, a live consent for the purpose, a legal
+        representative for a minor and a contact for the preferred channel. Refused, the contact
+        fields come empty and ``reason`` says why (``CONTACT_REASONS``). Never the address, a
+        document nor anything clinical.
+        Autorização: leitura do cadastro do paciente; ``actor=None`` em ``system_context`` (um job
+        ou consumidor), com o paciente vivo na organização do contexto.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível; InvalidInput
+        para finalidade não registrada ou de app desativada.
+        Efeitos: nenhum.
+        """
+        from .extension import CONSENT_PURPOSES
+        from .services import needs_guardian
+
+        if not isinstance(purpose, str) or purpose not in dict(CONSENT_PURPOSES.active(actor)):
+            raise InvalidInput({"purpose": [gettext("Finalidade não registrada.")]})
+        patient = _patient_for_notice(actor, patient_id)
+
+        def refused(reason: str) -> PatientContact:
+            return PatientContact(patient.pk, False, reason)
+
+        if patient.anonymized_at is not None:
+            return refused("anonymized")
+        if patient.status == Patient.Status.DECEASED:
+            return refused("deceased")
+        if patient.processing_restricted:
+            return refused("restricted")
+        if not Consent.objects.filter(patient=patient, purpose=purpose, status=Consent.Status.GRANTED).exists():
+            return refused("no_consent")
+        if needs_guardian(patient, actor):
+            return refused("guardian_required")
+        channel = str(patient.contact_preference)
+        phone = patient.phone or patient.phone_secondary
+        email = patient.email
+        if channel in (Patient.ContactPreference.PHONE, Patient.ContactPreference.WHATSAPP) and phone:
+            email = ""
+        elif channel == Patient.ContactPreference.EMAIL and email:
+            phone = ""
+        else:
+            return refused("no_channel")
+        first = (patient.display_name.split() or [""])[0]
+        return PatientContact(patient.pk, True, "", channel, phone=phone, email=email, first_name=first)
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def notice_candidates(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[UUID, ...]:
+        """Of ``patient_ids``, the patients a notice may consider (#301): alive, active, not restricted.
+
+        Leaves out the patients deleted, anonymized, deceased, inactive or with processing
+        restricted, in the order given. Says nothing of consent or contact: that is ``contact_for``,
+        at the moment of each notice. For the lists of other apps (the inactive patients of the
+        schedule, for example), which cannot read the registry.
+        Autorização: leitura do cadastro; ``actor=None`` em ``system_context``.
+        Erros: InvalidInput para identificador inválido ou mais de 200.
+        Efeitos: nenhum.
+        """
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
+        wanted = [as_uuid(item, field="patient_ids") for item in patient_ids]
+        rows = Patient.objects.all() if actor is None else readable_patients(actor)
+        found = set(_reachable(rows).filter(pk__in=wanted).values_list("pk", flat=True))
+        return tuple(dict.fromkeys(pk for pk in wanted if pk in found))
+
+    @service_method(read_only=True, since="0.10.0", allow_system=True)
+    def birthday_patients(
+        self,
+        *,
+        actor: Any,
+        month: int,
+        day: int | None = None,
+        year: int | None = None,
+        cursor: str | None = None,
+        page_size: int = 100,
+    ) -> Page[UUID]:
+        """The ids of the patients born on ``day`` of ``month`` (the whole month without ``day``) (#301).
+
+        Only ids: the contact of each comes by ``contact_for``. In a year that is not a leap year
+        (``year``, by default the current one on the clinic's clock), the patients born on 29
+        February come on the 28th. Leaves out the anonymized, deceased, inactive and restricted.
+        Ordered by id, at most 100 a page.
+        Autorização: só em ``system_context`` (``actor=None``): é uma lista para avisos, não uma busca.
+        Erros: Forbidden com um ator; InvalidInput para mês, dia, ano, cursor ou página inválidos.
+        Efeitos: nenhum.
+        """
+        import calendar
+
+        from django.db.models import Q
+
+        from .clock import clinic_today
+
+        _system_only(actor)
+        if type(month) is not int or not 1 <= month <= 12:
+            raise InvalidInput({"month": [gettext("Use um mês de 1 a 12.")]})
+        if year is None:
+            year = clinic_today(actor=actor).year
+        if type(year) is not int or not 1900 <= year <= 2200:
+            raise InvalidInput({"year": [gettext("Ano inválido.")]})
+        if type(page_size) is not int or not 1 <= page_size <= 100:
+            raise InvalidInput({"page_size": [gettext("Use de 1 a 100 por página.")]})
+        rows = _reachable(Patient.objects.all()).filter(birth_date__month=month)
+        if day is not None:
+            if type(day) is not int or not 1 <= day <= calendar.monthrange(2000, month)[1]:
+                raise InvalidInput({"day": [gettext("Dia inválido para o mês.")]})
+            born = Q(birth_date__day=day)
+            if month == 2 and day == 28 and not calendar.isleap(year):
+                born |= Q(birth_date__day=29)
+            rows = rows.filter(born)
+        return paginate(rows, convert=_pk, cursor=cursor, page_size=page_size, key=("sysid",))
+
+    @service_method(read_only=False, since="0.10.0", allow_system=True)
+    def grant_consent_by_patient(
+        self, *, actor: Any, patient_id: UUID, purpose: str, term_version: str = ""
+    ) -> ConsentInfo:
+        """Record the consent the patient gave through a link (#300), ``collected_via="link"``.
+
+        The app that sent the link checked it first (the core's public link). Accepting again a
+        purpose already granted returns the live consent, unchanged: a link may be opened twice.
+        Autorização: só em ``system_context`` (``actor=None``), com o paciente vivo na organização.
+        Erros: Forbidden com um ator; NotFound para paciente inexistente ou de outra organização;
+        InvalidInput para finalidade não registrada ou termo longo;
+        Conflict("anonymized", "processing_restricted").
+        Efeitos: grava o consentimento e publica ``med_patients.consent_changed``.
+        """
+        from django.utils import timezone
+
+        from .extension import CONSENT_PURPOSES
+
+        _system_only(actor)
+        if not isinstance(purpose, str) or purpose not in dict(CONSENT_PURPOSES.active(actor)):
+            raise InvalidInput({"purpose": [gettext("Finalidade não registrada.")]})
+        if not isinstance(term_version, str) or len(term_version.strip()) > 40:
+            raise InvalidInput({"term_version": [gettext("Texto longo demais.")]})
+        patient = _patient_for_notice(actor, patient_id, lock=True)
+        _require_changeable(patient)
+        live = Consent.objects.filter(patient=patient, purpose=purpose, status=Consent.Status.GRANTED).first()
+        if live is not None:
+            return consent_info(live)
+        row = Consent(
+            organization_id=patient.organization_id,
+            patient=patient,
+            purpose=purpose,
+            status=Consent.Status.GRANTED,
+            granted_at=timezone.now(),
+            collected_via=Consent.CollectedVia.LINK,
+            term_version=term_version.strip(),
+        )
+        row.save()
+        _publish_consent(actor, row)
+        return consent_info(row)
+
+    @service_method(read_only=False, since="0.10.0", allow_system=True)
+    def revoke_consent_by_patient(self, *, actor: Any, patient_id: UUID, purpose: str) -> ConsentInfo:
+        """Revoke, through a link the patient opened (#300), the live consent of a purpose.
+
+        The unsubscribe in one tap: the row stays with the revocation time, and the next
+        ``contact_for`` of the purpose answers ``no_consent``. A patient with processing
+        restricted may still revoke.
+        Autorização: só em ``system_context`` (``actor=None``), com o paciente vivo na organização.
+        Erros: Forbidden com um ator; NotFound para paciente inexistente ou de outra organização;
+        InvalidInput para finalidade não registrada; Conflict("anonymized");
+        Conflict("not_granted") sem consentimento vivo para a finalidade.
+        Efeitos: grava a revogação e publica ``med_patients.consent_changed``.
+        """
+        from django.utils import timezone
+
+        from .extension import CONSENT_PURPOSES
+
+        _system_only(actor)
+        if not isinstance(purpose, str) or purpose not in dict(CONSENT_PURPOSES.all()):
+            raise InvalidInput({"purpose": [gettext("Finalidade não registrada.")]})
+        patient = _patient_for_notice(actor, patient_id, lock=True)
+        if patient.anonymized_at is not None:
+            raise Conflict("anonymized", gettext("Paciente anonimizado: o cadastro é somente leitura."))
+        row = (
+            Consent.objects.select_for_update()
+            .filter(patient=patient, purpose=purpose, status=Consent.Status.GRANTED)
+            .first()
+        )
+        if row is None:
+            raise Conflict("not_granted", gettext("Não há consentimento vivo para esta finalidade."))
         row.status = Consent.Status.REVOKED
         row.revoked_at = timezone.now()
         row.save(update_fields={"status", "revoked_at"})
