@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.11.0](https://github.com/alaorneto/medvita-core/compare/v0.10.0...v0.11.0) — 2026-12-11
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** bump Skeleton core to v0.22.0 (PR [#306](https://github.com/alaorneto/medvita-core/pull/306)) — `!` em 1801ce5: bump Skeleton core to v0.22.0; BREAKING CHANGE em 1801ce5: the suite requires the Skeleton core >=0.22.0,<0.23.0. Update; `!` em título do PR: bump Skeleton core to v0.22.0; label `breaking-change`; A suíte passa a exigir o núcleo >=0.22.0,<0.23.0 (e as bibliotecas calendar e ledger na mesma linha); quem está no núcleo 0.21 precisa subir o núcleo e a suíte juntos. Nenhuma API de serviço, evento, dado ou migration muda.
+
+### Manutenção
+
+- Subir o núcleo para a v0.22.0 ([#305](https://github.com/alaorneto/medvita-core/issues/305)) — PR [#306](https://github.com/alaorneto/medvita-core/pull/306)
+
 ## [0.10.0](https://github.com/alaorneto/medvita-core/compare/v0.9.0...v0.10.0) — 2026-12-09
 
 ### Funcionalidades

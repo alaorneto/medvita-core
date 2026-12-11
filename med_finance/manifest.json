@@ -9,8 +9,8 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.10.0,<0.11.0",
-    "io.medvita.scheduling": ">=0.10.0,<0.11.0",
+    "io.medvita.patients": ">=0.11.0,<0.12.0",
+    "io.medvita.scheduling": ">=0.11.0,<0.12.0",
     "org.skeleton.ledger": ">=0.22.0,<0.23.0"
   },
   "description": "Financeiro do consultório: tabela de preços, caixa, contas a receber do paciente, pagamentos, recibos e contas a pagar.",
@@ -164,5 +164,5 @@
     "urls": "applications.med_finance.urls"
   },
   "suite": "io.medvita.core",
-  "version": "0.10.0"
+  "version": "0.11.0"
 }
