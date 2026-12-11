@@ -3,7 +3,7 @@
 {% block content %}
 <article class="print-page">
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_finance:accounting_entries' organization_id %}{% if period_query %}?{{ period_query }}{% endif %}">{% translate "Lançamentos" %}</a></p><h1 translate="no">{{ entry.year }}/{{ entry.number }}</h1><p class="page-description">{{ entry.description }}</p></div>
-<nav class="toolbar" aria-label="{% translate "Ações" %}"><button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:accounting_entries' organization_id %}{% if period_query %}?{{ period_query }}{% endif %}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar aos lançamentos" %}</a></nav></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}"><button type="button" class="btn btn-secondary" data-print hidden>{% med_icon "documents" "size-4" %}{% translate "Imprimir" %}</button><a class="btn btn-secondary" href="{% url 'med_finance:accounting_entries' organization_id %}{% if period_query %}?{{ period_query }}{% endif %}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar aos lançamentos" %}</a></nav></div>
 {% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
 {% with current="accounting" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
 {% include "med_finance/_accounting_nav.html" %}

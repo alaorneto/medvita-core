@@ -13,7 +13,8 @@ from ..models import AppointmentType, Practice, Professional, Room
 from ..service_api import SchedulingService
 from .helpers import as_admin, setup_patients, setup_practice
 
-REQUIRED_APPS = ("med_patients",)
+# The suite comes on whole (skeleton#1150), so every member is offered.
+REQUIRED_APPS = ("med_patients", "med_records", "med_finance")
 
 
 def service():

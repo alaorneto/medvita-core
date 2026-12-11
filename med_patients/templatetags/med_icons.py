@@ -95,7 +95,7 @@ MED_CONCEPT_ICONS: dict[str, str] = {
 }
 
 # Actions of the suite that the core's action set does not draw (the core's are used as they are).
-MED_ACTION_ICONS: frozenset[str] = frozenset({"printer", "download", "ban", "player-pause", "player-play"})
+MED_ACTION_ICONS: frozenset[str] = frozenset({"download", "ban", "player-pause", "player-play"})
 # The core's action icons the suite's buttons use, drawn by its component by name (its map is not
 # a public surface; tests/test_icons.py checks these are in it).
 CORE_ACTION_ICONS: frozenset[str] = frozenset(
@@ -174,7 +174,6 @@ ICON_SHAPES: dict[str, str] = {
     "list-search": '<path d="M11 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"/><path d="M18.5 18.5l2.5 2.5"/><path d="M4 6h16"/><path d="M4 12h4"/><path d="M4 18h4"/>',
     "package": '<path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"/><path d="M12 12l8 -4.5"/><path d="M12 12l0 9"/><path d="M12 12l-8 -4.5"/><path d="M16 5.25l-8 4.5"/>',
     "pill": '<path d="M4.5 12.5l8 -8a4.94 4.94 0 0 1 7 7l-8 8a4.94 4.94 0 0 1 -7 -7"/><path d="M8.5 8.5l7 7"/>',
-    "printer": '<path d="M17 17h2a2 2 0 0 0 2 -2v-4a2 2 0 0 0 -2 -2h-14a2 2 0 0 0 -2 2v4a2 2 0 0 0 2 2h2"/><path d="M17 9v-4a2 2 0 0 0 -2 -2h-6a2 2 0 0 0 -2 2v4"/><path d="M7 15a2 2 0 0 1 2 -2h6a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-6a2 2 0 0 1 -2 -2l0 -4"/>',
     "receipt-off": '<path d="M5 21v-16m2 -2h10a2 2 0 0 1 2 2v10m0 4.01v1.99l-3 -2l-2 2l-2 -2l-2 2l-2 -2l-3 2"/><path d="M11 7l4 0"/><path d="M9 11l2 0"/><path d="M13 15l2 0"/><path d="M15 11l0 .01"/><path d="M3 3l18 18"/>',
     "receipt": '<path d="M5 21v-16a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v16l-3 -2l-2 2l-2 -2l-2 2l-2 -2l-3 2m4 -14h6m-6 4h6m-2 4h2"/>',
     "report-medical": '<path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"/><path d="M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"/><path d="M10 14l4 0"/><path d="M12 12l0 4"/>',
@@ -233,7 +232,7 @@ def _core_action() -> Template:
 
 @register.simple_tag
 def med_action_icon(action: str, css_class: str = "size-5") -> str:
-    """An action icon: the suite's (``printer``) or one of ``CORE_ACTION_ICONS``, drawn by the core."""
+    """An action icon: the suite's (``download``) or one of ``CORE_ACTION_ICONS``, drawn by the core."""
     if action in MED_ACTION_ICONS:
         return icon_markup(action, css_class)
     if action in CORE_ACTION_ICONS:

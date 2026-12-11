@@ -21,7 +21,7 @@ concurrency:
 env:
   # Tag da release do núcleo instalada: é a versão mínima de compatibility.skeleton dos manifestos e
   # do suite.json e a referência do AGENTS.md da raiz; todas sobem na mesma mudança.
-  SKELETON_REF: v0.21.0
+  SKELETON_REF: v0.22.0
   SKELETON_REPOSITORY: alaorneto/skeleton
   RUFF_VERSION: "0.17.4"
 

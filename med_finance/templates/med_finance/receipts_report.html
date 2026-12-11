@@ -3,7 +3,7 @@
 {% block content %}
 <article class="print-page">
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Relatórios" %}</p><h1>{% translate "Recebimentos" %}</h1><p class="page-description">{% if report %}{% blocktranslate with start=report.start|moment:"date" end=report.end|moment:"date" %}De {{ start }} a {{ end }}, no horário da clínica.{% endblocktranslate %}{% else %}{% translate "Escolha um período de até 366 dias." %}{% endif %}</p></div>
-<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if report %}<a class="btn btn-secondary" href="{% url 'med_finance:receipts_report_csv' organization_id %}?{{ query }}" download>{% med_action_icon "download" "size-4" %}{% translate "Exportar CSV" %}</a><button type="button" class="btn btn-secondary" data-print hidden>{% med_action_icon "printer" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
+<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if report %}<a class="btn btn-secondary" href="{% url 'med_finance:receipts_report_csv' organization_id %}?{{ query }}" download>{% med_action_icon "download" "size-4" %}{% translate "Exportar CSV" %}</a><button type="button" class="btn btn-secondary" data-print hidden>{% med_icon "documents" "size-4" %}{% translate "Imprimir" %}</button>{% endif %}</nav></div>
 {% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
 {% with current="receipts_report" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
 {# #216: the period in the query string, dates only; this month and the last one a click away. #}

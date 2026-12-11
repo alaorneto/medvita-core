@@ -141,16 +141,11 @@ def test_organization_b_sees_nothing_of_a(ready, subtests):
     assert "ainda não tem prontuário" in html
 
 
-def test_a_disabled_app_leaves_the_summary(ready, subtests):
-    with subtests.test("finance"), ready.app_disabled("med_finance"):
-        html = without_icons(page(ready.a.reception, summary_url(ready)).content.decode())
-        assert "med_finance.balance" not in panels(html) and "Nova conta" not in html
-        assert "med_scheduling.appointments" in panels(html)
-    with subtests.test("records"), ready.app_disabled("med_records"):
-        html = without_icons(page(ready.a.doctor, summary_url(ready)).content.decode())
-        assert "med_records.allergies" not in panels(html) and ALLERGY not in html
-    with subtests.test("scheduling and the apps on it"), ready.app_disabled("med_scheduling"):
-        assert panel_codes(ready, ready.a.admin) == ["med_patients.coverage"]
+def test_the_summary_closes_with_the_suite(ready):
+    # The four apps go off together (skeleton#1150): the summary goes with them, not panel by panel.
+    with ready.app_disabled("med_finance"):
+        assert page(ready.a.reception, summary_url(ready)).status_code != 200
+    assert page(ready.a.reception, summary_url(ready)).status_code == 200
 
 
 def test_tabs_go_by_use(ready):

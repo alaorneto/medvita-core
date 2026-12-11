@@ -573,7 +573,7 @@ def test_own_items_use_cas(ready):
 
 @pytest.mark.parametrize("model", [ArchiveLabMarker, ArchiveLabRange, ArchiveLabPanel])
 def test_the_own_catalog_follows_the_archive(skeleton_db, model):
-    for label in ("med_patients", "med_scheduling", "med_records"):
+    for label in ("med_patients", "med_scheduling", "med_records", "med_finance"):
         open_app(label)
     scenario = build_service_scenario(model, slug=f"labs-{model._meta.model_name}")
     numbers = count(1)

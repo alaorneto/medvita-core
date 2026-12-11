@@ -198,9 +198,8 @@ def test_the_tab_comes_after_the_chart_for_who_reads_an_archive_only(ready, char
     for role in ("reception", "finance"):
         with subtests.test(role=role):
             assert "med_records.labs" not in tab_codes(ready, getattr(ready.a, role), chart.patient_id)
-    with subtests.test("the records app disabled"), ready.app_disabled("med_records"):
-        codes = tab_codes(ready, ready.a.doctor, chart.patient_id)
-        assert "med_records.labs" not in codes and "med_records.chart" not in codes
+    with subtests.test("the suite disabled"), ready.app_disabled("med_records"):
+        # The records app goes off only with the whole suite (skeleton#1150), the patient page too.
         assert client_for(ready.a.doctor).get(tab_url(ready, chart)).status_code != 200
     with subtests.test("on the patient page, with its icon"):
         detail = reverse("med_patients:detail", args=(ready.org_a.pk, chart.patient_id))

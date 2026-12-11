@@ -191,19 +191,20 @@ def test_writes_follow_the_containers(ready):
         assert (closed.status, closed.closed_by_id) == ("closed", ready.a.finance.pk)
 
 
-def test_turning_apps_off(ready, subtests):
+def test_turning_the_suite_off(ready):
+    # The four apps go off together (skeleton#1150); one app off alone is the reference app's case.
     with ready.app_disabled("med_finance"), ready.as_user(ready.a.reception) as actor:
         with pytest.raises(Unavailable):
             FinanceService().charges(actor=actor)
-        actions = SchedulingService().appointment_actions(actor=actor, appointment_id=ready.ids["appointment"])
-        assert "med_finance.collect" not in [item.code for item in actions]
-        tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.ids["patient"])]
-        assert "med_finance.account" not in tabs
-        assert SchedulingService().appointment(actor=actor, appointment_id=ready.ids["appointment"])
+        with pytest.raises(Unavailable):
+            SchedulingService().appointment(actor=actor, appointment_id=ready.ids["appointment"])
+        with pytest.raises(Unavailable):
+            PatientService().get(actor=actor, patient_id=ready.ids["patient"])
     with ready.app_disabled("med_records"), ready.as_user(ready.a.doctor) as doctor:
         with pytest.raises(Unavailable):
             RecordsService().chart(actor=doctor, chart_id=ready.ids["chart"])
-        PatientService().get(actor=doctor, patient_id=ready.ids["patient"])
+    with ready.as_user(ready.a.doctor) as doctor:
+        assert RecordsService().chart(actor=doctor, chart_id=ready.ids["chart"])
 
 
 def test_a_patient_with_records_is_not_deleted(ready):

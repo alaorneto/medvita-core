@@ -7,7 +7,7 @@
 # que não está no PyPI: o wheel dela vem da mesma release, na versão que o SHA256SUMS lista, que
 # pode ser outra que a do núcleo (skeleton_protocol-0.20.0 na v0.21.0) (#265).
 #
-#   SKELETON_REPOSITORY=alaorneto/skeleton SKELETON_REF=v0.21.0 tools/install_core.sh pytest==9.2.0
+#   SKELETON_REPOSITORY=alaorneto/skeleton SKELETON_REF=v0.22.0 tools/install_core.sh pytest==9.2.0
 set -euo pipefail
 
 : "${SKELETON_REPOSITORY:?defina SKELETON_REPOSITORY}"

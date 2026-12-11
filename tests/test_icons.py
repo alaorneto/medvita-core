@@ -86,7 +86,7 @@ def test_each_rule_catches_what_it_is_for():
     assert unknown_in_templates('{% med_icon "stethoscope" %}', {"professional": "stethoscope"}, set()) == [
         "stethoscope"
     ]
-    assert unknown_in_templates('{% med_action_icon "trash" %}', {}, {"printer"}) == ["trash"]
+    assert unknown_in_templates('{% med_action_icon "trash" %}', {}, {"download"}) == ["trash"]
     assert unknown_in_templates('{% med_icon "professional" class="size-4" %}', {"professional": "x"}, set()) == []
 
 
@@ -190,6 +190,6 @@ def test_one_tag_draws_suite_and_core_icons(skeleton_db):
     icons = suite()
     assert icons.med_icon("encounter", "size-4").startswith('<svg aria-hidden="true"')
     assert 'class="size-4"' in icons.med_icon("privacy", "size-4")
-    assert "<path" in icons.med_action_icon("trash") and "<path" in icons.med_action_icon("printer")
+    assert "<path" in icons.med_action_icon("trash") and "<path" in icons.med_icon("documents")
     assert icons.med_icon("no-such-concept") == "" and icons.med_icon("") == ""
     assert icons.med_action_icon("cog") == ""  # A core icon outside CORE_ACTION_ICONS is refused.

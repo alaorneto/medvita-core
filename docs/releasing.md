@@ -41,7 +41,7 @@ Depois, o operador escolhe o destino em "Atualizar até a versão" e usa "Atuali
 
 ## O que o responsável precisa ter feito
 
-- **Release do núcleo.** Os manifestos e o `suite.json` apontam para o núcleo pela faixa `compatibility.skeleton`, e o CI e a publicação instalam o núcleo pelos wheels anexados a uma release publicada (`SKELETON_REF`, hoje `v0.21.0`). Subir o núcleo segue "Trocar o núcleo" em [desenvolvimento](development.md#ci).
+- **Release do núcleo.** Os manifestos e o `suite.json` apontam para o núcleo pela faixa `compatibility.skeleton`, e o CI e a publicação instalam o núcleo pelos wheels anexados a uma release publicada (`SKELETON_REF`, hoje `v0.22.0`). Subir o núcleo segue "Trocar o núcleo" em [desenvolvimento](development.md#ci).
 - **Chave do publicador.** Gere com `python -m skeleton.system.packages keygen --private-key katua-tech.pem --public-key katua-tech.pub.pem` numa máquina confiável, fora do Git. Guarde o conteúdo da chave privada no secret `SKAPP_SIGNING_KEY` do repositório e o da chave pública na variável `SKAPP_PUBLIC_KEY`. A chave pública vai também para o trust store das instalações. A mesma chave assina os `.skapp`, o `.sksuite` e o índice.
 - **Permissão do workflow.** Em Settings → Actions → General, permita que o GitHub Actions crie e aprove pull requests, se o workflow de release precisar disso, e confira que `GITHUB_TOKEN` pode escrever conteúdo.
 

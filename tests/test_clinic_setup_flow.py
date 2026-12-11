@@ -106,21 +106,18 @@ def test_the_steps_come_in_order_and_an_early_page_leads_to_the_first_pending(cl
 def test_team_step_blocks_until_someone_is_in_a_clinical_group(clinic):
     from skeleton.access.models import AccessGroup
     from skeleton.access.services import add_group_member
-    from skeleton.system.applications import configure_application
+    from skeleton.system.suites import configure_suite, suite_state
     from skeleton.tenancy.models import Membership
-    from skeleton.testing.applications import activation_revision
     from skeleton.testing.people import make_organization, make_person
     from skeleton.testing.service_api import acting_as
-
-    from .support import APPS
 
     owner = make_person(email="solo-admin@clinic.example.test")
     organization = make_organization(owner=owner, slug="solo-setup", name="Clínica Solo")
     with acting_as(owner, organization, source="test:setup") as actor:
-        for label in APPS:
-            configure_application(
-                label, user=actor, enabled=True, configuration={}, revision=activation_revision(label)
-            )
+        # The four apps form the suite: they come on together (skeleton#1150).
+        configure_suite(
+            "io.medvita.core", user=actor, enabled=True, revision=suite_state("io.medvita.core")["revision"]
+        )
         before = PatientService().setup_flow(actor=actor)
     assert before.pending.code == "med_patients.team" and before.pending.number == 1
     admin = client_for(owner)

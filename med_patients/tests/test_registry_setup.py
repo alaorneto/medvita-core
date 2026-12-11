@@ -73,7 +73,8 @@ def test_setup_validates_its_input(clinic, subtests):
 def test_patient_follows_the_registry(skeleton_db):
     from skeleton.testing.applications import open_app
 
-    open_app("med_patients")
+    for label in ("med_patients", "med_scheduling", "med_records", "med_finance"):
+        open_app(label)
     scenario = build_service_scenario(Patient, slug="patients-derived")
     counter = iter(range(1, 1000))
 
