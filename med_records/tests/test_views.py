@@ -165,6 +165,7 @@ def test_reception_sees_no_clinical_page(ready, patient):
         url(ready, "encounter_edit", draft.header.sysid),
         url(ready, "lists", chart.sysid),
         url(ready, "access_log", chart.sysid),
+        url(ready, "drafts"),
         url(ready, "templates"),
     ):
         assert reception.get(address).status_code == 404, address

@@ -286,10 +286,10 @@ def _draft_rows(request: HttpRequest, organization_id: UUID, drafts: tuple[Any, 
 
 @clinic_page()
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The entry of the records (#133): find a patient, resume one's own drafts.
+    """The entry of the records (#133): find a patient; one's own drafts are in their own tab (#313).
 
     The search goes by POST so the term (a name, a CPF) never lands in the URL, the history or a
-    server log; the page title never carries it. Who reads no clinical archive sees neither, and
+    server log; the page title never carries it. Who reads no clinical archive sees no search, and
     reads why (#218): who works in the charts may ask for an archive; anyone else reads that the
     chart is for the health professionals, with no invitation to ask for an access it should not have.
     """
@@ -324,8 +324,22 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 context["search_error"] = gettext("Você não tem acesso ao cadastro de pacientes.")
             except InvalidInput as error:
                 context["search_error"] = _errors(error)
-        context["drafts"] = _draft_rows(request, organization_id, _service().my_drafts(actor=request.user))
     return render(request, "med_records/home.html", context)
+
+
+@clinic_page()
+def drafts_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """ "Meus rascunhos" (#313): the encounters and documents the actor started and did not sign.
+
+    Only the actor's own, with the patient of each one in the body and never in the title; who
+    reads no clinical archive has no such page.
+    """
+    if not _service().archives(actor=request.user):
+        raise Http404
+    drafts = _draft_rows(request, organization_id, _service().my_drafts(actor=request.user))
+    return render(
+        request, "med_records/drafts.html", _context(organization_id, records_section="drafts", drafts=drafts)
+    )
 
 
 def _managed_archives(request: HttpRequest) -> tuple[Any, ...]:
