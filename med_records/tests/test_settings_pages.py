@@ -77,10 +77,17 @@ def test_the_routine_menu_leads_to_no_settings(ready):
     nav = (APP_DIR / "templates" / "med_records" / "_nav.html").read_text(encoding="utf-8")
     assert "settings" not in nav
     doctor = client_for(ready.a.doctor)
-    for name in ("home", "templates"):
+    for name in ("home", "drafts", "templates"):
         html = doctor.get(url(ready, name)).content.decode()
         tabs = html.split('<nav class="link-tabs" aria-label="Prontuário">', 1)[1].split("</nav>", 1)[0]
-        assert "/settings/" not in tabs and url(ready, "templates") in tabs, name
+        assert "/settings/" not in tabs, name
+        # #313: the three tabs on every page of the routine, the current one marked.
+        assert [tab for tab in ("home", "drafts", "templates") if f'href="{url(ready, tab)}"' in tabs] == [
+            "home",
+            "drafts",
+            "templates",
+        ], name
+        assert tabs.count('aria-current="page"') == 1 and f'href="{url(ready, name)}" aria-current="page"' in tabs
     # The explicit link of the routine, for who changes something in the settings.
     assert url(ready, "settings_templates") in doctor.get(url(ready, "home")).content.decode()
     assert "/settings/" not in client_for(ready.a.reception).get(url(ready, "home")).content.decode()

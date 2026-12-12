@@ -25,7 +25,8 @@ urlpatterns = [
     path("settings/labs/markers/new/", views.settings_lab_marker_new, name="settings_lab_marker_new"),
     path("settings/labs/panels/", views.settings_lab_panels, name="settings_lab_panels"),
     path("settings/labs/panels/new/", views.settings_lab_panel_new, name="settings_lab_panel_new"),
-    # The routine: "Meus modelos", the professional's personal templates.
+    # The routine: "Meus rascunhos" (#313) and "Meus modelos", the professional's personal templates.
+    path("drafts/", views.drafts_view, name="drafts"),
     path("templates/", views.templates_view, name="templates"),
     path("templates/new/", views.template_new, name="template_new"),
     path("templates/<uuid:template_id>/deactivate/", views.template_deactivate, name="template_deactivate"),

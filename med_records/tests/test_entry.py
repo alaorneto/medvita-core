@@ -103,25 +103,53 @@ def test_my_drafts_need_the_archive_and_stay_in_the_organization(ready, chart):
 # ------------------------------------------------------------------ the entry page
 
 
-def test_entry_searches_by_post_and_lists_own_drafts(ready, patient, chart):
+def tabs_of(html):
+    return html.split('<nav class="link-tabs" aria-label="Prontuário">', 1)[1].split("</nav>", 1)[0]
+
+
+def test_entry_searches_by_post_and_leaves_the_drafts_to_their_tab(ready, patient, chart):
     mine = start(ready, chart, key="mine")
-    with ready.as_user(ready.a.admin) as admin:
-        theirs = RecordsService().start_encounter(actor=admin, chart_id=chart.sysid, idempotency_key="theirs")
     doctor = client_for(ready.a.doctor)
     page = doctor.get(url(ready, "home"))
     assert page.status_code == 200 and "no-store" in page.get("Cache-Control", "")
     html = page.content.decode()
-    assert 'method="post"' in html and 'name="q"' in html and "Meus rascunhos" in html
-    assert url(ready, "encounter_edit", mine.header.sysid) in html and mine.header.code in html
-    assert url(ready, "encounter_edit", theirs.header.sysid) not in html and theirs.header.code not in html
-    assert NAME in html  # The patient of the draft, by PatientService.
+    assert 'method="post"' in html and 'name="q"' in html
+    # #313: the drafts are a tab of their own; the entry lists none, so it names no patient before a search.
+    assert f'href="{url(ready, "home")}" aria-current="page"' in tabs_of(html)
+    assert f'href="{url(ready, "drafts")}"' in tabs_of(html)
+    assert url(ready, "encounter_edit", mine.header.sysid) not in html and mine.header.code not in html
+    assert NAME not in html and "drafts" not in page.context
     found = doctor.post(url(ready, "home"), {"q": "Joana Sigilosa"})
     assert found.status_code == 200 and NAME not in title_of(found)
     assert url(ready, "patient_section", patient.sysid) in found.content.decode()
     missing = doctor.post(url(ready, "home"), {"q": "Ninguem Assim"})
     assert "Nenhum paciente encontrado." in missing.content.decode()
     # The form never puts the term in the address: the search answers only to POST.
-    assert NAME not in doctor.get(url(ready, "home") + "?q=Joana").content.decode().split("Meus rascunhos")[0]
+    assert NAME not in doctor.get(url(ready, "home") + "?q=Joana").content.decode()
+
+
+def test_drafts_tab_lists_only_the_actors_own(ready, patient, chart):
+    doctor = client_for(ready.a.doctor)
+    empty = doctor.get(url(ready, "drafts"))
+    assert empty.status_code == 200 and "Nenhum rascunho seu." in empty.content.decode()
+    mine = start(ready, chart, key="mine")
+    my_document = document_draft(ready, chart)
+    with ready.as_user(ready.a.admin) as admin:
+        theirs = RecordsService().start_encounter(actor=admin, chart_id=chart.sysid, idempotency_key="theirs")
+    page = doctor.get(url(ready, "drafts"))
+    assert page.status_code == 200 and "no-store" in page.get("Cache-Control", "")
+    html = page.content.decode()
+    assert f'href="{url(ready, "drafts")}" aria-current="page"' in tabs_of(html)
+    assert url(ready, "encounter_edit", mine.header.sysid) in html and mine.header.code in html
+    assert url(ready, "document_edit", my_document.header.sysid) in html and my_document.header.code in html
+    assert url(ready, "encounter_edit", theirs.header.sysid) not in html and theirs.header.code not in html
+    # The patient of the draft, by PatientService: in the body, never in the title.
+    assert NAME in html and url(ready, "patient_section", patient.sysid) in html
+    assert NAME not in title_of(page) and "Meus rascunhos" in title_of(page)
+    assert "Nenhum rascunho seu." not in html
+    # Another organization's doctor reads the page of his own organization, with none of these.
+    other = client_for(ready.b.doctor).get(url(ready, "drafts", organization=ready.org_b))
+    assert mine.header.code not in other.content.decode() and NAME not in other.content.decode()
 
 
 def test_entry_needs_csrf_for_the_search(ready, patient, chart):
@@ -138,6 +166,7 @@ def test_who_reads_no_archive_sees_no_entry(ready, patient, chart):
     assert page.status_code == 200 and "O prontuário é restrito aos profissionais de saúde." in html
     assert "Peça a quem administra" not in html and "Arquivos clínicos que você lê" not in html
     assert 'name="q"' not in html and "Meus rascunhos" not in html and NAME not in html
+    assert reception.get(url(ready, "drafts")).status_code == 404  # #313: no tab, and no page behind it.
     outsider = client_for(ready.b.doctor)
     other = outsider.post(url(ready, "home", organization=ready.org_b), {"q": "Joana"})
     assert other.status_code == 200 and NAME not in other.content.decode()
