@@ -370,10 +370,13 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
     The panels of the slot ``med_patients.summary`` (#175; the deprecated ``register_summary_panel``
     contributes there too, #178) run through the core (``resolve_slot``: gate, ``visible`` and
     ``context`` in the request's context, failures isolated) and are drawn in this page's frame, in
-    the order ``summary_panels`` gives. Only the patient's ``sysid`` goes to them.
+    the order ``summary_panels`` gives. Only the patient's ``sysid`` goes to them. A deferred panel
+    (#311) is a region here: the core's route runs its ``context`` after the page, checking
+    everything again.
     """
     from django.template.loader import render_to_string
 
+    from skeleton.web.fragments import deferred_region_html
     from skeleton.web.slots import resolve_slot
 
     from .slots import SUMMARY, icon_of, page_code
@@ -391,15 +394,21 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
     frame = _request_frame(request)
     shown = []
     for item in resolved:
-        html = _slot_panel_html(request, organization_id, summary.sysid, item, frame)
+        contribution = item.contribution
+        if item.deferred_url:
+            html = deferred_region_html(
+                item.deferred_url, request=request, label=gettext("Carregando…"), title=contribution.label
+            )
+        else:
+            html = _slot_panel_html(request, organization_id, summary.sysid, item, frame)
         if html is not None:
-            contribution = item.contribution
             shown.append(
                 {
                     "code": page_code(contribution),
                     "label": str(contribution.label),
                     "icon": icon_of(contribution),
                     "html": html,
+                    "deferred": bool(item.deferred_url),
                 }
             )
     context = patient_context(request, organization_id, summary, "summary")
@@ -1100,7 +1109,28 @@ def attachment_download(request: HttpRequest, organization_id: UUID, attachment_
 
 @clinic_page()
 def patient_timeline(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The "Linha do tempo" tab: the header at once, the entries in a region loaded after the page (#311)."""
+    from skeleton.web.fragments import deferred_region_html
+
     patient = _patient_or_404(request, patient_id)
+    url = reverse("med_patients:timeline-entries", args=(organization_id, patient.sysid))
+    cursor = request.GET.get("cursor") or ""
+    if cursor:
+        url += "?" + urlencode({"cursor": cursor})  # The cursor is opaque text: always encoded.
+    context = patient_context(request, organization_id, patient, "timeline")
+    context["entries_region"] = deferred_region_html(
+        url, request=request, label=gettext("Carregando a linha do tempo…"), title=gettext("Linha do tempo")
+    )
+    return render(request, "med_patients/timeline.html", context)
+
+
+@clinic_page()
+def patient_timeline_entries(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The entries of the timeline, a page of them (#311): a request of its own, which reads the patient again."""
+    from skeleton.web.fragments import render_fragment
+
+    patient = _patient_or_404(request, patient_id)
+    back = reverse("med_patients:timeline", args=(organization_id, patient.sysid))
     try:
         page = _service().timeline(actor=request.user, patient_id=patient_id, cursor=request.GET.get("cursor") or None)
     except InvalidInput:
@@ -1114,10 +1144,15 @@ def patient_timeline(request: HttpRequest, organization_id: UUID, patient_id: UU
             except NoReverseMatch:
                 url = ""
         entries.append({"entry": entry, "url": url})
-    context = patient_context(request, organization_id, patient, "timeline")
-    next_url = "?" + urlencode({"cursor": page.next_cursor}) if page.next_cursor else ""
-    context.update({"entries": entries, "page": page, "next_url": next_url})
-    return render(request, "med_patients/timeline.html", context)
+    # "Mais antigos" opens the tab on the next page, whose region asks for it (a link, never the fragment).
+    next_url = f"{back}?{urlencode({'cursor': page.next_cursor})}" if page.next_cursor else ""
+    return render_fragment(
+        request,
+        "med_patients/_timeline_entries.html",
+        {"entries": entries, "page": page, "next_url": next_url},
+        title=gettext("Linha do tempo"),
+        back_url=back,
+    )
 
 
 def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[str]]:

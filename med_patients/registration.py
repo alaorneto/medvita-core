@@ -349,6 +349,8 @@ def register_slots() -> None:
             order=40,
             context=coverage_summary,
             template="med_patients/_summary_coverage.html",
+            # Drawn after the page, in a request of its own (#311), like the panels of the other apps.
+            deferred=True,
         )
     )
 
@@ -357,6 +359,7 @@ def coverage_summary(*, actor, patient_id, request=None) -> dict:
     """The primary card (or the first one, when none is primary) and how many the patient has (#136)."""
     from .service_api import PatientService
 
+    # ``coverages`` reads the patient first (#311): one the actor does not read answers NotFound.
     rows = PatientService().coverages(actor=actor, patient_id=patient_id)
     primary = next((row for row in rows if row.is_primary), rows[0] if rows else None)
     return {"coverage": primary, "coverage_count": len(rows), "patient_id": patient_id}

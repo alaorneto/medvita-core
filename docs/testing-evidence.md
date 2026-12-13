@@ -305,3 +305,29 @@ Antes, cada consulta de origem custava 3 instruções: `appointment` lia a consu
 - `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o prontuário no navegador.
+
+## Painéis do resumo e linha do tempo adiados (2026-12-13, #311)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`, dados de demonstração (`demo.run`).
+
+Medição temporária, sem commit: a ficha e a linha do tempo do primeiro paciente da demonstração. Instruções SQL da segunda abertura e mediana de 7 aberturas. As regiões adiadas foram medidas pedidas como o `site.js` pede (soma das medianas de 5 pedidos de cada uma).
+
+| Página | Antes: instruções, ms | Depois, primeira resposta: instruções, ms | Depois, regiões: quantas, instruções, ms |
+|---|---|---|---|
+| Ficha, recepção | 64, 108,7 | 60, 79,1 | 2, 88, 102,4 |
+| Ficha, médico | 69, 103,7 | 59, 79,1 | 2, 92, 121,8 |
+| Linha do tempo, recepção | 50, 98,2 | 50, 71,7 | 1, 37, 70,2 |
+| Linha do tempo, médico | 54, 106,3 | 50, 77,0 | 1, 38, 72,2 |
+
+A primeira resposta fica 25 % a 30 % mais rápida. O trabalho total aumenta, porque cada região é uma requisição com o próprio custo fixo (sessão, contexto, cabeçalho de permissões). Adiar tira os painéis da primeira resposta, mas não reduz o trabalho: é o que a issue previa.
+
+Achado durante o trabalho: pedido pela região, o painel de consultas respondia 200, vazio, para o paciente de outra organização. Antes, a página conferia o paciente antes de rodar os painéis. Agora o `context` de cada painel da suíte lê o paciente primeiro, e paciente inexistente, ilegível ou de outra organização dá 404 em toda região.
+
+- `python -m pytest tests/test_patient_summary.py -q` → 9 passaram, 24 subtests. Dois testes são novos:
+  - a primeira resposta tem uma região por painel e nenhum conteúdo dos painéis; a linha do tempo não chama `timeline`; o estado de erro está na página; sem JavaScript, a região abre no shell; cursor inválido;
+  - o 404 de paciente de outra organização, inexistente, painel que a pessoa não vê e suíte desligada.
+- `python -m pytest -q -n 8 --dist loadfile` → 2222 passaram, 1 skipped, 1 falha: `test_booking_warnings.py` lia o painel de consultas direto na página. Agora o teste pede a região como o `site.js` pede, e o arquivo passou (8 testes).
+- `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`) → 1 passou, 227 páginas, nenhuma acima de 240 ms. A rota nova das entradas da linha do tempo entra na varredura.
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos; `tests/test_icons.py` → 13 passaram.
+
+Não rodou: a ficha no navegador, com os painéis chegando depois do cabeçalho.
