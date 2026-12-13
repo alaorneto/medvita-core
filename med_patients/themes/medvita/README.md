@@ -7,13 +7,17 @@ Tema da instância trazido pelo `med_patients` (`runtime.instance_themes` do man
 | `images/logo.svg` | `medvita-design/assets/Logos/medvita-logo-horizontal.svg`, sem mudança |
 | `images/logo-dark.svg` | O mesmo logo com as cores da versão negativa oficial (`medvita-simbolo-negativo.svg`): hastes `#D0D0D0` e `#9E9E9E`, sobreposição e nome `#FFFFFF` |
 | `images/icon.png` | `medvita-design/assets/Favicon/icon-512.png` (512 × 512) |
-| `theme.css` | O sistema de design do `DESIGN.md` da raiz convertido para os tokens estáveis do núcleo (#128) |
+| `theme.css` | Os tokens de identidade teal (5 tokens) e ajustes de transição alinhados ao `DESIGN.md` v6 (#128, #318, #329) |
 
-A cor de marca (`tokens.brand_color`, `#1273c4`) gera no núcleo a escala e os tokens de marca, nos dois modos e com contraste AA. Por isso o `theme.css` não fixa nenhum token de marca: uma clínica com cor própria continua vencendo. Tudo usa a IBM Plex Sans do núcleo (`tokens.font = "default"`, auto-hospedada em `static/skeleton/web/vendor/`; #126); os títulos são a mesma família em 600, e o pacote não traz fonte (#128).
+No contrato **v6** (`DESIGN.md` e `docs/themes.md` do núcleo), o tema Medvita troca apenas **12 tokens de cor** (7 de marca + 5 de identidade teal), o logo, o ícone e o nome do produto:
 
-Contraste (#124), conferido por `med_patients/tests/test_theme.py` nos dois modos: branco sobre o botão de perigo, texto de perigo no cartão, texto secundário no fundo e texto de atenção no fundo de atenção, todos AA (4,5:1). No escuro, `--color-danger` é o vermelho de preenchimento (4,8:1 com branco) e o texto vermelho usa `--color-fg-danger`. Os rótulos de seção, de lista de dados e de tabela seguem sem caixa alta.
+- **Marca (7 tokens):** `tokens.brand_color` (`#1273c4`) gera no núcleo toda a escala `--color-cobalt-*` e as variantes de modo escuro com contraste AA, garantindo que uma clínica com cor própria continue vencendo pela ordem do CSS. Por isso o `theme.css` nunca fixa `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` nem `--color-focus`.
+- **Identidade teal (5 tokens):** `#035258`, `#E8F3F2`, `#C5DEDC`, `#2F8F88` e `#7FC4BE` (escuro `#6CC0B9` / `#0C2A2C`) para avatares, ladrilhos de ícone, blocos concluídos na Linha do dia e séries secundárias — nunca em elementos clicáveis (#318).
+- **Fixos na base (Skeleton):** neutros (`#FAFBFD`…`#0F172A` / `#0A0C12`…`#F1F5F9`), os cinco tons de estado (inclusive `Em andamento`, que não acompanha a cor da marca), a paleta categórica de 8 matizes, IBM Plex Sans (`tokens.font = "default"`, sem arquivos de fonte), caixa de frase, raios e forma dos componentes (abas sublinhadas, marca de 3 px no trilho). Regras herdadas de versões anteriores em `theme.css` serão removidas à medida que o núcleo promover os padrões v6 para a base (`alaorneto/skeleton#1275` e `#318`).
 
-As cores dos tipos de atendimento (`--mv-type-blue` … `--mv-type-pink`, claro e escuro) pintam o ponto ao lado do tipo na agenda; o CSS da agenda cai na paleta do núcleo quando outro tema está ativo, e o tipo sempre vem escrito ao lado da cor.
+Contraste (#124), conferido por `med_patients/tests/test_theme.py` nos dois modos: branco sobre o botão de perigo, texto de perigo no cartão, texto secundário no fundo e texto de atenção no fundo de atenção, todos AA (4,5:1).
+
+A paleta categórica de 8 cores (`--mv-type-blue` … `--mv-type-pink`, convergindo para tokens fixos da base em `alaorneto/skeleton#1275`) pinta apenas o ponto de 8 px ao lado do tipo de atendimento na agenda, sempre acompanhado do nome por escrito.
 
 Para conferir e para gerar o `.zip` (instâncias que preferem enviar o pacote):
 

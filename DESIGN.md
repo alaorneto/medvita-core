@@ -1,47 +1,83 @@
 ---
-name: Medvita Core
-description: The category standard of a practice-management suite, done with care, on slate neutrals with the Medvita blue only where you act.
+name: Medvita
+description: Three-layer design system (v6): Skeleton base (fixed neutrals, five fixed state tones, categorical palette, IBM Plex Sans in sentence case, components and shell), Medvita theme (12 colour tokens: brand blue for action and identity teal for avatars/tiles/secondary series, logo and name), and Medvita product extension (subject-grouped rail and clinical domain components).
+source: "Medvita Design v6 (2026-12-13, supersedes v4 and v5)"
 colors:
+  # Layer 2 — Medvita Theme (12 colour tokens: 7 brand + 5 identity)
   medvita-blue: "#1273c4"
-  medvita-blue-deep: "#0f5ea1"
+  medvita-blue-hover: "#0f5ea1"
+  medvita-blue-link: "#0f5ea1"
   medvita-blue-ink: "#0c4c81"
   medvita-blue-mist: "#f3f8fc"
+  medvita-blue-mist-line: "#c9def0"
+  medvita-blue-focus: "#1273c4"
   medvita-blue-night-text: "#418fd0"
   medvita-blue-night-focus: "#5ea0d7"
   medvita-blue-night-mist: "#0e2237"
-  slate-ground: "#f8fafc"
-  card-white: "#ffffff"
-  slate-wash: "#f1f5f9"
-  slate-line: "#e2e8f0"
-  control-edge: "#7c8ba1"
-  slate-strong: "#475569"
-  slate-secondary: "#5b6b82"
-  slate-disabled: "#94a3b8"
-  slate-ink: "#0f172a"
-  night-ground: "#0b1120"
-  night-card: "#111827"
-  night-raised: "#1e293b"
-  night-line: "#334155"
+  medvita-blue-night-mist-line: "#1b3a5c"
+  medvita-blue-night-ink: "#7ab1de"
+  identity-teal: "#035258"
+  identity-teal-mist: "#e8f3f2"
+  identity-teal-line: "#c5dedc"
+  identity-teal-mid: "#2f8f88"
+  identity-teal-soft: "#7fc4be"
+  identity-teal-night: "#6cc0b9"
+  identity-teal-night-mist: "#0c2a2c"
+  # Layer 1 — Fixed Base Neutrals (Skeleton)
+  ground: "#fafbfd"
+  card: "#ffffff"
+  wash: "#f1f5f9"
+  line: "#e2e8f0"
+  edge: "#7c8ba1"
+  secondary: "#5b6b82"
+  strong: "#475569"
+  disabled: "#94a3b8"
+  body: "#0f172a"
+  night-ground: "#0a0c12"
+  night-card: "#11141c"
+  night-raised: "#1b2030"
+  night-line: "#2a3142"
   night-edge: "#64748b"
   night-secondary: "#94a3b8"
   night-body: "#e2e8f0"
   night-ink: "#f1f5f9"
+  night-neutral-fill: "#0d1018"
+  # Layer 1 — Fixed Base State Tones (independent of theme)
   done-fill: "#dcfce7"
+  done-border: "#bbf7d0"
   done-text: "#14532d"
+  in-progress-fill: "#eff6ff"
+  in-progress-border: "#bfdbfe"
+  in-progress-text: "#1e40af"
   attention-fill: "#fef3c7"
+  attention-border: "#fde68a"
   attention-text: "#92400e"
   attention-solid: "#d97706"
   failed-fill: "#fee2e2"
+  failed-border: "#fecaca"
   failed-text: "#991b1b"
   failed-link: "#b91c1c"
   failed-solid: "#dc2626"
+  neutral-fill: "#f8fafc"
+  neutral-border: "#e2e8f0"
+  neutral-text: "#0f172a"
   done-fill-night: "#052e16"
+  done-border-night: "#14532d"
   done-text-night: "#86efac"
+  in-progress-fill-night: "#0f1f3d"
+  in-progress-border-night: "#1e3a8a"
+  in-progress-text-night: "#93c5fd"
   attention-fill-night: "#3b2a06"
+  attention-border-night: "#78350f"
   attention-text-night: "#fbbf24"
   failed-fill-night: "#3f0d0d"
+  failed-border-night: "#7f1d1d"
   failed-text-night: "#fca5a5"
   failed-link-night: "#f87171"
+  neutral-fill-night: "#0d1018"
+  neutral-border-night: "#2a3142"
+  neutral-text-night: "#e2e8f0"
+  # Layer 1 — Fixed Base Categorical Palette (8 hues)
   type-blue: "#2563eb"
   type-green: "#16a34a"
   type-amber: "#d97706"
@@ -71,34 +107,27 @@ typography:
     fontWeight: 600
     lineHeight: "28px"
     letterSpacing: "-0.015em"
-  title-sm:
+  section:
     fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1rem"
+    fontSize: "1.0625rem"
     fontWeight: 600
     lineHeight: "24px"
-    letterSpacing: "-0.015em"
   figure:
     fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
     fontSize: "1.5rem"
     fontWeight: 600
     lineHeight: "32px"
     fontFeature: "\"tnum\""
+  description:
+    fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 400
+    lineHeight: "22px"
   body:
     fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "1rem"
-    fontWeight: 400
-    lineHeight: "24px"
-  body-sm:
-    fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: "20px"
-  section:
-    fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.875rem"
-    fontWeight: 600
-    lineHeight: "20px"
-    letterSpacing: "0"
   label:
     fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
     fontSize: "0.8125rem"
@@ -109,6 +138,11 @@ typography:
     fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 500
+    lineHeight: "16px"
+  table-head:
+    fontFamily: "IBM Plex Sans Variable, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 600
     lineHeight: "16px"
   mono:
     fontFamily: "ui-monospace, Cascadia Mono, SF Mono, monospace"
@@ -121,348 +155,423 @@ rounded:
   card: "12px"
   pill: "9999px"
 spacing:
-  xs: "4px"
-  sm: "8px"
-  md: "12px"
-  lg: "16px"
-  xl: "20px"
-  2xl: "24px"
-  3xl: "32px"
+  tight: "6px"
+  sm: "12px"
+  md: "16px"
+  lg: "24px"
+  xl: "32px"
+  page-end: "48px"
+targets:
+  row-action: "32px"
+  filter-or-icon: "36px"
+  button-or-field: "40px"
+  mobile-min: "44px"
+  table-row: "52px–60px"
+  choice-card: "72px"
 components:
   button-primary:
     backgroundColor: "{colors.medvita-blue}"
-    textColor: "{colors.card-white}"
+    textColor: "{colors.card}"
     rounded: "{rounded.control}"
+    height: "40px"
     padding: "10px 16px"
-    typography: "{typography.body-sm}"
+    typography: "{typography.body}"
   button-primary-hover:
-    backgroundColor: "{colors.medvita-blue-deep}"
+    backgroundColor: "{colors.medvita-blue-hover}"
   button-secondary:
-    backgroundColor: "{colors.card-white}"
-    textColor: "{colors.slate-ink}"
+    backgroundColor: "{colors.card}"
+    textColor: "{colors.body}"
     rounded: "{rounded.control}"
+    height: "40px"
     padding: "10px 16px"
-    typography: "{typography.body-sm}"
+    typography: "{typography.body}"
   button-secondary-hover:
-    backgroundColor: "{colors.slate-ground}"
+    backgroundColor: "{colors.wash}"
+  button-soft:
+    backgroundColor: "{colors.medvita-blue-mist}"
+    textColor: "{colors.medvita-blue-ink}"
+    borderColor: "{colors.medvita-blue-mist-line}"
+    rounded: "{rounded.control}"
+    height: "32px"
+    padding: "6px 12px"
+    typography: "{typography.caption}"
   button-danger:
     backgroundColor: "{colors.failed-solid}"
-    textColor: "{colors.card-white}"
+    textColor: "{colors.card}"
     rounded: "{rounded.control}"
+    height: "40px"
     padding: "10px 16px"
   button-danger-outline:
-    backgroundColor: "{colors.card-white}"
+    backgroundColor: "{colors.card}"
     textColor: "{colors.failed-link}"
     rounded: "{rounded.control}"
+    height: "40px"
     padding: "6px 12px"
   button-danger-outline-hover:
     backgroundColor: "{colors.failed-fill}"
   button-ghost:
-    textColor: "{colors.medvita-blue-deep}"
+    textColor: "{colors.medvita-blue-link}"
     rounded: "{rounded.control}"
+    height: "40px"
     padding: "10px 16px"
   button-ghost-hover:
     backgroundColor: "{colors.medvita-blue-mist}"
   state-pill-done:
     backgroundColor: "{colors.done-fill}"
+    borderColor: "{colors.done-border}"
     textColor: "{colors.done-text}"
     rounded: "{rounded.pill}"
     padding: "2px 8px"
     typography: "{typography.caption}"
   state-pill-in-progress:
-    backgroundColor: "{colors.medvita-blue-mist}"
-    textColor: "{colors.medvita-blue-ink}"
+    backgroundColor: "{colors.in-progress-fill}"
+    borderColor: "{colors.in-progress-border}"
+    textColor: "{colors.in-progress-text}"
     rounded: "{rounded.pill}"
     padding: "2px 8px"
     typography: "{typography.caption}"
   state-pill-attention:
     backgroundColor: "{colors.attention-fill}"
+    borderColor: "{colors.attention-border}"
     textColor: "{colors.attention-text}"
     rounded: "{rounded.pill}"
     padding: "2px 8px"
     typography: "{typography.caption}"
   state-pill-failed:
     backgroundColor: "{colors.failed-fill}"
+    borderColor: "{colors.failed-border}"
     textColor: "{colors.failed-text}"
     rounded: "{rounded.pill}"
     padding: "2px 8px"
     typography: "{typography.caption}"
-  state-pill-inactive:
-    backgroundColor: "{colors.slate-ground}"
-    textColor: "{colors.slate-ink}"
+  state-pill-neutral:
+    backgroundColor: "{colors.neutral-fill}"
+    borderColor: "{colors.neutral-border}"
+    textColor: "{colors.neutral-text}"
     rounded: "{rounded.pill}"
     padding: "2px 8px"
     typography: "{typography.caption}"
   marker:
-    backgroundColor: "{colors.slate-ground}"
-    textColor: "{colors.slate-ink}"
+    backgroundColor: "{colors.neutral-fill}"
+    borderColor: "{colors.neutral-border}"
+    textColor: "{colors.body}"
     rounded: "{rounded.marker}"
     padding: "2px 6px"
     typography: "{typography.caption}"
   card:
-    backgroundColor: "{colors.card-white}"
+    backgroundColor: "{colors.card}"
+    borderColor: "{colors.line}"
     rounded: "{rounded.card}"
     padding: "24px"
   input:
-    backgroundColor: "{colors.card-white}"
-    textColor: "{colors.slate-ink}"
+    backgroundColor: "{colors.card}"
+    borderColor: "{colors.edge}"
+    textColor: "{colors.body}"
     rounded: "{rounded.control}"
+    height: "40px"
     padding: "10px 12px"
     typography: "{typography.body}"
   nav-link:
-    textColor: "{colors.slate-ink}"
+    textColor: "{colors.body}"
     rounded: "{rounded.control}"
     padding: "8px 12px"
-    typography: "{typography.body-sm}"
+    typography: "{typography.body}"
   nav-link-active:
     backgroundColor: "{colors.medvita-blue-mist}"
-    textColor: "{colors.medvita-blue-deep}"
+    textColor: "{colors.medvita-blue-link}"
+    leadingMark: "3px"
   counter:
     backgroundColor: "{colors.medvita-blue}"
-    textColor: "{colors.card-white}"
+    textColor: "{colors.card}"
     rounded: "{rounded.pill}"
     padding: "2px 6px"
     typography: "{typography.caption}"
   slot-option:
-    textColor: "{colors.slate-ink}"
+    textColor: "{colors.body}"
     rounded: "{rounded.control}"
     padding: "0 14px"
     height: "44px"
   slot-option-checked:
     backgroundColor: "{colors.medvita-blue-mist}"
-    textColor: "{colors.medvita-blue-deep}"
+    borderColor: "{colors.medvita-blue}"
+    textColor: "{colors.medvita-blue-link}"
 ---
 
-# Design System: Medvita Core
+# Design System: Medvita (v6)
 
 ## Overview
 
-**Creative North Star: "The Well-Kept Desk"**
+**Source of truth:** Medvita Design **v6** (`C:\Users\alaor\Documents\Medvita Design\v6`, generated 2026-12-13, replacing `v4` and `v5` — boards `00`–`07` in `1 Base Skeleton`, `E0`–`E2` in `2 Extensao Medvita`, `Q1`/`S01`–`S28`/`T01`–`T45` in `3 Skeleton Plataforma`, `C01`–`C23`/`M1`/`V1`–`V6` in `4 Medvita Core`, `B02`–`B05`/`M2a`–`M2b` in `5 Medvita Business`). Whenever a screen and this document diverge, update both in the same PR so `DESIGN.md` stays aligned with v6.
 
-Medvita is the category standard of a practice-management suite, executed at full craft and without irony: white cards on a cool slate ground, ink-dark text, one family, thin lines, and the Medvita logo blue only on what can be clicked. Nothing on a screen asks to be decoded. The receptionist sees who is here, with whom, since when and what to do next; the doctor sees the chart and what is permanent. The finish level is set by Linear (density, alignment, keyboard), Stripe Dashboard (tables, states, money) and Nubank (plain Brazilian language and trust); none of them is a look to copy.
+### Three-layer architecture
 
-The system is dense but calm. Colour carries meaning, never mood: five state tones with one sense each, the brand blue for action, eight appointment-type colours that always travel with the type written beside them. Depth comes from borders; shadows are hairline at most and real only on what floats. Light and dark are the same system with the same token names, dark in slate night. Paper is a first-class output: certificates, prescriptions, encounter copies and receipts print whole, without the app shell.
+The system has three layers. The upper layer uses the lower one and never redefines it (`00 Capa e arquitetura`, `06 Contrato de tema e extensao`, `E0 Medvita tema e heranca`):
 
-What this is and is not allowed to be: the Medvita theme (`med_patients/themes/medvita/`) can change only tokens, fonts, logo and CSS over the core's stable component classes (`.card`, `.btn*`, `.badge*`, `.table-scroll`, `.table-stack`, `.page-header`, `.sidebar*`, `.message`, and the rest listed in the core's `docs/ui-design.md`). Layout, screen structure and components belong to the apps' templates and to the Skeleton core. If a screen needs a new arrangement, that is template work in an app, never a theme rule. The direction rejects the decorated medical-SaaS look: gradients, teal washes, stock illustrations, dashboards of vanity numbers.
+1. **Base (Skeleton core):** cool-slate neutrals, the five fixed state tones, the eight-hue categorical palette, typography (IBM Plex Sans in sentence case), spacing rhythm, radii, Fitts targets, every component and its states, screen patterns and the app shell. **Golden rule:** if a concept exists in both Skeleton and Medvita (shell, global search, context switcher, lists, forms, confirmation, steps, screen states, undo, live status, side panel, help), it lives in the Base and has one single form.
+2. **Theme (Medvita):** the **only** values a product swaps — **12 colour tokens** (7 brand + 5 identity), the **logo** (light and dark), the **icon** and the **product name**. Neutrals, state tones, categorical hues, typography, spacing, radii and component shapes belong to the Base and are not part of the theme.
+3. **Product extension (Medvita Core, Business and add-ons):** the rail items grouped **by subject** (never by suite), the context label ("Clínica"), the tabs and views of each area, clinical domain components built strictly from Base pieces and tokens (`Linha do dia`, time slots, appointment types, patient clinical strip, Business extension panels, conversations, charts), the clinical status vocabulary mapped onto the five fixed Base tones, and the clinical meanings of the eight Base categorical hues.
 
-**Key Characteristics:**
-- Slate neutrals, ink text, white cards on a #f8fafc ground; slate night in dark mode.
-- The Medvita blue (#1273c4) on primary buttons, links, focus, active navigation, selected options, counters and the in-progress pill, and nowhere else.
-- States as soft tinted pills with a dot and dark text; markers as square-cornered labels without a dot.
-- One family, IBM Plex Sans (the core's), headings 600, sentence-case labels, tabular numerals.
-- 8 px controls, 12 px cards, round pills; borders over shadows.
-- Every list stacks into cards on a phone; every document prints whole.
+**Product Principles** (from `PRODUCT.md`, guiding screen content):
+1. **A recepção primeiro** — who, with whom, when, how much: before anything else.
+2. **O permanente aparece** — what cannot be undone warns before and shows after.
+3. **Nada digitado se perde** — a refusal keeps the input and tells how to fix it.
+4. **Consultório pequeno, sem treino** — plain words, few choices, sensible defaults, shortcuts for the rest.
+5. **Papel é saída de primeira** — what the patient takes home prints whole and legally sound.
+
+**What the theme may and may not change:** the Medvita theme (`med_patients/themes/medvita/`) swaps only the 12 colour tokens (brand colour via `tokens.brand_color`, identity teal tokens in `theme.css`), logo, icon and product name. Layout, screen structure and domain components belong to the apps' templates and to the Skeleton core (`alaorneto/skeleton#1280`). The direction rejects decorative gradients, stock illustrations, rainbow charts and vanity-number dashboards.
 
 ## Colors
 
-A cool slate world with one working blue and five state tones that each say one thing.
+### Brand blue (7 theme tokens — clickable actions only)
 
-The brand blue is not written in `theme.css`. `theme.json` sets `tokens.brand_color: #1273c4` and the core generates the whole `--color-cobalt-50…950` scale from it (step 600 is the colour itself) plus the dark-mode brand tokens, lightened until they reach AA. A clinic with its own colour overrides those tokens and wins by cascade order; `med_patients/tests/test_theme.py` refuses any `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` or `--color-focus` declared in the theme CSS.
+The brand blue is **not** hard-coded in `theme.css`. `theme.json` declares `tokens.brand_color: "#1273c4"` so the Skeleton core generates the `--color-cobalt-50…950` scale and dark-mode accessible variants automatically. A clinic with its own brand colour overrides it by cascade order (`med_patients/tests/test_theme.py` refuses `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` and `--color-focus` inside `theme.css`).
 
-### Primary
-- **Medvita Blue** (medvita-blue): the logo blue, step 600 of the generated scale. Fill of the primary button and the counter, the checkbox/radio accent, the caret, the focus ring in light mode. White on it reads 4.91:1. The same fill in dark mode.
-- **Deep Medvita Blue** (medvita-blue-deep, step 700): hover of the primary button (white on it 6.70:1) and, in light mode, the text of every link, ghost button, active tab and active navigation item (6.70:1 on the card, 6.40:1 on the ground).
-- **Medvita Blue Ink** (medvita-blue-ink, step 800): text of the in-progress pill and of the info message, on the mist fill (8.30:1).
-- **Medvita Blue Mist** (medvita-blue-mist, step 50): the soft fill behind the active navigation item, the info message, the in-progress pill and a checked time slot.
-- **Night link and focus** (medvita-blue-night-text, medvita-blue-night-focus, medvita-blue-night-mist): in dark mode links and active items use #418fd0 (5.12:1 on the night card, 5.44:1 on the night ground); the focus ring is step 400 #5ea0d7 (6.32:1 on the card); soft fills are #0e2237 (night link on it 4.66:1).
-
-### Neutral
-Light, from ground to ink:
-- **Slate Ground** (slate-ground): page background (`--color-canvas`), table head band, inactive pill fill, secondary-soft surfaces.
-- **Card White** (card-white): cards, tables, stat tiles, header, inputs, secondary buttons.
-- **Slate Wash** (slate-wash): navigation hover, disabled fill, the seal box, subtle dividers inside cards (the lines between items of a list).
-- **Slate Line** (slate-line): every structural border: cards, tables, tabs, dividers.
-- **Control Edge** (control-edge): the outline of inputs, selects, secondary buttons and time slots, 3.46:1 against white so a field is visible as a field.
-- **Slate Strong** (slate-strong): hover border of controls.
-- **Slate Secondary** (slate-secondary): secondary text (page metadata, the location line, table head, cell second lines, labels): 5.19:1 on the ground, 5.43:1 on the card, 4.95:1 on the slate wash, so it holds AA on every light surface.
-- **Slate Disabled** (slate-disabled): disabled text only.
-- **Slate Ink** (slate-ink): both headings and body text (`--color-heading` and `--color-body`): 17.85:1 on the card. Medvita writes body in ink, not in the core's lighter slate-600.
-
-Dark, the same roles in slate night:
-- **Night Ground** (night-ground) for the page and the seal box, **Night Card** (night-card) for cards and the header, **Night Raised** (night-raised) for hover, secondary surfaces and the quiet dividers inside a card, **Night Line** (night-line) for every structural border (1.71:1 on the card, visible without shouting), **Night Edge** (night-edge) for control outlines (3.73:1 on the card), **Night Secondary** (night-secondary) for secondary text (6.92:1 on the card, 7.34:1 on the ground), **Night Body** (night-body) for body text (14.39:1), **Night Ink** (night-ink) for headings (16.19:1). Disabled text is #64748b. Shadows switch off on cards.
-
-### State tones
-The core's visual vocabulary gives each tone one sense, and Medvita keeps it:
-
-| Tone | Sense | Light (fill / text, ratio) | Dark (fill / text, ratio) |
+| v6 Token | Usage | Light | Dark |
 |---|---|---|---|
-| success | working or done | done-fill / done-text, 8.30:1 | done-fill-night / done-text-night, 10.62:1 |
-| brand | in progress | medvita-blue-mist / medvita-blue-ink, 8.30:1 | medvita-blue-night-mist / #7ab1de, 7.04:1 |
-| warning | asks for attention or an action from the person | attention-fill / attention-text, 6.37:1 | attention-fill-night / attention-text-night, 8.28:1 |
-| danger | failed, blocked or irreversible | failed-fill / failed-text, 6.80:1 | failed-fill-night / failed-text-night, 8.68:1 |
-| neutral | inactive, closed or draft | slate-ground / slate-ink, 17.06:1 | #0f172a / night-body, 14.48:1 |
+| `marca` | Primary button fill, active rail bar, counter fill, accent | `#1273C4` | `#1273C4` |
+| `marca-hover` | Primary button hover/active | `#0F5EA1` | `#0F5EA1` |
+| `link` | Links, active tabs, clickable breadcrumb trail | `#0F5EA1` | `#418FD0` |
+| `marca-tinta` | Text on brand mist (active chip, soft button) | `#0C4C81` | `#7AB1DE` |
+| `marca-névoa` | Active rail item, chosen choice card, checked time slot, soft button fill | `#F3F8FC` | `#0E2237` |
+| `marca-névoa-linha` | Active chip border, soft button border | `#C9DEF0` | `#1B3A5C` |
+| `foco` | 2 px focus ring (2 px offset) | `#1273C4` | `#5EA0D7` |
 
-- **Failed Solid** (failed-solid) is the fill of the final destructive button in both modes (white on it 4.83:1). **Failed Link** (failed-link, dark failed-link-night) is red text: the danger-outline button and inline errors (6.47:1 light, 6.41:1 dark on the card).
-- **Attention Solid** (attention-solid) is the 4 px leading edge of the core's confirmation box.
+### Identity teal (5 theme tokens — identity only, never clickable)
 
-### Appointment type colours
-Eight `--mv-type-*` tokens (type-blue … type-pink, with `-night` variants) paint only the small round swatch (8 px) that leads an appointment in the schedule (`.appt-color-*` sets `--appt-type`; without a type the swatch is the control edge). Against the card they read at least 3.19:1 in light mode (amber, lowest) and at least 6.52:1 in dark mode, enough for a non-text mark. The type is always written in text beside the swatch. When another theme is active, the schedule CSS falls back to the core palette (`var(--mv-type-blue, var(--color-blue-600))`).
+Introduced in v6 (`01 Fundamentos`, `06 Contrato`, `E0`) as the five identity tokens of the Medvita theme:
 
-### Named Rules
-**The Blue Means Act Rule.** The Medvita blue appears only on primary buttons, links, focus rings, the active navigation item and tab, selected options, counters and the in-progress state. Headings, icons at rest, location lines, illustrations and backgrounds are never blue.
+| v6 Token | Usage | Light | Dark |
+|---|---|---|---|
+| `identidade` | Avatar initials, icon tile foreground | `#035258` | `#6CC0B9` |
+| `identidade-névoa` | Avatar and icon tile background | `#E8F3F2` | `#0C2A2C` |
+| `identidade-linha` | Completed blocks in `Linha do dia`, previous period comparison | `#C5DEDC` | `#1E4D4A` |
+| `identidade-média` | Meters, occupancy bars, secondary chart series | `#2F8F88` | `#4DB0A8` |
+| `identidade-suave` | Tertiary chart series | `#7FC4BE` | `#2F8F88` |
 
-**The One Sense Per Tone Rule.** Green is done, blue is in progress, amber asks for the person, red failed or cannot be undone, slate is inactive. A failure is always red; nothing else is.
+### Fixed Base Neutrals (Skeleton — never redefined by a theme)
 
-**The Clinic Wins Rule.** The theme never declares a brand token. The blue comes from `brand_color`, so a practice with its own colour replaces it everywhere at once.
+Cool slate in light mode, slate night in dark mode (`01 Fundamentos`, `03 Componentes modo escuro`):
+
+- **Light:** `ground #FAFBFD` (page background), `card #FFFFFF` (cards, header, tables, fields), `wash #F1F5F9` (tracks, neutral hover, skeletons, quiet dividers), `line #E2E8F0` (1 px structural borders), `edge #7C8BA1` (control outlines, 3.46:1 on white), `secondary #5B6B82` (metadata, descriptions, labels, table heads), `strong #475569` (strong supporting text, control hover edge), `body #0F172A` (headings and body text). Disabled text: `#94A3B8`.
+- **Dark:** `night-ground #0A0C12` (page background), `night-card #11141C` (cards, tables, header, fields), `night-raised #1B2030` (tracks, hover, skeletons), `night-line #2A3142` (1 px borders), `night-edge #64748B` (control outlines), `night-secondary #94A3B8` (secondary text), `night-body #E2E8F0` (body text), `night-ink #F1F5F9` (headings), `night-neutral-fill #0D1018` (neutral pill and table head). Card shadows switch off in dark mode.
+
+### Five Fixed Base State Tones (never follow the theme)
+
+The five state tones live in the Base and **never** track the theme colour (`01 Fundamentos`, `LEIA-ME.md` — a green theme cannot confuse "Em andamento" with "Feito"). In particular, **Em andamento** uses the fixed base blue, **not** `medvita-blue-mist`/`medvita-blue-ink`:
+
+| Tone | Sense | Light (fill / text / border) | Dark (fill / text / border) |
+|---|---|---|---|
+| **Feito** (`success`) | Concluído, pago, ativo, confirmado | `#DCFCE7` / `#14532D` / `#BBF7D0` | `#052E16` / `#86EFAC` / `#14532D` |
+| **Em andamento** (`info` / `brand` legado) | Acontecendo agora; informação neutra | `#EFF6FF` / `#1E40AF` / `#BFDBFE` | `#0F1F3D` / `#93C5FD` / `#1E3A8A` |
+| **Atenção** (`warning`) | Pede ação de uma pessoa; pendente | `#FEF3C7` / `#92400E` / `#FDE68A` | `#3B2A06` / `#FBBF24` / `#78350F` |
+| **Falha** (`danger`) | Recusado, bloqueado, irreversível | `#FEE2E2` / `#991B1B` / `#FECACA` | `#3F0D0D` / `#FCA5A5` / `#7F1D1D` |
+| **Neutro** (`neutral`) | Rascunho, agendado, inativo, encerrado | `#F8FAFC` / `#0F172A` / `#E2E8F0` | `#0D1018` / `#E2E8F0` / `#2A3142` |
+
+- **Failed Solid** (`#DC2626`) is the final destructive submit fill; **Failed Link** (`#B91C1C` light, `#F87171` dark) is `btn-danger-outline` and inline error text.
+- **Attention Solid** (`#D97706`) is the 4 px leading edge reserved exclusively for the irreversible confirmation box.
+
+### Fixed Base Categorical Palette & Clinical Meanings (`01`, `E1`)
+
+Eight fixed Base hues (`blue #2563EB`, `green #16A34A`, `amber #D97706`, `red #E11D48`, `purple #7C3AED`, `teal #0D9488`, `gray #64748B`, `pink #DB2777`, with dark variants) paint **only** an 8 px round dot beside the written label — never a card fill or side stripe. Medvita maps them to appointment types (`Consulta`, `Retorno`, `Encaixe`, `Procedimento`, `Avaliação`, `Teleconsulta`, `Sem tipo`, `Pré-natal`).
+
+### Charts (`E2`)
+
+Primary series in brand blue (`#1273C4`), comparison in slate or identity teal (`identidade-média`/`identidade-linha`); never rainbow palettes. Every plotted value is also readable as text.
+
+### Named Colour Rules
+
+- **The Blue Means Act Rule:** Brand blue appears only on primary buttons, links, focus rings, active rail/tabs, selected options, soft row buttons and counters — never on headings, resting icons, location lines or decorative backgrounds.
+- **The Teal Means Identity Rule:** Identity teal appears only on avatars, icon tiles, completed blocks in `Linha do dia`, meters and secondary/tertiary chart series — never on anything clickable.
+- **The One Sense Per Tone Rule:** The five state tones are fixed in the Base and carry one meaning each across Skeleton and Medvita. A failure is always red; nothing else is.
+- **The Clinic Wins Rule:** The theme never declares `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` or `--color-focus` in `theme.css`, so a clinic's own brand colour overrides them everywhere at once.
 
 ## Typography
 
-**Display Font:** none; there is no display face.
-**Body Font:** IBM Plex Sans Variable, the core's (self-hosted, weights 100–700, `font-display: swap`), with `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto` as fallback.
-**Label/Mono Font:** the system monospace (`ui-monospace`, Cascadia Mono, SF Mono) for UUIDs, codes and seal digests.
+One family, fixed in the Base: **IBM Plex Sans Variable** (self-hosted by Skeleton, weights 100–700, `font-display: swap`; `tokens.font: "default"`, `fonts: []`), plus system monospace (`ui-monospace`, Cascadia Mono, SF Mono) for codes, tokens, CPFs and seal digests. Hierarchy comes from weight (400, 500, 600) and size; all labels use sentence case; numbers use tabular numerals (`font-variant-numeric: tabular-nums`).
 
-**Character:** one plain, legible grotesque doing every job, distinguished by weight and size rather than by a second family. It already tells l, I and 1 apart, which matters for codes and CPFs read aloud on the phone.
+| Role (v6) | Size / Line height | Weight & notes | Usage |
+|---|---|---|---|
+| **Título da página (`h1`)** | `28 / 36 px` (`24 / 32` mobile) | `600`, `-0.015em` (`-0.4 px`) | One `h1` per page |
+| **Título de bloco (`h2`)** | `18 / 28 px` | `600`, `-0.015em` (`-0.3 px`) | Block and card headings |
+| **Título de seção** | `17 / 24 px` | `600` | Form section headings |
+| **Número** | `24 / 32 px` | `600`, tabular | Stat values and totals |
+| **Descrição** | `15 / 22 px` | `400`, `secondary` | One-sentence page description |
+| **Corpo** | `14 / 20 px` (`16 px` inputs on mobile) | `400` (`500` on buttons & links) | Running copy, tables, controls |
+| **Rótulo** | `13 / 18 px` | `500`, sentence case, no tracking | Field labels, metadata terms, rail group titles |
+| **Legenda e cabeçalho de tabela** | `12 / 16 px` | `500` pills/markers, **`600` table headers**, sentence case | Pills, markers, counters, `thead` |
+| **Mono** | `12 / 20 px` | `400`, monospace | Codes, tokens, hashes, seal digests |
 
-The theme ships no font (`tokens.font: "default"`, `fonts: []`); the scale is the core's, with Medvita's adjustments to headings and labels.
+**Named Typography Rules:** **The One Family Rule** (IBM Plex Sans only, no display font or font files in the theme), **The Sentence Case Rule** (base default; no uppercase or wide tracking on labels or headers), **The Tabular Figures Rule** (hours, amounts, table cells, stats, slots and counters align vertically; amounts right-aligned and non-wrapping).
 
-### Hierarchy
-- **Headline** (600, 1.75rem / 36px from 640 px, 1.5rem / 32px on phones, −0.015em, balanced wrap): the page `h1`, one per page.
-- **Title** (600, 1.125rem / 28px, −0.015em): section `h2`, card titles. The records editor sets its section-card `h2` at 1.0625rem / 24px.
-- **Title Small** (600, 1rem / 24px): `h3`, the weekday heads of the week grid. Headings inside a queue card are 0.875rem / 20px, 600.
-- **Figure** (600, 1.5rem / 32px, tabular): the value of a stat tile.
-- **Body** (400, 1rem / 24px): running text; page descriptions are 0.875rem / 24px on phones and 1rem / 28px from 640 px. Form fields are 16 px on phones (no iOS zoom) and 14 px from 640 px.
-- **Body Small** (400, 0.875rem / 20px): tables, metadata values, buttons and navigation links (buttons and links at 500).
-- **Section** (600, 0.875rem / 20px, ink, sentence case): the core's section heading, one step above a field label: darker, larger and heavier.
-- **Label** (500, 0.8125rem / 18px, no tracking, sentence case, secondary grey): table heads, metadata and field terms, stat labels, the location line, sidebar and dropdown headings. Medvita removes the core's uppercase and tracking from all of them.
-- **Caption** (500, 0.75rem / 16px): pills, markers, counters, small buttons, cell second lines (400, 20px), the stacked-table cell label.
+## Layout, Shell & Navigation
 
-### Named Rules
-**The One Family Rule.** Everything is IBM Plex Sans; hierarchy comes from 400 / 500 / 600 and size. No heading face, no font file in the theme (the test refuses Inter, Poppins and a display token).
+### Spacing rhythm & Fitts targets (`01 Fundamentos`)
 
-**The Sentence Case Rule.** Labels are written as they are spoken, first letter capital. The theme takes the core's uppercase and wide tracking off every label it styles that way, and no app stylesheet sets uppercase.
+Base 4 px grid; proximity communicates grouping (Gestalt):
+- **6 px:** label to field; field to help/error text.
+- **12 px:** between buttons; between choice cards.
+- **16 px:** between fields, grid gutter, list filter bar to table.
+- **24 px:** title or tabs to content; internal card padding (20 px on phones).
+- **32 px:** between content blocks; page header to first section (24 px on phones).
+- **48 px:** breathing room at the end of the page.
 
-**The Tabular Figures Rule.** Times, table cells, metadata values, stat values, queue numbers, time slots and amounts use tabular numerals, so columns of hours and reais line up. Amounts are also right-aligned and never wrap.
+Target heights (Fitts's Law):
+- **32 px:** action inside a table row (`btn-soft`), filter chip.
+- **36 px:** filter bar controls, header icon buttons.
+- **40 px:** standard buttons and form inputs.
+- **44 px:** time slot buttons and **minimum target height for every control on mobile**.
+- **52–60 px:** clickable table rows.
+- **72 px:** choice cards.
 
-## Layout
+### App shell, context switcher, header & mobile drawer (`04`, `C01`, `C21`–`C23`)
 
-The shell is the core's: a sticky header, a left rail with the apps (sticky from 1024 px, a collapsible card below), and content on a 4 px grid in a container of up to 1280 px with 16 / 24 / 32 px gutters. Every screen uses the full width of the grid; reading width is limited in the text, not in the card.
+- **Two-column shell:** full-height left rail (`sidebar`) + header + content area (1280 px max grid, 16/24/32 px gutters).
+- **Context switcher (top of rail):** the **only** place to switch clinics or go to Platform Administration ("Suas clínicas" + "Administração da plataforma"). No rail item or header link duplicates context switching.
+- **Global search (`Ctrl K`):** anchored to the rail divider (its left border extends the rail line), searching patients, appointments, charges, actions (`>`) and pages ("Ir para") via `POST` with CSRF (query never enters URLs or logs).
+- **Header right utility bar (fixed order):** **Avisos, Tarefas, Ajuda, Conta** — 36 px icon buttons in this exact order across Skeleton and Medvita. Unread counters hide at zero.
+- **Help center (`C21`–`C22`):** clicking **Ajuda** opens documentation with search, contextual articles for the page the user came from ("Sobre a página em que você estava"), popular articles, categories by topic, and support ticket creation ("Abrir chamado" / "Meus chamados").
+- **Footer of rail:** **Configurações** stays fixed at the bottom of the left rail.
+- **Mobile drawer (`C23`):** below 1024 px the rail becomes a drawer opened by the menu button. **Avisos, Tarefas e Ajuda** appear in a single row right below the context switcher, in the same order; all items have **44 px minimum height**.
 
-A page opens with the core's page header: a location line (the area, or a trail such as "Contas a receber · code", or the day written out), the `h1`, a one-sentence description, and the actions on the right on desktop and below on phones; 32 px (24 px on phones) to the content.
+### Subject-grouped rail — never by suite (`LEIA-ME.md`, `E0`, `C15`)
 
-Within an app, columns of cards use `auto-fit` grids: day columns at `minmax(16rem, 1fr)` with 16 px gaps (reception, the finance day, the records day), the week grid at `minmax(11rem, 1fr)` with 12 px gaps. Cards pad 20 px on phones and 24 px from 640 px; table cells pad 12 px vertically and 16 px (20 px from 640 px) horizontally. Frequent actions get 44 px targets (time slots are `min-height: 2.75rem`). The records draft editor keeps its actions in a sticky bar at the bottom, on the ground colour with a top line. A table inside a card is part of the card: it drops its own border, corners and shadow.
+The Medvita left rail groups applications **by subject/domain, never by suite or plan** (replacing the previous suite-grouped menu):
 
-**Tabs never hide one another (#149).** From 1024 px the row of tabs wraps instead of scrolling. Below, it scrolls with a thin bar, and an edge fades over 2rem only while a tab sits past it: the strip's own scroll drives the mask where the browser supports scroll-linked animation, elsewhere only the end fades (2rem of end padding lets the last tab clear it). That fade belongs to the Medvita theme; with any theme, each app's stylesheet also casts a soft shadow on the edge past which a tab hides, on either side, and none when every tab fits (#221: a cover that scrolls with the tabs over a shadow that stays at the edge, `background-attachment: local` and `scroll`, no script). The patient keeps seven tabs (Resumo, Consultas, Prontuário, Financeiro, Cadastro, Linha do tempo, Privacidade); Responsáveis, Convênios and Consentimentos are a second row under Cadastro.
+| Group | Purpose | Apps |
+|---|---|---|
+| *(top)* | Home | **Início** |
+| **Atendimento** | The patient at the clinic: when, who, clinical record | **Agenda médica**, **Pacientes**, **Prontuário**, **Telemedicina**, add-on nutricional (`med_nutrition`) |
+| **Relacionamento** | Contact with the patient outside the consultation | **Mensagens**, **Portal do paciente** |
+| **Gestão** | Money and numbers of the clinic | **Financeiro**, **Receita Saúde**, **Indicadores** |
 
-**The day on a phone (#221).** The schedules of the day come one under the other; with two or more, a row of pill links above them ("Ir para a agenda:") jumps to each one's heading, and leaves from 640 px, where they stand side by side.
+Rules:
+- **2 to 5 items per group:** a single-item group merges into the closest subject — while **Portal do paciente** is not contracted/available, **Mensagens** sits inside **Atendimento**.
+- **Uncontracted apps do not appear in the rail:** the menu shows only what the clinic can use.
+- **Plans, suites and add-ons live in Settings:** **Configurações › Plano e aplicativos** (`C15`) shows what the clinic subscribes to (Medvita Core, Medvita Business, Add-ons) and which menu group each app occupies.
+- **New apps:** enter the group of the primary record they create (the nutritional add-on is clinical patient data → **Atendimento**).
 
-**Phones.** A metadata list stacks each label over its value, with 16 px between pairs. From 640 px the labels take a column as wide as the longest one (at least 9rem, at most 14rem, a long label wraps inside it) and the value starts right after it, on the same baseline: the eye reads label and value as one line, never across half the screen (#143).
+### Navigation in three levels (`02`, `V1`, `V2`) — *One Shape Per Level*
 
-**Tables on phones.** Every list is `table-scroll table-stack`. Below 640 px the head hides and each row becomes a card; each cell shows its own label from `data-label` in a 7rem column beside the value (the actions column has `data-label=""`). Medvita keeps that label in sentence case and lets a pill keep its own width instead of stretching. The page never scrolls sideways. Between 640 px and a wide screen a table keeps its columns and scrolls inside its card, so the column that decides comes right after the item, and what can wait goes last (#221): a result reads Marcador, Resultado, Situação, then the range; a charge reads Conta, Paciente, Situação, Saldo, then Total and Vencimento. A form of several amounts (the closing of the desk) puts two a line below 1024 px, so a label never breaks inside a word. A dense table compared line by line may stay scroll-only, inside its card, only with a stated reason (`{# table-scroll only: … #}`); the suite has two.
+Never render two navigation levels with the same visual shape:
+1. **Level 1 — Underlined tabs (`link-tabs`):** switch pages within an area (3 px brand bottom bar, 1 px base rule, 16 px icon, optional counter; up to 7 tabs visible, overflow in "Mais"). Examples: Agenda (`Dia · Recepção · Marcar · Lista de espera · Agendas · Configuração`), Financeiro (`Caixa · Contas a receber · Contas a pagar · Recibos · Contabilidade · Relatórios · Configuração`), Paciente (`Resumo · Consultas · Prontuário · Financeiro · Cadastro · Linha do tempo · Privacidade`).
+2. **Level 2 — Segmented control (`segmented`):** switches views inside a tab (grey track, active white card, no icons). Replaces `patient-subtabs` under Paciente › Cadastro (`Dados pessoais · Responsáveis · Convênios · Consentimentos`, `V2`), powers Contas a pagar (`Contas · Fornecedores · Recorrentes`, `V1`) and Prontuário (`Linha do prontuário · Documentos · Exames · Anexos`, `V3`). Six or more views become in-page lateral sub-navigation.
+3. **Level 3 — Filter chips (`filter-chips`):** 32 px toggle chips filtering the active list (active state: brand border, check mark, brand mist fill; up to 4 options as chips, more than 4 as 36 px filter controls).
 
-**Print.** The core hides its shell (`.app-header`, `.app-footer`, `.sidebar-wrapper`); each app hides only navigation by class (`.link-tabs`, `.toolbar`, `.message`, `.<app>-no-print`). Printable documents sit in a `print-page` of 48rem on screen that widens to the paper in print, keep their own header and footer, and set `@page { margin: 18mm 16mm }`. A signature block sits 3rem below the text, 22rem wide, over a 1 px line in the text colour. The sticky editor bar becomes static in print.
+### Reception first viewport (`C01`, `C01b`, `M1`)
 
-The direction's first viewport for the reception (four counts above the day's table) is not built yet: today the reception is three day-column cards (Aguardando, Em atendimento, Próximos) and the arrival queues. Its counts row and table are template work (epic D, #129), not theme work.
+The reception screen opens directly on the day's queue:
+1. **Linha do dia** (collapsed by default, showing "Agora · HH:MM" and free slots per professional; expands on demand to show the continuous timeline).
+2. **Four clickable stat cards** with identity-teal icon tiles (`Aguardando`, `Em atendimento`, `Próximas hoje`, `A receber hoje`) — clicking a count filters the table immediately (`M1`), highlighting the card with brand border and "Filtrando".
+3. **Single table of today's appointments** with waiting time, type dot + written name, fixed status pill and `btn-soft` advancing action (`Chamar`, `Registrar chegada`, `Abrir atendimento`), plus the **"Ao vivo · atualizado às HH:MM"** indicator (`C13` shows **"Sem conexão · dados das HH:MM"** when offline).
 
-### Named Rules
-**The No Sideways Page Rule.** A page never scrolls horizontally on a phone: lists stack, and only a declared dense table scrolls inside its card.
+### Mobile & Print
 
-**The Whole Document Rule.** Print hides the shell and the navigation by class, never a bare `header`, `footer`, `nav`, `main`, `article` or `section`, so a certificate or receipt keeps its own header and footer.
+- **The No Sideways Page Rule:** lists stack into cards below 640 px (`table-scroll table-stack` with `data-label`); only justified dense tables scroll inside their card (`{# table-scroll only: reason #}`).
+- **The Whole Document Rule:** print hides shell and navigation by class (`.app-header`, `.app-footer`, `.sidebar-wrapper`, `.link-tabs`, `.toolbar`, `.message`, `.<app>-no-print`), never bare HTML landmarks (`header`, `footer`, `nav`, `main`, `article`, `section`), keeping certificates, prescriptions, encounter copies and receipts whole (`@page { margin: 18mm 16mm }`).
 
-## Elevation & Depth
+## Elevation, Depth & Shapes
 
-Flat by default. Depth is drawn with 1 px lines in slate-line (night-line in dark) and the step from ground to white card, not with shadows. What renders today is the core's hairline shadow: cards, tables and stat tiles carry a barely visible `0 1px 2px` / `0 1px 3px` lift, buttons and inputs a `0 1px 2px` one; in dark mode it disappears into the night. Only floating things (dropdown menus, the account menu, a hovered link card) get a real shadow. The header is the one translucent surface: 90 % of the card colour with an 8 px backdrop blur, from the core.
+**The Borders Over Shadows Rule:** flat by default. Separation comes from 1 px `line` (`#E2E8F0` / `#2A3142`) borders and the step from `ground` (`#FAFBFD`) to `card` (`#FFFFFF`). Hairline lift (`shadow-card`) is subtle in light mode and off in dark mode; real shadow (`shadow-pop`) is reserved for floating menus, command palettes and dialogs.
 
-### Shadow Vocabulary
-- **Hairline** (`box-shadow: 0 1px 2px 0 oklch(30% .03 268 / .05), 0 1px 3px 0 oklch(30% .03 268 / .04)`): cards, tables, stat tiles, as compiled in the core.
-- **Pop** (`box-shadow: 0 10px 24px -4px #0f172a1f, 0 2px 6px #0f172a14`; dark `0 12px 28px -6px #00000099, 0 2px 6px #00000066`): declared by the theme as `--shadow-pop` for menus and anything that floats.
-
-### Named Rules
-**The Borders Over Shadows Rule.** A container is separated by its line and its fill. A shadow larger than a hairline means the thing floats above the page; a card never does.
-
-## Shapes
-
-Gently rounded, never soft. Controls (buttons, inputs, selects, time slots, navigation links, messages, period cards, the voided label) use 8 px (`--radius-base`); cards, tables, stat tiles and the danger zone use 12 px (`--radius-card`); markers and the seal box 6 px. States, counters, avatars and the appointment-type swatch are fully round. Both radii come from the core default (`tokens.radius: "default"`).
-
-Line style carries meaning in the schedule: a solid 1 px border is a period with set hours, a dashed border is a walk-in session card or a period that has ended. An appointment's type is an 8 px round swatch before the written type, never a side stripe. The one coloured edge in the system is the core's own confirmation box (a 4 px amber inline-start edge).
+- **Radii (fixed in Base):** `6 px` markers & seal box, `8 px` controls & time slots, `12 px` cards & tables, `9999 px` pills, counters, avatars & type dots.
+- **Line style:** solid 1 px border for scheduled periods; dashed border for walk-in cards, ended periods or "Acrescentar" targets. The **only** coloured 4 px leading edge in the system is the irreversible confirmation box (`#D97706`).
 
 ## Components
 
-### Buttons
-Quiet and certain: the colour of a button says what it does, never where it sits.
-- **Shape:** gently rounded (8 px), 1 px border, 14 / 20 px text at 500, 10 × 16 px padding; small buttons 6 × 12 px at 12 px.
-- **Primary:** Medvita Blue fill, white text; one per screen, with a verb that says the result ("Marcar consulta", "Cadastrar paciente", "Salvar alterações", "Registrar alergia"), never a bare "Salvar", "Incluir", "Registrar", "Enviar" or "Configurar" (`tests/test_ui_conventions.py` refuses them, #160). A screen with several forms keeps one primary and makes the others secondary (the practice settings, allergies and medications). In the editors (encounter, document) the primary comes first, in the action bar that stays at the bottom (`.editor-actions`).
-- **Secondary:** white with the control edge and ink text, for neutral, navigational or reversible actions ("Registrar chegada", "Editar").
-- **Danger outline:** white with a soft red border and red text, the entry to a destructive action (a row's "Remover", the link to the confirmation page). Every action that ends or removes something passes through a confirmation page that says what changes: "Tirar da lista", removing an item used in an encounter and "Voltar à grade semanal" too (#160).
-- **Danger:** red fill, white text, only for the final submit on the confirmation page.
-- **Ghost:** blue text, no border or fill, tertiary actions ("Limpar").
-- **Hover / Focus:** primary deepens to step 700, secondary takes the strong border and the wash, danger outline takes the red fill, ghost takes the mist; 150 ms colour transitions. Focus is a 2 px ring in the focus colour, 2 px offset. A submitted form marks its buttons `aria-disabled` (opacity .55), never `disabled`.
+### Actions, buttons & menus (`02`, `04`, `V3`, `V4`)
 
-### State pills and markers
-- **State pill** (`status_badge`): round pill with a 6 px dot in the text colour, a soft fill, a 1 px border of the tone's subtle step, 12 px text at 500. It means a state that changes with time.
-- **Marker** (`marker`): square-cornered (6 px) label without a dot, in the tone's fill and border (neutral is the ground fill with the slate line), for a fixed property that changes behaviour: brand ("Principal", "Representante legal"), warning ("Encaixe", "Lotado", "Prioritário"), neutral ("Teleconsulta", "Pessoal", "Compartilhado").
-- **Counter:** a full blue pill with white tabular numbers, for counts.
-- **How the apps speak it.** The core's `status_badge` and `marker` read fixed maps, so each app's template filter (`patient_state`, `scheduling_state`, `records_state`, `finance_state` and the `*_marker` filters in `med_*/templatetags/`) turns the app's own state into a core code of the same tone, and the label is the app's own: success → `completed`, brand → `running`, warning → `pending`, danger → `failed`, neutral → `withdrawn`; markers brand → `primary`, warning → `locked`, neutral → `private`. An unknown state falls to neutral. The mapping in the build:
-  - Patients: active, consent granted, import completed are done; inactive, deceased, consent revoked are neutral; an import uploading, validating or importing is in progress; a validated import waiting for the person is attention; a failed import is red.
-  - Scheduling: confirmed and completed are done; arrived (waiting) is attention; in progress is blue; no-show is red; scheduled and cancelled are neutral. Waiting-list waiting is attention, booked is done, cancelled and expired are neutral.
-  - Records: signed encounter and issued document are done; drafts and replaced documents are neutral; an active allergy is attention; an active medication is blue, a suspended one attention, an ended one neutral.
-  - Finance: open and partially paid charges are attention; paid, registered payment, active price and issued receipt are done; an open cash session is blue; drafts, cancelled, closed, reversed, inactive and voided are neutral.
+- **One primary action per screen:** top right of the page header, or **on the left of the sticky form action bar** (`btn-primary`, verb + object: "Marcar consulta", "Cadastrar paciente", "Salvar alterações"; never bare "Salvar", "Incluir", "Enviar").
+- **Hierarchy:** at most 1 primary + 2 secondary buttons visible; remaining actions group into **"Novo"** (grouped by kind with single-key shortcuts such as `N` Atendimento, `D` Documento, `E` Pedido de exame, `V3`) or **"…"** (`more-menu`), with destructive actions last after a separator in red.
+- **Soft button (`btn-soft`, 32 px):** the **only** strong button inside a table row, reserved strictly for the advancing action that is not "open" (`Chamar`, `Receber`, `Atribuir pacote`).
+- **Destructive actions:** `btn-danger-outline` opens the flow (isolated at the far end of form bars or danger zones); `btn-danger` is used exclusively on the final confirmation submit.
 
-### Cards / Containers
-- **Corner Style:** 12 px.
-- **Background:** card white (night card in dark) on the slate ground.
-- **Shadow Strategy:** hairline only (see Elevation & Depth).
-- **Border:** 1 px slate line.
-- **Internal Padding:** 20 px on phones, 24 px from 640 px. Section cards in the records editor carry their title and remove action on one line.
+### Confirmation & Reversion — Four Tiers (`04 Padroes de tela`, `C07`, `C14`)
 
-### Inputs / Fields
-- **Style:** white fill, 1 px control edge (3.46:1), 8 px corners, 10 × 12 px padding, ink text; 16 px type on phones, 14 px from 640 px.
-- **Marks** (#163, the core's rule since v0.11.1): only a field that is not required carries "(opcional)", once, in its label or in the legend of its group; a required field carries no mark (the `required` attribute already says it), a lone checkbox none either, and no page says "Campos com * são obrigatórios.". `hide_marks=True` is kept only where every field shown is optional by nature and a mark on each would be noise: the period lines of a schedule (start, end and mode of each line; an empty line is ignored), a section of the encounter editor whose fields are all optional, the lines of a new charge (quantity and discount of each line), and the one-field confirmation of anonymisation. `tests/test_form_marks.py` renders a form of each app and refuses a mark on a required field, a missing or repeated one on an optional field, and the star or its legend in a template.
-- **Focus:** the border turns Medvita Blue with a 3 px ring of the blue at 22 %.
-- **Choices** (#161): two to five short options are radios, a group named by its legend (`fieldset`, drawn by each app's `_choices.html`, kept beside the core's group for the option layout `.choice-list` and the link of the error summary to the first option); a group of checkboxes too (the groups of the settings). A choice that matters opens with no option checked and is refused empty (the direction of a cash movement, the reason of a block, how a consent was collected, the category and severity of an allergy); a sensible one is checked on purpose ("Pedido do paciente" when cancelling, "Normal" priority, "Consulta" for a new encounter).
-- **Grid and sections** (#162, the core's `sections` and `form_layout`): a form declares `sections`, each a titled `fieldset` (`form-section`) with its fields on the 12-column grid (`form-grid`, `field-span-N`); every row adds up to 12 from a 600 px container, and below that everything is one column. A width hints at what goes in the field: a state 2, a house number 2, a time 2, a postal code, a date, a number or an amount 3, a CPF, a phone or a council number 4, an e-mail 6 to 8, a name 6 to 8, a street 10, a group of options or a text 12; what a row has left goes to its free-text field, never to a date or a code. The forms of a card (open, movement and close of the cash desk, payment, price, the lines of a charge, a section of the encounter) have one untitled group: the card's heading names them. `tests/test_form_grid.py` lists the main forms and refuses a field outside a section or a row that does not add up to 12.
-- **Reading on the edit grid** (#162): a page that shows what a form edits reads it with the core's `value-grid.html` and the same form, so the sections, labels and widths are the edit's; the label sits on top, the value below, "—" when empty (the patient's registration, the practice data for who only reads the settings, the payer of a charge, the opening and closing of a cash session). Where the data is not one form, the page writes the same markup by hand (`form-section`, `form-section-title`, `form-grid value-grid`, `field field-span-N`: the appointment, the sections of an encounter). `.meta-list` stays for loose metadata and reports. Every datum a form collects shows somewhere: the guardian's CPF and notes, the insurer's ANS number and the holder, how a consent was collected with its term version and note, the note of a medication, the kind asked for in the waitlist, the authorization code of a card payment.
-- **Format** (#159): the placeholder is an example of the format, never the label (`000.000.000-00`, `(00) 00000-0000`, `0,00`); the help under the field says the rule ("Só números; a pontuação entra sozinha."), and the error says what to fix without repeating what was typed.
-- **Choice of a time** (`slot-option`): a 44 px-tall bordered option; checked, it takes the blue border, the mist fill, blue text at 600, so the choice shows without the radio dot.
+1. **Reversible → Toast (`Aviso`):** executes immediately without asking; shows toast with **"Desfazer"** for **8 seconds** and **`Ctrl Z`** (`C14` arrival registered).
+2. **Costly to redo → Short dialog (`Diálogo`):** states what changes, verb button + "Cancelar".
+3. **Irreversible → Confirmation page (`Página`):** 4 px amber-bar box ("O que muda, e não se desfaz"), automatic checks ("Conferência"), reason field when applicable, `btn-danger` with verb + "Cancelar" (`C07`).
+4. **Destroys someone's data → Confirmation page + typed word (`Página + digitação`):** same page plus typing the requested confirmation word (validated on server) and recent authentication.
 
-### Navigation
-- **Left rail:** links at 14 / 20 px, 500, ink text, 8 px corners; hover takes the wash; the current item takes the mist fill, blue text and 600 (`aria-current`). Rail headings are labels in sentence case.
-- **Tabs between sibling screens** (`link-tabs`): a bottom-ruled row; the active tab is blue. A second row (`patient-subtabs`) sits right under the first for the pages of one tab (the patient's Cadastro). No row ever hides a tab without a cue (see Layout). A tab is a section of the work, never an action: what a page's button does ("Marcar consulta", "Novo …") is not a tab too.
-- **Location line** (the core's `page-eyebrow`): a quiet trail above the `h1` in secondary grey, 13 px, 500, sentence case; its link turns blue and underlined only on hover. It is a breadcrumb, never a coloured kicker.
-- **Header:** the Medvita logo (with its dark variant through `<picture>`); the product name next to it is kept only for screen readers, since the logo already carries the wordmark.
+### Screen States, Live Indicator & Side Panel (`04`, `C12`, `C13`, `M2b`)
+
+- **Five designed states for every screen:** (1) with data, (2) empty first use (explains purpose + first step), (3) empty by filter (echoes filter + "Limpar filtros", `C12`), (4) **skeleton loading** in the real table/card shape (never a bare centre spinner), (5) error ("Não carregou" + what wasn't lost + "Tentar de novo" + `request_id`) — plus **No access** (shows role + who can grant + "Pedir acesso").
+- **Live indicator:** "Ao vivo · atualizado às HH:MM" / "Sem conexão · dados das HH:MM" on live operational screens (Recepção, Caixa).
+- **Side panel (drawer):** contextual fixes that keep the list visible behind (e.g., `M2b` fixing a rejected payer CPF in Receita Saúde), degrading to a dedicated page without JavaScript.
+
+### Tables (`02`, `04`)
+
+- **Table IS the card:** never wrap a table inside `.card`; the section heading goes above it (`section-heading`), and empty loops end with `components/empty-row.html` naming the concept icon and next step.
+- **List bar:** search on the left, filters on the right — 36 px tall, 16 px above the table; active filters stay visible.
+- **Clickable rows:** the entire row (52–60 px) opens the record, indicated by a trailing chevron `›` (no "Abrir" links). Buttons inside a row exist only for actions other than opening (`btn-soft` 32 px).
+- **Columns:** primary name first (`cell-primary`), technical codes on second line (`cell-secondary`, never `<br>`), numbers right-aligned (`col-num`), dates via `|moment`, money via `|brl`, states via `status_badge`, headers `12/600` sentence case.
+
+### Forms & Setup Wizard (`04`, `07`, `V5`, `V6`)
+
+- **Anatomy:** sections by context in titled cards (never a 1-field section), 12-column grid summing to 12, label above / help below, only optional fields marked "(opcional)" (never `*` legend), format example in placeholder, error replacing help with fix guidance.
+- **Choices:** 2–5 options use `ChoiceCards` (72 px, icon + one-line description, sensible default checked where safe); 6+ options use searchable `select`.
+- **Support column & computed fields:** optional side column shows summary/preview or external rules (never a required field). System-computed fields (CEP address, slug, totals) arrive prefilled and stay editable.
+- **Sticky action bar:** primary action on the **left**, secondary "Cancelar" beside it, auto-saved draft status visible, destructive action isolated on the opposite end. `Ctrl Enter` submits where appropriate; `data-warn-unsaved` warns on dirty leave.
+- **Setup wizard (`V5`, `V6`):** long multi-step flows (such as **Configuração da clínica**: 4 stages, 10 steps) use vertical stages with substeps in a side rail (only current stage expanded, two-scale progress "4 de 10 passos" and "passo 3 de 4", estimated minutes per substep, completed stages collapse to a summary line with "Revisar"; compact segmented bar on mobile `V6`).
+
+### Medvita Domain Components (`E1 Componentes de dominio`)
+
+Every domain component is assembled exclusively from Base pieces and tokens:
+
+1. **Linha do dia (`E1`, `C01`, `C01b`):** card + legend + continuous hour grid (08h–18h) + one row per professional with room + vertical "Agora · HH:MM" line + blocks in Base state tones (`Aguardando` attention, `Em atendimento` in-progress, `Agendada` neutral), `identidade-linha` for `Concluída`, white for free time, `wash` for non-working blocks (`Almoço`, `Fechado`) + free slot count on the right. Collapsed by default with `Expandir`/`Recolher`.
+2. **Horários livres (`E1`, `B04`):** secondary buttons 44 px tall (`slot-option`); selected slot takes `marca-névoa` fill and `marca` border.
+3. **Tipos de consulta (`E1`):** 8 px dot from the fixed Base categorical palette + written name in body text. Never dot without text, never side stripe.
+4. **Faixa do paciente (`E1`, `V3`, `V4`):** persistent clinical header card in Prontuário showing age, active allergies (attention markers), ongoing medications (in-progress markers), last encounter summary and current appointment context — always visible so the clinician never relies on memory.
+5. **Vocabulário de situações (`E1` — mapped strictly onto the 5 fixed Base tones):**
+
+| Area | Neutro | Atenção | Em andamento | Feito | Falha |
+|---|---|---|---|---|---|
+| **Agenda** | Agendada, Cancelada | Aguardando | Em atendimento | Confirmada, Concluída | Faltou |
+| **Prontuário** | Rascunho | Alergia ativa *(marcador)* | Pronto para assinar | Assinado | — |
+| **Financeiro** | — | Em aberto, Paga em parte, Vence hoje | — | Paga | Vencida |
+| **Receita Saúde** | — | Aguardando emissão | — | Emitido | Recusado |
+| **Mensagens** | Sem resposta | — | — | Entregue, Lida | Recusado |
+
+*(Additional internal states such as active/inactive patient, waiting-list booked/expired, import progress, open/closed cash session, voided/reversed follow the same five-tone mapping via `status_badge` and `marker`.)*
+
+6. **Seal and signature (paper & clinical):** signed encounter seal box in `wash` (`night-ground` dark), 1 px `line`, 6 px corners, monospace verification digest; unsigned draft warning in attention tint; voided receipt label in danger tint with receipt number and reason.
+
+### Medvita Business Extension Patterns (`E2 Padroes do Medvita Business`)
+
+Apps from Medvita Business plug into Core screens via Skeleton slots, events and service APIs using the same Base tokens:
+
+- **Painel de extensão (`E2`):** a standard card with the app name (e.g., `Receita Saúde`, `Mensagens`, `Teleconsulta`), status/key metadata and one secondary action (`Ver recibo`, `Enviar lembrete agora`, `Entrar na sala`). **No suite badge and no "Business" marker:** to the user, it is all Medvita.
+- **Conversa (`E2`, `B02`, `B05`):** flat bordered message bubbles (incoming on `card`, outgoing on `marca-névoa`), system events centred in `secondary` text, and the **channel always written in text** (`WhatsApp`, `SMS`, `E-mail`, `Link` — never an icon alone), with quick-reply templates ("Respostas prontas").
+- **Indicadores (`E2`, `B03`):** stat cards with period delta + bar/comparison charts in brand blue (current period) and slate/identity teal (comparison), no rainbow colours, every number readable in text.
+- **Portal do paciente (`B04`):** mobile-first 3-step booking flow (`1. Profissional`, `2. Horário`, `3. Seus dados`) with 44 px time slots and clear confirmation channel notice.
 
 ### Icons
-One concept, one icon, across the suite and the core (#144). The core draws its own concepts (privacy, configuration, files, transfers, calendar) and its action icons (plus, pencil, trash, search, check); the suite draws the health and front-desk concepts with Tabler Icons v3.52.0 (MIT, `med_patients/LICENSES/tabler-icons.txt`), only the geometry of the icons in use, on the core's grid: 24 px, 1.6 px stroke, round caps. No icon stands for two concepts, and no concept has two icons.
-- **Where:** before the label of every button (16 px), of every tab and sub-tab, of every link of a `day-nav` row and of the "Resumo" panel titles (20 px, in Medvita Blue) (#277; `tests/test_icons.py` refuses a button or tab without one). Always decorative (`aria-hidden`), always beside the text; an icon never replaces a word. Creating something ("Nova conta", "Novo paciente") takes the core's plus; the other buttons take the icon of the concept they act on ("Registrar chegada" the arrival, "Receber" the payment), or an action icon.
-- **One verb, one action icon:** save `check`, conclude or check `check-circle`, cancel, clear or dismiss `close`, back `arrow-left`, continue `arrow-right`, edit `pencil`, remove `trash`, deactivate or revoke `ban`, reactivate `restore`, end `archive`, swap or refresh `refresh`, see times `clock`, more `chevron-down`, next and previous `chevron-right`/`chevron-left`, download `download`, upload `arrow-up-tray`, pause and resume `player-pause`/`player-play`, print `printer`. A button whose words change from the browser keeps them in `data-slot-text`, so the script never erases its icon.
-- **Map** (`med_patients/templatetags/med_icons.py`): patient `user-heart`, registration `id`, guardians `friends`, coverages `health-recognition`, consents `file-check`, timeline `timeline`; schedule `calendar-user`, appointment `calendar-event`, booking `calendar-plus`, day `calendar-due`, week `calendar-week`, reception `armchair`, arrival `door-enter`, walk-in queue `list-numbers`, waiting list `hourglass`, no-show `user-x`, professional `stethoscope`, room `door`, appointment type `category`, block `calendar-off`, online booking `calendar-share`, telehealth `video`, legal priority `accessible`, fit-in `clock-plus`; chart `report-medical`, encounter `clipboard-heart`, signature `signature`, clinical document `certificate`, allergy `alert-octagon`, medication `pill`, vitals `heartbeat`, diagnosis `list-search`, record template `template`, addendum `file-plus`, lab range `ruler`, lab marker `test-pipe`, lab panel `layout-list`; consumption `package`, charge `file-invoice`, receipt `receipt`, payment `cash`, cash desk `cash-register`, prices `tag`, daily report `report-money`, receivables `clock-dollar`, reversal `arrow-back-up`, void `receipt-off`; bill `file-dollar`, supplier `truck`, recurrence `repeat`, payables due `calendar-dollar`, bill payment `cash-banknote`; accounting `calculator`, ledger entry `list-details`, trial balance `scale`, income statement `report-analytics`, cash flow `arrows-exchange`, ledger `notebook`; the actions `printer`, `download`, `ban`, `player-pause` and `player-play`.
-- **App menu** (the core's left rail and the home's app tiles, alaorneto/skeleton#842): each app's entry draws the icon of the concept its home is about, from `<app>/icons/menu.svg` (`icon_svg` in the manifest's `navigation`): Agenda médica the schedule, Pacientes the patient, Prontuário the chart, Financeiro the cash desk. Same geometry as the map, so the menu and the screens never disagree (`tests/test_icons.py`). The apps come in that order, the day's work first, in the rail, on the home and in the settings menu: the core follows the order of `members` in `suite.json` (#312, `tests/test_suite_manifest.py`), never the folders' or the dependencies' order. The rail's type and spacing (the "Medvita Core" heading, the entries' size) are the core's; the suite does not restyle them.
-- **Suite mark** (`icon.svg` at the root): the Medvita V of the logo as a stroke icon, two capsules with the left one in front. It names the suite `io.medvita.core`, not an app. It is declared as `icon` in `suite.json`, and the core draws it beside the "Medvita Core" heading that groups the four apps in the left rail and on the home.
-- **Not yet:** the core's empty states take only core icons.
 
-### Tables
-- Head band on the slate ground in label type; cells vertically centred; the first column is the item's name as a link; technical codes on a second line (`cell-secondary`), never a `<br>`; numbers right-aligned; dates through `moment`; states only through `status_badge`; actions last, small secondary buttons and a danger-outline one. Phones get the stacked cards described in Layout.
+**One concept, one icon** across the core and all Medvita apps (`#144`). Grid: 24 px, stroke **`1.75`** (`--icon-stroke` in v6; `16 px` in controls/tabs, `20 px` in card/summary headings), decorative (`aria-hidden`) always paired with text or `aria-label`.
 
-### Appointment line (signature)
-An appointment in the schedule is a line led by an 8 px round swatch in its type colour (`--mv-type-*`), with the type name written in secondary grey beside it. The swatch is a reminder; the text is the information.
-
-### Seal and signature (signature, paper)
-The seal box of a signed encounter is a quiet panel: the slate wash fill (night ground in dark), a 1 px slate line, 6 px corners, 14 px text, the verification code in monospace that wraps anywhere. An unsigned draft takes the attention tint (amber fill and border, amber text, 6.37:1), because a draft is a state, not a field. A voided receipt carries "Anulado" as a red-tinted label: danger fill, a 1 px danger-medium border, dark red bold text (6.80:1), 8 px corners, next to the receipt number and the reason.
+- **Icon library alignment:** v6 design boards illustrate with **Lucide** (`E2`); the current Medvita Core implementation draws domain concepts with **Tabler Icons v3.52.0** (MIT, `med_patients/LICENSES/tabler-icons.txt`) on the same 24 px stroke grid (`med_patients/templatetags/med_icons.py`, verified by `tests/test_icons.py`) alongside the Skeleton core's Heroicons. Any stroke/family convergence is tracked in `#318` and `alaorneto/skeleton#1275`.
+- **One verb, one action icon:** save `check`, conclude `check-circle`, cancel/clear/dismiss `close`, back `arrow-left`, continue `arrow-right`, edit `pencil`, remove `trash`, deactivate/revoke `ban`, reactivate `restore`, end `archive`, swap/refresh `refresh`, see times `clock`, more `chevron-down` / `ellipsis`, next/previous `chevron-right`/`chevron-left`, download `download`, upload `arrow-up-tray`, pause/resume `player-pause`/`player-play`, print `printer`.
+- **App menu icons (`<app>/icons/menu.svg`):** each app draws the icon of its main concept (`Agenda médica` schedule, `Pacientes` patient, `Prontuário` chart, `Financeiro` cash desk) inside its **subject group** in the rail. The suite mark `icon.svg` identifies `io.medvita.core` in **Configurações › Plano e aplicativos** (`C15`) and in `/platform/apps/`, not as a rail group header.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** show every state through the app's tone filter and the core's `status_badge` (`{{ code|scheduling_state:"status"|status_badge:label }}`), and every fixed property through `marker`.
-- **Do** keep the Medvita blue for primary buttons, links, focus, active navigation and tabs, selected options, counters and the in-progress state.
-- **Do** give each region at most one `btn-primary`; open a destructive action with `btn-danger-outline` and finish it with `btn-danger` on the confirmation page.
-- **Do** wrap every list in `table-scroll table-stack` with a `data-label` on every cell; declare a scroll-only table with `{# table-scroll only: reason #}`.
-- **Do** let the table be the card: never put it inside a `.card` (the heading goes above it, as a `section-heading`), and end its loop with the core's empty row naming the concept of the list, `{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=… message=… icon="patient"|concept_icon app_icon_markup="patient"|med_icon_shapes %}`: the core draws only its own icons, so a suite concept goes as its geometry (core#1212, `skeleton.W069`; `tests/test_icons.py` checks the form).
-- **Do** write dates and times with `|moment`, money with `|brl` in the `amount` class, and numbers in tabular figures.
-- **Do** write labels in sentence case at 13 / 18 px.
-- **Do** colour app CSS only with tokens (`var(--color-*)`, `var(--mv-type-*)` with a core fallback); a hex value in an app stylesheet fails `tests/test_ui_conventions.py`.
-- **Do** write the appointment type beside its colour swatch, and the label beside every pill.
-- **Do** give frequent actions a 44 px target.
-- **Do** hide shell and navigation in print by class and keep a document's own header, footer and signature block.
-- **Do** change the look through the theme's tokens, logo and CSS over the core's component classes; change layout or components in the app's templates.
+- **Do** keep the three-layer boundary: use Base neutrals, the five fixed Base state tones, the eight fixed Base categorical hues, IBM Plex Sans in sentence case and Base components; put only the 12 colour tokens (7 brand + 5 identity), logo and name in the Medvita theme.
+- **Do** reserve brand blue strictly for clickable actions, links, focus, active nav/tabs, selected options, `btn-soft` and counters — and identity teal strictly for avatars, icon tiles, completed `Linha do dia` blocks, meters and secondary chart series.
+- **Do** show every state through `status_badge` (on the five fixed Base tones, never tinting `Em andamento` with the brand colour) and every fixed attribute through `marker`.
+- **Do** group apps in the rail **by subject** (`Atendimento`, `Relacionamento`, `Gestão`), hide uncontracted apps and put plans/suites/add-ons in **Configurações › Plano e aplicativos**.
+- **Do** follow **One Shape Per Level** (underlined tabs → segmented control → filter chips) and give every screen one primary action (top right of header; left of sticky form bar).
+- **Do** make the entire table row open the record (trailing chevron `›`), let the table be the card (never inside `.card`), end empty loops with `empty-row.html` + concept icon + next step, and use `btn-soft` (32 px) only for non-open advancing row actions.
+- **Do** execute reversible actions immediately with an 8-second **Desfazer** toast (`Ctrl Z`), and apply the 4-tier confirmation ladder for costly, irreversible and data-destroying actions.
+- **Do** design all five screen states (with data, empty first use, empty by filter, skeleton loading, error with `request_id`) plus No access, and show "Ao vivo" / "Sem conexão" on live operational screens.
+- **Do** write dates with `|moment`, money with `|brl` in tabular figures, appointment types beside their categorical dot, and communication channels in explicit text.
+- **Do** give every mobile control and time slot at least a 44 px target, and hide shell/navigation in print only by class.
 
 ### Don't:
-- **Don't** hand-write a `badge`, `alert`, `empty-state` or `error-summary` in a template; use the core component.
-- **Don't** fix a date format (`|date:"d/m/Y"`, `|time:"H:i"`).
-- **Don't** label a destructive verb (Remover, Revogar, Excluir, Desativar, Descartar, Anular, Estornar, Encerrar, Cancelar a/o) on a primary, secondary or ghost button.
-- **Don't** hide a bare `header`, `footer`, `nav`, `main`, `article` or `section` in a print rule.
-- **Don't** paint headings, resting icons, the location line, backgrounds or illustrations in the brand blue.
-- **Don't** declare `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` or `--color-focus` in the theme CSS; a clinic's own colour must win.
-- **Don't** add a second font family or a font file to the theme.
-- **Don't** mark an app item's type or state with a coloured side stripe; the type is a round swatch beside its written name.
-- **Don't** let colour carry information alone: no swatch without the type, no pill without its label.
-- **Don't** separate a card with a shadow larger than a hairline; real shadows are for what floats.
-- **Don't** use decorative gradient fills, teal or tinted washes as decoration, stock illustrations, or dashboards of vanity numbers (the edge fade of the phone tab strip is a mask, not a fill).
+- **Don't** group rail items by suite or show a "Medvita Business" group or "Business" badge on extension panels — to the user, it is all Medvita.
+- **Don't** use identity teal on anything clickable, and **don't** paint headings, resting icons, location lines or decorative backgrounds in brand blue.
+- **Don't** redefine Base neutrals, state tones, typography, spacing or radii in a product theme, and **don't** declare `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` or `--color-focus` in `theme.css`.
+- **Don't** tie the "Em andamento" state tone to the theme's brand colour.
+- **Don't** stack two rows of tabs with the same visual shape (replace `patient-subtabs` with a level-2 segmented control) or add "Abrir" links when the row itself opens the record.
+- **Don't** hand-write `badge`, `alert`, `empty-state` or `error-summary`, fix date formats (`|date:"d/m/Y"`), use `<br>` inside table cells, or put destructive verbs on non-destructive buttons.
+- **Don't** use decorative gradients, stock illustrations, rainbow charts, bare centre spinners for table loading, or vanity-number dashboards.
+- **Don't** hide bare HTML landmarks (`header`, `footer`, `nav`, `main`, `article`, `section`) in print CSS.
