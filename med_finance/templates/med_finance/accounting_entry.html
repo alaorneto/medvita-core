@@ -25,7 +25,7 @@
 <td data-label="{% translate "Complemento" %}">{{ item.line.memo|default:"—" }}</td>
 <td class="amount col-num" data-label="{% translate "Débito" %}">{% if item.line.debit %}{{ item.line.debit|brl }}{% else %}—{% endif %}</td>
 <td class="amount col-num" data-label="{% translate "Crédito" %}">{% if item.line.credit %}{{ item.line.credit|brl }}{% else %}—{% endif %}</td>
-</tr>{% endfor %}</tbody>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma partida neste lançamento.") icon="ledger_entry"|concept_icon app_icon_markup="ledger_entry"|med_icon_shapes %}{% endfor %}</tbody>
 <tfoot><tr><th scope="row" colspan="2">{% translate "Total" %}</th><td class="amount col-num" data-label="{% translate "Débito" %}"><strong>{{ entry.total|brl }}</strong></td><td class="amount col-num" data-label="{% translate "Crédito" %}"><strong>{{ entry.total|brl }}</strong></td></tr></tfoot>
 </table></div>
 </article>

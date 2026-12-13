@@ -18,7 +18,7 @@
 <td data-label="{% translate "Histórico" %}">{{ item.entry.description }}</td>
 <td data-label="{% translate "Origem" %}">{% if item.origin.url %}<a href="{{ item.origin.url }}">{{ item.origin.label }}</a>{% else %}{{ item.origin.label }}{% endif %}</td>
 <td class="amount col-num" data-label="{% translate "Valor" %}">{{ item.entry.total|brl }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum lançamento no período.") %}{% endfor %}</tbody></table></div>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum lançamento no período.") icon="ledger_entry"|concept_icon app_icon_markup="ledger_entry"|med_icon_shapes %}{% endfor %}</tbody></table></div>
 {% if next_query %}<nav class="toolbar med-finance-no-print mb-4" aria-label="{% translate "Paginação" %}"><a class="btn btn-secondary" href="?{{ next_query }}">{% med_action_icon "chevron-down" "size-4" %}{% translate "Mais lançamentos" %}</a></nav>{% endif %}
 <p class="helptext">{% translate "Consulta somente leitura do livro contábil padrão da clínica. Plano de contas, trava de período e acesso ao livro ficam em Configurações › Apps › Livro contábil." %}</p>
 {% endif %}

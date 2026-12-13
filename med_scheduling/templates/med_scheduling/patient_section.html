@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load static i18n skeleton_format med_scheduling_labels %}{% block title %}{% translate "Consultas" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load static i18n skeleton_format med_scheduling_labels med_icons %}{% block title %}{% translate "Consultas" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}">{% endblock %}
 {% block content %}
 {% include "med_patients/_patient_header.html" %}
@@ -6,6 +6,6 @@
 <caption class="sr-only">{% translate "Consultas do paciente" %}</caption>
 <thead><tr><th scope="col" class="col-date">{% translate "Data" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead>
 <tbody>{% for item in rows %}<tr><td class="col-date" data-label="{% translate "Data" %}"><a class="cell-primary" href="{% url 'med_scheduling:appointment' organization_id item.row.sysid %}">{% if item.walk_in %}{{ item.local|moment:"date" }} · {% translate "Ordem de chegada" %} {{ item.hours }}{% else %}{{ item.local|moment }}{% endif %}</a> <span class="cell-secondary" translate="no">{{ item.row.code }}</span></td><td data-label="{% translate "Situação" %}">{% with label=item.row.status|scheduling_label:"status" %}{{ item.row.status|scheduling_state:"status"|status_badge:label }}{% endwith %}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhuma consulta que você possa ver.") %}{% endfor %}</tbody>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhuma consulta que você possa ver.") icon="appointment"|concept_icon app_icon_markup="appointment"|med_icon_shapes %}{% endfor %}</tbody>
 </table></div>
 {% endblock %}

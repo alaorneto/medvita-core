@@ -23,7 +23,7 @@
 <td class="amount col-num" data-label="{% translate "Débito" %}">{% if line.debit %}{{ line.debit|brl }}{% else %}—{% endif %}</td>
 <td class="amount col-num" data-label="{% translate "Crédito" %}">{% if line.credit %}{{ line.credit|brl }}{% else %}—{% endif %}</td>
 <td class="amount col-num" data-label="{% translate "Saldo" %}">{{ line.balance|brl }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum movimento nesta conta no período.") %}{% endfor %}</tbody></table></div>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum movimento nesta conta no período.") icon="ledger_entry"|concept_icon app_icon_markup="ledger_entry"|med_icon_shapes %}{% endfor %}</tbody></table></div>
 {% if next_query %}<nav class="toolbar med-finance-no-print mb-4" aria-label="{% translate "Paginação" %}"><a class="btn btn-secondary" href="?{{ next_query }}">{% med_action_icon "chevron-down" "size-4" %}{% translate "Mais movimentos" %}</a></nav>{% endif %}
 {% elif not form.errors %}
 {% include "skeleton/web/components/empty-state.html" with message=_("Escolha uma conta acima para consultar o razão.") %}

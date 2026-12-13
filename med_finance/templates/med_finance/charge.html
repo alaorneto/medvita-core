@@ -10,7 +10,7 @@
 <div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Itens" %}</caption>
 <thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col" class="amount col-num">{% translate "Qtd." %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th><th scope="col" class="amount col-num">{% translate "Desconto" %}</th><th scope="col" class="amount col-num">{% translate "Total" %}</th></tr></thead>
 <tbody>{% for item in detail.items %}<tr><td data-label="{% translate "Item" %}"><span class="cell-primary">{{ item.description }}</span>{% if item.code %}<span class="cell-secondary" translate="no">{{ item.code }}</span>{% endif %}</td><td class="amount col-num" data-label="{% translate "Qtd." %}">{{ item.quantity }}</td><td class="amount col-num" data-label="{% translate "Valor" %}">{{ item.unit_amount|brl }}</td><td class="amount col-num" data-label="{% translate "Desconto" %}">{{ item.discount_amount|brl }}</td><td class="amount col-num" data-label="{% translate "Total" %}">{{ item.total|brl }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum item.") %}{% endfor %}</tbody></table></div>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum item.") icon="charge"|concept_icon app_icon_markup="charge"|med_icon_shapes %}{% endfor %}</tbody></table></div>
 {# Who pays, in the section and widths of the new charge (#162): the document was collected and never read back. #}
 <div class="mb-6">{% include "skeleton/web/components/value-grid.html" with form=payer_reading %}</div>
 <h2 class="section-heading">{% translate "Pagamentos" %}</h2>

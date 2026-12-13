@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_records_labels %}{% block title %}{% translate "Meus rascunhos" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_records_labels med_icons %}{% block title %}{% translate "Meus rascunhos" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}{# #313: the actor's own drafts, in a tab of their own; the title never carries a patient's name. #}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Prontuário" %}</p><h1>{% translate "Meus rascunhos" %}</h1><p class="page-description">{% translate "Atendimentos e documentos que você começou e ainda não assinou." %}</p></div></div>
@@ -6,5 +6,5 @@
 <div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Meus rascunhos" %}</caption>
 <thead><tr><th scope="col">{% translate "Rascunho" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col" class="col-date">{% translate "Última alteração" %}</th></tr></thead>
 <tbody>{% for row in drafts %}<tr><td data-label="{% translate "Rascunho" %}"><a class="cell-primary" href="{{ row.url }}">{% if row.draft.kind == "encounter" %}{{ row.draft.subtype|records_label:"encounter_kind" }}{% else %}{{ row.label }}{% endif %}</a><span class="cell-secondary" translate="no">{{ row.draft.code }}</span></td><td data-label="{% translate "Paciente" %}">{% if row.patient %}<a href="{% url 'med_records:patient_section' organization_id row.patient.sysid %}">{{ row.patient.display_name }}</a>{% else %}<span class="text-body-subtle">{% translate "Paciente não disponível" %}</span>{% endif %}</td><td class="col-date" data-label="{% translate "Última alteração" %}">{{ row.draft.updated_at|moment }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum rascunho seu.") hint=_("Atendimentos e documentos que você começar e não assinar aparecem aqui.") %}{% endfor %}</tbody></table></div>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum rascunho seu.") hint=_("Atendimentos e documentos que você começar e não assinar aparecem aqui.") icon="draft"|concept_icon app_icon_markup="draft"|med_icon_shapes %}{% endfor %}</tbody></table></div>
 {% endblock %}

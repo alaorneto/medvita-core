@@ -19,7 +19,7 @@
 <td class="amount col-num" data-label="{% translate "Débito" %}">{{ item.row.debit|brl }}</td>
 <td class="amount col-num" data-label="{% translate "Crédito" %}">{{ item.row.credit|brl }}</td>
 <td class="amount col-num" data-label="{% translate "Saldo final" %}">{% if item.row.is_group %}<strong>{{ item.row.closing|brl }}</strong>{% else %}{{ item.row.closing|brl }}{% endif %}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma conta no livro.") %}{% endfor %}</tbody>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma conta no livro.") icon="trial_balance"|concept_icon app_icon_markup="trial_balance"|med_icon_shapes %}{% endfor %}</tbody>
 <tfoot><tr><th scope="row" colspan="3">{% translate "Total (contas analíticas)" %}</th><td class="amount col-num" data-label="{% translate "Débito" %}"><strong>{{ report.total_debit|brl }}</strong></td><td class="amount col-num" data-label="{% translate "Crédito" %}"><strong>{{ report.total_credit|brl }}</strong></td><td data-label="{% translate "Saldo final" %}">—</td></tr></tfoot>
 </table></div>
 <p class="helptext">{% translate "Os totais somam apenas as contas analíticas, para que débitos e créditos fechem em qualquer período. Clique numa conta para abrir o razão dela." %}</p>

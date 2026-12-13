@@ -220,7 +220,7 @@ def test_the_arrival_is_of_the_day_and_warns_of_a_patient_already_arrived(ready,
         assert waiting and waiting.group(1) == "1"
     with subtests.test("the header of a schedule named as its professional says the name once"):
         assert "Daniela Rocha · Daniela Rocha" not in reception
-        heading = re.search(rf'<h2 id="schedule-{nutri.sysid}">(.*?)</h2>', reception, re.S).group(1)
+        heading = re.search(rf'<h2 id="schedule-{nutri.sysid}"[^>]*>(.*?)</h2>', reception, re.S).group(1)
         assert heading == "Daniela Rocha"
         assert re.search(r'Agenda da Dra. Ana <span class="cell-secondary">· Dra. Ana</span>', reception)
 
