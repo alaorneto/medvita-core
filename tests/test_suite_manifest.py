@@ -21,6 +21,8 @@ from skeleton.system import packages
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
+# The day's work first: the order of the apps in the left rail, the home and the settings menu.
+MENU_ORDER = ("med_scheduling", "med_patients", "med_records", "med_finance")
 TOOLS = str(ROOT / "tools")
 PUBLISHER = "katua-tech"
 
@@ -118,7 +120,9 @@ def test_suite_json_is_a_valid_suite_manifest_of_the_four_apps():
     assert suite["compatibility"]["skeleton"] == _core_range()
 
     manifests = [_load_json(ROOT / app / "manifest.json") for app in APPS]
-    assert suite["members"] == {"required": [item["app_id"] for item in manifests], "optional": []}
+    # The core lists a suite's apps in the order of its members, in the menu and on the home (#312).
+    by_label = {item["app_label"]: item["app_id"] for item in manifests}
+    assert suite["members"] == {"required": [by_label[app] for app in MENU_ORDER], "optional": []}
     for manifest in manifests:
         app_id = manifest["app_id"]
         assert manifest["suite"] == suite["suite_id"], app_id

@@ -28,6 +28,7 @@ As quatro apps formam uma [suíte do núcleo](https://github.com/alaorneto/skele
 - **Uma versão para todas.** O `suite.json` e os quatro manifestos têm sempre a mesma `version`, escrita só pela automação de versão (o mesmo que `package suite-version` faria); nunca edite a versão de uma app sozinha.
 - **Mesmo publicador e mesma faixa.** Toda app tem o `publisher` da suíte (`katua-tech`) e uma `compatibility` que cobre a do `suite.json`.
 - **Membros obrigatórios.** Os quatro estão em `members.required`. Um membro opcional nunca é exigido por um obrigatório: a suíte se instala sem os opcionais.
+- **A ordem dos membros é a do menu.** O núcleo mostra as apps da suíte no menu lateral, no início e no menu de configuração na ordem de `members.required`: Agenda médica, Pacientes, Prontuário, Financeiro (#312). Em Configurações → Apps, as telas de cada app vêm em seguida às dela, pelo `order`: a "Configuração da clínica" (de `med_patients`) aparece logo depois da Agenda médica. A ativação não depende dela (o núcleo reordena por dependência).
 - **Integração só pela API de serviços**, com a dependência declarada numa faixa que aceite a versão da suíte (aqui, presa ao minor corrente). Estar no mesmo repositório não libera modelos, `services.py`, forms nem views de outra app.
 - **Antes de commitar e de publicar**, os testes de todas as apps e `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` passam (`docs/development.md`).
 

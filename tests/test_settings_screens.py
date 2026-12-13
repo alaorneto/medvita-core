@@ -18,12 +18,13 @@ from skeleton.system.app_registry import get_app
 from .journey import set_up
 
 # (app, screen, label, the page the entry is), in the order the core lists them: the apps in the order of
-# the suite's members (suite.json), then each app's screens by ``order``. Since core v0.19.0 (#247), the core libraries
+# the suite's members (suite.json: the schedule first, #312), then each app's screens by ``order``, so the clinic
+# setup assistant of the patients app comes after Agenda médica. Since core v0.19.0 (#247), the core libraries
 # (skeleton_calendar and skeleton_ledger) also appear in Configurações → Apps while a suite app depends on them.
 SCREENS = (
+    ("med_scheduling", "settings", "Agenda médica", "med_scheduling:settings"),
     ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
     ("med_patients", "settings", "Pacientes", "med_patients:settings"),
-    ("med_scheduling", "settings", "Agenda médica", "med_scheduling:settings"),
     ("med_records", "settings", "Prontuário", "med_records:settings"),
     ("med_finance", "settings", "Financeiro", "med_finance:settings"),
 )
@@ -122,7 +123,7 @@ def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clini
         assert apps_group(page_of_hub, SUITE_GROUP) is None and apps_group(page_of_hub) is None
         assert client_for(clinic.a.finance).get(prices).status_code == 403
     labels = [item["label"] for item in apps_group(hub(clinic.a.admin, clinic.org_a.pk), SUITE_GROUP)["items"]]
-    assert labels[0] == "Configuração da clínica" and labels[-1] == "Financeiro"
+    assert labels == [label for _app, _screen, label, _page in SCREENS]
 
 
 @pytest.mark.parametrize("role", ["reception", "doctor", "finance"])

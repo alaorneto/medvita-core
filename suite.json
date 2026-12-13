@@ -12,8 +12,8 @@
   },
   "members": {
     "required": [
-      "io.medvita.patients",
       "io.medvita.scheduling",
+      "io.medvita.patients",
       "io.medvita.records",
       "io.medvita.finance"
     ],
