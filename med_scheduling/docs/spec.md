@@ -279,6 +279,8 @@ Agenda ou consulta que o ator não lê responde 404. Quem lê a agenda e não l�
 
 No `ready()`: a aba "Consultas" (encaixe `med_patients.tabs`, ordem 20), a linha do tempo ("Consulta agendada", "Consulta por ordem de chegada" enquanto ela não aconteceu, "Consulta realizada", "Falta", "Consulta cancelada", sem observação), o relatório do titular (data, código e situação de cada consulta legível; na ordem de chegada, o período em vez da hora; nunca a prioridade) e o passo "Agenda médica" da lista de configuração. Cada contribuição só mostra consultas de agendas que o ator lê.
 
+**Busca global (#315).** Dois grupos na busca do cabeçalho, para quem lê a agenda. "Agendas" (`med_scheduling.schedules`, ordem 20) acha a agenda pelo nome dela ou pelo nome, especialidade e número do conselho do profissional, todas as palavras do termo, sem acento; o profissional é achado pela agenda dele, que abre na rotina, e não pela página de configuração. "Consultas" (`med_scheduling.appointments`, ordem 30) acha só pelo número (`A123`, `A0000123`), com a hora no relógio da clínica, o nome do paciente para quem lê o cadastro e a situação no detalhe; as observações nunca saem.
+
 ### API REST
 
 Em `/api/v1/o/<org>/apps/med_scheduling/`:

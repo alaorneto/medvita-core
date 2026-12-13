@@ -23,6 +23,7 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 - Consome `PatientService`, `SchedulingService` e os serviços de selo, arquivos e eventos do núcleo.
 - Contribui para outras apps em `registration.py` e `integration.py`: guarda de retenção, passo de configuração, ação "Atender" nas consultas, abas "Prontuário" e "Exames" (só para quem lê um arquivo), o destaque "Fora da faixa" na faixa clínica, linha do tempo e relatório do titular.
 - Superfícies: páginas em `views.py` (todas `never_cache`) e API REST só de leitura em `api.py`; nenhuma consulta modelo.
+- Busca global (`search.py`, #315): `med_records.charts` ("Prontuários") acha o paciente pelo `PatientService.lookup` e mostra só os que têm prontuário num arquivo que o ator lê clinicamente (`charted_patients`, #218); nada de conteúdo clínico na busca, e aparecer no resultado não grava na trilha (abrir a página grava). Recepção, Financeiro e Administrador da clínica nunca recebem o grupo.
 - As referências dos registros selados (prontuário, paciente, autor, consulta, adendo) ficam fora de `seal_fields`, porque já são imutáveis; o resumo as cobre pelo `extra` (`seal_extra`, `document_extra`). Não acrescente uma coluna a `seal_fields` e a `immutable_fields` ao mesmo tempo.
 
 ## Invariantes do domínio

@@ -2838,6 +2838,28 @@ class RecordsService(ServiceAPI):
             for row in rows.order_by("opened_at")[:50]
         )
 
+    @service_method(read_only=True, since="0.12.0")
+    def charted_patients(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[UUID, ...]:
+        """Which of up to 200 patients have a chart in an archive the actor reads clinically (#315).
+
+        In the order asked, without repetition; nothing of the chart's content. The global search
+        uses it to say "this patient has a chart you read" without opening one (no access trail).
+        Autorização: leitura clínica de cada arquivo (#218); o paciente não é conferido.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > 200:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
+        wanted = [as_uuid(item, field="patient_ids") for item in patient_ids]
+        if not wanted:
+            return ()
+        found = set(
+            common.authorized(PatientChart, user=actor, action="read")
+            .filter(patient_id__in=wanted)
+            .values_list("patient_id", flat=True)
+        )
+        return tuple(pk for pk in dict.fromkeys(wanted) if pk in found)
+
     # ------------------------------------------------------------------ encounters
 
     @service_method(read_only=False, since="0.1.0")

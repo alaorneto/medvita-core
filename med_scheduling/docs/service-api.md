@@ -80,12 +80,12 @@ Kinds of appointment of the practice.
 - **Erros:** NotFound sem consultório legível.
 - **Efeitos:** nenhum.
 
-#### `appointments(*, actor, schedule_id=None, patient_id=None, start=None, end=None, status=None, cursor=None, page_size=50, modality=None) -> Page[AppointmentInfo]`
+#### `appointments(*, actor, schedule_id=None, patient_id=None, start=None, end=None, status=None, cursor=None, page_size=50, modality=None, code='') -> Page[AppointmentInfo]`
 
 Appointments of the schedules the actor reads, by start time, filtered.
 
 - **Autorização:** leitura de cada agenda.
-- **Erros:** InvalidInput para filtro, cursor ou tamanho de página inválidos.
+- **Erros:** InvalidInput para filtro, número, cursor ou tamanho de página inválidos.
 - **Efeitos:** nenhum.
 
 #### `availability(*, actor, schedule_id) -> tuple[AvailabilityRuleInfo, ...]`
@@ -1278,3 +1278,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.5.0 | Aviso de chegada (#208): `time` e `status` no payload de `med_scheduling.patient_arrived`, o texto com o código, a hora e a situação e o link para a consulta; as páginas do dia e da Recepção usam `my_professional` e `schedules` para "Minha agenda", sem método novo |
 | 0.5.0 | Convênio na marcação (#207): `booking_coverages` e `CoverageChoice` (os convênios do paciente válidos no dia, lidos de `PatientService.coverages`, sem o número da carteirinha); `coverage_id` em `book` e `book_from_waitlist` (recusado quando não é do paciente ou não vale no dia) e no fim de `AppointmentInfo`, com padrão `None`; a remarcação para outra agenda leva o convênio |
 | 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `appointment_notice` (`AppointmentNotice`) e `discreet` no tipo de atendimento (#295); `confirm_by_patient` e `cancel_by_patient`, com `confirmed_via`, `cancelled_via` e `booked_via` no fim de `AppointmentDetail` (#296); `appointment_cancelled` e `appointment_confirmed` na versão 2 (#297); `offer_waitlist` na agenda e em `set_online_booking`, `waitlist_offer_candidates` (`WaitlistOffer`) e `book_from_waitlist_by_patient` (#298); o evento `return_requested` e `return_notice` (`ReturnNotice`, #299); `inactive_patients` (#301); o encaixe `med_scheduling.appointment_panels` (#302) |
+| 0.12.0 | Busca global (#315): `appointments(code="")`, com padrão, acha a consulta pelo número (`A0000123`, sem diferenciar maiúscula); os provedores `med_scheduling.schedules` e `med_scheduling.appointments` ficam em `search.py`, fora do contrato |

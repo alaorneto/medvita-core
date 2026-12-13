@@ -32,3 +32,6 @@ class MedRecordsConfig(AppConfig):
         from . import integration
 
         integration.register()
+        from . import search
+
+        search.register()

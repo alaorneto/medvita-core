@@ -29,3 +29,6 @@ class MedFinanceConfig(AppConfig):
         registration.register_contributions()
         registration.register_token_scopes()
         registration.register_slots()
+        from . import search
+
+        search.register()

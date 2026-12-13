@@ -436,3 +436,20 @@ def test_the_appointment_is_paid_for_as_its_kind_says(ready, subtests):
         other = afternoon_schedule(ready)
         moved = move(ready, explicit, 14, schedule_id=other.sysid)
         assert (moved.schedule_id, moved.payment_kind) == (other.sysid, "private")
+
+
+def test_appointments_by_number(ready, subtests):
+    appointment = book(ready, 9)
+    book(ready, 10, key="other")
+    with ready.as_user(ready.a.reception) as actor:
+        for code in (appointment.code, appointment.code.lower(), f" {appointment.code} "):
+            with subtests.test(code=code):
+                assert [row.sysid for row in service().appointments(actor=actor, code=code).items] == [
+                    appointment.sysid
+                ]
+        with subtests.test("no such number"):
+            assert service().appointments(actor=actor, code="A9999999").items == ()
+        with subtests.test("too long"), pytest.raises(InvalidInput):
+            service().appointments(actor=actor, code="A" * 21)
+    with subtests.test("organization B"), ready.as_user(ready.b.reception, ready.org_b) as actor:
+        assert service().appointments(actor=actor, code=appointment.code).items == ()

@@ -136,6 +136,14 @@ Active allergies (severe first), medications in use and the five latest encounte
 - **Erros:** NotFound para prontuário ilegível.
 - **Efeitos:** registra a leitura na trilha do prontuário.
 
+#### `charted_patients(*, actor, patient_ids) -> tuple[UUID, ...]`
+
+Which of up to 200 patients have a chart in an archive the actor reads clinically (#315).
+
+- **Autorização:** leitura clínica de cada arquivo (#218); o paciente não é conferido.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `charts_for_patient(*, actor, patient_id) -> tuple[ChartInfo, ...]`
 
 The charts of a patient in the archives the actor reads.
@@ -1379,4 +1387,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Aviso de alergia na emissão (#198): `document_allergy_alerts`; `issue_document(confirmed_allergy_ids=())`, com padrão, e `Conflict("allergy")`; `allergy_confirmed` no fim de `DocumentHeader`, com padrão |
 | 0.5.0 | Revisão e arestas dos exames (#201): `discard_lab_order` e a situação `discarded` do pedido (fora de `lab_orders`); `set_ids`, `set_codes` e `lab_name` no fim de `LabTableColumn` (coletas do mesmo dia numa coluna) e `panel_code` e `panel_name` no fim de `LabTableRow` (o grupo da linha), com padrão |
 | 0.5.0 | Trilha de leitura (#202): `can_read_access_log` no fim de `ChartInfo`, com padrão, em `chart`, `charts_for_patient` e `open_chart`; `access_log` passa a aceitar também o dono do arquivo (ADR-007) |
+| 0.12.0 | Busca global (#315): `charted_patients`, quais de até 200 pacientes têm prontuário num arquivo que o ator lê clinicamente, sem abrir prontuário nem gravar na trilha; o provedor `med_records.charts` fica em `search.py`, fora do contrato |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

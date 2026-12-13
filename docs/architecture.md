@@ -77,6 +77,7 @@ A seta aponta para a app de que se depende. No sentido da seta, uma app chama o 
 | Registries de regra exportados pelo `service_api` | quem depende se registra na dependência | o prontuário e o financeiro registram guardas de retenção e passos da configuração da clínica no `med_patients`; o financeiro registra a origem de conta da consulta; o prontuário avisa do rascunho aberto antes de concluir a consulta (`register_completion_warning` da agenda, #199) |
 | Encaixes de interface do núcleo | qualquer app contribui na tela da dona só pelo nome do encaixe, sem depender dela | a agenda põe a aba "Consultas" na página do paciente; o prontuário e o financeiro põem "Atender" e "Receber" na consulta |
 | Perfis de acesso do núcleo | cada app soma as permissões dos próprios contêineres ao perfil de outra, pelo `id` | a agenda dá o `Schedule` à Recepção, perfil oferecido pelo `med_patients` ([modelo de acesso](access-model.md#perfis-da-suíte)) |
+| Provedores de busca do núcleo | cada app registra os conceitos dela na busca global do núcleo, sem depender das outras | pacientes, agendas, consultas, prontuários, contas e fornecedores na caixa de busca do cabeçalho, cada um pelo serviço da app dona ([pontos de extensão](extension-points.md#busca-global), #315) |
 | FK `PROTECT` por texto | integridade no banco | `Appointment.patient` aponta para `"med_patients.Patient"`; o banco impede excluir paciente com consulta |
 
 Uma FK entre apps nunca é caminho de leitura: o dado da outra app vem do serviço dela, que autoriza.

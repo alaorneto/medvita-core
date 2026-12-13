@@ -10,10 +10,11 @@ Guia de quem escreve um add-on da suíte (um pacote Pro ou Business, uma especia
 | [Registries de regra](#registries-de-regra) | Somar regras às apps (tipos de seção, guardas de retenção, origens de conta) | Sim |
 | [Perfis de acesso](#perfis-de-acesso) | Dar as permissões das tabelas do add-on aos perfis da clínica | Não: a contribuição cita o perfil só pelo `id` |
 | [Configurações](#configurações) | Levar as páginas de configuração do add-on à área de administração | Não |
+| [Busca global](#busca-global) | Fazer a busca do cabeçalho achar os conceitos do add-on | Não: o provedor é registrado no núcleo |
 | [Leitura clínica na trilha](#leitura-clínica-na-trilha-do-prontuário) | Registrar a leitura do conteúdo clínico do add-on na trilha do prontuário | Sim (`med_records`) |
 | [Selo](#selo-como-base-de-assinatura) | Assinar ou conferir registros definitivos | Sim |
 
-O roteiro está em [Como criar um add-on](#como-criar-um-add-on), e a app de referência [`tests/apps/med_example/`](../tests/apps/med_example/) usa todos os mecanismos e roda nos testes.
+O roteiro está em [Como criar um add-on](#como-criar-um-add-on), e a app de referência [`tests/apps/med_example/`](../tests/apps/med_example/) usa os mecanismos e roda nos testes; o exemplo da busca global são os `search.py` das quatro apps.
 
 ## API de serviços
 
@@ -219,6 +220,64 @@ Um add-on com contêineres próprios não pede ao administrador que monte papéi
 
 `tests/test_access_profiles.py` confere os perfis da suíte; os manifestos de `med_scheduling`, `med_records` e `med_finance` são exemplos de contribuição.
 
+## Busca global
+
+A caixa de busca do cabeçalho do núcleo procura um termo em tudo que a pessoa lê na organização e mostra os resultados agrupados por conceito ([busca global do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/extending.md#busca-global), alaorneto/skeleton#1245). Na suíte, quase tudo que se procura pelo nome ou pelo código é tabela derivada, que a marcação `TableSpec.global_search` não aceita; por isso **toda app da suíte, e todo add-on, registra os conceitos principais dela como provedores de busca** no `ready()`. Cada provedor procura pelo serviço da própria app, com a autorização dela, e devolve título, detalhe e o endereço da tela da app.
+
+| Grupo | Provedor | Procura por | Abre | Porta (`table_key`, leitura) |
+|---|---|---|---|---|
+| Pacientes | `med_patients.patients` | nome, nome social, responsável, código (`P123`), CPF e fim do telefone, como a lista de pacientes (`PatientService.lookup`) | página do paciente | `med_patients.patientregistry` |
+| Agendas | `med_scheduling.schedules` | nome da agenda, nome, especialidade e número do conselho do profissional | página da agenda | `med_scheduling.schedule` |
+| Consultas | `med_scheduling.appointments` | número da consulta (`A123`) | página da consulta | `med_scheduling.schedule` |
+| Prontuários | `med_records.charts` | o paciente, como em Pacientes, quando ele tem prontuário num arquivo que a pessoa lê clinicamente | prontuário do paciente | `med_records.archive` |
+| Contas | `med_finance.charges` | número da conta (`C123`) | página da conta | `med_finance.cashdesk` |
+| Fornecedores | `med_finance.suppliers` | nome, ou início do CNPJ ou CPF | página do fornecedor | `med_finance.payablewallet` |
+| Pessoas | `skeleton.people` (do núcleo) | nome e email dos membros, para quem vê a lista de membros | o vínculo na área de acesso | capacidade `members.view` |
+
+```python
+# <sua_app>/search.py, chamado no ready() da app
+from django.urls import reverse
+from django.utils.translation import gettext_lazy
+
+from skeleton.system.search_providers import ProviderHit, ProviderResults, SearchProvider, register_search_provider
+from skeleton.tenancy.context import current_context
+
+
+def search_plans(*, actor, term, limit):
+    from .service_api import NutriService
+
+    found = NutriService().find_plans(actor=actor, query=term, limit=limit + 1)
+    org = current_context().organization_id
+    hits = tuple(
+        ProviderHit(label=plan.title, url=reverse("nutri:plan", args=(org, plan.sysid)), detail=plan.code)
+        for plan in found[:limit]
+    )
+    return ProviderResults(hits=hits, has_more=len(found) > limit)
+
+
+PLANS = SearchProvider(
+    name="nutri.plans",
+    owner_app="nutri",
+    label=gettext_lazy("Planos alimentares"),
+    search=search_plans,
+    order=70,
+    table_key="nutri.nutritionfile",
+    action="read",
+)
+
+
+def register():
+    register_search_provider(PLANS)
+```
+
+- **Um provedor por conceito que a pessoa procura pelo nome ou pelo código**, não por tabela: cada um é pelo menos uma consulta por busca. O título é o que a tela da app já mostra (nome, ou o número quando o conceito é achado pelo número); o detalhe confirma o registro (código, situação). `order` põe o grupo na posição: a suíte usa de 10 a 60, e o núcleo põe Pessoas em 900; um add-on usa de 70 em diante.
+- **Sempre pelo serviço da app.** O provedor chama o `service_api` da própria app (e o de outra, só no sentido das dependências, como o prontuário chama `PatientService.lookup`), nunca um modelo de outra app. A porta só esconde o grupo: quem decide o que aparece é a autorização do serviço, e as regras da app (leitura clínica por concessão, tratamento restrito) valem como em qualquer tela.
+- **Nunca conteúdo clínico nem `sensitive_fields`**: nem no que se procura, nem no título, nem no detalhe. Dado pessoal no título e no detalhe é dado de tela: não vai para log, evento nem URL, e o endereço do resultado leva só `sysid` (o núcleo descarta o endereço que repete o termo).
+- **Termo que não diz nada não acha todo mundo.** Se o termo não sobra com nenhuma palavra ou não tem o formato do código procurado, o provedor devolve vazio.
+- **Recusa e erro do serviço somem o grupo** (`Forbidden`, `NotFound`): o núcleo trata como "nada a mostrar" e as outras apps continuam. Leia de outra app só o que a pessoa lê: o nome do paciente no detalhe da consulta vem de `PatientService.summaries`, e quem lê a agenda sem ler o cadastro vê a consulta sem o nome.
+- **Aparecer no resultado não abre nada.** O prontuário não grava na trilha porque o paciente apareceu na busca; grava quando a pessoa abre a página.
+- **Documente e teste na mesma mudança.** O provedor entra na tabela acima, no `docs/spec.md` da app e no `AGENTS.md` dela; o teste mostra o que cada perfil acha e o que nunca acha, como `tests/test_global_search.py`, que também reprova uma app da suíte sem provedor.
+
 ## Configurações
 
 As páginas de configuração das apps aparecem como cartões no grupo **Apps** da área de configuração da organização (`/o/<org>/admin/`), enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
@@ -262,8 +321,9 @@ RecordsService().record_read(
 2. Importe das apps da suíte só o `service_api` e do núcleo só as superfícies públicas.
 3. No `ready()`, contribua nos encaixes das telas ([encaixes](#encaixes-de-interface)) e chame os registries de regra de que precisar ([registries](#registries-de-regra)), com nomes `<sua_app>.<nome>` (e `_tab`/`_panel` na página do paciente). Não use os registries de tela depreciados.
 4. Esconda abas e ações pelo `visible`, autorize todo `context` pelo serviço da própria app e grave na trilha toda leitura de conteúdo clínico (`record_read`).
-5. No manifesto, dê as permissões das suas tabelas aos perfis da suíte (`runtime.access_profile_contributions`) e declare as telas de configuração (`runtime.administration.screens`); no `setup`, marque os grupos dos perfis com `AccessService.profile_group`.
-6. Consumidores de evento rodam em contexto de sistema e são idempotentes ([eventos](#eventos-de-domínio)).
-7. Teste com a fixture `clinic` e os serviços públicos, prove cada contribuição com `assert_slot_contract` e confira `skeleton_slots` com `SKELETON_SLOTS_STRICT = True`.
+5. Registre os conceitos principais do add-on na busca global ([busca global](#busca-global)), um provedor por conceito, pelo serviço da própria app.
+6. No manifesto, dê as permissões das suas tabelas aos perfis da suíte (`runtime.access_profile_contributions`) e declare as telas de configuração (`runtime.administration.screens`); no `setup`, marque os grupos dos perfis com `AccessService.profile_group`.
+7. Consumidores de evento rodam em contexto de sistema e são idempotentes ([eventos](#eventos-de-domínio)).
+8. Teste com a fixture `clinic` e os serviços públicos, prove cada contribuição com `assert_slot_contract` e confira `skeleton_slots` com `SKELETON_SLOTS_STRICT = True`.
 
 A app de referência executável é [`tests/apps/med_example/`](../tests/apps/med_example/): uma contribuição em cada encaixe (`slots.py`), todos os registries de regra, consumidores de `appointment_completed` e `encounter_signed`, a leitura na trilha e a conferência do selo, sem alterar as quatro apps. Os testes dela (`tests/apps/med_example/tests/`) provam cada ponto com a app ativa e desativada, passam cada contribuição no kit do núcleo (`test_extension_points.py`), cobrem os encaixes por tela (`test_patient_slots.py`, `test_records_slots.py`, `test_scheduling_finance_slots.py`), os registries depreciados (`test_deprecated_registries.py`) e a trilha (`test_record_read.py`). Ela entra em `SKELETON_DEV_APPS` nos testes e nunca é empacotada.

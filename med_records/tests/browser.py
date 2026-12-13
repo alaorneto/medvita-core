@@ -114,9 +114,14 @@ def _matches(button: Button, wanted: str) -> bool:
     return text == wanted or text.startswith(wanted + " ") or button.attrs.get("value") == wanted
 
 
+def page_forms(html: str) -> list[Form]:
+    """The page's own forms: without the core's header search (#315), which is on every page of whoever searches."""
+    return [form for form in forms(html) if "header-search" not in form.attrs.get("class", "").split()]
+
+
 def find(html: str, button: str) -> tuple[Form, Button]:
-    """The form and the button whose visible text (or value) is ``button``; the first visible one."""
-    for form in forms(html):
+    """The form and the button whose visible text (or value) is ``button``; the first visible one of the page."""
+    for form in page_forms(html):
         for candidate in form.buttons:
             if "aria-hidden" not in candidate.attrs and _matches(candidate, button):
                 return form, candidate
