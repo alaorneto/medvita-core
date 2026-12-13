@@ -120,7 +120,8 @@ def has_open_schedule(*, actor: Any) -> bool:
 
     service = SchedulingService()
     try:
-        return any(service.availability(actor=actor, schedule_id=item.sysid) for item in service.schedules(actor=actor))
+        schedule_ids = tuple(item.sysid for item in service.schedules(actor=actor))
+        return any(grid.rules for grid in service.availabilities(actor=actor, schedule_ids=schedule_ids))
     except (NotFound, Forbidden):
         return False
 

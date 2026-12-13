@@ -70,38 +70,11 @@ pytestmark = pytest.mark.skipif(
     reason="Time is measured with the machine to itself: run this file without -n.",
 )
 
-# Routes measured over the budget, or within 15% of it, when the check arrived, each with the issue
-# that brings it back under with room to spare. The list only shrinks: a route leaves it with the
-# change that makes it fast, and a route not listed here fails the test.
-KNOWN_OVER = {
-    # The patient pages: header and tabs of every app re-read the patient, the readable archives,
-    # the practice and the permissions in the same request (#283).
-    "med_patients:detail": 283,
-    "med_patients:registration": 283,
-    "med_patients:timeline": 283,
-    "med_patients:guardians": 283,
-    "med_patients:guardian-new": 283,
-    "med_patients:coverages": 283,
-    "med_patients:coverage-new": 283,
-    "med_patients:consents": 283,
-    "med_patients:consent-new": 283,
-    "med_patients:privacy": 283,
-    "med_scheduling:patient_section": 283,
-    "med_records:patient_section": 283,
-    "med_records:patient_labs": 283,
-    "med_finance:patient_section": 283,
-    # The desk and its day, a new charge, the schedules, rescheduling and the setups that re-read the practice and
-    # the state of the clinic setup (#283).
-    "med_finance:desk": 283,
-    "med_finance:daily": 283,
-    "med_finance:charge_new": 283,
-    "med_finance:payables_setup": 283,
-    "med_scheduling:schedules": 283,
-    "med_scheduling:reschedule": 283,
-    "med_scheduling:setup-professionals": 283,
-    "med_scheduling:setup-schedules": 283,
-    "med_scheduling:setup-types": 283,
-}
+# Routes measured over the budget, or within 15% of it, each with the issue that brings it back under
+# with room to spare. The list only shrinks: a route leaves it with the change that makes it fast, and
+# a route not listed here fails the test. Empty since core v0.24.0 and #283 (the patient pages, the
+# desk and the setups no longer re-read the patient, the archives, the practice and the setup state).
+KNOWN_OVER: dict[str, int] = {}
 # Shown with ``pytest -s``: every page above this share of the budget, for the evidence of a change.
 REPORT_SHARE = 0.8
 

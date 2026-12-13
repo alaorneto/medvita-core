@@ -200,7 +200,7 @@ def unpriced_codes(*, actor: Any) -> tuple[tuple[str, str], ...]:
     from applications.med_scheduling.service_api import SchedulingService
     from skeleton.service_api import Forbidden, NotFound
 
-    from .service_api import FinanceService
+    from .service_api import priced_codes
 
     try:
         kinds = SchedulingService().appointment_types(actor=actor)
@@ -210,12 +210,5 @@ def unpriced_codes(*, actor: Any) -> tuple[tuple[str, str], ...]:
     for kind in kinds:
         if kind.payment_kind == "private" and kind.billing_code and kind.billing_code not in codes:
             codes[kind.billing_code] = kind.name
-    pending = []
-    for code, name in codes.items():
-        try:
-            priced = FinanceService().price_for(actor=actor, code=code) is not None
-        except (NotFound, Forbidden):
-            priced = False
-        if not priced:
-            pending.append((code, name))
-    return tuple(pending)
+    priced = priced_codes(actor, tuple(codes)) if codes else frozenset()
+    return tuple((code, name) for code, name in codes.items() if code not in priced)

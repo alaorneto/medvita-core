@@ -249,3 +249,32 @@ Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; 
 - `python -m django makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: a busca no navegador (cabeçalho, POST e a URL depois da busca), o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR.
+
+## Telas do paciente e configurações com uma leitura por requisição (2026-12-13, #283)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`, dados de `tools/demo_data.py`.
+
+**Tempo.** `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`), já no núcleo v0.24.0 e antes desta mudança → 1 passou, as 223 combinações tela × pessoa abaixo de 80% do orçamento (240 ms), inclusive as 23 rotas de `KNOWN_OVER`: os ganhos do núcleo (alaorneto/skeleton#1220–#1223) já as trouxeram para dentro. Com `KNOWN_OVER` vazia e esta mudança → 1 passou, de novo nenhuma acima de 240 ms.
+
+**Instruções SQL por página**, contadas com `CaptureQueriesContext` numa segunda abertura de cada rota, pelo mesmo percurso do teste de orçamento (teste de diagnóstico temporário, fora do repositório). Antes e depois desta mudança, no núcleo v0.24.0:
+
+| Rota | Pessoa | Antes | Depois |
+|---|---|---|---|
+| `med_patients:detail` | administrador | 136 | 77 |
+| `med_patients:detail` | profissional | 112 | 64 |
+| `med_patients:detail` | recepção, financeiro | 97 | 64 |
+| `med_patients:timeline` | profissional | 76 | 54 |
+| `med_scheduling:setup-schedules` | administrador | 136 | 52 |
+| `med_scheduling:setup-professionals` | administrador | 128 | 50 |
+| `med_scheduling:setup-types` | administrador | 127 | 49 |
+| `med_finance:setup_prices` | administrador | 98 | 51 |
+| `med_records:patient_section` | profissional | 69 | 47 |
+| Soma das 223 combinações | | 10 503 | 8 912 |
+
+Na ficha do paciente do administrador, das 77 instruções, 32 são `SAVEPOINT`/`RELEASE`: o isolamento de cada contribuição de encaixe que o núcleo resolve (`resolve_slot`), o de cada painel desenhado e o do `visible` de cada aba. As 45 restantes são leituras distintas (antes, 111, com os arquivos clínicos lidos 19 vezes, o consultório 8, os caixas 8 e o paciente 7). O critério de no máximo 40 instruções da issue não foi alcançado: o que sobra é o isolamento por contribuição, do núcleo.
+
+**Suíte.** `python -m pytest -q -n 8 --dist loadfile` → 2208 passaram, 1 skipped, 1232 subtests, 1 falha: a referência gerada da API da agenda, regenerada depois de a rodada começar; `tests/test_service_reference.py` e `tests/test_documentation.py` de novo → 8 passaram. Testes novos: `availabilities` (autorizado, sem leitura, A/B, entrada inválida, app desativada, outro ator) e o negativo do memo (o cabeçalho, o resumo, o consultório e o fuso relidos depois de uma gravação na mesma requisição).
+
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: a ficha de um paciente no navegador com os dados de demonstração; a medição no CI Linux.

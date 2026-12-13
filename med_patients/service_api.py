@@ -27,6 +27,7 @@ from skeleton.service_api import (
     as_utc,
     as_uuid,
     paginate,
+    request_memo,
     service_method,
 )
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
@@ -720,6 +721,53 @@ def _readable(actor: Any, patient_id: object, *, include_deleted: bool = False) 
     return patient
 
 
+@dataclass(frozen=True, slots=True)
+class _PatientRef:
+    """A patient the actor reads, for the methods that need only its identifiers (#283)."""
+
+    sysid: UUID
+    registry_id: UUID
+
+
+def _readable_ref(actor: Any, patient_id: object) -> _PatientRef:
+    """``_readable`` for a method that needs only the ``sysid`` and the registry: read once per request."""
+    pk = as_uuid(patient_id, field="patient_id")
+
+    def load() -> _PatientRef:
+        patient = _readable(actor, pk)
+        return _PatientRef(patient.pk, patient.registry_id)
+
+    return request_memo("med_patients.readable", (getattr(actor, "pk", None), pk), load)
+
+
+def _header(actor: Any, pk: UUID) -> PatientHeader:
+    from django.core.exceptions import PermissionDenied
+
+    from .services import needs_guardian
+
+    patient = _readable(actor, pk)
+    try:
+        writable = writable_patients(actor).filter(pk=patient.pk).exists()
+    except PermissionDenied:
+        writable = False
+    return PatientHeader(
+        sysid=patient.pk,
+        code=patient.code,
+        display_name=patient.display_name,
+        full_name=patient.full_name,
+        social_name=patient.social_name,
+        birth_date=patient.birth_date,
+        age=age_on(patient.birth_date, clinic_today(actor=actor)),
+        sex=patient.sex,
+        status=patient.status,
+        needs_guardian=needs_guardian(patient, actor),
+        processing_restricted=patient.processing_restricted,
+        anonymized=patient.anonymized_at is not None,
+        writable=writable,
+        revision=patient.revision,
+    )
+
+
 def _writable(actor: Any, patient_id: object, *, lock: bool = False) -> Patient:
     """The patient for a write: ``NotFound`` when unreadable, ``Forbidden`` when only readable."""
     pk = as_uuid(patient_id, field="patient_id")
@@ -1132,7 +1180,8 @@ class PatientService(ServiceAPI):
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        return patient_summary(_readable(actor, patient_id))
+        pk = as_uuid(patient_id, field="patient_id")
+        return request_memo("med_patients.summary", pk, lambda: patient_summary(_readable(actor, pk)))
 
     @service_method(read_only=True, since="0.2.0")
     def header(self, *, actor: Any, patient_id: UUID) -> PatientHeader:
@@ -1144,31 +1193,8 @@ class PatientService(ServiceAPI):
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        from django.core.exceptions import PermissionDenied
-
-        from .services import needs_guardian
-
-        patient = _readable(actor, patient_id)
-        try:
-            writable = writable_patients(actor).filter(pk=patient.pk).exists()
-        except PermissionDenied:
-            writable = False
-        return PatientHeader(
-            sysid=patient.pk,
-            code=patient.code,
-            display_name=patient.display_name,
-            full_name=patient.full_name,
-            social_name=patient.social_name,
-            birth_date=patient.birth_date,
-            age=age_on(patient.birth_date, clinic_today(actor=actor)),
-            sex=patient.sex,
-            status=patient.status,
-            needs_guardian=needs_guardian(patient, actor),
-            processing_restricted=patient.processing_restricted,
-            anonymized=patient.anonymized_at is not None,
-            writable=writable,
-            revision=patient.revision,
-        )
+        pk = as_uuid(patient_id, field="patient_id")
+        return request_memo("med_patients.header", pk, lambda: _header(actor, pk))
 
     @service_method(read_only=True, since="0.1.0")
     def summaries(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[PatientSummary, ...]:
@@ -1485,8 +1511,8 @@ class PatientService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        patient = _readable(actor, patient_id)
-        rows = authorized_queryset(PatientCoverage, user=actor, action="read").filter(patient=patient)
+        patient = _readable_ref(actor, patient_id)
+        rows = authorized_queryset(PatientCoverage, user=actor, action="read").filter(patient_id=patient.sysid)
         return tuple(coverage_info(row) for row in rows.order_by("-is_primary", "insurer_name", "sysid")[:50])
 
     @service_method(read_only=False, since="0.1.0")
@@ -1903,7 +1929,7 @@ class PatientService(ServiceAPI):
         """
         from skeleton.service_api.access import AccessService
 
-        patient = _readable(actor, patient_id)
+        patient = _readable_ref(actor, patient_id)
         own = [
             PatientSectionInfo("summary", gettext("Resumo"), "med_patients:detail", 0, "overview"),
             PatientSectionInfo(
@@ -1915,7 +1941,7 @@ class PatientService(ServiceAPI):
             actor=actor, action="manage_access", table_key=REGISTRY_TABLE, record_id=patient.registry_id
         ):
             own.append(PatientSectionInfo("privacy", gettext("Privacidade"), "med_patients:privacy", 55, "privacy"))
-        sections = _sections(actor, patient.pk)
+        sections = _sections(actor, patient.sysid)
         # Own tabs win a tie: a section of order 50 comes after Cadastro.
         rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
         rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
@@ -1935,9 +1961,9 @@ class PatientService(ServiceAPI):
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        patient = _readable(actor, patient_id)
+        patient = _readable_ref(actor, patient_id)
         shown = []
-        for contribution in slots.listed(slots.SUMMARY, actor=actor, patient_id=patient.pk):
+        for contribution in slots.listed(slots.SUMMARY, actor=actor, patient_id=patient.sysid):
             shown.append(
                 SummaryPanelInfo(
                     slots.page_code(contribution),
@@ -1965,12 +1991,12 @@ class PatientService(ServiceAPI):
         if type(page_size) is not int or not 1 <= page_size <= 100:
             raise InvalidInput({"page_size": [gettext("Use de 1 a 100 itens por página.")]})
         before, after_source = _timeline_cursor(cursor)
-        patient = _readable(actor, patient_id)
+        patient = _readable_ref(actor, patient_id)
         entries: list[TimelineEntry] = []
         unavailable = []
         for code, provider in TIMELINE_PROVIDERS.active(actor):
             ok, found = call_safely(
-                code, provider, actor=actor, patient_id=patient.pk, before=before, limit=page_size + 1
+                code, provider, actor=actor, patient_id=patient.sysid, before=before, limit=page_size + 1
             )
             if not ok or not isinstance(found, tuple):
                 unavailable.append(code)
@@ -2000,12 +2026,19 @@ class PatientService(ServiceAPI):
         from .extension import SETUP_STEPS, call_safely
 
         _require_access_manager(actor)
-        steps = sorted((step for _code, step in SETUP_STEPS.active(actor)), key=lambda step: (step.order, step.code))
-        result = []
-        for step in steps:
-            ok, done = call_safely(step.code, step.is_done, actor=actor)
-            result.append(SetupStepInfo(step.code, str(step.label), step.url_name, step.order, bool(ok and done)))
-        return tuple(result)
+
+        def load() -> tuple[SetupStepInfo, ...]:
+            steps = sorted(
+                (step for _code, step in SETUP_STEPS.active(actor)), key=lambda step: (step.order, step.code)
+            )
+            result = []
+            for step in steps:
+                ok, done = call_safely(step.code, step.is_done, actor=actor)
+                result.append(SetupStepInfo(step.code, str(step.label), step.url_name, step.order, bool(ok and done)))
+            return tuple(result)
+
+        # Each setup page asks it for its gate and again for its list: computed once per request (#283).
+        return request_memo("med_patients.setup_steps", actor.pk, load)
 
     @service_method(read_only=True, since="0.5.0")
     def setup_progress(self, *, actor: Any) -> SetupProgress:

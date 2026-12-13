@@ -372,36 +372,66 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
     ``context`` in the request's context, failures isolated) and are drawn in this page's frame, in
     the order ``summary_panels`` gives. Only the patient's ``sysid`` goes to them.
     """
+    from django.template.loader import render_to_string
+
     from skeleton.web.slots import resolve_slot
 
-    from .slots import SUMMARY, page_code
+    from .slots import SUMMARY, icon_of, page_code
 
     try:
         summary = _service().summary(actor=request.user, patient_id=patient_id)
-        panels = _service().summary_panels(actor=request.user, patient_id=patient_id)
     except (NotFound, Forbidden, InvalidInput):
         raise Http404 from None
-    resolved = {page_code(item.contribution): item for item in resolve_slot(request, SUMMARY, patient_id=summary.sysid)}
+    # The core already ran gate, ``visible`` and ``context`` of each panel: the order is the one of
+    # ``summary_panels`` (``order``, then code), without asking ``visible`` again (#283).
+    resolved = sorted(
+        resolve_slot(request, SUMMARY, patient_id=summary.sysid),
+        key=lambda item: (item.contribution.order, page_code(item.contribution)),
+    )
+    frame = _request_frame(request)
     shown = []
-    for panel in panels:
-        item = resolved.pop(panel.code, None)
-        if item is None:  # Refused, failed or nothing to show now.
-            continue
-        html = _slot_panel_html(request, organization_id, summary.sysid, item)
+    for item in resolved:
+        html = _slot_panel_html(request, organization_id, summary.sysid, item, frame)
         if html is not None:
-            shown.append({"code": panel.code, "label": panel.label, "icon": panel.icon, "html": html})
+            contribution = item.contribution
+            shown.append(
+                {
+                    "code": page_code(contribution),
+                    "label": str(contribution.label),
+                    "icon": icon_of(contribution),
+                    "html": html,
+                }
+            )
     context = patient_context(request, organization_id, summary, "summary")
     context["panels"] = shown
-    return render(request, "med_patients/summary.html", context)
+    # The page gets the same frame as its panels: the context processors run once (#283).
+    return HttpResponse(render_to_string("med_patients/summary.html", {**frame, **context}))
 
 
-def _slot_panel_html(request: HttpRequest, organization_id: UUID, patient_id: UUID, item: Any) -> str | None:
+def _request_frame(request: HttpRequest) -> dict[str, Any]:
+    """What the context processors give a template of this request, computed once for every panel (#283).
+
+    Rendering each panel with ``request=`` ran the processors (the core's shell, the person's
+    notifications, CSRF) again per panel; the panels get the same values, read once.
+    """
+    from django.template import engines
+
+    frame: dict[str, Any] = {}
+    for processor in engines["django"].engine.template_context_processors:
+        frame.update(processor(request))
+    return frame
+
+
+def _slot_panel_html(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, item: Any, frame: dict[str, Any]
+) -> str | None:
     """A panel of the slot in this page's frame: its template with the data its ``context`` returned, as the core does."""
     from django.template.loader import render_to_string
 
     from .slots import BY_NAME, SUMMARY
 
     values = {
+        **frame,
         **dict(item.data),
         "organization_id": organization_id,
         "slot": BY_NAME[SUMMARY],
@@ -410,7 +440,7 @@ def _slot_panel_html(request: HttpRequest, organization_id: UUID, patient_id: UU
     }
     try:
         with transaction.atomic():  # The template may still run lazy queries of the app.
-            return render_to_string(item.contribution.template, values, request=request)
+            return render_to_string(item.contribution.template, values)
     except Exception as exc:  # noqa: BLE001 - one app's panel never breaks the patient page
         logger.warning(
             "med_patients.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}

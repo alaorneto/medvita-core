@@ -8,7 +8,7 @@ from uuid import UUID
 
 from django.utils.translation import gettext
 
-from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, as_uuid
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, as_uuid, request_memo
 from skeleton.tenancy.context import current_context
 
 APP_LABEL = "med_records"
@@ -87,13 +87,21 @@ def clinical_archive_ids(actor: Any, action: str = "read") -> list[UUID]:
     core lets read every record, and the ownership of whom set the clinic archive up never open the
     content: the administrator manages who reads, and reads only if granted, like anyone else.
     ``PermissionDenied`` of the core (no table permission) goes up as before.
+
+    Read once per request for each person and action (the core's ``request_memo``, #283): the
+    header, the tabs and every panel of a patient page ask it again.
     """
+    mapped = "read" if action == "read" else "update"
+    key = (getattr(actor, "pk", None), mapped)
+    return list(request_memo("med_records.clinical_archive_ids", key, lambda: _clinical_archive_ids(actor, mapped)))
+
+
+def _clinical_archive_ids(actor: Any, mapped: str) -> tuple[UUID, ...]:
     from skeleton.access.policies import authorized_queryset
     from skeleton.service_api.access import AccessService
 
     from .models import Archive
 
-    mapped = "read" if action == "read" else "update"
     rows = list(authorized_queryset(Archive, user=actor, action=mapped).values_list("pk", "kind", "owner_id"))
     owned = [pk for pk, kind, owner in rows if kind == Archive.Kind.PERSONAL and owner == actor.pk]
     others = tuple(pk for pk, kind, owner in rows if pk not in owned)
@@ -102,7 +110,7 @@ def clinical_archive_ids(actor: Any, action: str = "read") -> list[UUID]:
         granted += AccessService().granted_record_ids(
             actor=actor, table_key=ARCHIVE_TABLE, record_ids=others[start : start + _GRANT_BATCH], action=mapped
         )
-    return owned + granted
+    return (*owned, *granted)
 
 
 def authorized(model: type, *, user: Any, action: str = "read", include_deleted: bool = False) -> Any:
