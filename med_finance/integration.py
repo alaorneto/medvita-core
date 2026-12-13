@@ -48,8 +48,13 @@ def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
     """What the patient still owes on the desks the actor reads, and whether the actor opens a charge (#136)."""
+    from applications.med_patients.service_api import PatientService
+
     from .service_api import FinanceService
 
+    # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
+    # not read answers NotFound, as one that does not exist (the core answers 404 for both).
+    PatientService().summary(actor=actor, patient_id=patient_id)
     service = FinanceService()
     return {
         "patient_id": patient_id,
@@ -183,6 +188,8 @@ def register() -> None:
             visible=reads_a_desk,
             context=summary_context,
             template="med_finance/_summary_panel.html",
+            # Drawn after the page, in a request of its own (#311): the patient opens at once.
+            deferred=True,
         )
     )
     register_timeline_provider("med_finance.finance", timeline_provider)
