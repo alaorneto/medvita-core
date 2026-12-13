@@ -28,19 +28,19 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 
 1. **A record that holds up in law, explained on the screen.** Sealed encounters and documents, the reading trail, LGPD requests and the 20-year retention are visible where the work happens, in plain Portuguese, not hidden in settings.
 2. **Simple at the desk.** Booking, arrival and payment take few steps and no training; the receptionist never has to remember a code or guess what a button does.
-3. **Receipts done right.** Numbered, sealed receipts with the amount in words; in Medvita Pro, the Receita Saúde is issued automatically, ending the doctor's manual work.
+3. **Receipts done right.** Numbered, sealed receipts with the amount in words; in Medvita Business, Receita Saúde receipts are issued seamlessly, ending the doctor's manual work.
 4. **The practice owns its data.** An open platform (Skeleton) the practice can install, with no lock-in to a vendor.
 
 ## Operating Context
 
 - A shared computer at the front desk, often a mid-size laptop or an all-in-one; the doctor's own computer in the consulting room; phones for checking the day. Light and dark mode both in use.
 - Printed paper still matters: certificates, simple prescriptions, encounter copies, receipts and the LGPD report handed to the patient.
-- Product line: Medvita Core (this repository) is the base; Medvita Pro (Receita Saúde, reminders, ICP-Brasil signature, TISS, online payment) and Medvita Business (NFS-e, telehealth, indicators, stock, interoperability, patient portal, AI assistant) plug in through service APIs, events and registries, never by changing Core's screens directly.
+- Product line: **Medvita Core** (this repository) is the base; **Medvita Business** (Receita Saúde, Mensagens, Assinatura digital, Prescrição, Pagamento online, Portal do paciente, NFS-e, Repasse, Convênios, Pacotes, Telemedicina, Recepção, Indicadores, Estoque, Interoperabilidade, Assistente) and **specialty add-ons** (such as the nutritional add-on) plug in through service APIs, events, slots and registries, never by changing Core's screens directly. In the user interface, apps are grouped in the rail **by subject** (Atendimento, Relacionamento, Gestão), never by suite or plan; plans, suites and add-ons live in **Configurações › Plano e aplicativos**.
 
 ## Capabilities and Constraints
 
-- Server-rendered Django pages on the Skeleton core v0.21.0; JavaScript optional (every page works without it); no CDN. Every user-facing screen lives in the four Medvita apps: core libraries (`calendar`, `ledger`) provide services and settings screens only.
-- Interface uses only the core's component classes and tokens plus each app's own CSS; an instance theme (the Medvita theme ships with `med_patients`) changes tokens, fonts, logo and CSS over stable component classes, never layout or components.
+- Server-rendered Django pages on the Skeleton core; JavaScript optional (every page works without it); no CDN. Every user-facing screen lives in the Medvita apps: core libraries (`calendar`, `ledger`) provide services and settings screens only.
+- Three-layer design system **v6** ([`DESIGN.md`](DESIGN.md)): Base (Skeleton core — fixed neutrals, five fixed state tones, categorical palette, IBM Plex Sans in sentence case, components and shell), Theme (`med_patients/themes/medvita/` — only 12 colour tokens: 7 brand + 5 identity teal, logo, icon and product name) and Medvita Extension (subject-grouped rail and domain components built solely from Base pieces).
 - pt-BR interface text (gettext msgids in pt-BR); dates and times in the practice's time zone; money in integer centavos.
 - Personal and health data never in URLs, titles, event payloads, logs or error messages. Nothing is physically deleted.
 - Irreversible actions go through a confirmation page; a signed encounter or issued document never changes (addendum or replacement instead).
@@ -50,7 +50,7 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 
 - Name: **Medvita** (the suite: "Medvita Core"). Binding.
 - Logo: the Medvita logo from `medvita-design` (`med_patients/themes/medvita/images/logo.svg`, `logo-dark.svg`, `icon.png`). Binding.
-- Colours and heading typography: free to change in the new identity. Body font: IBM Plex Sans (the core's), decided.
+- Colours and typography: decided in **v6** (`DESIGN.md`): Skeleton Base neutrals and five fixed state tones, IBM Plex Sans Variable (the core's, no second family or font file), Medvita Blue (`#1273C4`) strictly for clickable actions and Identity Teal (`#035258` / `#E8F3F2` / `#C5DEDC` / `#2F8F88` / `#7FC4BE`) strictly for avatars, icon tiles, completed blocks and secondary chart series.
 - Voice: plain, task-first pt-BR; says what happens and what is permanent; never apologises, never vague about errors.
 - Visual direction (chosen 2026-11-24 on the decision page): the category standard, executed at full craft, conventions embraced without irony. Craft bar: Linear (density, alignment, keyboard), Stripe Dashboard (tables, states, money), Nubank (plain Brazilian language and trust). These set the finish level, never a look to copy.
 

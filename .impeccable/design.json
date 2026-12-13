@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-24T00:00:00Z",
-  "title": "Design System: Medvita Core",
+  "generatedAt": "2026-12-13T00:00:00Z",
+  "title": "Design System: Medvita (v6)",
   "extensions": {
     "colorMeta": {
       "medvita-blue": {
@@ -108,21 +108,6 @@
           "#9bc4e6",
           "#e3eef8",
           "#f3f8fc"
-        ]
-      },
-      "slate-ground": {
-        "canonical": "#f8fafc",
-        "role": "neutral",
-        "displayName": "Slate Ground",
-        "tonalRamp": [
-          "#0f172a",
-          "#1e293b",
-          "#334155",
-          "#475569",
-          "#64748b",
-          "#94a3b8",
-          "#e2e8f0",
-          "#f8fafc"
         ]
       },
       "card-white": {
@@ -246,7 +231,7 @@
         ]
       },
       "night-ground": {
-        "canonical": "#0b1120",
+        "canonical": "#0a0c12",
         "role": "neutral",
         "displayName": "Night Ground",
         "tonalRamp": [
@@ -261,7 +246,7 @@
         ]
       },
       "night-card": {
-        "canonical": "#111827",
+        "canonical": "#11141c",
         "role": "neutral",
         "displayName": "Night Card",
         "tonalRamp": [
@@ -276,7 +261,7 @@
         ]
       },
       "night-raised": {
-        "canonical": "#1e293b",
+        "canonical": "#1b2030",
         "role": "neutral",
         "displayName": "Night Raised",
         "tonalRamp": [
@@ -291,7 +276,7 @@
         ]
       },
       "night-line": {
-        "canonical": "#334155",
+        "canonical": "#2a3142",
         "role": "neutral",
         "displayName": "Night Line",
         "tonalRamp": [
@@ -684,6 +669,96 @@
         "canonical": "#f472b6",
         "role": "tertiary",
         "displayName": "Appointment type pink (night)"
+      },
+      "ground": {
+        "canonical": "#fafbfd",
+        "role": "neutral",
+        "displayName": "Ground (Base)",
+        "tonalRamp": [
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#5b6b82",
+          "#7c8ba1",
+          "#e2e8f0",
+          "#fafbfd"
+        ],
+        "note": "Fixed in Skeleton Base (v6): page background."
+      },
+      "in-progress-fill": {
+        "canonical": "#eff6ff",
+        "role": "semantic",
+        "displayName": "In Progress Fill (Base)",
+        "note": "Fixed Base state tone in v6; does not follow theme brand colour."
+      },
+      "in-progress-text": {
+        "canonical": "#1e40af",
+        "role": "semantic",
+        "displayName": "In Progress Text (Base)",
+        "note": "Fixed Base state tone in v6."
+      },
+      "in-progress-fill-night": {
+        "canonical": "#0f1f3d",
+        "role": "semantic",
+        "displayName": "Night In Progress Fill (Base)"
+      },
+      "in-progress-text-night": {
+        "canonical": "#93c5fd",
+        "role": "semantic",
+        "displayName": "Night In Progress Text (Base)"
+      },
+      "neutral-fill": {
+        "canonical": "#f8fafc",
+        "role": "semantic",
+        "displayName": "Neutral State Fill (Base)"
+      },
+      "neutral-fill-night": {
+        "canonical": "#0d1018",
+        "role": "semantic",
+        "displayName": "Night Neutral State Fill (Base)"
+      },
+      "identity-teal": {
+        "canonical": "#035258",
+        "role": "identity",
+        "displayName": "Identity Teal",
+        "note": "Medvita theme identity token (v6): avatars and icon tiles; never clickable."
+      },
+      "identity-teal-mist": {
+        "canonical": "#e8f3f2",
+        "role": "identity",
+        "displayName": "Identity Teal Mist",
+        "note": "Avatar and icon tile background (light)."
+      },
+      "identity-teal-line": {
+        "canonical": "#c5dedc",
+        "role": "identity",
+        "displayName": "Identity Teal Line",
+        "note": "Completed blocks in Linha do dia and previous-period comparison."
+      },
+      "identity-teal-mid": {
+        "canonical": "#2f8f88",
+        "role": "identity",
+        "displayName": "Identity Teal Mid",
+        "note": "Meters and secondary chart series."
+      },
+      "identity-teal-soft": {
+        "canonical": "#7fc4be",
+        "role": "identity",
+        "displayName": "Identity Teal Soft",
+        "note": "Tertiary chart series."
+      },
+      "identity-teal-night": {
+        "canonical": "#6cc0b9",
+        "role": "identity",
+        "displayName": "Night Identity Teal",
+        "note": "Avatar and icon tile foreground (dark)."
+      },
+      "identity-teal-night-mist": {
+        "canonical": "#0c2a2c",
+        "role": "identity",
+        "displayName": "Night Identity Teal Mist",
+        "note": "Avatar and icon tile background (dark)."
       }
     },
     "typographyMeta": {
@@ -783,7 +858,40 @@
         "purpose": "Container width; header search box inline."
       }
     ],
-    "themeBoundary": "The Medvita theme (med_patients/themes/medvita) changes only tokens, fonts, logo and CSS over the core's stable component classes; layout and components belong to the apps' templates and to the core.",
+    "themeBoundary": {
+      "layers": [
+        "1 Base (Skeleton core)",
+        "2 Theme (12 colour tokens + logo + icon + name)",
+        "3 Extension (Medvita subject-grouped rail & domain components)"
+      ],
+      "themeTokens": 12,
+      "brandTokens": [
+        "marca",
+        "marca-hover",
+        "link",
+        "marca-tinta",
+        "marca-névoa",
+        "marca-névoa-linha",
+        "foco"
+      ],
+      "identityTokens": [
+        "identidade",
+        "identidade-névoa",
+        "identidade-linha",
+        "identidade-média",
+        "identidade-suave"
+      ],
+      "fixedInBase": [
+        "neutrals",
+        "five state tones",
+        "eight categorical hues",
+        "IBM Plex Sans in sentence case",
+        "spacing rhythm (6/12/16/24/32/48 px)",
+        "radii (6/8/12/9999 px)",
+        "Fitts targets (32/36/40/44/52-60/72 px)",
+        "components and app shell"
+      ]
+    },
     "darkMode": "The same token names redefined under @media (prefers-color-scheme: dark); the core rewrites that query for a forced scheme."
   },
   "components": [
@@ -869,88 +977,105 @@
     }
   ],
   "narrative": {
-    "northStar": "The Well-Kept Desk",
-    "overview": "Medvita is the category standard of a practice-management suite, executed at full craft and without irony: white cards on a cool slate ground, ink-dark text, one family, thin lines, and the Medvita logo blue only on what can be clicked. Nothing on a screen asks to be decoded. The receptionist sees who is here, with whom, since when and what to do next; the doctor sees the chart and what is permanent. The finish level is set by Linear (density, alignment, keyboard), Stripe Dashboard (tables, states, money) and Nubank (plain Brazilian language and trust); none of them is a look to copy.\n\nThe system is dense but calm. Colour carries meaning, never mood: five state tones with one sense each, the brand blue for action, eight appointment-type colours that always travel with the type written beside them. Depth comes from borders; shadows are hairline at most and real only on what floats. Light and dark are the same system with the same token names, dark in slate night. Paper is a first-class output: certificates, prescriptions, encounter copies and receipts print whole, without the app shell.\n\nWhat this is and is not allowed to be: the Medvita theme (`med_patients/themes/medvita/`) can change only tokens, fonts, logo and CSS over the core's stable component classes (`.card`, `.btn*`, `.badge*`, `.table-scroll`, `.table-stack`, `.page-header`, `.sidebar*`, `.message`, and the rest listed in the core's `docs/ui-design.md`). Layout, screen structure and components belong to the apps' templates and to the Skeleton core. If a screen needs a new arrangement, that is template work in an app, never a theme rule. The direction rejects the decorated medical-SaaS look: gradients, teal washes, stock illustrations, dashboards of vanity numbers.",
+    "northStar": "Three-layer v6 system: Skeleton Base + Medvita 12-token Theme + Medvita Subject-Grouped Extension",
+    "overview": "Medvita Design v6 (2026-12-13, replacing v4 and v5) unifies Skeleton and Medvita into three layers: Layer 1 Base (Skeleton core: fixed cool-slate neutrals #FAFBFD/#0A0C12, five fixed state tones independent of theme, eight fixed categorical hues, IBM Plex Sans in sentence case, components, patterns and app shell), Layer 2 Theme (12 colour tokens — 7 brand blue + 5 identity teal — logo, icon and product name), and Layer 3 Extension (subject-grouped rail Atendimento/Relacionamento/Gestão, never by suite; domain components Linha do dia, time slots, appointment types, patient strip, and Business patterns without suite badges).",
     "keyCharacteristics": [
-      "Slate neutrals, ink text, white cards on a #f8fafc ground; slate night in dark mode.",
-      "The Medvita blue (#1273c4) on primary buttons, links, focus, active navigation, selected options, counters and the in-progress pill, and nowhere else.",
-      "States as soft tinted pills with a dot and dark text; markers as square-cornered labels without a dot.",
-      "One family, IBM Plex Sans (the core's), headings 600, sentence-case labels, tabular numerals.",
-      "8 px controls, 12 px cards, round pills; borders over shadows.",
-      "Every list stacks into cards on a phone; every document prints whole."
+      "Three-layer architecture: Skeleton Base + 12-token Medvita Theme + Medvita Extension.",
+      "Fixed Base neutrals (#FAFBFD light, #0A0C12 dark) and five fixed state tones (Em andamento is fixed Base blue, independent of brand).",
+      "Medvita Blue (#1273C4) strictly for clickable actions; Identity Teal (#035258/#E8F3F2/#C5DEDC/#2F8F88/#7FC4BE) strictly for avatars, icon tiles, completed Linha do dia blocks and secondary series.",
+      "Subject-grouped rail (Atendimento, Relacionamento, Gestão), never by suite; uncontracted apps hidden; plans and add-ons in Configurações › Plano e aplicativos.",
+      "Unified context switcher at top of rail; header utility order Avisos, Tarefas, Ajuda, Conta; mobile drawer with Avisos/Tarefas/Ajuda row and 44 px targets.",
+      "One Shape Per Level: underlined tabs (level 1), segmented control (level 2), filter chips (level 3).",
+      "Full-row clickable tables (52–60 px, trailing chevron), btn-soft (32 px) only for non-open advancing row actions.",
+      "Sticky form action bar (primary left, isolated destructive), 4-tier confirmation (8 s Desfazer + Ctrl Z for reversible), 5 screen states with skeleton loading, live indicator and side drawer."
     ],
     "rules": [
       {
+        "name": "The Golden Base Rule",
+        "body": "Any concept present in both Skeleton and Medvita lives in the Base and has one single form.",
+        "section": "overview"
+      },
+      {
         "name": "The Blue Means Act Rule",
-        "body": "The Medvita blue appears only on primary buttons, links, focus rings, the active navigation item and tab, selected options, counters and the in-progress state. Headings, icons at rest, location lines, illustrations and backgrounds are never blue.",
+        "body": "Brand blue appears only on primary buttons, links, focus rings, active nav/tabs, selected options, soft row actions and counters — never on headings, resting icons or decorative fills.",
+        "section": "colors"
+      },
+      {
+        "name": "The Teal Means Identity Rule",
+        "body": "Identity teal appears only on avatars, icon tiles, completed Linha do dia blocks, meters and secondary/tertiary chart series — never on anything clickable.",
         "section": "colors"
       },
       {
         "name": "The One Sense Per Tone Rule",
-        "body": "Green is done, blue is in progress, amber asks for the person, red failed or cannot be undone, slate is inactive. A failure is always red; nothing else is.",
+        "body": "The five state tones are fixed in the Base and never track the theme colour (a green theme cannot confuse Em andamento with Feito).",
         "section": "colors"
       },
       {
         "name": "The Clinic Wins Rule",
-        "body": "The theme never declares a brand token. The blue comes from `brand_color`, so a practice with its own colour replaces it everywhere at once.",
+        "body": "The theme never declares --color-cobalt-*, --color-brand*, --color-fg-brand* or --color-focus in theme.css, so a clinic brand colour always wins.",
         "section": "colors"
       },
       {
         "name": "The One Family Rule",
-        "body": "Everything is IBM Plex Sans; hierarchy comes from 400 / 500 / 600 and size. No heading face, no font file in the theme (the test refuses Inter, Poppins and a display token).",
+        "body": "IBM Plex Sans Variable only (from the core); hierarchy via 400/500/600 and size, no font files in the theme.",
         "section": "typography"
       },
       {
         "name": "The Sentence Case Rule",
-        "body": "Labels are written as they are spoken, first letter capital. The theme takes the core's uppercase and wide tracking off every label it styles that way, and no app stylesheet sets uppercase.",
+        "body": "All labels, rail headers and 12/600 table headers use sentence case (Base default).",
         "section": "typography"
       },
       {
         "name": "The Tabular Figures Rule",
-        "body": "Times, table cells, metadata values, stat values, queue numbers, time slots and amounts use tabular numerals, so columns of hours and reais line up. Amounts are also right-aligned and never wrap.",
+        "body": "Hours, table cells, stats, counters, slots and right-aligned amounts use tabular numerals.",
         "section": "typography"
       },
       {
+        "name": "One Shape Per Level",
+        "body": "Level 1 underlined tabs, level 2 segmented control, level 3 filter chips; never two levels with the same visual shape.",
+        "section": "navigation"
+      },
+      {
+        "name": "Subject Over Suite Rule",
+        "body": "Rail groups apps by subject (Atendimento, Relacionamento, Gestão), never by suite; Business extension panels carry no suite or Business badge.",
+        "section": "navigation"
+      },
+      {
+        "name": "The Borders Over Shadows Rule",
+        "body": "Separation by 1 px borders and ground-to-card contrast; real shadows only on floating menus, palettes and dialogs.",
+        "section": "elevation"
+      },
+      {
         "name": "The No Sideways Page Rule",
-        "body": "A page never scrolls horizontally on a phone: lists stack, and only a declared dense table scrolls inside its card.",
+        "body": "Lists stack into cards on phones; only justified dense tables scroll inside their card.",
         "section": "layout"
       },
       {
         "name": "The Whole Document Rule",
-        "body": "Print hides the shell and the navigation by class, never a bare `header`, `footer`, `nav`, `main`, `article` or `section`, so a certificate or receipt keeps its own header and footer.",
+        "body": "Print hides shell and navigation by class, never bare HTML landmarks, keeping documents whole.",
         "section": "layout"
-      },
-      {
-        "name": "The Borders Over Shadows Rule",
-        "body": "A container is separated by its line and its fill. A shadow larger than a hairline means the thing floats above the page; a card never does.",
-        "section": "elevation"
       }
     ],
     "dos": [
-      "**Do** show every state through the app's tone filter and the core's `status_badge` (`{{ code|scheduling_state:\"status\"|status_badge:label }}`), and every fixed property through `marker`.",
-      "**Do** keep the Medvita blue for primary buttons, links, focus, active navigation and tabs, selected options, counters and the in-progress state.",
-      "**Do** give each region at most one `btn-primary`; open a destructive action with `btn-danger-outline` and finish it with `btn-danger` on the confirmation page.",
-      "**Do** wrap every list in `table-scroll table-stack` with a `data-label` on every cell; declare a scroll-only table with `{# table-scroll only: reason #}`.",
-      "**Do** write dates and times with `|moment`, money with `|brl` in the `amount` class, and numbers in tabular figures.",
-      "**Do** write labels in sentence case at 13 / 18 px.",
-      "**Do** colour app CSS only with tokens (`var(--color-*)`, `var(--mv-type-*)` with a core fallback); a hex value in an app stylesheet fails `tests/test_ui_conventions.py`.",
-      "**Do** write the appointment type beside its colour swatch, and the label beside every pill.",
-      "**Do** give frequent actions a 44 px target.",
-      "**Do** hide shell and navigation in print by class and keep a document's own header, footer and signature block.",
-      "**Do** change the look through the theme's tokens, logo and CSS over the core's component classes; change layout or components in the app's templates."
+      "**Do** follow the 3-layer v6 boundary: Base neutrals, 5 fixed state tones, 8 categorical hues and IBM Plex Sans in sentence case; only 12 colour tokens (7 brand + 5 identity teal), logo and name in the theme.",
+      "**Do** reserve brand blue for clickable elements and identity teal for avatars, icon tiles, completed Linha do dia blocks and secondary chart series.",
+      "**Do** group apps in the rail by subject (Atendimento, Relacionamento, Gestão), hide uncontracted apps and manage plans/suites/add-ons in Configurações › Plano e aplicativos.",
+      "**Do** follow One Shape Per Level (underlined tabs → segmented control → filter chips) and place one primary action per screen (top right of header; left of sticky form bar).",
+      "**Do** make table rows clickable with a trailing chevron, let the table be the card (never inside .card), end empty loops with empty-row.html + concept icon + next step, and use btn-soft (32 px) only for non-open advancing actions.",
+      "**Do** execute reversible actions immediately with an 8-second Desfazer toast (Ctrl Z), and apply the 4-tier confirmation ladder.",
+      "**Do** design all 5 screen states (including skeleton loading and error with request_id) plus No access and live-screen status indicators.",
+      "**Do** format dates with |moment, money with |brl in tabular figures, write appointment types beside categorical dots and write communication channels explicitly.",
+      "**Do** give every mobile control and time slot a minimum 44 px target and hide shell/nav in print by class."
     ],
     "donts": [
-      "**Don't** hand-write a `badge`, `alert`, `empty-state` or `error-summary` in a template; use the core component.",
-      "**Don't** fix a date format (`|date:\"d/m/Y\"`, `|time:\"H:i\"`).",
-      "**Don't** label a destructive verb (Remover, Revogar, Excluir, Desativar, Descartar, Anular, Estornar, Encerrar, Cancelar a/o) on a primary, secondary or ghost button.",
-      "**Don't** hide a bare `header`, `footer`, `nav`, `main`, `article` or `section` in a print rule.",
-      "**Don't** paint headings, resting icons, the location line, backgrounds or illustrations in the brand blue.",
-      "**Don't** declare `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` or `--color-focus` in the theme CSS; a clinic's own colour must win.",
-      "**Don't** add a second font family or a font file to the theme.",
-      "**Don't** mark an app item's type or state with a coloured side stripe; the type is a round swatch beside its written name.",
-      "**Don't** let colour carry information alone: no swatch without the type, no pill without its label.",
-      "**Don't** separate a card with a shadow larger than a hairline; real shadows are for what floats.",
-      "**Don't** use decorative gradient fills, teal or tinted washes as decoration, stock illustrations, or dashboards of vanity numbers (the edge fade of the phone tab strip is a mask, not a fill)."
+      "**Don't** group rail items by suite or display a Medvita Business rail group or Business badge on extension panels.",
+      "**Don't** use identity teal on anything clickable or paint headings, resting icons or decorative backgrounds in brand blue.",
+      "**Don't** tie Em andamento to the theme brand colour or redefine Base neutrals, state tones, typography, spacing or radii in a product theme.",
+      "**Don't** declare --color-cobalt-*, --color-brand*, --color-fg-brand* or --color-focus in theme.css.",
+      "**Don't** stack two rows of tabs with the same visual shape or add Abrir links when the full row opens the record.",
+      "**Don't** hand-write badge, alert, empty-state or error-summary, fix date formats, use <br> in table cells or label destructive verbs on non-destructive buttons.",
+      "**Don't** use decorative gradients, stock illustrations, rainbow charts, bare centre spinners for loading tables or vanity dashboards.",
+      "**Don't** hide bare header, footer, nav, main, article or section elements in print CSS."
     ]
   }
 }
