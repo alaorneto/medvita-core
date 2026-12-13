@@ -8,3 +8,6 @@ var/
 *.pem
 *.key
 .env
+
+# Roteiros gerados pelo build do sistema de design (DESIGN.md)
+design/tools/.build/
