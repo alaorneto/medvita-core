@@ -227,6 +227,20 @@ def med_icon(concept: str, css_class: str = "size-5") -> str:
     return core_concept_markup(concept, css_class) if concept else ""
 
 
+@register.filter
+def med_icon_shapes(concept: str) -> str:
+    """The geometry of a suite concept, for the core components that draw an app's stroke icon.
+
+    The core's empty table row (``empty-row.html``, skeleton#1212) draws its ``icon`` with the
+    core's ``icon.html``, which knows only the core's icons; given ``app_icon_markup`` it draws that
+    geometry instead. Every empty row of the suite names its concept twice, so one form serves both
+    sets: ``icon="patient"|concept_icon app_icon_markup="patient"|med_icon_shapes`` (a core concept
+    gets its core icon and no geometry here). ``tests/test_icons.py`` checks the form and the concept.
+    """
+    icon = MED_CONCEPT_ICONS.get(str(concept))
+    return mark_safe(ICON_SHAPES.get(icon, "")) if icon else ""  # noqa: S308 - fixed geometry, never user input.
+
+
 @cache
 def _core_action() -> Template:
     return Template('{% include "skeleton/web/components/icon.html" with name=name class=css_class %}')

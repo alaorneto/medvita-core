@@ -90,6 +90,49 @@ def test_each_rule_catches_what_it_is_for():
     assert unknown_in_templates('{% med_icon "professional" class="size-4" %}', {"professional": "x"}, set()) == []
 
 
+EMPTY_ROW = re.compile(r'\{%\s*include\s+"skeleton/web/components/empty-row\.html"\s+with\b(.*?)%\}', re.S)
+EMPTY_ROW_ICON = re.compile(r'\bicon="([a-z_]+)"\|concept_icon app_icon_markup="\1"\|med_icon_shapes(?=\s|$)')
+
+
+def empty_rows_off_form(html: str, concepts) -> list[str]:
+    """The core's empty rows that do not name one known concept in the suite's form (core#1212)."""
+    problems = []
+    for match in EMPTY_ROW.finditer(html):
+        icon = EMPTY_ROW_ICON.search(match.group(1))
+        if icon is None:
+            problems.append(re.sub(r"\s+", " ", match.group(1)).strip()[:80])
+        elif icon.group(1) not in concepts:
+            problems.append(icon.group(1))
+    return problems
+
+
+def test_every_empty_row_draws_the_icon_of_a_known_concept():
+    """The core's empty row draws only core icons; a suite concept goes as its geometry (``med_icon_shapes``)."""
+    concepts, _actions = known()
+    problems = {}
+    for path in TEMPLATES:
+        found = empty_rows_off_form(path.read_text(encoding="utf-8"), concepts)
+        if found:
+            problems[path.relative_to(ROOT).as_posix()] = found
+    assert problems == {}
+
+
+def test_the_empty_row_form_catches_what_it_is_for(skeleton_db):
+    from django.template import Context, Template
+
+    form = '{% include "skeleton/web/components/empty-row.html" with colspan=2 message="m" icon="X"|concept_icon app_icon_markup="X"|med_icon_shapes %}'
+    assert empty_rows_off_form(form.replace("X", "patient"), {"patient"}) == []
+    assert empty_rows_off_form(form.replace("X", "nothing"), {"patient"}) == ["nothing"]
+    assert empty_rows_off_form(
+        form.replace("X", "patient").replace(' app_icon_markup="patient"|med_icon_shapes', ""), {"patient"}
+    )
+    icons = suite()
+    for concept, expected in (("patient", icons.ICON_SHAPES[icons.MED_CONCEPT_ICONS["patient"]]), ("audit", "")):
+        assert icons.med_icon_shapes(concept) == expected
+        html = Template("{% load skeleton_format med_icons %}" + form.replace("X", concept)).render(Context())
+        assert "<svg" in html and (expected in html if expected else "<path" in html)
+
+
 BUTTON = re.compile(r"<(a|button)\b([^>]*)>(.*?)</\1>", re.S)
 NAV_ROW = re.compile(r'<nav class="(?:link-tabs|day-nav)[^"]*"[^>]*>(.*?)</nav>', re.S)
 NAV_LINK = re.compile(r"<a\b[^>]*>(.*?)</a>", re.S)

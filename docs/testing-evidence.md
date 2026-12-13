@@ -224,3 +224,15 @@ Local: Windows 11, Python 3.14, núcleo v0.21.0 (wheels da release), PostgreSQL 
 - `python -m django check --fail-level WARNING` → sem `skeleton.W062` (só o W063 das apps de desenvolvimento, sem a suíte instalada).
 
 Não rodou: a medição no CI Linux (roda no PR, no passo depois da fatia 1) e o tempo em produção (proxy, Gunicorn e navegador), que é do log `http.slow_request` do núcleo.
+
+## Núcleo v0.24.0 e o formato das tabelas (2026-12-13, #326)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0 instalado das rodas anexadas à release (`django_skeleton-0.24.0` e `skeleton_protocol-0.20.0`), PostgreSQL descartável do `dev_postgres.py` de um clone do Skeleton, variáveis do `tools/devenv.py`.
+
+- `python tools/system_checks.py` na troca de versão → 58 mensagens, 58 reprovando, todas `skeleton.W069` (formato das tabelas, skeleton#1212): 45 linhas vazias sem `icon=`, 8 laços sem `{% empty %}` e 6 tabelas dentro de `.card`. Depois das correções → 0 mensagens.
+- `python -m pytest -q -n 8 --dist loadfile` → 2204 passed, 1 skipped, 1224 subtests, 3 falhas: o teste novo das linhas vazias apontou a da trilha de leitura, que tinha o ícone do núcleo fora da forma da suíte, e um teste da recepção procurava o título da agenda sem a classe `section-heading`. Corrigidos os dois, `tests/test_icons.py`, `med_scheduling/tests/test_booking_warnings.py` e os testes da trilha de leitura → 27 passed, 15 subtests.
+- Uma rodada anterior deu 110 falhas `Invalid filter: 'med_icon_shapes'`: os templates foram editados com a suíte já rodando, e os processos tinham carregado o módulo de ícones antes do filtro novo. Não é falha do código.
+- `python -m django makemigrations --check --dry-run` → sem mudanças.
+- `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; a revisão das telas no navegador depois de as tabelas saírem dos cartões (recepção, fila de chegada, tipos da agenda, valores de exames, evolução do exame e confirmação do fechamento do caixa).

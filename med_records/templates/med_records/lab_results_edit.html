@@ -8,7 +8,7 @@
 {# Enter in a field saves the draft: the first submit button of the form is the default. #}
 <button type="submit" name="action" value="save" class="sr-only" tabindex="-1" aria-hidden="true">{% translate "Salvar rascunho" %}</button>
 {% include "skeleton/web/components/form-errors.html" %}
-<section class="card mb-4" aria-labelledby="results-heading"><h2 id="results-heading" class="section-heading">{% translate "Valores" %}</h2>
+<section class="mb-4" aria-labelledby="results-heading"><h2 id="results-heading" class="section-heading">{% translate "Valores" %}</h2>
 <p class="helptext">{% translate "Valor numérico com vírgula ou ponto; para um resultado qualitativo ou uma observação do laudo, use a coluna ao lado. Deixe a linha vazia para não lançar o marcador; esvaziar um resultado o tira do conjunto. A faixa de referência é escolhida ao salvar." %}</p>
 {% if rows %}<div class="table-scroll table-stack"><table><caption class="sr-only">{% translate "Valores dos exames" %}</caption>
 <thead><tr><th scope="col">{% translate "Marcador" %}</th><th scope="col">{% translate "Valor" %}</th><th scope="col">{% translate "Qualitativo ou observação" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Faixa de referência" %}</th></tr></thead>

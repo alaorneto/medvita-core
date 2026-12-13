@@ -12,7 +12,7 @@
 <div class="table-scroll table-stack mb-6"><table aria-labelledby="results-heading">
 <thead><tr><th scope="col">{% translate "Paciente" %}</th><th scope="col" class="col-date">{% translate "Nascimento" %}</th></tr></thead>
 <tbody>{% for item in results %}<tr><td data-label="{% translate "Paciente" %}"><a class="cell-primary" href="{% url 'med_records:patient_section' organization_id item.sysid %}">{{ item.display_name }}</a><span class="cell-secondary" translate="no">{{ item.code }}</span></td><td class="col-date" data-label="{% translate "Nascimento" %}">{% if item.birth_date %}{{ item.birth_date|moment:"date" }}{% else %}—{% endif %}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum paciente encontrado.") hint=_("Confira a grafia ou busque pelo CPF ou pelo código.") %}{% endfor %}</tbody></table></div>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum paciente encontrado.") hint=_("Confira a grafia ou busque pelo CPF ou pelo código.") icon="patient"|concept_icon app_icon_markup="patient"|med_icon_shapes %}{% endfor %}</tbody></table></div>
 {% if results|length == 20 %}<p class="helptext mb-6">{% translate "Mostrando os 20 primeiros. Refine a busca para achar outro." %}</p>{% endif %}
 {% endif %}
 <h2 class="section-heading" id="archives-heading">{% translate "Arquivos clínicos que você lê" %}</h2>

@@ -22,7 +22,7 @@
 <td data-label="{% translate "Conta" %}"><a href="{{ item.statement_url }}">{% if item.row.is_group %}<strong>{{ item.row.name }}</strong>{% else %}{{ item.row.name }}{% endif %}</a></td>
 <td data-label="{% translate "Tipo" %}">{{ item.row.kind|finance_label:"account_kind" }}</td>
 <td class="amount col-num" data-label="{% translate "Movimento" %}">{% if item.row.is_group %}<strong>{{ item.row.closing|brl }}</strong>{% else %}{{ item.row.closing|brl }}{% endif %}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma conta de resultado no livro.") %}{% endfor %}</tbody>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma conta de resultado no livro.") icon="income_statement"|concept_icon app_icon_markup="income_statement"|med_icon_shapes %}{% endfor %}</tbody>
 <tfoot><tr><th scope="row" colspan="3">{% translate "Resultado (receitas menos despesas)" %}</th><td class="amount col-num" data-label="{% translate "Movimento" %}"><strong>{{ report.result|brl }}</strong></td></tr></tfoot>
 </table></div>
 {% endif %}

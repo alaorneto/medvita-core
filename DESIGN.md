@@ -445,6 +445,7 @@ The seal box of a signed encounter is a quiet panel: the slate wash fill (night 
 - **Do** keep the Medvita blue for primary buttons, links, focus, active navigation and tabs, selected options, counters and the in-progress state.
 - **Do** give each region at most one `btn-primary`; open a destructive action with `btn-danger-outline` and finish it with `btn-danger` on the confirmation page.
 - **Do** wrap every list in `table-scroll table-stack` with a `data-label` on every cell; declare a scroll-only table with `{# table-scroll only: reason #}`.
+- **Do** let the table be the card: never put it inside a `.card` (the heading goes above it, as a `section-heading`), and end its loop with the core's empty row naming the concept of the list, `{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=… message=… icon="patient"|concept_icon app_icon_markup="patient"|med_icon_shapes %}`: the core draws only its own icons, so a suite concept goes as its geometry (core#1212, `skeleton.W069`; `tests/test_icons.py` checks the form).
 - **Do** write dates and times with `|moment`, money with `|brl` in the `amount` class, and numbers in tabular figures.
 - **Do** write labels in sentence case at 13 / 18 px.
 - **Do** colour app CSS only with tokens (`var(--color-*)`, `var(--mv-type-*)` with a core fallback); a hex value in an app stylesheet fails `tests/test_ui_conventions.py`.
