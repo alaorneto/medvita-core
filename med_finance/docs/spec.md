@@ -200,6 +200,8 @@ Configurações › Financeiro (`settings/`):
 
 **Formulários e leitura (#162).** A configuração e o pagador da conta nova têm seções com título; os formulários de cartão (abrir, movimentar e fechar o caixa, receber, item de preço, alterar preço, nome do caixa, linhas da conta) têm um grupo sem título na grade de 12 colunas, porque o cartão já os nomeia. A conta lê o pagador e o CPF ou CNPJ dele na seção Pagador, com "—" no vazio; cada pagamento com cartão mostra o código de autorização. A sessão de caixa lê a abertura e o fechamento nos campos dos formulários e mantém o resumo de valores embaixo.
 
+**Busca global (#315).** "Contas" (`med_finance.charges`, ordem 50), para quem lê um caixa, acha a conta só pelo número (`C123`, `C00000123`), com o nome do paciente e a situação no detalhe; a conta de um paciente se acha pelo grupo Pacientes. "Fornecedores" (`med_finance.suppliers`, ordem 60), para quem lê a carteira de contas a pagar, acha pelo nome ou pelo início do CNPJ ou CPF. As contas a pagar não entram: o número delas (`P…`) se confunde com o do paciente.
+
 ### API REST
 
 Em `/api/v1/o/<org>/apps/med_finance/`, valores em centavos:

@@ -4286,17 +4286,23 @@ class SchedulingService(ServiceAPI):
         cursor: str | None = None,
         page_size: int = 50,
         modality: str | None = None,
+        code: str = "",
     ) -> Page[AppointmentInfo]:
         """Appointments of the schedules the actor reads, by start time, filtered.
 
-        ``modality`` ("in_person" or "telehealth") keeps only the appointments seen that way.
+        ``modality`` ("in_person" or "telehealth") keeps only the appointments seen that way;
+        ``code`` the appointment of that number (``A0000123``, case ignored; #315).
         Autorização: leitura de cada agenda.
-        Erros: InvalidInput para filtro, cursor ou tamanho de página inválidos.
+        Erros: InvalidInput para filtro, número, cursor ou tamanho de página inválidos.
         Efeitos: nenhum.
         """
         from skeleton.access.policies import authorized_queryset
 
         rows = authorized_queryset(Appointment, user=actor, action="read")
+        if not isinstance(code, str) or len(code) > 20:
+            raise InvalidInput({"code": [gettext("Use até 20 caracteres.")]})
+        if code.strip():
+            rows = rows.filter(code=code.strip().upper())
         if schedule_id is not None:
             rows = rows.filter(schedule_id=as_uuid(schedule_id, field="schedule_id"))
         if patient_id is not None:

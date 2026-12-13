@@ -236,3 +236,16 @@ Não rodou: a medição no CI Linux (roda no PR, no passo depois da fatia 1) e o
 - `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; a revisão das telas no navegador depois de as tabelas saírem dos cartões (recepção, fila de chegada, tipos da agenda, valores de exames, evolução do exame e confirmação do fechamento do caixa).
+
+## Busca global: a suíte registra os conceitos dela (2026-12-13, #315)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0 (`tools/install_core.sh` com `SKELETON_REF=v0.24.0`), sobre a branch de #326; PostgreSQL descartável do `dev_postgres.py` de um clone do núcleo, só para esta rodada.
+
+- `python -m django check --fail-level WARNING` → sem problemas; os sete provedores registrados, na ordem `med_patients.patients`, `med_scheduling.schedules`, `med_scheduling.appointments`, `med_records.charts`, `med_finance.charges`, `med_finance.suppliers` e `skeleton.people`, e `search_provider_problems()` vazio.
+- `python -m pytest tests/test_global_search.py -q -n 4` → 10 passed, 39 subtests: o que Recepção, Médico, Financeiro e Administrador acham pelo `SearchService` (nome, CPF, código com e sem zeros, fim do telefone; consulta e conta pelo número; agenda pelo profissional e pelo conselho; fornecedor só para quem lê a carteira; Prontuários só para o médico), termo sem palavra ou com poucos dígitos, organização B, a suíte desativada, paciente anonimizado, a página do núcleo por POST (e o GET com `?q=` não busca) e a convenção de que as quatro apps registram provedor.
+- `test_charted_patients_says_who_has_a_chart_the_actor_reads` e `test_appointments_by_number`, mais `tests/test_service_reference.py` → 6 passed.
+- Primeira rodada da suíte inteira → 4 falhas. Três vinham da caixa de busca que o núcleo põe no cabeçalho de quem passa pela porta de algum provedor: o `submit` dos testes de editor apertava o "Buscar" do cabeçalho, e um teste da entrada do prontuário procurava `name="q"` na página toda. O auxiliar passou a ignorar o formulário `header-search` do núcleo e o teste olha só os formulários da página. A quarta, em `tests/test_snapshots.py`, era do ambiente: o caminho do `pg_dump` no `.env` local perdeu as barras, e sem modelo cada teste migrava (a rodada levou 3 h).
+- `python -m pytest -q -n 8 --dist loadfile` → 2222 passed, 1 skipped, 1270 subtests em 30 min.
+- `python -m django makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: a busca no navegador (cabeçalho, POST e a URL depois da busca), o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR.

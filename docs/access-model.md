@@ -77,6 +77,7 @@ Esconder é só apresentação: cada página e cada método continuam autorizand
 | "Atender" na consulta | o profissional da agenda da consulta, que escreve num arquivo clínico (consulta de sala sem profissional: quem escreve num arquivo) | quem não escreve no arquivo (`start_encounter`) |
 | "Receber" na consulta | quem altera um caixa (Recepção, Financeiro) | quem não altera o caixa (a conta) |
 | "Substituir" no documento emitido | o autor, ou quem gere o acesso do arquivo, escrevendo nele | os demais (`replace_document`, 403; a página responde 404) |
+| Grupos da busca global do cabeçalho (#315) | Pacientes: quem lê o cadastro; Agendas e Consultas: quem lê a agenda; Prontuários: quem lê um arquivo clínico (Profissional de saúde, Médico, ou quem recebeu concessão); Contas: quem lê um caixa; Fornecedores: quem lê a carteira de contas a pagar | cada provedor procura pelo serviço da app dona, com a mesma autorização das telas; Recepção, Financeiro e Administrador da clínica nunca recebem Prontuários |
 
 A Recepção gere a configuração da agenda (grade, bloqueios, tipos atendidos) por decisão do passo de configuração da agenda (`Schedule` com alteração para a Recepção), e por isso continua vendo a grade.
 - **Os grupos dos perfis vêm marcados no `setup`.** Cada página de configuração abre com os grupos dos perfis marcados (`AccessService.profile_group`), e o administrador confirma ou muda antes de enviar:
