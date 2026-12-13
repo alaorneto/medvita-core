@@ -25,6 +25,7 @@ from skeleton.service_api import (
     as_utc,
     as_uuid,
     paginate,
+    request_memo,
     service_method,
 )
 from skeleton.tenancy.context import current_context
@@ -92,6 +93,7 @@ __all__ = [
     "QueueSession",
     "RoomInfo",
     "ScheduleAccess",
+    "ScheduleAvailabilityInfo",
     "ScheduleInfo",
     "ScheduleTypeInfo",
     "ScheduleTypeInput",
@@ -402,6 +404,14 @@ class AvailabilityRuleInfo:
     mode: str = "booked"
     capacity: int | None = None
     on_date: date | None = None  # the day of the exception the window belongs to; none in the weekly grid
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleAvailabilityInfo:
+    """The weekly grid of one schedule, for ``availabilities`` (#283)."""
+
+    schedule_id: UUID
+    rules: tuple[AvailabilityRuleInfo, ...]
 
 
 def rule_info(row: AvailabilityRule, kinds: Any = ()) -> AvailabilityRuleInfo:
@@ -1044,14 +1054,18 @@ def _return_request(actor: Any, request_id: object, *, lock: bool = False) -> Re
 
 
 def _writable_schedule_ids(actor: Any) -> set[UUID]:
+    """The schedules the actor changes, read once per request (#283)."""
     from django.core.exceptions import PermissionDenied
 
     from skeleton.access.policies import authorized_queryset
 
-    try:
-        return set(authorized_queryset(Schedule, user=actor, action="update").values_list("pk", flat=True))
-    except PermissionDenied:
-        return set()
+    def load() -> frozenset[UUID]:
+        try:
+            return frozenset(authorized_queryset(Schedule, user=actor, action="update").values_list("pk", flat=True))
+        except PermissionDenied:
+            return frozenset()
+
+    return set(request_memo("med_scheduling.writable_schedule_ids", getattr(actor, "pk", None), load))
 
 
 def _bump(record: Any) -> None:
@@ -1167,6 +1181,7 @@ def _check_rules(rules: object) -> list[tuple[AvailabilityRuleInput, frozenset[U
 
 MAX_SLOT_DAYS = 62
 MAX_SCHEDULE_TYPES = 200
+MAX_AVAILABILITIES = 200
 
 
 def _schedule_type_rows(actor: Any, schedule: Schedule) -> dict[UUID, ScheduleAppointmentType]:
@@ -2621,8 +2636,12 @@ class SchedulingService(ServiceAPI):
         Erros: NotFound sem consultório configurado ou sem leitura.
         Efeitos: nenhum.
         """
-        practice = _practice(actor)
-        return practice_info(practice, writable=_practice_writable(actor, practice))
+
+        def load() -> PracticeInfo:
+            practice = _practice(actor)
+            return practice_info(practice, writable=_practice_writable(actor, practice))
+
+        return request_memo("med_scheduling.practice", actor.pk, load)
 
     @service_method(read_only=False, since="0.1.0")
     def update_practice(
@@ -2656,11 +2675,14 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        practice = _practice(actor)
-        rows = authorized_queryset(Professional, user=actor, action="read").filter(practice=practice)
-        if active_only:
-            rows = rows.filter(is_active=True)
-        return tuple(professional_info(row) for row in rows.order_by("display_name", "sysid")[:500])
+        def load() -> tuple[ProfessionalInfo, ...]:
+            practice = _practice(actor)
+            rows = authorized_queryset(Professional, user=actor, action="read").filter(practice=practice)
+            if active_only:
+                rows = rows.filter(is_active=True)
+            return tuple(professional_info(row) for row in rows.order_by("display_name", "sysid")[:500])
+
+        return request_memo("med_scheduling.professionals", (actor.pk, bool(active_only)), load)
 
     @service_method(read_only=True, since="0.1.0")
     def professional(self, *, actor: Any, professional_id: UUID) -> ProfessionalInfo:
@@ -2886,11 +2908,14 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        practice = _practice(actor)
-        rows = authorized_queryset(AppointmentType, user=actor, action="read").filter(practice=practice)
-        if active_only:
-            rows = rows.filter(is_active=True)
-        return tuple(type_info(row) for row in rows.order_by("name", "sysid")[:200])
+        def load() -> tuple[AppointmentTypeInfo, ...]:
+            practice = _practice(actor)
+            rows = authorized_queryset(AppointmentType, user=actor, action="read").filter(practice=practice)
+            if active_only:
+                rows = rows.filter(is_active=True)
+            return tuple(type_info(row) for row in rows.order_by("name", "sysid")[:200])
+
+        return request_memo("med_scheduling.appointment_types", (actor.pk, bool(active_only)), load)
 
     @service_method(read_only=False, since="0.1.0")
     def add_appointment_type(
@@ -2981,11 +3006,16 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        rows = authorized_queryset(Schedule, user=actor, action="read")
-        if active_only:
-            rows = rows.filter(is_active=True)
-        writable = _writable_schedule_ids(actor)
-        return tuple(schedule_info(row, writable=row.pk in writable) for row in rows.order_by("name", "sysid")[:200])
+        def load() -> tuple[ScheduleInfo, ...]:
+            rows = authorized_queryset(Schedule, user=actor, action="read")
+            if active_only:
+                rows = rows.filter(is_active=True)
+            writable = _writable_schedule_ids(actor)
+            return tuple(
+                schedule_info(row, writable=row.pk in writable) for row in rows.order_by("name", "sysid")[:200]
+            )
+
+        return request_memo("med_scheduling.schedules", (actor.pk, bool(active_only)), load)
 
     @service_method(read_only=True, since="0.1.0")
     def schedule(self, *, actor: Any, schedule_id: UUID) -> ScheduleInfo:
@@ -3384,6 +3414,37 @@ class SchedulingService(ServiceAPI):
         Efeitos: nenhum.
         """
         return _availability(actor, _schedule(actor, schedule_id))
+
+    @service_method(read_only=True, since="0.12.0")
+    def availabilities(self, *, actor: Any, schedule_ids: tuple[UUID, ...]) -> tuple[ScheduleAvailabilityInfo, ...]:
+        """The weekly grids of up to 200 schedules in one read (#283), in the order asked.
+
+        The ones the actor does not read are left out, as ``availability`` answers NotFound for them;
+        a schedule repeated in ``schedule_ids`` comes once.
+        Autorização: leitura de cada agenda.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(schedule_ids, tuple) or len(schedule_ids) > MAX_AVAILABILITIES:
+            raise InvalidInput({"schedule_ids": [gettext("Informe até 200 agendas.")]})
+        wanted = list(dict.fromkeys(as_uuid(item, field="schedule_ids") for item in schedule_ids))
+        if not wanted:
+            return ()
+        readable = set(
+            authorized_queryset(Schedule, user=actor, action="read").filter(pk__in=wanted).values_list("pk", flat=True)
+        )
+        rows = list(
+            authorized_queryset(AvailabilityRule, user=actor, action="read")
+            .filter(schedule_id__in=readable, on_date__isnull=True)
+            .order_by("weekday", "start_minute", "sysid")
+        )
+        kinds = _rule_kinds(actor, rows)
+        grids: dict[UUID, list[AvailabilityRuleInfo]] = {pk: [] for pk in readable}
+        for row in rows:
+            grids[row.schedule_id].append(rule_info(row, kinds.get(row.pk, ())))
+        return tuple(ScheduleAvailabilityInfo(pk, tuple(grids[pk])) for pk in wanted if pk in readable)
 
     @service_method(read_only=True, since="0.1.0")
     def schedule_types(self, *, actor: Any, schedule_id: UUID) -> tuple[ScheduleTypeInfo, ...]:

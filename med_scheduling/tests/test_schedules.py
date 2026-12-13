@@ -9,7 +9,12 @@ from skeleton.contrib.calendar.service_api import CalendarService
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.testing.applications import open_app
 from skeleton.testing.derived import assert_derived_access_contract
-from skeleton.testing.service_api import acting_as, build_service_scenario
+from skeleton.testing.service_api import (
+    acting_as,
+    assert_rejects_other_actor,
+    assert_unavailable_when_disabled,
+    build_service_scenario,
+)
 
 from .. import calendar_bridge
 from ..models import (
@@ -335,6 +340,59 @@ def test_weekly_grid_replaces_with_cas(ready, subtests):
             actor=actor, schedule_id=schedule.sysid, rules=(morning,), expected_revision=fresh
         )
         assert len(replaced) == 1 and len(service().availability(actor=actor, schedule_id=schedule.sysid)) == 1
+
+
+def test_availabilities_reads_the_grids_of_many_schedules_at_once(ready, subtests):
+    """#283: the grids of the setup page in one read, with the reading of each schedule."""
+    from uuid import uuid4
+
+    schedule = ready.schedule
+    morning = AvailabilityRuleInput(weekday=0, start_minute=8 * 60, end_minute=12 * 60, valid_from=date(2026, 1, 1))
+    with ready.as_user(ready.a.reception) as actor:
+        current = service().schedule(actor=actor, schedule_id=schedule.sysid)
+        service().set_availability(
+            actor=actor, schedule_id=schedule.sysid, rules=(morning,), expected_revision=current.revision
+        )
+    setup_patients(ready, ready.b)
+    setup_practice(ready, ready.b)
+    with as_admin(ready, ready.b) as admin:
+        doctor_b = service().register_professional(actor=admin, display_name="Dr. Bruno", idempotency_key="bruno")
+        foreign = service().create_schedule(
+            actor=admin, name="Agenda do Dr. Bruno", professional_id=doctor_b.sysid, idempotency_key="bruno"
+        )
+
+    def grids(user, ids, organization=None):
+        with ready.as_user(user, organization) as actor:
+            return service().availabilities(actor=actor, schedule_ids=ids)
+
+    with subtests.test("authorized: the same grid as availability, once, in the order asked"):
+        found = grids(ready.a.reception, (uuid4(), schedule.sysid, schedule.sysid))
+        with ready.as_user(ready.a.reception) as actor:
+            alone = service().availability(actor=actor, schedule_id=schedule.sysid)
+        assert [(grid.schedule_id, grid.rules) for grid in found] == [(schedule.sysid, alone)]
+        assert [rule.start_minute for rule in alone] == [480]
+    with subtests.test("default deny: who does not read the schedule gets nothing"):
+        assert grids(ready.a.finance, (schedule.sysid,)) == ()
+    with subtests.test("A/B: a schedule of organization B is left out"):
+        assert grids(ready.a.reception, (foreign.sysid,)) == ()
+        assert grids(ready.b.admin, (schedule.sysid,), ready.org_b) == ()
+    with subtests.test("nothing asked"):
+        assert grids(ready.a.reception, ()) == ()
+    with subtests.test("invalid input"):
+        for bad in ([schedule.sysid], tuple(uuid4() for _ in range(201)), ("not-a-uuid",)):
+            with pytest.raises(InvalidInput):
+                grids(ready.a.reception, bad)
+    with subtests.test("app disabled"):
+        assert_unavailable_when_disabled(
+            ready.caller(
+                lambda actor: service().availabilities(actor=actor, schedule_ids=(schedule.sysid,)), ready.a.reception
+            ),
+            disabled=lambda: ready.app_disabled("med_scheduling"),
+        )
+    with subtests.test("other actor"), ready.as_user(ready.a.reception):
+        assert_rejects_other_actor(
+            lambda: service().availabilities(actor=ready.a.doctor, schedule_ids=(schedule.sysid,))
+        )
 
 
 def test_the_grid_takes_the_mode_and_the_capacity_of_each_period(ready, subtests):
