@@ -535,13 +535,8 @@ def _day_items(
     """
     schedule, now = agenda.schedule, dj_timezone.now()
     start = datetime.combine(day, time(), tzinfo=zone)
-    try:
-        periods = _service().day_plan(actor=request.user, schedule_id=schedule.sysid, start_date=day, end_date=day)
-        blocks = _service().blocks(
-            actor=request.user, schedule_id=schedule.sysid, start=start, end=start + timedelta(days=1)
-        )
-    except (NotFound, Forbidden):
-        periods, blocks = (), ()
+    # The periods and the blocks came with the day, read for every schedule at once (#309).
+    periods, blocks = agenda.periods, agenda.blocks
 
     def bounds(first: datetime, last: datetime) -> dict[str, int]:
         return {"start": _local_minute(first, day, zone), "end": _local_minute(last, day, zone)}
@@ -717,13 +712,21 @@ def week_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) ->
             actor=request.user, schedule_id=schedule_id, start_date=start, end_date=start + timedelta(days=6)
         )
     }
+    # The seven days in one read, and the patients of all of them in one more (#309).
+    week = {
+        agenda.day: agenda
+        for agenda in _service().days(
+            actor=request.user, start_date=start, end_date=start + timedelta(days=6), schedule_ids=(schedule.sysid,)
+        )
+    }
+    names = _patient_names(
+        request, [row.patient_id for agenda in week.values() if agenda for row in agenda.appointments]
+    )
     rows = []
     for offset in range(7):
         day = start + timedelta(days=offset)
-        agendas = _service().day(actor=request.user, date=day, schedule_ids=(schedule.sysid,))
-        agenda = agendas[0] if agendas else None
+        agenda = week.get(day)
         found = agenda.appointments if agenda else ()
-        names = _patient_names(request, [row.patient_id for row in found])
         rows.append(
             {
                 "day": day,
