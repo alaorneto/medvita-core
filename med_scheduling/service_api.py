@@ -1186,6 +1186,7 @@ MAX_SLOT_DAYS = 62
 MAX_AGENDA_DAYS = 31
 MAX_SCHEDULE_TYPES = 200
 MAX_AVAILABILITIES = 200
+MAX_APPOINTMENTS_BY_ID = 50
 
 
 def _schedule_type_rows(actor: Any, schedule: Schedule) -> dict[UUID, ScheduleAppointmentType]:
@@ -4491,6 +4492,29 @@ class SchedulingService(ServiceAPI):
             moves=tuple(move_info(move) for move in moves.order_by("moved_at", "sysid")[:50]),
             return_of=origin.origin if origin is not None else None,
         )
+
+    @service_method(read_only=True, since="0.12.0")
+    def appointments_by_id(self, *, actor: Any, appointment_ids: tuple[UUID, ...]) -> tuple[AppointmentInfo, ...]:
+        """Up to 50 appointments by id in one read (#310), in the order asked: what ``appointment`` gives
+        in ``appointment`` for each.
+
+        An appointment that does not exist, is of another organization or that the actor does not
+        read is left out, the same way for the three; one repeated in ``appointment_ids`` comes once.
+        Autorização: leitura de cada agenda.
+        Erros: InvalidInput para mais de 50 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(appointment_ids, tuple) or len(appointment_ids) > MAX_APPOINTMENTS_BY_ID:
+            raise InvalidInput({"appointment_ids": [gettext("Informe até 50 consultas.")]})
+        wanted = list(dict.fromkeys(as_uuid(item, field="appointment_ids") for item in appointment_ids))
+        if not wanted:
+            return ()
+        rows = {
+            row.pk: row for row in authorized_queryset(Appointment, user=actor, action="read").filter(pk__in=wanted)
+        }
+        return tuple(appointment_info(rows[pk]) for pk in wanted if pk in rows)
 
     @service_method(read_only=True, since="0.1.0")
     def appointments(

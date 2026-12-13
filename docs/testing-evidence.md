@@ -299,3 +299,22 @@ Antes, cada agenda a mais custava 8 instruções no quadro do dia (`day_plan` e 
 - `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o quadro do dia e a semana no navegador.
+
+## Consultas do prontuário em lote (2026-12-13, #310)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`.
+
+`med_records/tests/test_encounter_origins.py` conta as instruções SQL da segunda abertura da aba do prontuário, pelo médico:
+
+| Aba do prontuário | Antes | Depois |
+|---|---|---|
+| 2 atendimentos vindos de consultas | 75 | 69 |
+| 20 atendimentos vindos de consultas | 129 | 69 |
+
+Antes, cada consulta de origem custava 3 instruções: `appointment` lia a consulta, os remarcados e o pedido de retorno, e a aba só usava o código e o início. Agora `appointments_by_id` lê as consultas da página numa instrução.
+
+- `python -m pytest -q -n 8 --dist loadfile` → 2218 passaram, 1 skipped.
+- `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`) → 1 passou, nenhuma tela acima de 240 ms.
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o prontuário no navegador.

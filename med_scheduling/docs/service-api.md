@@ -88,6 +88,14 @@ Appointments of the schedules the actor reads, by start time, filtered.
 - **Erros:** InvalidInput para filtro, número, cursor ou tamanho de página inválidos.
 - **Efeitos:** nenhum.
 
+#### `appointments_by_id(*, actor, appointment_ids) -> tuple[AppointmentInfo, ...]`
+
+Up to 50 appointments by id in one read (#310), in the order asked: what ``appointment`` gives in ``appointment`` for each.
+
+- **Autorização:** leitura de cada agenda.
+- **Erros:** InvalidInput para mais de 50 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `availabilities(*, actor, schedule_ids) -> tuple[ScheduleAvailabilityInfo, ...]`
 
 The weekly grids of up to 200 schedules in one read (#283), in the order asked.
@@ -1305,6 +1313,7 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.5.0 | Avisos antes de concluir (#199): `register_completion_warning`, `CompletionWarning`, `completion_warnings` e `CompletionWarningInfo` |
 | 0.5.0 | Aviso de chegada (#208): `time` e `status` no payload de `med_scheduling.patient_arrived`, o texto com o código, a hora e a situação e o link para a consulta; as páginas do dia e da Recepção usam `my_professional` e `schedules` para "Minha agenda", sem método novo |
 | 0.5.0 | Convênio na marcação (#207): `booking_coverages` e `CoverageChoice` (os convênios do paciente válidos no dia, lidos de `PatientService.coverages`, sem o número da carteirinha); `coverage_id` em `book` e `book_from_waitlist` (recusado quando não é do paciente ou não vale no dia) e no fim de `AppointmentInfo`, com padrão `None`; a remarcação para outra agenda leva o convênio |
+| 0.12.0 | Consultas por id em lote (#310): `appointments_by_id`, até 50 consultas numa leitura, cada uma como `appointment` a dá em `appointment`; inexistente, de outra organização ou ilegível fica de fora do mesmo jeito |
 | 0.12.0 | Dia e semana em lote (#309): `periods` (`PeriodPlan`), `blocks` (`BlockInfo`) e `day` no fim de `DayAgenda`, com padrão vazio: os períodos e os bloqueios que `day_plan` e `blocks` dão para o dia, e a data; `days`, o `day` de até 31 dias numa leitura, dia a dia |
 | 0.12.0 | Grades em lote (#283): `availabilities` (`ScheduleAvailabilityInfo`), as grades semanais de até 200 agendas numa leitura, sem as que o ator não lê. `practice`, `schedules`, `professionals` e `appointment_types` são lidos uma vez por requisição (`request_memo` do núcleo), zerados por qualquer gravação nela |
 | 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `appointment_notice` (`AppointmentNotice`) e `discreet` no tipo de atendimento (#295); `confirm_by_patient` e `cancel_by_patient`, com `confirmed_via`, `cancelled_via` e `booked_via` no fim de `AppointmentDetail` (#296); `appointment_cancelled` e `appointment_confirmed` na versão 2 (#297); `offer_waitlist` na agenda e em `set_online_booking`, `waitlist_offer_candidates` (`WaitlistOffer`) e `book_from_waitlist_by_patient` (#298); o evento `return_requested` e `return_notice` (`ReturnNotice`, #299); `inactive_patients` (#301); o encaixe `med_scheduling.appointment_panels` (#302) |
