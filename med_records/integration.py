@@ -122,8 +122,13 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
     Clinical content: the panel shows only to who reads a clinical archive (``reads_an_archive``),
     and ``chart_summary`` records the read in the trail of each chart.
     """
+    from applications.med_patients.service_api import PatientService
+
     from .service_api import RecordsService
 
+    # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
+    # not read answers NotFound, as one that does not exist (the core answers 404 for both).
+    PatientService().summary(actor=actor, patient_id=patient_id)
     service = RecordsService()
     charts = service.charts_for_patient(actor=actor, patient_id=patient_id)
     allergies: list[Any] = []
@@ -334,6 +339,8 @@ def register() -> None:
             visible=reads_an_archive,
             context=summary_context,
             template="med_records/_summary_panel.html",
+            # Drawn after the page, in a request of its own (#311): the patient opens at once.
+            deferred=True,
         )
     )
     # "Atender" on the appointment page and the reception board (slot of med_scheduling, #177): a POST
