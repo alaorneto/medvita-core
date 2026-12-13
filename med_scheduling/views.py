@@ -4421,12 +4421,13 @@ def setup_schedules_view(request: HttpRequest, organization_id: UUID) -> HttpRes
             expected_revision=created.revision,
         )
 
+    grids = {
+        grid.schedule_id: grid.rules
+        for grid in _service().availabilities(actor=request.user, schedule_ids=tuple(item.sysid for item in schedules))
+    }
     rows = []
     for item in schedules:
-        try:
-            rules = _service().availability(actor=request.user, schedule_id=item.sysid)
-        except (NotFound, Forbidden):
-            rules = ()
+        rules = grids.get(item.sysid, ())
         rows.append(
             {
                 "schedule": item,
