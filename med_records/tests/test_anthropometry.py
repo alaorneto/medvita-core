@@ -94,7 +94,7 @@ def test_the_measures_give_the_bmi_in_the_editor_the_signed_encounter_and_the_pr
         assert '<dt>Peso</dt><dd class="clinical-text">96 kg</dd>' in html
         assert '<dt>Altura</dt><dd class="clinical-text">175 cm</dd>' in html
         assert '<dt>Circunferência abdominal</dt><dd class="clinical-text">108 cm</dd>' in html
-        assert '<dt>Circunferência da cintura</dt><dd class="clinical-text">—</dd>' in html
+        assert "<dt>Circunferência da cintura</dt>" not in html  # #349: only what was registered.
         assert "31,3 kg/m²" in html and "Faixa de adulto: obesidade grau I." in html
 
 

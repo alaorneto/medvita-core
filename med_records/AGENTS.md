@@ -12,7 +12,7 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 
 - Contêiner `Archive` (arquivo clínico da clínica ou de um profissional).
 - Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument`, `LabOrder`, `LabResultSet` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `LabOrderItem` (do pedido de exames); `LabResult` (do conjunto de resultados); `EntryTemplate`, `ArchiveLabMarker`, `ArchiveLabRange` e `ArchiveLabPanel` (do arquivo).
-- Globais, não expostas, escritas só por comando: `Icd10Code` (`load_icd10`); `LabMarker`, `LabReferenceRange` e `LabPanel` (`load_lab_catalog`, versões novas nunca alteram as antigas).
+- Globais, não expostas, escritas só por comando: `Icd10Code` (`load_icd10`); `LabExam` (`load_tuss`, exames laboratoriais da TUSS, #353); `LabMarker`, `LabReferenceRange` e `LabPanel` (`load_lab_catalog`, versões novas nunca alteram as antigas). A instalação chama esses comandos sozinha depois do `migrate` para a tabela ainda vazia (`reference_data.py`, desligável com `MED_RECORDS_REFERENCE_DATA=off`); só um comando abre o contexto de sistema que o núcleo aceita para tabela global (check E019).
 - Seladas: `Encounter` (com `EncounterSection`), `ClinicalDocument`, `LabOrder` (com `LabOrderItem`, #187) e `LabResultSet` (com `LabResult`, #188).
 - Todo conteúdo clínico é `sensitive_fields`.
 

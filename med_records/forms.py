@@ -6,6 +6,7 @@ no page edits JSON by hand.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from django import forms
@@ -14,6 +15,7 @@ from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from applications.med_patients.service_api import UnitInput, range_hint
 from skeleton.web.markdown_widget import MarkdownTextarea
 
 from .models import Allergy, Archive, Encounter, LabCategory, LabPregnancy, LabSex, Medication
@@ -21,6 +23,18 @@ from .models import Allergy, Archive, Encounter, LabCategory, LabPregnancy, LabS
 
 def _date():
     return forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+
+
+# The formatting a clinical text offers (the Markdown editor's toolbar): a document's body (#280) and, since
+# #348, every long text of the chart. The pages that show the text render it with the same list
+# (`|markdown:"emphasis,underline,heading,lists,quote"`, `CLINICAL_MARKDOWN`): no link, no code, no strike.
+DOCUMENT_TEXT_FEATURES = ("emphasis", "underline", "heading", "lists", "quote")
+CLINICAL_MARKDOWN = ",".join(DOCUMENT_TEXT_FEATURES)
+
+
+def clinical_text(rows: int) -> MarkdownTextarea:
+    """The widget of a long clinical text (#348): a textarea the core's Markdown editor enhances."""
+    return MarkdownTextarea(attrs={"rows": rows}, features=DOCUMENT_TEXT_FEATURES)
 
 
 def keep_private(form: forms.Form) -> None:
@@ -47,7 +61,7 @@ SERVICE_KEYS = {"member_group_ids": "member_groups"}
 
 def apply_service_errors(form: forms.Form, error: Any, aliases: dict[str, str] | None = None) -> None:
     """Show an InvalidInput of the service on the form, by field when the form has it."""
-    names = {**SERVICE_KEYS, **(aliases or {})}
+    names = {**SERVICE_KEYS, **getattr(form, "service_aliases", {}), **(aliases or {})}
     for name, messages in error.errors.items():
         target = name.removeprefix("data.")
         target = names.get(target, target)
@@ -113,59 +127,209 @@ class NewEncounterForm(forms.Form):
         self.fields["template"].choices = [("", "—"), *((str(item.sysid), item.name) for item in templates)]
 
 
+# #350: the example in an empty number field and the decimals its mask lets in, by section field. A field of an
+# extension's section type has neither: its mask takes two decimals and its help says the range.
+FIELD_EXAMPLES = {
+    "systolic": "120",
+    "diastolic": "80",
+    "heart_rate": "72",
+    "respiratory_rate": "16",
+    "temperature": "36,5",
+    "spo2": "98",
+    "weight": "70,5",
+    "height": "170",
+    "glucose": "90",
+    "abdominal": "90",
+    "waist": "80",
+    "hip": "100",
+}
+FIELD_DECIMALS = {"temperature": 1, "weight": 2, "abdominal": 1, "waist": 1, "hip": 1}
+
+
+def number_widget(field: Any) -> UnitInput:
+    """The control of a number of a section (#350): the unit inside the box, the example and the mask."""
+    mask = "integer" if field.kind == "integer" else "decimal"
+    decimals = FIELD_DECIMALS.get(field.name, 2) if mask == "decimal" else 0
+    return UnitInput(
+        unit=field.unit,
+        mask=mask,
+        decimals=decimals,
+        minimum=field.min,
+        maximum=field.max,
+        example=FIELD_EXAMPLES.get(field.name, ""),
+        attrs={"maxlength": 20},
+    )
+
+
+def diagnosis_lines(value: Any) -> list[tuple[str, str]]:
+    """The ``(code, description)`` of each line of a diagnoses value ("J45.0 Asma"), in order, one per code."""
+    rows: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for line in str(value or "").splitlines():
+        parts = line.strip().split(None, 1)
+        if not parts:
+            continue
+        code = parts[0].upper()
+        if code in seen:
+            continue
+        seen.add(code)
+        rows.append((code, parts[1] if len(parts) > 1 else ""))
+    return rows
+
+
+class DiagnosesInput(forms.Widget):
+    """The diagnoses of a section (#352): the chosen ones as rows, the search of the ICD-10 inside the card.
+
+    What is sent is what the field always took, a line per diagnosis ("J45.0 Asma"), the principal first: one
+    hidden ``<name>`` per row, the code of the principal in ``<name>_primary`` and, typed by hand, one more line
+    in ``<name>_typed``. The search (``<name>_search``) and its boxes (``<name>_pick``) are read by the view
+    (``icd_search:``/``icd_add:``/``icd_remove:`` actions). Without JavaScript every step is a button of the
+    editor, which saves first; ``med_records.js`` searches as the person types and adds or removes a row as a box
+    is ticked, without sending the page.
+    """
+
+    template_name = "med_records/widgets/diagnoses.html"
+    # Set by the editor: the term and the codes found on the card whose search was sent, and the search route.
+    search: dict[str, Any] | None = None
+    picker_url: str = ""
+
+    def value_from_datadict(self, data: Any, files: Any, name: str) -> str:
+        if hasattr(data, "getlist"):
+            lines = [line for value in data.getlist(name) for line in str(value).splitlines()]
+        else:
+            lines = str(data.get(name) or "").splitlines()
+        typed = str(data.get(f"{name}_typed") or "").strip()
+        if typed:
+            lines.append(typed)
+        rows = diagnosis_lines("\n".join(lines))
+        primary = str(data.get(f"{name}_primary") or "").strip().upper()
+        if primary:
+            rows.sort(key=lambda row: row[0] != primary)  # Stable: the others keep their order.
+        return "\n".join(f"{code} {description}".strip() for code, description in rows)
+
+    def value_omitted_from_data(self, data: Any, files: Any, name: str) -> bool:
+        return name not in data and f"{name}_typed" not in data
+
+    def get_context(self, name: str, value: Any, attrs: dict[str, Any] | None) -> dict[str, Any]:
+        context = super().get_context(name, value, attrs)
+        rows = diagnosis_lines(value)
+        search = self.search or {}
+        chosen = {code for code, _description in rows}
+        context["widget"].update(
+            rows=[
+                {"code": code, "description": description, "primary": index == 0}
+                for index, (code, description) in enumerate(rows)
+            ],
+            query=search.get("query", ""),
+            results=[
+                {"code": item.code, "description": item.description, "chosen": item.code in chosen}
+                for item in search.get("results", ())
+            ],
+            searched=bool(search),
+            picker_url=self.picker_url,
+            # The help or the error of the field describe the search, which the field's label names.
+            described=" ".join(
+                filter(
+                    None,
+                    (
+                        context["widget"]["attrs"].get("aria-describedby"),
+                        f"{attrs.get('id', name) if attrs else name}_search-hint",
+                    ),
+                )
+            ),
+        )
+        return context
+
+
 def _field(field: Any, help_text: Any = "") -> forms.Field:
-    """The form field of a section field. Numbers are text, so the section's own rules tell the mistake (#157)."""
-    label = field.label if not field.unit else f"{field.label} ({field.unit})"
+    """The form field of a section field. Numbers are text, so the section's own rules tell the mistake (#157).
+
+    Since #350 the unit is not in the label: it is inside the number's box (``UnitInput``), read with the field.
+    """
     # A field the section type requires is marked and refused empty; a boolean is never required to be ticked.
     options = {
-        "label": label,
+        "label": field.label,
         "required": field.required and field.kind != "boolean",
         "error_messages": {"required": _("Preencha este campo."), "invalid": _("Informe uma data válida.")},
     }
     if field.kind == "text":
         return forms.CharField(max_length=500, **options)
     if field.kind == "long_text":
-        return forms.CharField(widget=forms.Textarea(attrs={"rows": 3}), **options)
+        return forms.CharField(widget=clinical_text(rows=3), **options)
     if field.kind in ("integer", "decimal"):
-        mode = "numeric" if field.kind == "integer" else "decimal"
-        if help_text:
-            options["help_text"] = help_text
-        return forms.CharField(max_length=20, widget=forms.TextInput(attrs={"inputmode": mode}), **options)
+        widget = number_widget(field)
+        options["help_text"] = help_text or range_hint(widget.mask, widget.decimals, field.min, field.max)
+        return forms.CharField(max_length=20, widget=widget, **options)
     if field.kind == "boolean":
         return forms.BooleanField(**options)
     if field.kind == "choice":
         return forms.ChoiceField(choices=[("", "—"), *field.choices], **options)
     if field.kind == "date":
         return forms.DateField(widget=_date(), **options)
-    return forms.CharField(
-        widget=forms.Textarea(attrs={"rows": 3}),
-        help_text=_("Um diagnóstico por linha: código CID-10 e descrição (ex.: J45.0 Asma). O primeiro é o principal."),
-        **options,
-    )
+    # #352: the ICD-10 is searched and chosen inside the card, several at once; the principal is marked.
+    return forms.CharField(widget=DiagnosesInput(), **options)
+
+
+# #350: the blood pressure is typed in one control, "120/80", and stored as the two fields it always was.
+PRESSURE = "pressure"
+PRESSURE_PARTS = ("systolic", "diastolic")
+PRESSURE_TYPED = re.compile(r"\s*(\d{1,3})\s*[/xX×]\s*(\d{1,3})\s*")
+
+
+def pressure_pair(section_type: Any) -> bool:
+    """Whether the section's form asks the pressure in one control: the vital signs, with both of its fields."""
+    names = {field.name for field in getattr(section_type, "fields", ())}
+    return getattr(section_type, "code", "") == "med_records.vitals" and set(PRESSURE_PARTS) <= names
+
+
+def pressure_text(systolic: Any, diastolic: Any) -> str:
+    """The pressure as the control and the reading write it ("120/80"); a part never typed is empty."""
+    if systolic in (None, "") and diastolic in (None, ""):
+        return ""
+    return f"{'' if systolic in (None, '') else systolic}/{'' if diastolic in (None, '') else diastolic}"
 
 
 class SectionForm(PrivateForm):
     """The fields of one section; ``clean`` tells every mistake of the section type's rules on its field (#157)."""
 
     section_type: Any = None
+    # The keys of the service and of the rules shown on another field of this form (#350: the pressure).
+    service_aliases: dict[str, str] = {}
 
     def clean(self) -> dict[str, Any]:
         from .sections import field_errors
 
         data = super().clean()
+        if PRESSURE in self.fields:
+            self._split_pressure(data)
         typed = dict(section_data(self.section_type, data))
+        labels = {field.name: field.label for field in self.section_type.fields}
         for name, message in field_errors(self.section_type, typed).items():
-            if name not in self.errors:
-                self.add_error(name, message)
+            target = self.service_aliases.get(name, name)
+            if target in self.errors:
+                continue
+            if target != name:
+                message = f"{labels[name]}: {message}"  # Which of the two numbers is out of range.
+            self.add_error(target, message)
         return data
+
+    def _split_pressure(self, data: dict[str, Any]) -> None:
+        typed = (data.get(PRESSURE) or "").strip()
+        data.update(dict.fromkeys(PRESSURE_PARTS, ""))
+        if not typed:
+            return
+        match = PRESSURE_TYPED.fullmatch(typed)
+        if match is None:
+            self.add_error(PRESSURE, gettext("Informe a sistólica e a diastólica, como 120/80."))
+            return
+        data["systolic"], data["diastolic"] = match.groups()
 
 
 # The vital signs on the 12-column grid (#162): the pressure and the rates on one row, then the
 # temperature, saturation and glucose, then weight and height (the BMI is read next to them).
 SECTION_LAYOUTS = {
     "med_records.vitals": (
-        ("systolic", 3),
-        ("diastolic", 3),
+        (PRESSURE, 6),  # #350: systolic and diastolic in one control.
         ("heart_rate", 3),
         ("respiratory_rate", 3),
         ("temperature", 4),
@@ -201,11 +365,21 @@ def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
     fields: dict[str, Any] = {
         field.name: _field(field, FIELD_HELP.get((section_type.code, field.name), "")) for field in section_type.fields
     }
-    if section_type.has_text:
-        fields["text"] = forms.CharField(
-            label=gettext("Texto"), required=False, widget=forms.Textarea(attrs={"rows": 5})
-        )
     extra: dict[str, Any] = {"section_type": section_type}
+    if pressure_pair(section_type):
+        for name in PRESSURE_PARTS:
+            fields.pop(name)
+        fields[PRESSURE] = forms.CharField(
+            label=gettext("Pressão arterial"),
+            required=False,
+            max_length=20,
+            widget=UnitInput(unit="mmHg", mask="pressure", example="120/80", attrs={"maxlength": 7}),
+            help_text=gettext("Sistólica/diastólica, como 120/80."),
+        )
+        extra["service_aliases"] = dict.fromkeys(PRESSURE_PARTS, PRESSURE)
+    if section_type.has_text:
+        # #348: the section's own text is its notes ("Observações"), written with the Markdown editor.
+        fields["text"] = forms.CharField(label=gettext("Observações"), required=False, widget=clinical_text(rows=4))
     layout = SECTION_LAYOUTS.get(section_type.code)
     if layout:
         extra["sections"] = ((None, layout),)
@@ -216,12 +390,17 @@ def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
 
 
 def section_initial(section_type: Any, data: dict[str, Any], text: str) -> dict[str, Any]:
+    """The values of a stored section as its form shows them: a decimal with a comma, the pressure as "120/80"."""
     initial = dict(data)
     for field in section_type.fields:
         if field.kind == "icd10_list" and isinstance(data.get(field.name), list):
             initial[field.name] = "\n".join(
                 f"{item.get('code', '')} {item.get('description', '')}".strip() for item in data[field.name]
             )
+        elif field.kind == "decimal" and isinstance(data.get(field.name), str):
+            initial[field.name] = data[field.name].replace(".", ",")  # As it is typed (#200, #350).
+    if pressure_pair(section_type):
+        initial[PRESSURE] = pressure_text(data.get("systolic"), data.get("diastolic"))
     initial["text"] = text
     return initial
 
@@ -253,7 +432,7 @@ def section_data(section_type: Any, cleaned: dict[str, Any]) -> tuple[tuple[str,
 class AddendumForm(PrivateForm):
     text = forms.CharField(
         label=_("Texto do adendo"),
-        widget=forms.Textarea(attrs={"rows": 4}),
+        widget=clinical_text(rows=4),
         error_messages={"required": _("Escreva o texto do adendo.")},
     )
 
@@ -344,10 +523,12 @@ class ReturnForm(forms.Form):
     """
 
     days = forms.IntegerField(
-        label=_("Retorno em (dias)"),
+        label=_("Retorno em"),
         min_value=1,
         max_value=365,
-        widget=forms.NumberInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+        # #350: "dias" inside the box, the example and the range checked on leaving the field.
+        widget=UnitInput(unit=_("dias"), minimum=1, maximum=365, example="30"),
+        help_text=_("De 1 a 365 dias."),
     )
     appointment_type = forms.ChoiceField(label=_("Tipo de atendimento do retorno"), required=False)
     note = forms.CharField(
@@ -424,11 +605,6 @@ class StatusForm(forms.Form):
     status = forms.CharField(max_length=10)
 
 
-# The formatting a document's text offers (the Markdown editor's toolbar); the pages that show the text render
-# it with the same list (`|markdown:"emphasis,underline,heading,lists,quote"`): no link, no code, no strike.
-DOCUMENT_TEXT_FEATURES = ("emphasis", "underline", "heading", "lists", "quote")
-
-
 class NewDocumentForm(forms.Form):
     kind = forms.ChoiceField(label=_("Tipo de documento"))
     template = forms.ChoiceField(label=_("Modelo"), required=False)
@@ -500,16 +676,34 @@ class LabRangeForm(PrivateForm):
     lab_name = forms.CharField(label=_("Laboratório"), max_length=120)
     sex = forms.ChoiceField(label=_("Sexo"), choices=LabSex.choices, initial=LabSex.ANY)
     pregnancy = forms.ChoiceField(label=_("Gestação"), choices=LabPregnancy.choices, initial=LabPregnancy.ANY)
-    age_min_years = forms.IntegerField(label=_("A partir de (anos)"), min_value=0, max_value=150, required=False)
+    # #350: the unit of each number inside its box ("anos"); the limits are in the marker's unit, shown in its name.
+    age_min_years = forms.IntegerField(
+        label=_("A partir de"),
+        min_value=0,
+        max_value=150,
+        required=False,
+        widget=UnitInput(unit=_("anos"), minimum=0, maximum=150, example="18"),
+    )
     age_max_years = forms.IntegerField(
-        label=_("Até antes de (anos)"),
+        label=_("Até antes de"),
         min_value=1,
         max_value=150,
         required=False,
         help_text=_("Vazio: sem limite. A faixa vale até o dia anterior a essa idade."),
+        widget=UnitInput(unit=_("anos"), minimum=1, maximum=150, example="60"),
     )
-    low = forms.CharField(label=_("Limite inferior"), max_length=20, required=False)
-    high = forms.CharField(label=_("Limite superior"), max_length=20, required=False)
+    low = forms.CharField(
+        label=_("Limite inferior"),
+        max_length=20,
+        required=False,
+        widget=UnitInput(mask="decimal", decimals=4, example="0,5", range_text=""),
+    )
+    high = forms.CharField(
+        label=_("Limite superior"),
+        max_length=20,
+        required=False,
+        widget=UnitInput(mask="decimal", decimals=4, example="4,5", range_text=""),
+    )
     label = forms.CharField(
         label=_("Rótulo"), max_length=120, required=False, help_text=_("Por exemplo, Mulher adulta.")
     )
@@ -534,8 +728,6 @@ class LabRangeForm(PrivateForm):
     def __init__(self, *args: Any, markers: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["marker"].choices = [(item.ref, f"{item.name} ({item.unit})") for item in markers]
-        for name in ("low", "high"):
-            self.fields[name].widget.attrs["inputmode"] = "decimal"
 
 
 class LabMarkerForm(PrivateForm):
@@ -577,6 +769,24 @@ class LabPanelForm(PrivateForm):
         self.fields["markers"].choices = [(item.ref, f"{item.name} ({item.unit})") for item in markers]
 
 
+class EncounterLabForm(PrivateForm):
+    """The lab order of the encounter, inside its editor (#352): the indication and the search of exams.
+
+    The fields carry the prefix ``lab``; the boxes of the exams found (``lab-pick``), the order's revision
+    (``lab-revision``) and the buttons (``lab_add``, ``lab_panel:``, ``lab_remove:``, ``lab_issue``) are read by
+    the view. The order is created when the first exam or the indication is saved.
+    """
+
+    clinical_indication = forms.CharField(
+        label=_("Indicação clínica"),
+        max_length=2000,
+        required=False,
+        widget=clinical_text(rows=3),
+        help_text=_("Sai no pedido impresso, depois dos exames."),
+    )
+    search = forms.CharField(label=_("Buscar exame (nome, código ou LOINC)"), max_length=100, required=False)
+
+
 class LabOrderForm(PrivateForm):
     """The lab order draft (#187): the clinical indication and the search of loose markers.
 
@@ -588,7 +798,7 @@ class LabOrderForm(PrivateForm):
         label=_("Indicação clínica"),
         max_length=2000,
         required=False,
-        widget=forms.Textarea(attrs={"rows": 3}),
+        widget=clinical_text(rows=3),
         help_text=_("Sai no pedido impresso, depois dos exames."),
     )
     query = forms.CharField(

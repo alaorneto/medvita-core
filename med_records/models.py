@@ -238,6 +238,23 @@ class Icd10Code(SystemRecord):
         ordering = ("code",)
 
 
+class LabExam(SystemRecord):
+    """A laboratory exam of the TUSS (ANS, table 22, group 4.03), global and written only by the load (#353).
+
+    What an order may ask besides the markers of the catalog: the TUSS code and term are what the
+    health plans read. ``version`` is the TUSS release (``AAAAMM``) the term came from.
+    """
+
+    code = models.CharField(max_length=8, unique=True)
+    term = models.CharField(max_length=300)
+    group = models.CharField(max_length=5)
+    version = models.CharField(max_length=6)
+    search_text = models.CharField(max_length=320, db_index=True)
+
+    class Meta(SystemRecord.Meta):
+        ordering = ("code",)
+
+
 class LabCategory(models.TextChoices):
     """The group a lab marker is listed under (#186)."""
 

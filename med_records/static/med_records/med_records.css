@@ -16,9 +16,9 @@
 /* Draft editor (#117): one form; each card has its title and its remove action on one line. */
 .section-card-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
 .section-card-header h2 { margin: 0; font-size: 1.0625rem; line-height: 1.5rem; }
-.icd-results, .item-list { display: grid; gap: 0.25rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
-.icd-results li, .item-list li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.375rem 0; border-top: 1px solid var(--color-default-subtle); }
-.icd-results li > span, .item-list li > span { min-width: 0; overflow-wrap: anywhere; }
+.item-list { display: grid; gap: 0.25rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.item-list li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.375rem 0; border-top: 1px solid var(--color-default-subtle); }
+.item-list li > span { min-width: 0; overflow-wrap: anywhere; }
 .editor-actions { position: sticky; bottom: 0; z-index: 1; margin-top: 1.5rem; padding: 0.75rem 0; background: var(--color-canvas); border-top: 1px solid var(--color-default); }
 
 /* Two cards side by side on wide screens (#124): this app's own class, not another app's. */
@@ -157,7 +157,37 @@
 .records-entry-text { margin: 0.5rem 0 0 1.625rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .records-entry-origin { margin: 0.25rem 0 0 1.625rem; color: var(--color-body-subtle); font-size: 0.8125rem; }
 .records-entry-draft { border-color: var(--color-warning-medium); }
+/* #354: the chart's timeline. A month heads its records; an encounter opens in place (<details>), the rest is one line. */
+.records-month { margin-bottom: 1.5rem; }
+.records-month-label { margin: 0 0 0.5rem; color: var(--color-body-subtle); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.records-entry-record { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; }
+.records-entry-details > summary { cursor: pointer; list-style: none; }
+.records-entry-details > summary::-webkit-details-marker { display: none; }
+.records-entry-details > summary:focus-visible { outline: 2px solid var(--color-fg-brand); outline-offset: 4px; border-radius: 0.25rem; }
+.records-entry-summary { flex-basis: 100%; margin-top: 0.25rem; -webkit-line-clamp: 1; line-clamp: 1; }
+.records-entry-details[open] .records-entry-summary { display: none; }
+.records-entry-body { margin: 0.75rem 0 0 1.625rem; }
+.records-entry-section + .records-entry-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-default-subtle); }
+.records-entry-section-label { margin: 0 0 0.5rem; font-size: 0.9375rem; font-weight: 600; }
+.records-entry-link { margin: 0.75rem 0 0; font-size: 0.875rem; }
 
 /* Core 05 (#322): the title with the state of the draft. */
 .encounter-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .encounter-title .badge { font-size: 0.75rem; }
+
+/* #352: the diagnoses of a section. The chosen ones as rows (principal marked), the ICD-10 search under them. */
+.diagnoses { display: grid; gap: 0.5rem; }
+.diagnoses-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.diagnoses-list:empty { display: none; }
+.diagnosis-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; padding: 0.375rem 0; border-top: 1px solid var(--color-default-subtle); }
+.diagnosis-row:last-child { border-bottom: 1px solid var(--color-default-subtle); }
+.diagnosis-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.diagnosis-primary { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 2.75rem; font-size: 0.875rem; }
+.picker .search-field { width: 100%; }
+.picker-results[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .picker-results[aria-busy="true"] { transition: none; } }
+.picker-options { display: grid; gap: 0; margin: 0.5rem 0 0; padding: 0; list-style: none; max-height: 18rem; overflow-y: auto; border: 1px solid var(--color-default-subtle); border-radius: var(--radius-md, 0.5rem); }
+.picker-options li + li { border-top: 1px solid var(--color-default-subtle); }
+.picker-options label { display: flex; align-items: baseline; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 0.75rem; cursor: pointer; overflow-wrap: anywhere; }
+.picker-options label:has(input:checked) { background: var(--color-primary-subtle, var(--color-default-subtle)); }
+.picker-options input { flex: none; }

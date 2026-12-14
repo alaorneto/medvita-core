@@ -12,6 +12,7 @@ from django import forms
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from applications.med_patients.service_api import UnitInput
 from skeleton.web.form_widgets import show_when
 
 from .models import (
@@ -183,11 +184,11 @@ class BookForm(forms.Form):
     # The data-* names are the hooks of the optional script, which does on the page what the
     # "Atualizar horários" button does on the server: an untouched duration follows the kind.
     duration = forms.IntegerField(
-        label=_("Duração (minutos)"),
+        label=_("Duração"),
         min_value=5,
         max_value=480,
         required=False,
-        widget=forms.NumberInput(attrs={"data-duration": "typed"}),
+        widget=UnitInput(unit="min", minimum=5, maximum=480, example="30", attrs={"data-duration": "typed"}),
         help_text=_("Sugerida pelo tipo de atendimento nesta agenda. Altere se esta consulta precisar de outro tempo."),
     )
     suggested_duration = forms.IntegerField(
@@ -440,7 +441,13 @@ class TypeForm(forms.Form):
         widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "retorno-30"}),
     )
     name = forms.CharField(label=_("Nome"), max_length=120)
-    duration_minutes = forms.IntegerField(label=_("Duração (minutos)"), min_value=5, max_value=480, initial=30)
+    duration_minutes = forms.IntegerField(
+        label=_("Duração"),
+        min_value=5,
+        max_value=480,
+        initial=30,
+        widget=UnitInput(unit="min", minimum=5, maximum=480, example="30"),
+    )
     payment_kind = forms.ChoiceField(
         label=_("Forma de pagamento"),
         choices=PaymentKind.choices,
@@ -504,17 +511,19 @@ class OnlineBookingForm(forms.Form):
 
     enabled = forms.BooleanField(label=_("Publicar esta agenda para agendamento online"), required=False)
     min_notice_hours = forms.IntegerField(
-        label=_("Antecedência mínima (horas)"),
+        label=_("Antecedência mínima"),
         min_value=0,
         max_value=720,
         initial=24,
+        widget=UnitInput(unit=_("horas"), minimum=0, maximum=720, example="24"),
         help_text=_("O portal não oferece horário antes disso."),
     )
     horizon_days = forms.IntegerField(
-        label=_("Horizonte (dias)"),
+        label=_("Horizonte"),
         min_value=1,
         max_value=365,
         initial=30,
+        widget=UnitInput(unit=_("dias"), minimum=1, maximum=365, example="30"),
         help_text=_("Até quantos dias à frente; nunca além do horizonte de marcação da agenda."),
     )
 
@@ -572,10 +581,11 @@ class ScheduleTypesForm(forms.Form):
                 label=gettext("Atende %(name)s") % {"name": kind.name}, required=False
             )
             self.fields[self.minutes(kind)] = forms.IntegerField(
-                label=gettext("Duração de %(name)s nesta agenda (minutos)") % {"name": kind.name},
+                label=gettext("Duração de %(name)s nesta agenda") % {"name": kind.name},
                 min_value=5,
                 max_value=480,
                 required=False,
+                widget=UnitInput(unit="min", minimum=5, maximum=480, example="30"),
             )
             self.fields[self.booked(kind)] = forms.BooleanField(
                 label=gettext("%(name)s com hora marcada") % {"name": kind.name}, required=False, initial=True
@@ -663,10 +673,11 @@ class ScheduleForm(forms.Form):
     professional = forms.ChoiceField(label=_("Profissional"), required=False)
     room = forms.ChoiceField(label=_("Sala"), required=False)
     slot_minutes = forms.IntegerField(
-        label=_("Duração do horário (minutos)"),
+        label=_("Duração do horário"),
         min_value=5,
         max_value=60,
         initial=30,
+        widget=UnitInput(unit="min", minimum=5, maximum=60, example="30"),
         help_text=_("De quanto em quanto tempo a agenda oferece horário. Muda depois, na aba Grade."),
     )
     writer_groups = forms.MultipleChoiceField(label=_("Grupos que marcam"), required=False, widget=Boxes)
@@ -696,9 +707,10 @@ class SlotForm(forms.Form):
     """The duration of the times a schedule offers (#209), on its tab Grade."""
 
     slot_minutes = forms.IntegerField(
-        label=_("Duração do horário (minutos)"),
+        label=_("Duração do horário"),
         min_value=5,
         max_value=60,
+        widget=UnitInput(unit="min", minimum=5, maximum=60, example="15"),
         help_text=_(
             "A duração do horário define os horários oferecidos: com 15 minutos, 08:00, 08:15, 08:30. "
             "O tipo de atendimento define quanto a consulta ocupa: uma consulta de 45 minutos às 10:00 "
@@ -1246,12 +1258,12 @@ class ReturnForm(forms.Form):
     """ "Retorno em N dias" at the conclusion of an appointment (#203); empty days ask for no return."""
 
     return_days = forms.IntegerField(
-        label=_("Retorno em (dias)"),
+        label=_("Retorno em"),
         required=False,
         min_value=1,
         max_value=365,
         help_text=_("Deixe em branco para não pedir retorno. De 1 a 365 dias."),
-        widget=forms.NumberInput(attrs={"inputmode": "numeric", "autocomplete": "off"}),
+        widget=UnitInput(unit=_("dias"), minimum=1, maximum=365, example="30"),
     )
     return_type = forms.ChoiceField(label=_("Tipo de atendimento do retorno"), required=False)
     return_note = forms.CharField(

@@ -139,7 +139,7 @@ def test_the_editor_asks_the_return_of_its_appointment_without_the_record(ready,
     asking = reverse("med_records:encounter_return", args=(ready.org_a.pk, own))
     assert f'action="{asking}"' in html and 'name="return-days"' in html
     refused = doctor_client.post(asking, {"return-days": "0", "idempotency_key": "r1"})
-    assert refused.status_code == 400 and "Retorno em (dias)" in refused.content.decode()
+    assert refused.status_code == 400 and "Retorno em" in refused.content.decode()
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().return_requests(actor=actor).items == ()
     response = doctor_client.post(

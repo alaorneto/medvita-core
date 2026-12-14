@@ -23,6 +23,7 @@ class MedRecordsConfig(AppConfig):
         registration.register_clinical_lists()
         registration.register_icd10()
         registration.register_lab_catalog()
+        registration.register_lab_exams()
         registration.register_documents()
         registration.register_lab_orders()
         registration.register_lab_results()
@@ -35,3 +36,9 @@ class MedRecordsConfig(AppConfig):
         from . import search
 
         search.register()
+        from django.db.models.signals import post_migrate
+
+        from .reference_data import load_after_migrate
+
+        # #353: the ICD-10, the TUSS exams and the marker catalog come with the installation.
+        post_migrate.connect(load_after_migrate, sender=self, dispatch_uid="med_records.reference_data")

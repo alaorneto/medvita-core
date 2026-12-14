@@ -225,7 +225,7 @@ def test_concluding_with_a_return_asks_it_and_a_wrong_number_concludes_nothing(r
             return service().appointment(actor=actor, appointment_id=appointment.sysid).appointment.revision
 
     refused = doctor.post(complete, {"revision": revision(), "return_days": "400", "idempotency_key": "k1"})
-    assert refused.status_code == 400 and "Retorno em (dias)" in refused.content.decode()
+    assert refused.status_code == 400 and "Retorno em" in refused.content.decode()
     assert queue(ready) == ()
     with ready.as_user(ready.a.reception) as actor:
         assert service().appointment(actor=actor, appointment_id=appointment.sysid).appointment.status == "in_progress"

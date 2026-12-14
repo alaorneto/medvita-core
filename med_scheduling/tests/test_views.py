@@ -501,7 +501,10 @@ def offered_kinds(html):
 
 def duration_shown(html):
     field = next(
-        tag for tag in re.findall(r"<input[^>]*>", html) if 'name="duration"' in tag and 'type="number"' in tag
+        # #350: a box with the unit inside ("min") and the numeric keyboard, no longer type="number".
+        tag
+        for tag in re.findall(r"<input[^>]*>", html)
+        if 'name="duration"' in tag and 'inputmode="numeric"' in tag
     )
     return re.search(r'value="(\d+)"', field).group(1)
 

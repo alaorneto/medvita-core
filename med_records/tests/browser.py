@@ -62,9 +62,16 @@ class _Parser(HTMLParser):
         self.control: Control | None = None
         self.button: Button | None = None
         self.option: list[Any] | None = None
+        # What a <template> holds is inert, as in the browser: its fields and buttons are not the form's (#352).
+        self.template = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key: value or "" for key, value in attrs}
+        if tag == "template":
+            self.template += 1
+            return
+        if self.template:
+            return
         if tag == "form":
             self.current = Form(values)
             self.forms.append(self.current)
@@ -83,6 +90,11 @@ class _Parser(HTMLParser):
             self.option = [values.get("value"), "selected" in values, ""]
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "template":
+            self.template = max(self.template - 1, 0)
+            return
+        if self.template:
+            return
         if tag == "form":
             self.current = None
         elif tag == "button":

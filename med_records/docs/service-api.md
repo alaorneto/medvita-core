@@ -48,12 +48,12 @@ Record an item consumed in the actor's draft: one an active provider offers the 
 - **Erros:** NotFound; Forbidden para quem não é o autor; InvalidInput para provedor ou item não oferecido, quantidade fora de 0 a 99999 com até três casas ou lote acima de 40 caracteres; Conflict("signed") ou Conflict("stale_revision").
 - **Efeitos:** grava o item e sobe a revisão do atendimento.
 
-#### `add_lab_order_items(*, actor, order_id, panel_code=None, marker_refs=(), expected_revision) -> LabOrderInfo`
+#### `add_lab_order_items(*, actor, order_id, panel_code=None, marker_refs=(), exam_codes=(), expected_revision) -> LabOrderInfo`
 
-Add to the actor's lab order draft the markers of a panel, loose markers, or both.
+Add to the actor's lab order draft the markers of a panel, loose markers, TUSS exams, or any of them.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
-- **Erros:** NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para painel ou marcador fora do escopo (nada é gravado); InvalidInput sem painel nem marcador, para painel desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado e mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
+- **Erros:** NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para painel ou marcador fora do escopo (nada é gravado); InvalidInput sem painel, marcador nem exame, para painel desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado, exame da TUSS desconhecido e mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision"). Um exame da TUSS (``exam_codes``, desde 0.13.0, #353) entra com a referência ``t:<código>``, o código como ``marker_code`` e o termo seguido de "(TUSS <código>)" como nome; o escopo o confere pelo código TUSS. Resultado não é lançado por exame da TUSS: segue por marcador.
 - **Efeitos:** grava os itens novos no fim do pedido e sobe a revisão do pedido.
 
 #### `add_medication(*, actor, chart_id, name, dose='', route='', frequency='', started_on=None, note='', idempotency_key) -> MedicationInfo`
@@ -304,6 +304,14 @@ The panels other apps add to a signed encounter, in order; only active apps.
 - **Erros:** NotFound para atendimento inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum (a leitura do atendimento fica na trilha pela página que o abre).
 
+#### `encounter_timeline(*, actor, chart_id, cursor=None, page_size=20) -> Page[EncounterInfo]`
+
+The chart's encounters with their sections, newest first, a page at a time (#354).
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para prontuário ilegível; InvalidInput para cursor inválido ou tamanho fora de 1 a 20.
+- **Efeitos:** registra na trilha a leitura do prontuário e a de cada atendimento da página, como a página do atendimento.
+
 #### `encounters(*, actor, chart_id, cursor=None, page_size=50) -> Page[EncounterHeader]`
 
 Headers of the chart's encounters, newest first, without clinical content.
@@ -525,6 +533,14 @@ Write one section of the actor's draft (the section at ``section_type`` and ``po
 ICD-10 codes by code prefix (``J45``) or by words and parts of words of the description (``lepto``).
 
 - **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
+- **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
+- **Efeitos:** nenhum.
+
+#### `search_lab_exams(*, actor, query, limit=20) -> tuple[LabExamInfo, ...]`
+
+TUSS laboratory exams by code prefix (``40304``) or by words of the term, without accents nor case.
+
+- **Autorização:** qualquer ator da organização com a app ativa (a tabela é pública e global).
 - **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
 - **Efeitos:** nenhum.
 
@@ -949,6 +965,17 @@ The history of one marker with its name and unit (the current version of a catal
 | `marker_name` | `str` |
 | `unit` | `str` |
 | `points` | `tuple[LabPoint, ...]` |
+
+### `LabExamInfo`
+
+A laboratory exam of the TUSS (#353): ``ref`` is ``t:<code>``, what ``add_lab_order_items`` takes.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `code` | `str` |
+| `term` | `str` |
+| `version` | `str` |
 
 ### `LabMarkerInfo`
 
@@ -1388,4 +1415,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Revisão e arestas dos exames (#201): `discard_lab_order` e a situação `discarded` do pedido (fora de `lab_orders`); `set_ids`, `set_codes` e `lab_name` no fim de `LabTableColumn` (coletas do mesmo dia numa coluna) e `panel_code` e `panel_name` no fim de `LabTableRow` (o grupo da linha), com padrão |
 | 0.5.0 | Trilha de leitura (#202): `can_read_access_log` no fim de `ChartInfo`, com padrão, em `chart`, `charts_for_patient` e `open_chart`; `access_log` passa a aceitar também o dono do arquivo (ADR-007) |
 | 0.12.0 | Busca global (#315): `charted_patients`, quais de até 200 pacientes têm prontuário num arquivo que o ator lê clinicamente, sem abrir prontuário nem gravar na trilha; o provedor `med_records.charts` fica em `search.py`, fora do contrato |
+| 0.13.0 | Exames da TUSS (#353): `search_lab_exams` (código ou palavras, `LabExamInfo` com `ref` `t:<código>`) e `exam_codes` em `add_lab_order_items` (o item leva o código TUSS e o termo "(TUSS <código>)"; resultado segue por marcador) |; linha do tempo (#354): `encounter_timeline`, os atendimentos com as seções, 20 por página, numa leitura só e com a trilha de cada um
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

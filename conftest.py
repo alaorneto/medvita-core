@@ -70,6 +70,9 @@ def _select_worker_database() -> None:
 
 
 _select_worker_database()
+# The reference tables (#353) are not loaded by the migration of the test schema: the tests start from empty
+# tables and load what they need, as test_reference_data does.
+os.environ.setdefault("MED_RECORDS_REFERENCE_DATA", "off")
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

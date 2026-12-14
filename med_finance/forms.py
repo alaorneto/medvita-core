@@ -13,6 +13,8 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
+from applications.med_patients.service_api import UnitInput
+
 from .models import BillPayment, CashMovement, Payment
 
 # The largest amount the service takes (MAX_AMOUNT of the service), in centavos.
@@ -33,9 +35,8 @@ class MoneyField(forms.CharField):
     def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
         kwargs.setdefault("max_length", 20)
         kwargs.setdefault("help_text", _("Em reais, como 1.250,00."))
-        kwargs.setdefault(
-            "widget", forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off", "placeholder": "0,00"})
-        )
+        # #350: "R$" inside the box, the example, and a mask that groups the thousands as they are typed.
+        kwargs.setdefault("widget", UnitInput(prefix="R$", mask="money", decimals=2, example="0,00", range_text=""))
         super().__init__(*args, **kwargs)
         self.min_amount = min_amount
         self.max_amount = max_amount

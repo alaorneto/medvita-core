@@ -49,6 +49,7 @@ from .extension import (
     register_setup_step,
     register_timeline_provider,
 )
+from .fields import UnitInput, range_hint
 from .models import Consent, ImportBatch, Patient, PatientCoverage, PatientGuardian, PatientRegistry
 from .policies import (
     REGISTRY_TABLE,
@@ -99,9 +100,11 @@ __all__ = [
     "SummaryPanelInfo",
     "TimelineEntry",
     "TimelinePage",
+    "UnitInput",
     "clinic_page",
     "clinic_timezone",
     "clinic_today",
+    "range_hint",
     "register_clinic_timezone",
     "register_consent_purpose",
     "register_patient_data_provider",

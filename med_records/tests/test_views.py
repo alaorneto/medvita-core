@@ -90,7 +90,7 @@ def test_clinical_flow_through_the_pages(ready, patient):
             "cards": 1,
             "s0-type": "med_records.vitals",
             "s0-position": 0,
-            "s0-systolic": "120",
+            "s0-pressure": "120/80",
             "s0-weight": "70",
             "s0-height": "175",
         },
@@ -105,7 +105,7 @@ def test_clinical_flow_through_the_pages(ready, patient):
             "revision": current_revision(ready, encounter_id),
             "cards": 2,
             "s0-section": vitals.sysid,
-            "s0-systolic": "120",
+            "s0-pressure": "120/80",
             "s0-weight": "70",
             "s0-height": "175",
             "s1-type": "med_records.free_text",
@@ -115,7 +115,7 @@ def test_clinical_flow_through_the_pages(ready, patient):
     )
     assert to_sign.status_code == 302 and to_sign["Location"] == url(ready, "encounter_sign", encounter_id)
     confirmation = assert_safe(doctor.get(to_sign["Location"]))
-    assert "Sinais vitais" in confirmation and "Texto livre" in confirmation and "btn-danger" in confirmation
+    assert "Sinais vitais" in confirmation and "Observações adicionais" in confirmation and "btn-danger" in confirmation
     signed = doctor.post(to_sign["Location"], {"revision": current_revision(ready, encounter_id)})
     assert signed.status_code == 302
     page = assert_safe(doctor.get(url(ready, "encounter", encounter_id)))
