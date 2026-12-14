@@ -2357,12 +2357,17 @@ def _result_rows(actor: Any, result_set: LabResultSet) -> list[LabResult]:
     return list(rows.order_by("position", "sysid"))
 
 
-def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
-    """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did)."""
+def _correction_codes(actor: Any, set_ids: list[UUID], *, readable: Any = None) -> dict[UUID, str]:
+    """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did).
 
+    ``readable`` is ``common.authorized(LabResultSet, ..., action="read")`` already built for the
+    actor by the caller (#372), so the same rule is not built twice.
+    """
+
+    if readable is None:
+        readable = common.authorized(LabResultSet, user=actor, action="read")
     rows = (
-        common.authorized(LabResultSet, user=actor, action="read")
-        .filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
+        readable.filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
         .order_by("-confirmed_at")
         .values_list("supersedes_id", "code")
     )
@@ -3762,26 +3767,22 @@ class RecordsService(ServiceAPI):
         if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 20:
             raise InvalidInput({"page_size": [gettext("Use de 1 a 20 atendimentos por página.")]})
         chart = _chart(actor, chart_id)
-        rows = (
-            common.authorized(Encounter, user=actor, action="read")
-            .filter(chart=chart)
-            .select_related("chart")
-            .order_by("-occurred_at", "-sysid")
-        )
+        # One authorized queryset for the page and its addenda (#372): building one costs more than its query.
+        readable = common.authorized(Encounter, user=actor, action="read")
+        rows = readable.filter(chart=chart).select_related("chart").order_by("-occurred_at", "-sysid")
         page = paginate(
             rows, convert=lambda row: row, cursor=cursor, page_size=page_size, key=("-occurred_at", "-sysid")
         )
         ids = [row.pk for row in page.items]
         sections: dict[UUID, list[SectionInfo]] = {}
-        found = common.authorized(EncounterSection, user=actor, action="read").filter(encounter_id__in=ids)
-        for section in found.order_by("position", "section_type", "sysid"):
-            sections.setdefault(section.encounter_id, []).append(section_info(section))
         addenda: dict[UUID, list[EncounterHeader]] = {}
-        later = common.authorized(Encounter, user=actor, action="read").filter(
-            amends_id__in=ids, sealed_at__isnull=False
-        )
-        for row in later.order_by("sealed_at", "sysid"):
-            addenda.setdefault(row.amends_id, []).append(encounter_header(row))
+        if ids:  # An empty page has no sections nor addenda to read.
+            found = common.authorized(EncounterSection, user=actor, action="read").filter(encounter_id__in=ids)
+            for section in found.order_by("position", "section_type", "sysid"):
+                sections.setdefault(section.encounter_id, []).append(section_info(section))
+            later = readable.filter(amends_id__in=ids, sealed_at__isnull=False)
+            for row in later.order_by("sealed_at", "sysid"):
+                addenda.setdefault(row.amends_id, []).append(encounter_header(row))
         writable = chart.archive_id in _writable_ids(actor, Archive)
         record_access(actor, chart, "view_chart")
         record_accesses(actor, chart, "view_encounter", list(page.items))
@@ -5436,13 +5437,15 @@ class RecordsService(ServiceAPI):
             .exclude(status=LabOrder.Status.DISCARDED)
             .order_by("-requested_at", "-sysid")[:200]
         )
-        counts = dict(
-            common.authorized(LabOrderItem, user=actor, action="read")
-            .filter(order_id__in=[row.pk for row in rows])
-            .values("order_id")
-            .annotate(total=Count("sysid"))
-            .values_list("order_id", "total")
-        )
+        counts: dict[UUID, int] = {}
+        if rows:  # #372: without orders there is no item to count, nor an authorized queryset to build.
+            counts = dict(
+                common.authorized(LabOrderItem, user=actor, action="read")
+                .filter(order_id__in=[row.pk for row in rows])
+                .values("order_id")
+                .annotate(total=Count("sysid"))
+                .values_list("order_id", "total")
+            )
         return tuple(lab_order_header(row, item_count=counts.get(row.pk, 0)) for row in rows)
 
     @service_method(read_only=True, since="0.4.0")
@@ -5743,20 +5746,20 @@ class RecordsService(ServiceAPI):
         from django.db.models import Count
 
         chart = _chart(actor, chart_id)
-        rows = list(
-            common.authorized(LabResultSet, user=actor, action="read")
-            .filter(chart=chart)
-            .order_by("-collected_on", "-created_at", "-sysid")[:200]
-        )
+        readable = common.authorized(LabResultSet, user=actor, action="read")
+        rows = list(readable.filter(chart=chart).order_by("-collected_on", "-created_at", "-sysid")[:200])
         ids = [row.pk for row in rows]
-        counts = dict(
-            common.authorized(LabResult, user=actor, action="read")
-            .filter(result_set_id__in=ids)
-            .values("result_set_id")
-            .annotate(total=Count("sysid"))
-            .values_list("result_set_id", "total")
-        )
-        corrections = _correction_codes(actor, ids)
+        counts: dict[UUID, int] = {}
+        corrections: dict[UUID, str] = {}
+        if ids:  # #372: without sets there is nothing to count nor to correct.
+            counts = dict(
+                common.authorized(LabResult, user=actor, action="read")
+                .filter(result_set_id__in=ids)
+                .values("result_set_id")
+                .annotate(total=Count("sysid"))
+                .values_list("result_set_id", "total")
+            )
+            corrections = _correction_codes(actor, ids, readable=readable)
         return tuple(
             lab_result_set_header(
                 row, result_count=counts.get(row.pk, 0), superseded_by_code=corrections.get(row.pk, "")

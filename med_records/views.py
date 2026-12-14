@@ -987,8 +987,21 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
                 "icon": "allergy",
             }
         )
+        # The alerts strip shows the active allergies and medications only (#372): the lists of the
+        # chart, not ``chart_summary``, which also reads the latest encounters the timeline reads again.
         context.update(
-            summary=_service().chart_summary(actor=request.user, chart_id=chart.sysid),
+            summary={
+                "allergies": [
+                    item
+                    for item in _service().allergies(actor=request.user, chart_id=chart.sysid)
+                    if item.status == "active"
+                ],
+                "medications": [
+                    item
+                    for item in _service().medications(actor=request.user, chart_id=chart.sysid)
+                    if item.status == "active"
+                ],
+            },
             resume_url=resume_url,
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
             **_timeline(request, chart),
