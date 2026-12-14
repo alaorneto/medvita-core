@@ -29,6 +29,7 @@ from skeleton.service_api import (
     as_utc,
     as_uuid,
     paginate,
+    request_memo,
     service_method,
 )
 
@@ -1415,14 +1416,19 @@ def register_receipt_panel(panel: ReceiptPanel) -> ReceiptPanel:
 
 
 def _writable_ids(actor: Any, model: type) -> set[UUID]:
+    """The rows of ``model`` the actor changes, read once per request for each table (#283)."""
     from django.core.exceptions import PermissionDenied
 
     from skeleton.access.policies import authorized_queryset
 
-    try:
-        return set(authorized_queryset(model, user=actor, action="update").values_list("pk", flat=True))
-    except PermissionDenied:
-        return set()
+    def load() -> frozenset[UUID]:
+        try:
+            return frozenset(authorized_queryset(model, user=actor, action="update").values_list("pk", flat=True))
+        except PermissionDenied:
+            return frozenset()
+
+    key = (model._meta.label_lower, getattr(actor, "pk", None))
+    return set(request_memo("med_finance.writable_ids", key, load))
 
 
 def _container(actor: Any, model: type, record_id: object, *, field: str, write: bool = False, lock: bool = False):
@@ -1440,6 +1446,27 @@ def _container(actor: Any, model: type, record_id: object, *, field: str, write:
     if write:
         raise Forbidden()
     return found
+
+
+def priced_codes(actor: Any, codes: tuple[str, ...]) -> frozenset[str]:
+    """The codes with an active item in the default price list, in one read (#283).
+
+    ``price_for`` code by code read the list, the item and its changes for each one; the step
+    "Preços" of the clinic setup only asks which codes have a price. No readable default list:
+    none (as ``price_for`` answering NotFound).
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    try:
+        prices = _default(actor, PriceList, None, field="price_list_id")
+        rows = authorized_queryset(PriceItem, user=actor, action="read").filter(
+            price_list=prices, code__in=[str(code) for code in codes], is_active=True
+        )
+        return frozenset(rows.values_list("code", flat=True))
+    except (NotFound, Forbidden, PermissionDenied):
+        return frozenset()
 
 
 def _default(actor: Any, model: type, record_id: object, *, field: str, write: bool = False):
@@ -1658,9 +1685,12 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        rows = authorized_queryset(CashDesk, user=actor, action="read").order_by("-is_default", "name", "sysid")
-        writable = _writable_ids(actor, CashDesk)
-        return tuple(desk_info(row, writable=row.pk in writable) for row in rows[:100])
+        def load() -> tuple[DeskInfo, ...]:
+            rows = authorized_queryset(CashDesk, user=actor, action="read").order_by("-is_default", "name", "sysid")
+            writable = _writable_ids(actor, CashDesk)
+            return tuple(desk_info(row, writable=row.pk in writable) for row in rows[:100])
+
+        return request_memo("med_finance.desks", actor.pk, load)
 
     @service_method(read_only=False, since="0.2.0")
     def set_fiscal_issuer(self, *, actor: Any, desk_id: UUID, fiscal_issuer: str, expected_revision: int) -> DeskInfo:

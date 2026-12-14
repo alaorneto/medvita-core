@@ -864,20 +864,19 @@ def _patient_tab_context(
 def _appointments_of(request: HttpRequest, appointment_ids: list[UUID | None]) -> dict[UUID, Any]:
     """The appointments the encounters came from (#199), read by the agenda: code and start, by id.
 
-    One read per appointment of the page; an appointment the actor does not read is left out (the
-    row then says nothing of it).
+    One read for the page (#310), whose history holds at most 50 encounters; an appointment the
+    actor does not read is left out (the row then says nothing of it).
     """
     from applications.med_scheduling.service_api import SchedulingService
 
-    found: dict[UUID, Any] = {}
-    for appointment_id in dict.fromkeys(item for item in appointment_ids if item is not None):
-        try:
-            found[appointment_id] = (
-                SchedulingService().appointment(actor=request.user, appointment_id=appointment_id).appointment
-            )
-        except (NotFound, Forbidden):
-            continue
-    return found
+    wanted = tuple(dict.fromkeys(item for item in appointment_ids if item is not None))
+    if not wanted:
+        return {}
+    try:
+        found = SchedulingService().appointments_by_id(actor=request.user, appointment_ids=wanted)
+    except (NotFound, Forbidden):
+        return {}
+    return {item.sysid: item for item in found}
 
 
 def _chart_actions(organization_id: UUID, chart: Any, *, primary: bool = True) -> list[dict[str, Any]]:

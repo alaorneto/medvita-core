@@ -46,3 +46,17 @@ def test_without_a_practice_or_the_app_the_clock_falls_back(clinic, settings):
     assert zone_of(clinic, clinic.a).source == "clinic"
     with clinic.app_disabled("med_scheduling"):
         assert zone_of(clinic, clinic.a) == ClinicTimezone("America/Recife", "instance")
+
+
+def test_the_zone_and_the_practice_are_read_again_after_a_write_in_the_same_request(ready):
+    """#283: the clinic's zone and the practice are kept for the request, until a write in it."""
+    service = SchedulingService()
+    with ready.as_user(ready.a.admin) as admin:
+        practice = service.practice(actor=admin)
+        assert clinic_timezone(actor=admin).name == "America/Sao_Paulo"
+        assert service.practice(actor=admin) == practice
+        service.update_practice(
+            actor=admin, changes=(("timezone", "America/Manaus"),), expected_revision=practice.revision
+        )
+        assert clinic_timezone(actor=admin).name == "America/Manaus"
+        assert service.practice(actor=admin).revision > practice.revision

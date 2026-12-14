@@ -135,6 +135,23 @@ def test_reading_is_authorized_and_isolated(ready, subtests):
         assert_rejects_other_actor(lambda: service().search(actor=ready.a.doctor))
 
 
+def test_the_header_is_read_again_after_a_write_in_the_same_request(ready):
+    """#283: the header and the summary are kept for the request, until a write in it."""
+    patient = new_patient(ready, full_name="Antes do Nome")
+    with ready.as_user(ready.a.reception) as actor:
+        header = service().header(actor=actor, patient_id=patient.sysid)
+        assert service().summary(actor=actor, patient_id=patient.sysid).display_name == "Antes do Nome"
+        assert service().header(actor=actor, patient_id=patient.sysid) == header
+        service().update(
+            actor=actor,
+            patient_id=patient.sysid,
+            changes=(("full_name", "Depois do Nome"),),
+            expected_revision=header.revision,
+        )
+        assert service().header(actor=actor, patient_id=patient.sysid).full_name == "Depois do Nome"
+        assert service().summary(actor=actor, patient_id=patient.sysid).display_name == "Depois do Nome"
+
+
 def test_default_deny_without_a_grant_on_the_registry(ready):
     patient = new_patient(ready)
     with ready.as_user(ready.a.admin) as admin:

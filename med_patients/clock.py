@@ -28,7 +28,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.utils import timezone
 
-from skeleton.service_api import ServiceError
+from skeleton.service_api import ServiceError, request_memo
 from skeleton.web.views import tenant_page
 
 from .extension import CLINIC_TIMEZONES, call_safely
@@ -91,8 +91,16 @@ def instance_timezone() -> ClinicTimezone:
 
 
 def clinic_timezone(*, actor: Any) -> ClinicTimezone:
-    """The zone of the clinic's clock for the actor's organization (context of the caller)."""
-    return _from_providers(actor) or _from_organization(actor) or instance_timezone()
+    """The zone of the clinic's clock for the actor's organization (context of the caller).
+
+    Read once per request (the core's ``request_memo``, #283): the header, the panels and the
+    services of every app ask it for today's date.
+    """
+    return request_memo(
+        "med_patients.clinic_timezone",
+        getattr(actor, "pk", None),
+        lambda: _from_providers(actor) or _from_organization(actor) or instance_timezone(),
+    )
 
 
 def clinic_today(*, actor: Any) -> date:

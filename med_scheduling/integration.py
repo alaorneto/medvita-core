@@ -120,7 +120,8 @@ def has_open_schedule(*, actor: Any) -> bool:
 
     service = SchedulingService()
     try:
-        return any(service.availability(actor=actor, schedule_id=item.sysid) for item in service.schedules(actor=actor))
+        schedule_ids = tuple(item.sysid for item in service.schedules(actor=actor))
+        return any(grid.rules for grid in service.availabilities(actor=actor, schedule_ids=schedule_ids))
     except (NotFound, Forbidden):
         return False
 
@@ -165,10 +166,13 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
     """
     from django.utils import timezone
 
-    from applications.med_patients.service_api import clinic_timezone
+    from applications.med_patients.service_api import PatientService, clinic_timezone
 
     from .service_api import SchedulingService
 
+    # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
+    # not read answers NotFound, as one that does not exist (the core answers 404 for both).
+    PatientService().summary(actor=actor, patient_id=patient_id)
     service = SchedulingService()
     now = timezone.now()
     schedules = {row.sysid: row for row in service.schedules(actor=actor, active_only=False)}
@@ -233,6 +237,8 @@ def register() -> None:
             visible=reads_a_schedule,
             context=summary_context,
             template="med_scheduling/_summary_panel.html",
+            # Drawn after the page, in a request of its own (#311): the patient opens at once.
+            deferred=True,
         )
     )
     register_timeline_provider("med_scheduling.appointments", timeline_provider)

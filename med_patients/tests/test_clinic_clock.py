@@ -25,6 +25,7 @@ from ..extension import (
     register_timeline_provider,
 )
 from ..service_api import ClinicTimezone, PatientService, clinic_timezone
+from .deferred import loaded
 from .helpers import new_patient, setup_registry
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -84,7 +85,7 @@ def page(ready, name, patient):
     client.force_login(ready.a.reception)
     response = client.get(reverse(f"med_patients:{name}", args=(ready.org_a.pk, patient.sysid)))
     assert response.status_code == 200, response.status_code
-    return response.content.decode()
+    return loaded(client, response.content.decode())  # With its deferred regions (#311).
 
 
 def test_every_page_runs_on_the_clinic_clock():
