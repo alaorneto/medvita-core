@@ -344,3 +344,15 @@ Achado durante o trabalho: pedido pela região, o painel de consultas respondia 
 - `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos; `tests/test_icons.py` → 13 passaram.
 
 Não rodou: a ficha no navegador, com os painéis chegando depois do cabeçalho.
+
+## Núcleo v0.26.0 e o sistema de design nas telas (2026-12-14, #344, #317)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.26.0 instalado das rodas anexadas à release (`django_skeleton-0.26.0` e `skeleton_protocol-0.20.0`), PostgreSQL descartável do `dev_postgres.py`, variáveis do `tools/devenv.py`; branch do #317 com a do #308 (PR #346) mesclada.
+
+- `python tools/system_checks.py` na troca de versão → 8 `skeleton.W074` (índice de listagem; migrations geradas com `record_infrastructure --write`), 1 `skeleton.W017` (folhas dos manifestos) e o `skeleton.W019` de `skeleton.web.day_timeline`. Depois → só o W019, que depende de alaorneto/skeleton#1314.
+- `python -m pytest -q -n 6 --dist loadfile` → 2238 passed, 1 skipped, 1303 subtests, 1 falha: `tests/test_suite_menu.py`, a ordem da suíte no trilho, que o núcleo 0.26.0 perdeu ao agrupar por assunto (alaorneto/skeleton#1316).
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 passed, 227 páginas, nenhuma mediana acima de 240 ms.
+- `tests/apps/med_example/tests/test_scheduling_finance_slots.py` → 8 passed, 1 falha que a `main` também tem (`test_a_disabled_app_takes_its_action_away`, 403). A coleta padrão não junta `tests/apps/med_example/tests` (o `norecursedirs` exclui `tests/apps`): o CI não roda esses testes, e 35 deles falham na `main`.
+- `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; as telas no navegador com o núcleo publicado (conferidas antes com o núcleo em preparação).
