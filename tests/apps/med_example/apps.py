@@ -100,10 +100,13 @@ class MedExampleConfig(AppConfig):
         )
         from applications.med_records.service_api import (
             DocumentKind,
+            ReportSection,
+            ReportTemplate,
             SectionField,
             SectionType,
             register_consumable_provider,
             register_document_kind,
+            register_report_template,
             register_section_type,
         )
         from skeleton.events.registry import register_consumer
@@ -160,5 +163,13 @@ class MedExampleConfig(AppConfig):
             )
         )
         register_document_kind(DocumentKind("med_example.letter", "Carta de exemplo", "Para {{patient_name}}."))
+        register_report_template(
+            ReportTemplate(
+                "med_example.eye_report",
+                "Laudo oftalmológico de exemplo",
+                (ReportSection("findings", "Achados"), ReportSection("conclusion", "Conclusão", required=True)),
+                fields=(SectionField("pressure", "Pressão intraocular", "integer", unit="mmHg", min=5, max=60),),
+            )
+        )
         register_consumable_provider("med_example.supplies", _supplies)
         register_charge_origin(ChargeOrigin("med_example", "Exemplo"))

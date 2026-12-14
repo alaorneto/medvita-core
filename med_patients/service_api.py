@@ -732,15 +732,52 @@ class _PatientRef:
     registry_id: UUID
 
 
+# What the header, the summary and the reference of a patient read of the row (#372): never the
+# contact, the documents, the address nor the notes.
+_PAGE_FIELDS = (
+    "sysid",
+    "registry_id",
+    "code",
+    "full_name",
+    "social_name",
+    "birth_date",
+    "sex",
+    "status",
+    "processing_restricted",
+    "anonymized_at",
+    "revision",
+)
+
+
+def _page_patient(actor: Any, pk: UUID) -> Patient:
+    """The readable patient with ``_PAGE_FIELDS`` only, read once per request (#372).
+
+    The header, the summary and the reference of a patient page used to read the row each: three
+    queries, and three authorized querysets built, for one patient. The core's ``request_memo``
+    keeps the values (never the model) after ``readable_patients`` authorized them, and each call
+    gets its own instance; ``NotFound`` is not kept, and after any record write it is read again.
+    The other fields are deferred: only these helpers use it.
+    """
+
+    # ``from_db`` with some fields wants them in the model's order.
+    names = [field.attname for field in Patient._meta.concrete_fields if field.attname in _PAGE_FIELDS]
+
+    def load() -> tuple[str, tuple[Any, ...]]:
+        rows = readable_patients(actor)
+        found = rows.filter(pk=pk).values_list(*names).first()
+        if found is None:
+            raise NotFound()
+        return rows.db, tuple(found)
+
+    using, values = request_memo("med_patients.page_patient", (getattr(actor, "pk", None), pk), load)
+    return Patient.from_db(using, names, list(values))
+
+
 def _readable_ref(actor: Any, patient_id: object) -> _PatientRef:
     """``_readable`` for a method that needs only the ``sysid`` and the registry: read once per request."""
     pk = as_uuid(patient_id, field="patient_id")
-
-    def load() -> _PatientRef:
-        patient = _readable(actor, pk)
-        return _PatientRef(patient.pk, patient.registry_id)
-
-    return request_memo("med_patients.readable", (getattr(actor, "pk", None), pk), load)
+    patient = _page_patient(actor, pk)
+    return _PatientRef(patient.pk, patient.registry_id)
 
 
 def _header(actor: Any, pk: UUID) -> PatientHeader:
@@ -748,7 +785,7 @@ def _header(actor: Any, pk: UUID) -> PatientHeader:
 
     from .services import needs_guardian
 
-    patient = _readable(actor, pk)
+    patient = _page_patient(actor, pk)
     try:
         writable = writable_patients(actor).filter(pk=patient.pk).exists()
     except PermissionDenied:
@@ -1184,7 +1221,7 @@ class PatientService(ServiceAPI):
         Efeitos: nenhum.
         """
         pk = as_uuid(patient_id, field="patient_id")
-        return request_memo("med_patients.summary", pk, lambda: patient_summary(_readable(actor, pk)))
+        return request_memo("med_patients.summary", pk, lambda: patient_summary(_page_patient(actor, pk)))
 
     @service_method(read_only=True, since="0.2.0")
     def header(self, *, actor: Any, patient_id: UUID) -> PatientHeader:

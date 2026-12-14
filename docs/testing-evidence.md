@@ -379,6 +379,31 @@ Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; 
 
 Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; as telas no navegador.
 
+## Aba Prontuário com menos autorizações montadas (2026-12-14, #372)
+
+**Local.** Linux (contêiner de 4 vCPUs), CPython 3.12, núcleo v0.28.0 instalado das rodas da release (`tools/install_core.sh`), PostgreSQL 16 descartável com `max_locks_per_transaction=2048` (como o CI), variáveis do `tools/devenv.py`; branch sobre a `main` em `8a92983`.
+
+**Onde ia o tempo.** Medição temporária, fora do repositório: os dados de `tools/demo_data.py` e, para o caso pesado, um prontuário com 15 atendimentos (anamnese e diagnóstico), 4 documentos emitidos, 3 pedidos de exame emitidos, uma alergia e um medicamento. Mediana de 15 aberturas depois de duas de aquecimento; instruções SQL e tempo no banco contados por `connection.execute_wrapper` numa abertura; tempo por método de serviço medido por embrulho, sem perfilador, e `cProfile` à parte. Com o médico na aba, antes desta mudança, o banco respondia por ~55 dos 240 ms: o resto era Python, e o maior pedaço era **montar** querysets autorizados, não executá-los. Cada leitura de uma tabela do prontuário por `common.authorized` monta de novo as subconsultas do arquivo (concessões, grupos, papéis): ~3,7 ms para montar e ~1,5 ms para compilar, antes de a consulta rodar. A aba montava 16 por página (45 chamadas de `authorized_queryset`, contando as âncoras), e lia a linha do paciente 3 vezes (cabeçalho, `page_tabs` e o `visible` da aba Exames, pelo `summary`). O administrador, que o núcleo deixa ler sem montar as concessões, abria a mesma aba em ~100 ms.
+
+**Cortes.** A faixa de alertas lê alergias e medicamentos pelos serviços das listas, não pelo `chart_summary`, que também lia os cinco atendimentos mais recentes que a aba descartava. `encounter_timeline` monta uma regra para a página e os adendos, e não lê seções nem adendos de página vazia. `lab_orders` e `lab_results` não montam a regra dos filhos para lista vazia, e as correções reaproveitam a regra dos conjuntos. O `med_patients` lê os campos do cabeçalho uma vez por requisição, compartilhados por `header`, `summary` e `page_tabs`.
+
+| Paciente | Pessoa | Aba | Antes: ms, instruções | Depois: ms, instruções |
+|---|---|---|---|---|
+| demonstração (1 atendimento) | médico | Prontuário | 240,1, 60 | 180,9, 57 |
+| pesado | médico | Prontuário | 248,4, 61 | 203,4, 58 |
+| demonstração | médico | Exames | 185,8, 49 | 141,7, 47 |
+| pesado | médico | Exames | 182,2, 50 | 155,5, 48 |
+| demonstração | administrador | Prontuário | 101,4, 61 | 93,3, 58 |
+| pesado | administrador | Prontuário | 126,2, 62 | 92,0, 59 |
+
+No caso pesado, pelo médico: `common.authorized` de 16 para 12 montagens por página (76 → 57 ms somados), `authorized_queryset` de 45 para 35 chamadas, `page_tabs` de 33 para 18 ms, a linha do paciente lida uma vez. A aba Prontuário cai 25 % no paciente da demonstração e 18 % no pesado. O que sobra é a montagem do próprio núcleo (alaorneto/skeleton#1343), o relógio do consultório (`SchedulingService.practice`, ~16 ms, que lê também se o ator altera o consultório) e o `visible` da aba Financeiro (`FinanceService.desks`, ~10 ms), de outras apps.
+
+- `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`) → 1 passou, 233 páginas, nenhuma mediana acima de 240 ms.
+- `python -m pytest -q -n 4 --dist loadfile` → 2369 passaram, 1 skipped (o orçamento, que não roda com `-n`), 1307 subtests. A primeira rodada deu 948 erros `out of shared memory` do PostgreSQL local, com o `max_locks_per_transaction` padrão; com o valor do CI, passou inteira. Testes novos: `med_records/tests/test_chart_tab_cost.py` (nenhuma regra montada para itens de pedido e resultados sem pedido nem conjunto, no máximo duas por tabela e doze na página, a linha do paciente lida uma vez; os alertas só com o ativo) e `med_patients/tests/test_page_patient.py` (uma leitura do paciente para o cabeçalho, o resumo e as abas; lido de novo depois de uma gravação; paciente de outra organização recusado nas duas chamadas). Sem a mudança, os dois primeiros falham (4 montagens de `Encounter`, 3 leituras do paciente).
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: a medição na máquina Windows do Nutri e o teste de orçamento do Nutri com o add-on ligado e desligado (o critério de 255 ms foi medido aqui, num Linux mais rápido que ela: os 240 ms de antes aqui eram 291 a 299 ms lá); o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; a aba no navegador.
+
 ## Núcleo v0.29.0 (2026-12-14, #383)
 
 **Local.** Linux (container de nuvem, 4 vCPUs), CPython 3.13, núcleo v0.29.0 instalado das rodas anexadas à release por `tools/install_core.sh` (`django_skeleton-0.29.0` e `skeleton_protocol-0.20.0`, conferidas pelo `SHA256SUMS`), PostgreSQL 16 local com `ci_skeleton_test` e um banco por worker; branch do #383 sobre a `main` em `8a92983`.

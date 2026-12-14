@@ -254,6 +254,31 @@ def test_records_panels_and_the_kind_of_an_issued_document(ready):
 SUITE = ("med_patients", "med_scheduling", "med_records", "med_finance")
 
 
+def test_the_example_report_template_follows_its_app(ready):
+    """#358: an app's report template is offered only with the app on in the organization."""
+    from skeleton.service_api import InvalidInput
+
+    clinic, patient, _appointment = ready
+    records = RecordsService()
+    with clinic.as_user(clinic.a.doctor) as doctor:
+        chart = records.open_chart(actor=doctor, patient_id=patient.sysid)
+        (archive,) = records.archives(actor=doctor)
+        offered = {item.ref: item for item in records.report_templates(actor=doctor, archive_id=archive.sysid)}
+        report = records.draft_report(
+            actor=doctor, chart_id=chart.sysid, template_ref="med_example.eye_report", idempotency_key="eye"
+        )
+    (field,) = offered["med_example.eye_report"].fields
+    assert (field.name, field.label, field.min, field.max) == ("pressure", "Pressão intraocular", "5", "60")
+    assert [name for name, _label, _text in report.sections] == ["findings", "conclusion"]
+    with clinic.app_disabled("med_example"), clinic.as_user(clinic.a.doctor) as doctor:
+        refs = {item.ref for item in records.report_templates(actor=doctor, archive_id=archive.sysid)}
+        assert "med_example.eye_report" not in refs and "med_records.exam_report" in refs
+        with pytest.raises(InvalidInput):
+            records.draft_report(
+                actor=doctor, chart_id=chart.sysid, template_ref="med_example.eye_report", idempotency_key="eye-off"
+            )
+
+
 @pytest.fixture
 def both(clinic):
     """A and B with the four apps, the example board of each shared with the professionals only, and one
