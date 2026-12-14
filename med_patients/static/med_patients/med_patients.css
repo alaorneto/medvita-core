@@ -119,9 +119,10 @@
 
 /* Core 04 (#321): on a wide screen, what is clinical and the appointments in the wide column, the money and the
    registration beside them; a panel this file does not know stays in the wide column. Presentation only: the
-   order and the content still come from summary_panels and each app. */
+   order and the content still come from summary_panels and each app. The panels of a row keep the same height
+   here too (#275, #373). */
 @media (min-width: 64rem) {
-  .patient-summary { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-auto-flow: row dense; align-items: start; }
+  .patient-summary { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-auto-flow: row dense; align-items: stretch; }
   .patient-summary > .patient-summary-panel { grid-column: 1; }
   .patient-summary > [data-panel^="med_finance."], .patient-summary > [data-panel="med_patients.coverage"] { grid-column: 2; }
   .patient-summary > [data-panel="med_records.allergies"] { order: -1; }
