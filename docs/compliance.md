@@ -73,6 +73,8 @@ Os recibos do financeiro são numerados por ano sem lacunas, selados na emissão
 
 ## O que o produto não cobre
 
+Estes itens ficam fora do Medvita Core. Os que a linha de produto oferece estão no **Medvita Business** (`PRODUCT.md`), que se encaixa nas quatro apps pelos pontos de extensão (`docs/extension-points.md`):
+
 - Assinatura digital ICP-Brasil nem nível de garantia NGS2 do prontuário: os registros definitivos são selados (imutáveis, com resumo SHA-256) e trazem o aviso de ausência de assinatura digital.
 - Receita de medicamentos sujeitos a controle especial (SNCR).
 - Faturamento TISS, NFS-e e o Receita Saúde.
