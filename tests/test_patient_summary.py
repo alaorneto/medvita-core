@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from applications.med_finance.service_api import ChargeItemInput, FinanceService
 from applications.med_patients.service_api import CoverageInput, PatientService
+from applications.med_patients.tests.deferred import loaded
 from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import SchedulingService
 from skeleton.service_api import NotFound
@@ -79,9 +80,13 @@ def ready(clinic):
 
 
 def page(user, address):
+    """The page as the person sees it, with its deferred panels loaded (#311)."""
     client = Client()
     client.force_login(user)
-    return client.get(address)
+    response = client.get(address)
+    if response.status_code == 200:
+        response.content = loaded(client, response.content.decode()).encode()
+    return response
 
 
 def summary_url(clinic, organization=None):
@@ -223,3 +228,86 @@ def test_every_patient_tab_and_panel_title_shows_the_icon_of_its_concept(ready):
     assert all(re.match(r'<svg aria-hidden="true"[^>]*>.*</svg>[^<\s]', tab, re.S) for tab in tabs), tabs
     titles = re.findall(r'<h2 [^>]*class="section-heading patient-summary-heading">(.*?)</h2>', html, re.S)
     assert titles and all(title.startswith('<svg aria-hidden="true"') for title in titles)
+
+
+def test_the_summary_and_the_timeline_open_before_their_content(ready, monkeypatch, subtests):
+    """#311: the first answer draws the header and a region per panel; the panels and the entries come after."""
+    from django.urls import reverse as named
+
+    calls = []
+    original = PatientService.timeline
+
+    def counted(self, **values):
+        calls.append(values["patient_id"])
+        return original(self, **values)
+
+    monkeypatch.setattr(PatientService, "timeline", counted)
+    client = Client()
+    client.force_login(ready.a.reception)
+    with subtests.test("the summary: a region per panel, none of their content"):
+        first = without_icons(client.get(summary_url(ready)).content.decode())
+        assert panels(first) == ["med_scheduling.appointments", "med_finance.balance", "med_patients.coverage"]
+        assert first.count("data-deferred-frame") == 3 and first.count('class="deferred-region"') == 3
+        assert "Plano Resumo" not in first and "Marcar consulta" not in first and "R$" not in first
+        assert "Não foi possível carregar esta parte da página." in first  # The failure state waits in the page.
+        full = without_icons(loaded(client, first))
+        assert "Plano Resumo" in full and "Marcar consulta" in full and "R$" in full
+    timeline = named("med_patients:timeline", args=(ready.org_a.pk, ready.patient.sysid))
+    entries = named("med_patients:timeline-entries", args=(ready.org_a.pk, ready.patient.sysid))
+    with subtests.test("the timeline: the region, not the entries"):
+        first = client.get(timeline).content.decode()
+        assert calls == [] and entries in first and "Consulta agendada" not in first
+        assert "Consulta agendada" in loaded(client, first) and calls == [ready.patient.sysid]
+    with subtests.test("the entries without JavaScript: inside the shell, with the way back"):
+        plain = client.get(entries)
+        assert plain.status_code == 200 and "Consulta agendada" in plain.content.decode()
+        assert timeline in plain.content.decode() and "X-Skeleton-Fragment" not in plain
+    with subtests.test("an invalid cursor is refused by the region, the tab still opens"):
+        assert client.get(timeline, {"cursor": "nope"}).status_code == 200
+        assert client.get(entries, {"cursor": "nope"}, headers={"X-Skeleton-Fragment": "1"}).status_code == 400
+
+
+def test_the_deferred_parts_check_everything_again(ready, subtests):
+    """#311, negative: a region is a request of its own; a patient one does not read answers as a missing one."""
+    from urllib.parse import urlencode
+    from uuid import uuid4
+
+    from django.urls import reverse as named
+
+    def region_urls(user):
+        client = Client()
+        client.force_login(user)
+        html = client.get(summary_url(ready)).content.decode()
+        return [url.replace("&amp;", "&") for url in re.findall(r'data-deferred-url="([^"]+)"', html)]
+
+    panel_urls = region_urls(ready.a.reception)
+    fragment = {"X-Skeleton-Fragment": "1"}
+    with subtests.test("organization B asks for A's patient: 404, as for a patient that does not exist"):
+        b = Client()
+        b.force_login(ready.b.reception)
+        address = named("med_patients:timeline-entries", args=(ready.org_b.pk, ready.patient.sysid))
+        assert b.get(address, headers=fragment).status_code == 404
+        for url in panel_urls:
+            foreign = url.replace(str(ready.org_a.pk), str(ready.org_b.pk))
+            assert b.get(foreign, headers=fragment).status_code == 404
+    with subtests.test("a patient that does not exist: 404 from every region"):
+        reception = Client()
+        reception.force_login(ready.a.reception)
+        for url in panel_urls:
+            missing = url.replace(str(ready.patient.sysid), str(uuid4()))
+            assert reception.get(missing, headers=fragment).status_code == 404
+        address = named("med_patients:timeline-entries", args=(ready.org_a.pk, uuid4()))
+        assert reception.get(address, headers=fragment).status_code == 404
+    with subtests.test("a panel the person does not see answers like an unknown one"):
+        finance = Client()
+        finance.force_login(ready.a.finance)
+        appointments = next(url for url in panel_urls if "med_scheduling.appointments" in url)
+        assert finance.get(appointments, headers=fragment).status_code == 404
+    with subtests.test("with the suite off, no panel answers"):
+        reception = Client()
+        reception.force_login(ready.a.reception)
+        with ready.app_disabled("med_finance"):
+            for url in panel_urls:
+                assert reception.get(url, headers=fragment).status_code != 200
+        query = urlencode({"patient_id": ready.patient.sysid})
+        assert query in panel_urls[0]

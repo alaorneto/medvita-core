@@ -11,6 +11,7 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from applications.med_patients.tests.deferred import loaded
 from applications.med_scheduling.service_api import SchedulingService
 
 from .journey import monday_at, new_patient, set_up
@@ -55,7 +56,7 @@ def page(side, name, *args):
     client.force_login(side.reception)
     response = client.get(reverse(name, args=(side.organization.pk, *args)))
     assert response.status_code == 200, response.status_code
-    return response.content.decode()
+    return loaded(client, response.content.decode())  # With its deferred regions (#311).
 
 
 def shown_at(html, moment):

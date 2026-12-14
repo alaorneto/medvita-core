@@ -4,11 +4,13 @@ name: Issues de PRs empilhados
 # Num PR empilhado (base = branch do PR anterior), este workflow fecha as issues no merge, comenta
 # onde a entrega entrou e reconcilia o epic pai com os comandos do dev-workflow.
 #
-# Segurança: pull_request_target dá token de escrita. O checkout é o da branch de destino (padrão
-# deste gatilho); nenhum código do PR é baixado nem executado, e o corpo do PR é lido pela API.
+# Segurança: o job só roda depois do merge, e o checkout é a branch de destino (`base.ref`), já com
+# o PR; o corpo do PR é lido pela API. O gatilho é `pull_request`, não `pull_request_target`, que o
+# GitHub bloqueia por padrão em repositórios públicos desde 2026-12-02 (#337). Num PR de fork o
+# token do `pull_request` é somente leitura: o job é pulado.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -25,10 +27,15 @@ jobs:
     name: Fechar as issues do PR empilhado
     if: >-
       github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref != github.event.repository.default_branch
+      github.event.pull_request.base.ref != github.event.repository.default_branch &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref }} # a branch de destino, já com o PR mesclado
+          persist-credentials: false # o script fala com o GitHub pela API, sem git push
       - name: Fechar as issues citadas e reconciliar o epic
         env:
           GH_TOKEN: ${{ github.token }}

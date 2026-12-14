@@ -104,7 +104,7 @@ Trocar o núcleo é uma mudança própria: suba na mesma mudança `SKELETON_REF`
 
 ## PRs empilhados
 
-Um epic com várias issues pode sair em PRs empilhados: a base de cada PR é a branch do anterior. O GitHub só fecha as issues citadas com `Closes`, `Fixes` ou `Resolves` quando o PR entra na branch padrão, então `.github/workflows/close-stacked-issues.yml` fecha as issues no merge de um PR empilhado, comenta em que PR e branch a entrega entrou e reconcilia o epic pai. `Refs #N` não fecha.
+Um epic com várias issues pode sair em PRs empilhados: a base de cada PR é a branch do anterior. O GitHub só fecha as issues citadas com `Closes`, `Fixes` ou `Resolves` quando o PR entra na branch padrão, então `.github/workflows/close-stacked-issues.yml` fecha as issues no merge de um PR empilhado, comenta em que PR e branch a entrega entrou e reconcilia o epic pai. `Refs #N` não fecha. O workflow dispara no evento `pull_request` (`closed`), com o código da branch de destino; o GitHub bloqueia `pull_request_target` em repositórios públicos desde 2026-12-02. Como a definição do workflow vem do PR combinado com a sua base, um PR empilhado aberto antes de uma mudança nele só a recebe quando a base a tiver. Num PR de fork o job é pulado, porque o token seria somente leitura.
 
 Mesclar um PR empilhado leva o código só para a branch de base. Para ele chegar à `main`, mescle a pilha de baixo para cima, apagando a branch de cada PR depois do merge (o GitHub então muda a base do PR seguinte para a `main`), ou abra no fim um PR da branch do topo para a `main`.
 

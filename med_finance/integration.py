@@ -80,8 +80,13 @@ def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
     """What the patient still owes on the desks the actor reads, and whether the actor opens a charge (#136)."""
+    from applications.med_patients.service_api import PatientService
+
     from .service_api import FinanceService
 
+    # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
+    # not read answers NotFound, as one that does not exist (the core answers 404 for both).
+    PatientService().summary(actor=actor, patient_id=patient_id)
     service = FinanceService()
     return {
         "patient_id": patient_id,
@@ -215,6 +220,8 @@ def register() -> None:
             visible=reads_a_desk,
             context=summary_context,
             template="med_finance/_summary_panel.html",
+            # Drawn after the page, in a request of its own (#311): the patient opens at once.
+            deferred=True,
         )
     )
     # "A receber hoje" among the reception's counts (slot of med_scheduling, #319).
@@ -244,7 +251,7 @@ def unpriced_codes(*, actor: Any) -> tuple[tuple[str, str], ...]:
     from applications.med_scheduling.service_api import SchedulingService
     from skeleton.service_api import Forbidden, NotFound
 
-    from .service_api import FinanceService
+    from .service_api import priced_codes
 
     try:
         kinds = SchedulingService().appointment_types(actor=actor)
@@ -254,12 +261,5 @@ def unpriced_codes(*, actor: Any) -> tuple[tuple[str, str], ...]:
     for kind in kinds:
         if kind.payment_kind == "private" and kind.billing_code and kind.billing_code not in codes:
             codes[kind.billing_code] = kind.name
-    pending = []
-    for code, name in codes.items():
-        try:
-            priced = FinanceService().price_for(actor=actor, code=code) is not None
-        except (NotFound, Forbidden):
-            priced = False
-        if not priced:
-            pending.append((code, name))
-    return tuple(pending)
+    priced = priced_codes(actor, tuple(codes)) if codes else frozenset()
+    return tuple((code, name) for code, name in codes.items() if code not in priced)

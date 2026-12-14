@@ -255,5 +255,8 @@ def test_the_patient_panel_separates_the_state_from_the_schedule(ready):
     book(ready, 9)
     client = client_for(ready.a.reception)
     page = client.get(reverse("med_patients:detail", args=(ready.org_a.pk, ready.patient.sysid))).content.decode()
+    # The panel arrives in a region after the page (#311): asked as site.js asks for it.
+    region = re.search(r'data-deferred-url="([^"]+med_scheduling\.appointments[^"]+)"', page).group(1)
+    page = client.get(region.replace("&amp;", "&"), headers={"X-Skeleton-Fragment": "1"}).content.decode()
     assert '</span> <span class="cell-secondary">· Agenda da Dra. Ana</span>' in page
     assert "AgendadaAgenda" not in re.sub(r"<[^>]+>", "", page)

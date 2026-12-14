@@ -25,6 +25,7 @@ from skeleton.service_api import (
     as_utc,
     as_uuid,
     paginate,
+    request_memo,
     service_method,
 )
 from skeleton.tenancy.context import current_context
@@ -92,6 +93,7 @@ __all__ = [
     "QueueSession",
     "RoomInfo",
     "ScheduleAccess",
+    "ScheduleAvailabilityInfo",
     "ScheduleInfo",
     "ScheduleTypeInfo",
     "ScheduleTypeInput",
@@ -404,6 +406,14 @@ class AvailabilityRuleInfo:
     on_date: date | None = None  # the day of the exception the window belongs to; none in the weekly grid
 
 
+@dataclass(frozen=True, slots=True)
+class ScheduleAvailabilityInfo:
+    """The weekly grid of one schedule, for ``availabilities`` (#283)."""
+
+    schedule_id: UUID
+    rules: tuple[AvailabilityRuleInfo, ...]
+
+
 def rule_info(row: AvailabilityRule, kinds: Any = ()) -> AvailabilityRuleInfo:
     """A window with the kinds its period lists; ``appointment_type_id`` answers while there is a single one."""
     ids = _kinds_of_rule(row, kinds)
@@ -688,6 +698,9 @@ class DayAgenda:
     free: tuple[Slot, ...]
     sessions: tuple[QueueSession, ...] = ()
     taken: tuple[Slot, ...] = ()
+    periods: tuple[PeriodPlan, ...] = ()
+    blocks: tuple[BlockInfo, ...] = ()
+    day: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1044,14 +1057,18 @@ def _return_request(actor: Any, request_id: object, *, lock: bool = False) -> Re
 
 
 def _writable_schedule_ids(actor: Any) -> set[UUID]:
+    """The schedules the actor changes, read once per request (#283)."""
     from django.core.exceptions import PermissionDenied
 
     from skeleton.access.policies import authorized_queryset
 
-    try:
-        return set(authorized_queryset(Schedule, user=actor, action="update").values_list("pk", flat=True))
-    except PermissionDenied:
-        return set()
+    def load() -> frozenset[UUID]:
+        try:
+            return frozenset(authorized_queryset(Schedule, user=actor, action="update").values_list("pk", flat=True))
+        except PermissionDenied:
+            return frozenset()
+
+    return set(request_memo("med_scheduling.writable_schedule_ids", getattr(actor, "pk", None), load))
 
 
 def _bump(record: Any) -> None:
@@ -1166,7 +1183,10 @@ def _check_rules(rules: object) -> list[tuple[AvailabilityRuleInput, frozenset[U
 
 
 MAX_SLOT_DAYS = 62
+MAX_AGENDA_DAYS = 31
 MAX_SCHEDULE_TYPES = 200
+MAX_AVAILABILITIES = 200
+MAX_APPOINTMENTS_BY_ID = 50
 
 
 def _schedule_type_rows(actor: Any, schedule: Schedule) -> dict[UUID, ScheduleAppointmentType]:
@@ -1860,6 +1880,160 @@ def _locked(actor: Any, appointment_id: object, expected_revision: object) -> tu
     row = _appointment(actor, appointment_id, write=True, lock=True)
     common.check_revision(row, expected_revision)
     return schedule, row
+
+
+def _agenda_days(actor: Any, first: date, last: date, schedule_ids: tuple[UUID, ...] | None) -> tuple[DayAgenda, ...]:
+    """The agendas of each local day between ``first`` and ``last``, read in batch (#309).
+
+    Schedules, appointments, windows with their kinds, blocks and the busy times of the
+    professionals are read once for the whole interval; each day and schedule is then computed in
+    memory, so the number of queries grows with neither.
+    """
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from django.utils import timezone as dj_timezone
+
+    from skeleton.access.policies import authorized_queryset
+
+    from . import calendar_bridge, plan
+    from .slots import candidate_starts, covered, typed_slots, windows_of
+    from .transitions import CANCELLED, LIVE
+
+    schedules = authorized_queryset(Schedule, user=actor, action="read").filter(is_active=True)
+    if schedule_ids is not None:
+        if not isinstance(schedule_ids, tuple) or len(schedule_ids) > 20:
+            raise InvalidInput({"schedule_ids": [gettext("Informe até 20 agendas.")]})
+        schedules = schedules.filter(pk__in=[as_uuid(value, field="schedule_ids") for value in schedule_ids])
+    schedules = list(schedules.select_related("practice", "professional").order_by("name", "sysid")[:20])
+    if not schedules:
+        return ()
+    timezone = schedules[0].practice.timezone
+    start, end = _day_window(first, last, timezone)
+    ids = [schedule.pk for schedule in schedules]
+    appointments: dict[UUID, list[Appointment]] = {pk: [] for pk in ids}
+    for row in (
+        authorized_queryset(Appointment, user=actor, action="read")
+        .filter(schedule_id__in=ids, starts_at__lt=end, ends_at__gt=start)
+        .order_by("starts_at", "sysid")
+    ):
+        appointments[row.schedule_id].append(row)
+    rules: dict[UUID, list[AvailabilityRule]] = {pk: [] for pk in ids}
+    for rule in authorized_queryset(AvailabilityRule, user=actor, action="read").filter(schedule_id__in=ids):
+        rules[rule.schedule_id].append(rule)
+    # The kinds of every window of the schedules in one query, whatever the number of windows.
+    rule_kinds = _rule_kinds(actor, [rule for found in rules.values() for rule in found])
+    blocks: dict[UUID, list[ScheduleBlock]] = {pk: [] for pk in ids}
+    for block in (
+        authorized_queryset(ScheduleBlock, user=actor, action="read")
+        .filter(schedule_id__in=ids, starts_at__lt=end, ends_at__gt=start)
+        .order_by("starts_at", "sysid")
+    ):
+        blocks[block.schedule_id].append(block)
+    people = tuple({s.professional.user_id for s in schedules if s.professional_id and s.professional.user_id})
+    busy: dict[UUID, list[tuple[datetime, datetime]]] = {}
+    for item in calendar_bridge.busy_of_people(actor, user_ids=people, start=start, end=end):
+        busy.setdefault(item.user_id, []).append((item.starts_at, item.ends_at))
+    writable = _writable_schedule_ids(actor)
+    windows = {schedule.pk: windows_of(rules[schedule.pk], rule_kinds) for schedule in schedules}
+    now = dj_timezone.now()
+    result = []
+    day = first
+    while day <= last:
+        day_start, day_end = _day_window(day, day, timezone)
+        agendas = []
+        for schedule in schedules:
+            zone = schedule.practice.timezone
+            rows = [row for row in appointments[schedule.pk] if row.starts_at < day_end and row.ends_at > day_start]
+            day_blocks = [
+                block for block in blocks[schedule.pk] if block.starts_at < day_end and block.ends_at > day_start
+            ]
+            blocked = [(block.starts_at, block.ends_at) for block in day_blocks]
+            live = [(row.starts_at, row.ends_at) for row in rows if row.status in LIVE]
+            person = schedule.professional.user_id if schedule.professional_id else None
+            person_busy = [
+                (begin, finish) for begin, finish in busy.get(person, []) if begin < day_end and finish > day_start
+            ]
+            free = typed_slots(
+                windows=windows[schedule.pk],
+                taken=blocked + live + person_busy,
+                start_date=day,
+                end_date=day,
+                slot_minutes=schedule.slot_minutes,
+                duration_minutes=schedule.slot_minutes,
+                timezone=zone,
+                now=now,
+                horizon_days=schedule.booking_horizon_days,
+                any_type=True,
+            )
+            grid = candidate_starts(
+                windows[schedule.pk],
+                day,
+                zone=ZoneInfo(zone),
+                slot_minutes=schedule.slot_minutes,
+                duration_minutes=schedule.slot_minutes,
+                any_type=True,
+            )
+            timed = [(row.starts_at, row.ends_at) for row in rows if row.status in LIVE and row.mode == BOOKED]
+            taken = covered(grid, slot_minutes=schedule.slot_minutes, appointments=timed)
+            periods = plan.periods_on(windows[schedule.pk], day, zone)
+            counted = [row for row in rows if not row.is_fit_in and row.status != CANCELLED]
+            agendas.append(
+                DayAgenda(
+                    schedule_info(schedule, writable=schedule.pk in writable),
+                    tuple(appointment_info(row) for row in rows),
+                    tuple(
+                        Slot(slot_start, slot_end, schedule.pk, tuple(sorted(kinds, key=str)))
+                        for slot_start, slot_end, kinds in free
+                    ),
+                    _sessions(schedule.pk, day, periods, rows, blocked),
+                    tuple(Slot(slot_start, slot_end, schedule.pk) for slot_start, slot_end in taken),
+                    _period_plans(schedule.pk, day, periods, counted, blocked),
+                    tuple(block_info(block) for block in day_blocks[:500]),
+                    day,
+                )
+            )
+        result += agendas
+        day += timedelta(days=1)
+    return tuple(result)
+
+
+def _period_plans(
+    schedule_id: UUID, day: date, periods: Any, rows: list[Appointment], blocked: list[tuple[datetime, datetime]]
+) -> tuple[PeriodPlan, ...]:
+    """The periods of a schedule on one day with what each holds; ``rows`` are its appointments that count
+    (not cancelled nor a fit-in), read already."""
+    from . import plan
+
+    result = []
+    for period in periods:
+        if period.mode == WALK_IN:
+            planned = [_planned(row) for row in rows if row.mode == WALK_IN and row.starts_at == period.starts_at]
+        else:
+            planned = [
+                _planned(row)
+                for row in rows
+                if row.mode != WALK_IN and period.starts_at <= row.starts_at < period.ends_at
+            ]
+        result.append(
+            PeriodPlan(
+                schedule_id,
+                day,
+                period.start_minute,
+                period.end_minute,
+                as_utc(period.starts_at),
+                as_utc(period.ends_at),
+                period.mode,
+                period.capacity,
+                tuple(sorted(period.kinds, key=str)),
+                len(planned),
+                sum(planned),
+                plan.open_minutes(period, blocked),
+                period.mode == WALK_IN and plan.is_full(period, planned, MIN_DURATION, blocked=blocked),
+                period.is_exception,
+            )
+        )
+    return tuple(result)
 
 
 def _sessions(
@@ -2621,8 +2795,12 @@ class SchedulingService(ServiceAPI):
         Erros: NotFound sem consultório configurado ou sem leitura.
         Efeitos: nenhum.
         """
-        practice = _practice(actor)
-        return practice_info(practice, writable=_practice_writable(actor, practice))
+
+        def load() -> PracticeInfo:
+            practice = _practice(actor)
+            return practice_info(practice, writable=_practice_writable(actor, practice))
+
+        return request_memo("med_scheduling.practice", actor.pk, load)
 
     @service_method(read_only=False, since="0.1.0")
     def update_practice(
@@ -2656,11 +2834,14 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        practice = _practice(actor)
-        rows = authorized_queryset(Professional, user=actor, action="read").filter(practice=practice)
-        if active_only:
-            rows = rows.filter(is_active=True)
-        return tuple(professional_info(row) for row in rows.order_by("display_name", "sysid")[:500])
+        def load() -> tuple[ProfessionalInfo, ...]:
+            practice = _practice(actor)
+            rows = authorized_queryset(Professional, user=actor, action="read").filter(practice=practice)
+            if active_only:
+                rows = rows.filter(is_active=True)
+            return tuple(professional_info(row) for row in rows.order_by("display_name", "sysid")[:500])
+
+        return request_memo("med_scheduling.professionals", (actor.pk, bool(active_only)), load)
 
     @service_method(read_only=True, since="0.1.0")
     def professional(self, *, actor: Any, professional_id: UUID) -> ProfessionalInfo:
@@ -2886,11 +3067,14 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        practice = _practice(actor)
-        rows = authorized_queryset(AppointmentType, user=actor, action="read").filter(practice=practice)
-        if active_only:
-            rows = rows.filter(is_active=True)
-        return tuple(type_info(row) for row in rows.order_by("name", "sysid")[:200])
+        def load() -> tuple[AppointmentTypeInfo, ...]:
+            practice = _practice(actor)
+            rows = authorized_queryset(AppointmentType, user=actor, action="read").filter(practice=practice)
+            if active_only:
+                rows = rows.filter(is_active=True)
+            return tuple(type_info(row) for row in rows.order_by("name", "sysid")[:200])
+
+        return request_memo("med_scheduling.appointment_types", (actor.pk, bool(active_only)), load)
 
     @service_method(read_only=False, since="0.1.0")
     def add_appointment_type(
@@ -2981,11 +3165,16 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import authorized_queryset
 
-        rows = authorized_queryset(Schedule, user=actor, action="read")
-        if active_only:
-            rows = rows.filter(is_active=True)
-        writable = _writable_schedule_ids(actor)
-        return tuple(schedule_info(row, writable=row.pk in writable) for row in rows.order_by("name", "sysid")[:200])
+        def load() -> tuple[ScheduleInfo, ...]:
+            rows = authorized_queryset(Schedule, user=actor, action="read")
+            if active_only:
+                rows = rows.filter(is_active=True)
+            writable = _writable_schedule_ids(actor)
+            return tuple(
+                schedule_info(row, writable=row.pk in writable) for row in rows.order_by("name", "sysid")[:200]
+            )
+
+        return request_memo("med_scheduling.schedules", (actor.pk, bool(active_only)), load)
 
     @service_method(read_only=True, since="0.1.0")
     def schedule(self, *, actor: Any, schedule_id: UUID) -> ScheduleInfo:
@@ -3384,6 +3573,37 @@ class SchedulingService(ServiceAPI):
         Efeitos: nenhum.
         """
         return _availability(actor, _schedule(actor, schedule_id))
+
+    @service_method(read_only=True, since="0.12.0")
+    def availabilities(self, *, actor: Any, schedule_ids: tuple[UUID, ...]) -> tuple[ScheduleAvailabilityInfo, ...]:
+        """The weekly grids of up to 200 schedules in one read (#283), in the order asked.
+
+        The ones the actor does not read are left out, as ``availability`` answers NotFound for them;
+        a schedule repeated in ``schedule_ids`` comes once.
+        Autorização: leitura de cada agenda.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(schedule_ids, tuple) or len(schedule_ids) > MAX_AVAILABILITIES:
+            raise InvalidInput({"schedule_ids": [gettext("Informe até 200 agendas.")]})
+        wanted = list(dict.fromkeys(as_uuid(item, field="schedule_ids") for item in schedule_ids))
+        if not wanted:
+            return ()
+        readable = set(
+            authorized_queryset(Schedule, user=actor, action="read").filter(pk__in=wanted).values_list("pk", flat=True)
+        )
+        rows = list(
+            authorized_queryset(AvailabilityRule, user=actor, action="read")
+            .filter(schedule_id__in=readable, on_date__isnull=True)
+            .order_by("weekday", "start_minute", "sysid")
+        )
+        kinds = _rule_kinds(actor, rows)
+        grids: dict[UUID, list[AvailabilityRuleInfo]] = {pk: [] for pk in readable}
+        for row in rows:
+            grids[row.schedule_id].append(rule_info(row, kinds.get(row.pk, ())))
+        return tuple(ScheduleAvailabilityInfo(pk, tuple(grids[pk])) for pk in wanted if pk in readable)
 
     @service_method(read_only=True, since="0.1.0")
     def schedule_types(self, *, actor: Any, schedule_id: UUID) -> tuple[ScheduleTypeInfo, ...]:
@@ -4273,6 +4493,29 @@ class SchedulingService(ServiceAPI):
             return_of=origin.origin if origin is not None else None,
         )
 
+    @service_method(read_only=True, since="0.12.0")
+    def appointments_by_id(self, *, actor: Any, appointment_ids: tuple[UUID, ...]) -> tuple[AppointmentInfo, ...]:
+        """Up to 50 appointments by id in one read (#310), in the order asked: what ``appointment`` gives
+        in ``appointment`` for each.
+
+        An appointment that does not exist, is of another organization or that the actor does not
+        read is left out, the same way for the three; one repeated in ``appointment_ids`` comes once.
+        Autorização: leitura de cada agenda.
+        Erros: InvalidInput para mais de 50 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(appointment_ids, tuple) or len(appointment_ids) > MAX_APPOINTMENTS_BY_ID:
+            raise InvalidInput({"appointment_ids": [gettext("Informe até 50 consultas.")]})
+        wanted = list(dict.fromkeys(as_uuid(item, field="appointment_ids") for item in appointment_ids))
+        if not wanted:
+            return ()
+        rows = {
+            row.pk: row for row in authorized_queryset(Appointment, user=actor, action="read").filter(pk__in=wanted)
+        }
+        return tuple(appointment_info(rows[pk]) for pk in wanted if pk in rows)
+
     @service_method(read_only=True, since="0.1.0")
     def appointments(
         self,
@@ -4334,103 +4577,34 @@ class SchedulingService(ServiceAPI):
         Erros: InvalidInput para data inválida ou mais de 20 agendas.
         Efeitos: nenhum.
         """
-        from zoneinfo import ZoneInfo
-
         from django.utils import timezone as dj_timezone
-
-        from skeleton.access.policies import authorized_queryset
-
-        from . import calendar_bridge, plan
-        from .slots import candidate_starts, covered, typed_slots, windows_of
-        from .transitions import LIVE
 
         day = date
         if not isinstance(day, type(dj_timezone.localdate())):
             raise InvalidInput({"date": [gettext("Informe uma data.")]})
-        schedules = authorized_queryset(Schedule, user=actor, action="read").filter(is_active=True)
-        if schedule_ids is not None:
-            if not isinstance(schedule_ids, tuple) or len(schedule_ids) > 20:
-                raise InvalidInput({"schedule_ids": [gettext("Informe até 20 agendas.")]})
-            schedules = schedules.filter(pk__in=[as_uuid(value, field="schedule_ids") for value in schedule_ids])
-        schedules = list(schedules.select_related("practice", "professional").order_by("name", "sysid")[:20])
-        if not schedules:
-            return ()
-        timezone = schedules[0].practice.timezone
-        start, end = _day_window(day, day, timezone)
-        ids = [schedule.pk for schedule in schedules]
-        appointments: dict[UUID, list[Appointment]] = {pk: [] for pk in ids}
-        for row in (
-            authorized_queryset(Appointment, user=actor, action="read")
-            .filter(schedule_id__in=ids, starts_at__lt=end, ends_at__gt=start)
-            .order_by("starts_at", "sysid")
-        ):
-            appointments[row.schedule_id].append(row)
-        rules: dict[UUID, list[AvailabilityRule]] = {pk: [] for pk in ids}
-        for rule in authorized_queryset(AvailabilityRule, user=actor, action="read").filter(schedule_id__in=ids):
-            rules[rule.schedule_id].append(rule)
-        # The kinds of every window of the day's schedules in one query, whatever the number of windows.
-        rule_kinds = _rule_kinds(actor, [rule for found in rules.values() for rule in found])
-        blocks: dict[UUID, list[tuple[datetime, datetime]]] = {pk: [] for pk in ids}
-        for block in authorized_queryset(ScheduleBlock, user=actor, action="read").filter(
-            schedule_id__in=ids, starts_at__lt=end, ends_at__gt=start
-        ):
-            blocks[block.schedule_id].append((block.starts_at, block.ends_at))
-        people = tuple({s.professional.user_id for s in schedules if s.professional_id and s.professional.user_id})
-        busy: dict[UUID, list[tuple[datetime, datetime]]] = {}
-        for block in calendar_bridge.busy_of_people(actor, user_ids=people, start=start, end=end):
-            busy.setdefault(block.user_id, []).append((block.starts_at, block.ends_at))
-        writable = _writable_schedule_ids(actor)
-        now = dj_timezone.now()
-        result = []
-        for schedule in schedules:
-            live = [(row.starts_at, row.ends_at) for row in appointments[schedule.pk] if row.status in LIVE]
-            person = schedule.professional.user_id if schedule.professional_id else None
-            windows = windows_of(rules[schedule.pk], rule_kinds)
-            free = typed_slots(
-                windows=windows,
-                taken=blocks[schedule.pk] + live + busy.get(person, []),
-                start_date=day,
-                end_date=day,
-                slot_minutes=schedule.slot_minutes,
-                duration_minutes=schedule.slot_minutes,
-                timezone=schedule.practice.timezone,
-                now=now,
-                horizon_days=schedule.booking_horizon_days,
-                any_type=True,
-            )
-            grid = candidate_starts(
-                windows,
-                day,
-                zone=ZoneInfo(schedule.practice.timezone),
-                slot_minutes=schedule.slot_minutes,
-                duration_minutes=schedule.slot_minutes,
-                any_type=True,
-            )
-            timed = [
-                (row.starts_at, row.ends_at)
-                for row in appointments[schedule.pk]
-                if row.status in LIVE and row.mode == BOOKED
-            ]
-            taken = covered(grid, slot_minutes=schedule.slot_minutes, appointments=timed)
-            result.append(
-                DayAgenda(
-                    schedule_info(schedule, writable=schedule.pk in writable),
-                    tuple(appointment_info(row) for row in appointments[schedule.pk]),
-                    tuple(
-                        Slot(slot_start, slot_end, schedule.pk, tuple(sorted(kinds, key=str)))
-                        for slot_start, slot_end, kinds in free
-                    ),
-                    _sessions(
-                        schedule.pk,
-                        day,
-                        plan.periods_on(windows, day, schedule.practice.timezone),
-                        appointments[schedule.pk],
-                        blocks[schedule.pk],
-                    ),
-                    tuple(Slot(slot_start, slot_end, schedule.pk) for slot_start, slot_end in taken),
-                )
-            )
-        return tuple(result)
+        return _agenda_days(actor, day, day, schedule_ids)
+
+    @service_method(read_only=True, since="0.12.0")
+    def days(
+        self, *, actor: Any, start_date: date, end_date: date, schedule_ids: tuple[UUID, ...] | None = None
+    ) -> tuple[DayAgenda, ...]:
+        """``day`` for every local day between two dates (inclusive, at most 31), read once for all of them (#309).
+
+        Day by day in order, and in each day the agendas ``day`` gives for that date; ``day`` of each
+        says its date. No schedule readable: empty. The number of queries does not grow with the
+        number of days.
+        Autorização: leitura de cada agenda.
+        Erros: InvalidInput para datas inválidas, intervalo invertido ou acima de 31 dias, ou mais de 20 agendas.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone as dj_timezone
+
+        kind = type(dj_timezone.localdate())
+        if not isinstance(start_date, kind) or not isinstance(end_date, kind) or end_date < start_date:
+            raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
+        if (end_date - start_date).days >= MAX_AGENDA_DAYS:
+            raise InvalidInput({"end_date": [gettext("Consulte no máximo 31 dias por vez.")]})
+        return _agenda_days(actor, start_date, end_date, schedule_ids)
 
     @service_method(read_only=True, since="0.1.0")
     def day_plan(self, *, actor: Any, schedule_id: UUID, start_date: date, end_date: date) -> tuple[PeriodPlan, ...]:
@@ -4464,38 +4638,10 @@ class SchedulingService(ServiceAPI):
             .exclude(status=CANCELLED)
             .only("mode", "starts_at", "ends_at", "duration_minutes")
         )
-        result = []
+        result: list[PeriodPlan] = []
         day = start_date
         while day <= end_date:
-            for period in plan.periods_on(windows, day, timezone):
-                if period.mode == WALK_IN:
-                    planned = [
-                        _planned(row) for row in rows if row.mode == WALK_IN and row.starts_at == period.starts_at
-                    ]
-                else:
-                    planned = [
-                        _planned(row)
-                        for row in rows
-                        if row.mode != WALK_IN and period.starts_at <= row.starts_at < period.ends_at
-                    ]
-                result.append(
-                    PeriodPlan(
-                        schedule.pk,
-                        day,
-                        period.start_minute,
-                        period.end_minute,
-                        as_utc(period.starts_at),
-                        as_utc(period.ends_at),
-                        period.mode,
-                        period.capacity,
-                        tuple(sorted(period.kinds, key=str)),
-                        len(planned),
-                        sum(planned),
-                        plan.open_minutes(period, blocked),
-                        period.mode == WALK_IN and plan.is_full(period, planned, MIN_DURATION, blocked=blocked),
-                        period.is_exception,
-                    )
-                )
+            result += _period_plans(schedule.pk, day, plan.periods_on(windows, day, timezone), rows, blocked)
             day += timedelta(days=1)
         return tuple(result)
 

@@ -249,3 +249,98 @@ Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; 
 - `python -m django makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: a busca no navegador (cabeçalho, POST e a URL depois da busca), o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR.
+
+## Telas do paciente e configurações com uma leitura por requisição (2026-12-13, #283)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`, dados de `tools/demo_data.py`.
+
+**Tempo.** `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`), já no núcleo v0.24.0 e antes desta mudança → 1 passou, as 223 combinações tela × pessoa abaixo de 80% do orçamento (240 ms), inclusive as 23 rotas de `KNOWN_OVER`: os ganhos do núcleo (alaorneto/skeleton#1220–#1223) já as trouxeram para dentro. Com `KNOWN_OVER` vazia e esta mudança → 1 passou, de novo nenhuma acima de 240 ms.
+
+**Instruções SQL por página**, contadas com `CaptureQueriesContext` numa segunda abertura de cada rota, pelo mesmo percurso do teste de orçamento (teste de diagnóstico temporário, fora do repositório). Antes e depois desta mudança, no núcleo v0.24.0:
+
+| Rota | Pessoa | Antes | Depois |
+|---|---|---|---|
+| `med_patients:detail` | administrador | 136 | 77 |
+| `med_patients:detail` | profissional | 112 | 64 |
+| `med_patients:detail` | recepção, financeiro | 97 | 64 |
+| `med_patients:timeline` | profissional | 76 | 54 |
+| `med_scheduling:setup-schedules` | administrador | 136 | 52 |
+| `med_scheduling:setup-professionals` | administrador | 128 | 50 |
+| `med_scheduling:setup-types` | administrador | 127 | 49 |
+| `med_finance:setup_prices` | administrador | 98 | 51 |
+| `med_records:patient_section` | profissional | 69 | 47 |
+| Soma das 223 combinações | | 10 503 | 8 912 |
+
+Na ficha do paciente do administrador, das 77 instruções, 32 são `SAVEPOINT`/`RELEASE`: o isolamento de cada contribuição de encaixe que o núcleo resolve (`resolve_slot`), o de cada painel desenhado e o do `visible` de cada aba. As 45 restantes são leituras distintas (antes, 111, com os arquivos clínicos lidos 19 vezes, o consultório 8, os caixas 8 e o paciente 7). O critério de no máximo 40 instruções da issue não foi alcançado: o que sobra é o isolamento por contribuição, do núcleo.
+
+**Suíte.** `python -m pytest -q -n 8 --dist loadfile` → 2208 passaram, 1 skipped, 1232 subtests, 1 falha: a referência gerada da API da agenda, regenerada depois de a rodada começar; `tests/test_service_reference.py` e `tests/test_documentation.py` de novo → 8 passaram. Testes novos: `availabilities` (autorizado, sem leitura, A/B, entrada inválida, app desativada, outro ator) e o negativo do memo (o cabeçalho, o resumo, o consultório e o fuso relidos depois de uma gravação na mesma requisição).
+
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: a ficha de um paciente no navegador com os dados de demonstração; a medição no CI Linux.
+
+## Quadro do dia e semana em lote (2026-12-13, #309)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`.
+
+`med_scheduling/tests/test_board_queries.py` conta as instruções SQL da segunda abertura de cada tela, pela recepção:
+
+| Tela | Antes | Depois |
+|---|---|---|
+| Quadro do dia com 2 agendas | 51 | 35 |
+| Quadro do dia com 10 agendas | 115 | 35 |
+| Semana com 1 dia ocupado | 91 | 37 |
+| Semana com 7 dias ocupados | 97 | 37 |
+
+Antes, cada agenda a mais custava 8 instruções no quadro do dia (`day_plan` e `blocks` por coluna). A semana chamava `day` sete vezes e lia os nomes dos pacientes uma vez por dia ocupado.
+
+- `python -m pytest -q -n 8 --dist loadfile` → 2212 passaram, 1 skipped, 4 falhas, todas do mesmo erro: o retorno aninhado de `days` (um DTO por dia com as agendas) passava do limite de profundidade dos DTOs do núcleo. `days` passou a devolver as `DayAgenda` do intervalo, cada uma com a sua data. Depois disso, `test_walk_in_views.py`, `test_practice.py`, `test_board_queries.py`, `test_board_views.py` e `tests/test_service_reference.py` → 47 passaram.
+- `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`) → 1 passou, nenhuma tela acima de 240 ms.
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o quadro do dia e a semana no navegador.
+
+## Consultas do prontuário em lote (2026-12-13, #310)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`.
+
+`med_records/tests/test_encounter_origins.py` conta as instruções SQL da segunda abertura da aba do prontuário, pelo médico:
+
+| Aba do prontuário | Antes | Depois |
+|---|---|---|
+| 2 atendimentos vindos de consultas | 75 | 69 |
+| 20 atendimentos vindos de consultas | 129 | 69 |
+
+Antes, cada consulta de origem custava 3 instruções: `appointment` lia a consulta, os remarcados e o pedido de retorno, e a aba só usava o código e o início. Agora `appointments_by_id` lê as consultas da página numa instrução.
+
+- `python -m pytest -q -n 8 --dist loadfile` → 2218 passaram, 1 skipped.
+- `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`) → 1 passou, nenhuma tela acima de 240 ms.
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o prontuário no navegador.
+
+## Painéis do resumo e linha do tempo adiados (2026-12-13, #311)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.24.0, PostgreSQL descartável do `dev_postgres.py`, dados de demonstração (`demo.run`).
+
+Medição temporária, sem commit: a ficha e a linha do tempo do primeiro paciente da demonstração. Instruções SQL da segunda abertura e mediana de 7 aberturas. As regiões adiadas foram medidas pedidas como o `site.js` pede (soma das medianas de 5 pedidos de cada uma).
+
+| Página | Antes: instruções, ms | Depois, primeira resposta: instruções, ms | Depois, regiões: quantas, instruções, ms |
+|---|---|---|---|
+| Ficha, recepção | 64, 108,7 | 60, 79,1 | 2, 88, 102,4 |
+| Ficha, médico | 69, 103,7 | 59, 79,1 | 2, 92, 121,8 |
+| Linha do tempo, recepção | 50, 98,2 | 50, 71,7 | 1, 37, 70,2 |
+| Linha do tempo, médico | 54, 106,3 | 50, 77,0 | 1, 38, 72,2 |
+
+A primeira resposta fica 25 % a 30 % mais rápida. O trabalho total aumenta, porque cada região é uma requisição com o próprio custo fixo (sessão, contexto, cabeçalho de permissões). Adiar tira os painéis da primeira resposta, mas não reduz o trabalho: é o que a issue previa.
+
+Achado durante o trabalho: pedido pela região, o painel de consultas respondia 200, vazio, para o paciente de outra organização. Antes, a página conferia o paciente antes de rodar os painéis. Agora o `context` de cada painel da suíte lê o paciente primeiro, e paciente inexistente, ilegível ou de outra organização dá 404 em toda região.
+
+- `python -m pytest tests/test_patient_summary.py -q` → 9 passaram, 24 subtests. Dois testes são novos:
+  - a primeira resposta tem uma região por painel e nenhum conteúdo dos painéis; a linha do tempo não chama `timeline`; o estado de erro está na página; sem JavaScript, a região abre no shell; cursor inválido;
+  - o 404 de paciente de outra organização, inexistente, painel que a pessoa não vê e suíte desligada.
+- `python -m pytest -q -n 8 --dist loadfile` → 2222 passaram, 1 skipped, 1 falha: `test_booking_warnings.py` lia o painel de consultas direto na página. Agora o teste pede a região como o `site.js` pede, e o arquivo passou (8 testes).
+- `python -m pytest tests/test_page_budget.py -q -s` (sem `-n`) → 1 passou, 227 páginas, nenhuma acima de 240 ms. A rota nova das entradas da linha do tempo entra na varredura.
+- `python tools/system_checks.py` → 0 mensagens; `makemigrations --check --dry-run` → sem mudanças; `ruff check .` e `ruff format --check .` → limpos; `tests/test_icons.py` → 13 passaram.
+
+Não rodou: a ficha no navegador, com os painéis chegando depois do cabeçalho.

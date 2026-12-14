@@ -30,7 +30,7 @@ Record a supply or a withdrawal of cash in an open session and post it to the le
 
 - **Autorização:** alteração no caixa.
 - **Erros:** NotFound; Forbidden; InvalidInput para tipo, valor ou motivo inválidos; Conflict("session_closed"); Conflict("insufficient_cash") para sangria maior que o dinheiro esperado; Conflict("ledger_rejected") quando o livro recusa (período travado, chave sem conta).
-- **Efeitos:** grava o movimento e o lançamento no livro (regra ``med_finance.cash_supply`` ou ``cash_withdrawal``). A mesma chave devolve o já gravado.
+- **Efeitos:** grava o movimento e o lançamento no livro (regra ``med_finance.cash_supply`` ou ``cash_withdrawal``), com a data do dia do movimento no relógio da clínica (#341). A mesma chave devolve o já gravado.
 
 #### `add_price_item(*, actor, code, description, amount, price_list_id=None, idempotency_key) -> PriceItemInfo`
 

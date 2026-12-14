@@ -29,6 +29,7 @@ from skeleton.service_api import (
     as_utc,
     as_uuid,
     paginate,
+    request_memo,
     service_method,
 )
 from skeleton.service_api.files import AttachmentInfo
@@ -1347,6 +1348,30 @@ def _trail_archive_ids(actor: Any) -> set[UUID]:
     except PermissionDenied:
         managed = set()
     return (owned | managed) & clinical
+
+
+def _reading(actor: Any) -> RecordsReading:
+    from django.core.exceptions import PermissionDenied
+
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.service_api.access import AccessService
+
+    access = AccessService()
+    reads = bool(_clinical_ids(actor))
+    manages = "access.manage" in access.capabilities(actor=actor)
+    configured = Archive.objects.exists()
+    professional = False
+    if not reads:
+        mine = {group.sysid for group in access.my_groups(actor=actor)}
+        for profile_id in CLINICAL_PROFILES:
+            group = access.profile_group(actor=actor, profile_id=profile_id)
+            professional = professional or (group is not None and group.sysid in mine)
+        if not professional:
+            try:
+                professional = SchedulingService().my_professional(actor=actor) is not None
+            except (PermissionDenied, NotFound, Forbidden):
+                professional = False
+    return RecordsReading(reads=reads, may_read=reads or professional, manages=manages, configured=configured)
 
 
 def _archive(actor: Any, archive_id: object, *, write: bool = False) -> Archive:
@@ -2687,10 +2712,14 @@ class RecordsService(ServiceAPI):
         Erros: nenhum além do contrato.
         Efeitos: nenhum.
         """
-        readable = common.clinical_archive_ids(actor)
-        rows = Archive.objects.filter(pk__in=readable).order_by("-is_default", "name", "sysid")
-        writable = _writable_ids(actor, Archive)
-        return tuple(archive_info(row, writable=row.pk in writable) for row in rows[:200])
+
+        def load() -> tuple[ArchiveInfo, ...]:
+            readable = common.clinical_archive_ids(actor)
+            rows = Archive.objects.filter(pk__in=readable).order_by("-is_default", "name", "sysid")
+            writable = _writable_ids(actor, Archive)
+            return tuple(archive_info(row, writable=row.pk in writable) for row in rows[:200])
+
+        return request_memo("med_records.archives", actor.pk, load)
 
     @service_method(read_only=True, since="0.5.0")
     def reading(self, *, actor: Any) -> RecordsReading:
@@ -2702,27 +2731,7 @@ class RecordsService(ServiceAPI):
         Erros: nenhum além do contrato.
         Efeitos: nenhum.
         """
-        from django.core.exceptions import PermissionDenied
-
-        from applications.med_scheduling.service_api import SchedulingService
-        from skeleton.service_api.access import AccessService
-
-        access = AccessService()
-        reads = bool(_clinical_ids(actor))
-        manages = "access.manage" in access.capabilities(actor=actor)
-        configured = Archive.objects.exists()
-        professional = False
-        if not reads:
-            mine = {group.sysid for group in access.my_groups(actor=actor)}
-            for profile_id in CLINICAL_PROFILES:
-                group = access.profile_group(actor=actor, profile_id=profile_id)
-                professional = professional or (group is not None and group.sysid in mine)
-            if not professional:
-                try:
-                    professional = SchedulingService().my_professional(actor=actor) is not None
-                except (PermissionDenied, NotFound, Forbidden):
-                    professional = False
-        return RecordsReading(reads=reads, may_read=reads or professional, manages=manages, configured=configured)
+        return request_memo("med_records.reading", actor.pk, lambda: _reading(actor))
 
     @service_method(read_only=True, since="0.5.0")
     def managed_archives(self, *, actor: Any) -> tuple[ArchiveInfo, ...]:

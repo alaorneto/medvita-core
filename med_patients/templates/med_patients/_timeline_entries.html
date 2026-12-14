@@ -1,0 +1,4 @@
+{% load i18n skeleton_format %}{% if page.unavailable %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Parte da linha do tempo está indisponível agora." %}</div></div>{% endif %}
+{% if entries %}<ol class="space-y-3">{% for item in entries %}<li class="card p-3!" data-timeline-kind="{{ item.entry.kind }}"><p class="text-sm text-body-subtle">{{ item.entry.at|moment }}</p><p class="font-medium text-heading">{% if item.url %}<a href="{{ item.url }}">{{ item.entry.title }}</a>{% else %}{{ item.entry.title }}{% endif %}</p></li>{% endfor %}</ol>
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nada registrado ainda.") icon="audit"|concept_icon %}{% endif %}
+{% include "skeleton/web/components/cursor-pagination.html" with next_url=next_url label=_("Mais antigos") %}

@@ -100,6 +100,7 @@ Valores sempre em inteiros de centavos.
 - **Buscas (#215).** A lista de contas busca por paciente (nome, CPF, código ou telefone, pelo `PatientService`) ou pelo número da conta ("C00000004" ou "c4"); a página "Recibos" lista os recibos dos caixas que o ator lê, do mais novo para o mais antigo, e busca pelo número ("2026/000003"), pelo paciente e pelo período de emissão. As duas buscas vão por POST: o termo nunca vai para o endereço, como na busca de pacientes. `charges(patient_ids=, code=)` e `receipts(number=, patient_ids=, start=, end=)` fazem a busca no serviço.
 - O recibo não substitui documento fiscal (NFS-e, Receita Saúde).
 - A data do recibo, na tela e na impressão, é a do relógio da clínica (#217): um recibo emitido às 01:30 UTC sai com a data do dia anterior num consultório em UTC−3.
+- O lançamento de um suprimento ou de uma sangria no livro leva o dia do movimento no relógio da clínica (#341): um suprimento às 22:30 num consultório em UTC−3, 01:30 UTC do dia seguinte, entra no livro no dia em que foi feito.
 
 ### Dados fiscais do pagamento
 
