@@ -1,0 +1,8 @@
+{% load i18n skeleton_format med_scheduling_labels med_icons %}{% comment %}
+The kind of an appointment on every list of the agenda (#317): colour on these screens says the
+state of the appointment and nothing else, so the type the clinic registered ("Consulta",
+"Retorno") is its name in a neutral pill, and what the system knows about the appointment is an
+icon with its word, in the text colour: a fit-in, a telehealth visit, the legal priority of a
+walk-in. ``item`` is a row of the views (``item.kind`` the type's name, ``item.row`` the
+appointment, ``item.entry`` the queue entry when there is one).
+{% endcomment %}<span class="appt-kind">{% if item.kind %}{{ "neutral"|scheduling_marker|marker:item.kind }}{% endif %}{% if item.row.is_fit_in %}<span class="appt-trait">{% med_icon "fit_in" "size-4" %}{% translate "Encaixe" %}</span>{% endif %}{% if item.row.modality == "telehealth" %}<span class="appt-trait">{% med_icon "telehealth" "size-4" %}{% translate "Teleconsulta" %}</span>{% endif %}{% if item.entry.is_priority %}<span class="appt-trait">{% med_icon "legal_priority" "size-4" %}{% translate "Prioritário" %}</span>{% endif %}</span>

@@ -190,9 +190,9 @@ def test_history_shows_type_reason_and_pages(ready, patient, chart):
     section = url(ready, "patient_section", patient.sysid)
     page = doctor.get(section)
     html = page.content.decode()
-    assert page.status_code == 200 and "Tipo e motivo" in html and "Retomar rascunho" in html
+    assert page.status_code == 200 and 'class="records-line' in html and "Retomar rascunho" in html
     prefix = url(ready, "encounter", first.header.sysid).rsplit(str(first.header.sysid), 1)[0]
-    assert len(re.findall(rf'class="cell-primary" href="{re.escape(prefix)}[0-9a-f-]{{36}}/"', html)) == 50
+    assert len(re.findall(rf'class="records-entry-date" href="{re.escape(prefix)}[0-9a-f-]{{36}}/"', html)) == 50
     assert 'rel="next"' in html and "cursor=" in html
     assert first.header.code not in html  # The oldest is on the second page.
     next_url = re.search(r'href="(\?[^"]*cursor=[^"]*)"', html).group(1).replace("&amp;", "&")

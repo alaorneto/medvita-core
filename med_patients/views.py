@@ -44,6 +44,8 @@ from .service_api import (
     PatientInput,
     PatientService,
     PatientSummary,
+    age_on,
+    clinic_today,
 )
 
 logger = logging.getLogger(__name__)
@@ -145,7 +147,7 @@ def _tabs(request: HttpRequest, organization_id: UUID, patient: Any, active: str
 
 # The pages under the "Cadastro" tab (#149): its own row of sub-tabs, the tab Cadastro marked on each.
 REGISTRATION_TABS = (
-    ("registration", "med_patients:registration", gettext_noop("Dados do paciente"), "patient_registration"),
+    ("registration", "med_patients:registration", gettext_noop("Dados pessoais"), "patient_registration"),
     ("guardians", "med_patients:guardians", gettext_noop("Responsáveis"), "guardians"),
     ("coverages", "med_patients:coverages", gettext_noop("Convênios"), "coverages"),
     ("consents", "med_patients:consents", gettext_noop("Consentimentos"), "consents"),
@@ -255,6 +257,7 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except (Forbidden, NotFound):
         raise Http404 from None
     page = found.page
+    today = clinic_today(actor=request.user)
     kept = {"status": status} if status else {}
     next_url = "?" + urlencode({**kept, "cursor": page.next_cursor}) if page.next_cursor and not query else ""
     return render(
@@ -263,6 +266,8 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         {
             "organization_id": organization_id,
             "page": page,
+            # Core 03 (#321): the age beside the birth date, on the clinic's day.
+            "rows": [{"hit": hit, "age": age_on(hit.patient.birth_date, today)} for hit in page.items],
             "next_url": next_url,
             "next_cursor": page.next_cursor if query else "",
             "query": query,
@@ -355,7 +360,12 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "form": form,
             "duplicates": duplicates,
             "same_cpf": same_cpf,
-            "heading": gettext("Novo paciente"),
+            "heading": gettext("Cadastrar paciente"),
+            # Core 03c (#321): the way back above the title.
+            "breadcrumbs": [
+                {"label": gettext("Pacientes"), "url": reverse("med_patients:list", args=(organization_id,))},
+                {"label": gettext("Novo paciente")},
+            ],
             "idempotency_key": _key(request),
             "next_url": next_url,
         },
@@ -533,7 +543,20 @@ def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
     return render(
         request,
         "med_patients/form.html",
-        {"organization_id": organization_id, "form": form, "patient": patient, "heading": gettext("Alterar cadastro")},
+        {
+            "organization_id": organization_id,
+            "form": form,
+            "patient": patient,
+            "heading": gettext("Alterar cadastro"),
+            "breadcrumbs": [
+                {"label": gettext("Pacientes"), "url": reverse("med_patients:list", args=(organization_id,))},
+                {
+                    "label": patient.display_name,
+                    "url": reverse("med_patients:registration", args=(organization_id, patient.sysid)),
+                },
+                {"label": gettext("Alterar cadastro")},
+            ],
+        },
         status=status,
     )
 

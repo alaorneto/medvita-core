@@ -1,6 +1,6 @@
 # API de serviços: Financeiro
 
-Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/service-api.md).
+Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.27.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -944,6 +944,7 @@ One local day: ``received`` is the net (payments not reversed), ``gross`` all th
 | `gross` | `int` |
 | `cancelled` | `int` |
 | `cancelled_total` | `int` |
+| `open_due_total` | `int` |
 
 ### `DeskInfo`
 
@@ -1526,7 +1527,7 @@ Nunca nome nem documento do paciente, do pagador ou do fornecedor (o fornecedor 
 
 ## Encaixes da conta e do recibo
 
-A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.27.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1559,3 +1560,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Caixa conferido por forma e estorno num passo (#214): `close_session(counted_by_method=)` e `closing_check` (`ClosingCheck`), com `MethodCount` e `conference` no fim de `SessionInfo`; `register_payment(tendered_amount=)`, com `tendered_amount` e `change` no fim de `PaymentInfo`; `reverse_payment(void_receipt=)` anula o recibo vivo com o mesmo motivo na mesma transação; `cancelled_by_id` no fim de `ChargeInfo`. Tudo com padrão: quem chama como antes recebe o mesmo |
 | 0.5.0 | Relatório de recebimentos (#216): `receipts_report` (`ReceiptsReport`, `ReportTotal`, `ReportLine`); `gross`, `cancelled` e `cancelled_total` no fim de `DailySummary`, com padrão, e `charges_created` e `charged` deixam de contar as contas canceladas |
 | 0.6.0 | Contas a pagar (#228): `setup_payables`, `wallets`, `expense_categories`, `suppliers`, `supplier`, `add_supplier`, `update_supplier`, `create_bill`, `bill`, `bills`, `bills_for_origin`, `cancel_bill`, `pay_bill`, `reverse_bill_payment`, `attach_to_bill`, `bill_attachments`, `bill_attachment_url`, `create_recurrence`, `recurrences`, `recurrence`, `update_recurrence`, `pending_recurring_bills`, `generate_recurring_bills`, `payables` e `bill_payments_report`, com os DTOs deles e o registry `register_bill_origin`; `bills_paid_cash` no fim de `SessionReport`, com padrão, e o dinheiro esperado da sessão desconta as contas pagas em dinheiro |
+| 0.12.0 | Sistema de design nas telas (#317): `open_due_total` no fim de `DailySummary`, com padrão (o saldo das contas `open_due`); a contribuição "A receber hoje" (`med_finance.receivable_today`) no encaixe `med_scheduling.reception_highlights`; o Caixa do dia e as Contas a pagar seguem o desenho novo |

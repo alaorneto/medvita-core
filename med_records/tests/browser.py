@@ -115,8 +115,9 @@ def _matches(button: Button, wanted: str) -> bool:
 
 
 def page_forms(html: str) -> list[Form]:
-    """The page's own forms: without the core's header search (#315), which is on every page of whoever searches."""
-    return [form for form in forms(html) if "header-search" not in form.attrs.get("class", "").split()]
+    """The page's own forms: without the core's header search (#315) or its command palette, on every page."""
+    header = {"header-search", "palette-form"}
+    return [form for form in forms(html) if not header & set(form.attrs.get("class", "").split())]
 
 
 def find(html: str, button: str) -> tuple[Form, Button]:

@@ -29,7 +29,7 @@ SCREENS = (
     ("med_finance", "settings", "Financeiro", "med_finance:settings"),
 )
 LIBRARY_SCREENS = (
-    ("skeleton_calendar", "settings", "Agenda"),
+    ("skeleton_calendar", "settings", "Calendário"),
     ("skeleton_ledger", "settings", "Livro contábil"),
     ("skeleton_ledger", "accounts", "Plano de contas"),
 )

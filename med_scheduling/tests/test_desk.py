@@ -132,30 +132,56 @@ def test_the_reception_board_says_who_with_whom_and_since_when(ready, afternoon,
     afternoon.now = now
     client = client_for(ready.a.reception)
     reception = url(ready, "reception")
-    with subtests.test("time, patient, kind and professional, by schedule"):
+    with subtests.test("one table: time, wait, patient, professional, kind and state"):
         html = page(client, reception)
         assert 'http-equiv="refresh"' not in html
         board = content(html)
-        assert '<h2 id="schedule-' in board and "Agenda da Dra. Ana" in board and board.count("Dra. Ana") >= 4
-        assert board.count(">Consulta<") >= 3 and "Maria Paciente Secreta" in board
-        assert ">14:30</time>" in board and ">17:00</time>" in board
+        assert board.count("<table") == 1 and "Consultas de hoje" in board
+        assert '<nav class="breadcrumbs" aria-label="Caminho">' in html and "<h1>Recepção</h1>" in html
+        assert "Dra. Ana" in board and 'class="appt-kind"' in board and "Maria Paciente Secreta" in board
+        assert 'class="cell-person"' in board and ">14:30</time>" in board and ">17:00</time>" in board
+        assert "3 de 3 consultas" in board
     with subtests.test("the wait and the delay"):
-        assert "Chegou às" in board and ">14:48</time> · há 12 min" in board
-        assert board.count("Atrasado<") == 1  # The marker; "Atrasados" is the count.
-    with subtests.test("the counts link to the filtered board"):
+        assert (
+            re.search(r"Chegou às <time[^>]*>14:48</time>", board)
+            and "12 min" in board
+            and "desk-wait-long" not in board
+        )
+        assert board.count("Atrasado<") == 1  # The marker of who is still expected after the start.
+    with subtests.test("the counts are links that switch the filter on and off"):
         counts = re.search(r'<dl class="stat-grid reception-counts">(.*?)</dl>', board, re.S).group(1)
-        values = dict(re.findall(r'href="[^"]*\?show=([a-z_]+)#board"[^>]*>(\d+)<', counts))
-        assert values == {"waiting": "1", "late": "1", "in_progress": "0"}
+        values = dict(re.findall(r'data-count="([a-z_]+)">(\d+)<', counts))
+        assert {key: values[key] for key in ("waiting", "in_progress", "upcoming")} == {
+            "waiting": "1",
+            "in_progress": "0",
+            "upcoming": "2",
+        }
+        assert f'href="{reception}?show=waiting#board"' in counts and "Até 17:00" in counts
+        waiting_only = content(page(client, reception, show="waiting"))
+        assert url(ready, "appointment", waiting.sysid) in waiting_only
+        assert url(ready, "appointment", ahead.sysid) not in waiting_only
+        assert "Filtrando" in waiting_only and "Situação: Aguardando" in waiting_only
+        # The active count switches the filter off; "Limpar filtro" too.
+        assert f'href="{reception}#board" aria-current="true">Aguardando</a>' in waiting_only
         late_only = content(page(client, reception, show="late"))
         assert url(ready, "appointment", late.sysid) in late_only
         assert url(ready, "appointment", ahead.sysid) not in late_only
         assert url(ready, "appointment", waiting.sysid) not in late_only
-        assert 'aria-current="true">1<' in late_only
-    with subtests.test("no reload by itself: a link to refresh, and an optional script"):
-        assert f'href="{reception}" data-reception-refresh>Atualizar</a>' in board and ">15:00</time>" in board
+    with subtests.test("by the longest wait, or by the time"):
+        order = [board.index(url(ready, "appointment", item.sysid)) for item in (waiting, late, ahead)]
+        assert order == sorted(order)
+        by_time = content(page(client, reception, order="time"))
+        order = [by_time.index(url(ready, "appointment", item.sysid)) for item in (waiting, late, ahead)]
+        assert order == sorted(order)  # 14:00, 14:30, 17:00
+        assert '<option value="time" selected>' in by_time
+    with subtests.test("no reload by itself: a link to refresh, the live status for the script"):
+        assert f'href="{reception}" data-reception-refresh>Atualizar</a>' in html and ">15:00</time>" in html
+        assert "Ao vivo · atualizado às 15:00" in html and "data-live-on" in html
         assert re.search(r'<script src="[^"]*med_scheduling\.js" defer></script>', html)
         assert 'aria-live="polite"' in html and "data-reception-board" in html
         assert "1 aguardando, 1 atrasados e 0 em atendimento, de 3 consultas hoje." in html
+    with subtests.test("the day line, closed"):
+        assert '<details class="day-timeline" id="linha-do-dia">' in board and "Agora · 15:00" in board
     with subtests.test("confirm, arrive and no-show from the board"):
         assert f'action="{url(ready, "transition", ahead.sysid, "confirm")}"' in board
         assert f'action="{url(ready, "check-in", late.sysid)}"' in board
@@ -250,11 +276,11 @@ def test_the_professional_opens_the_desk_on_their_own_schedule(ready, afternoon,
     with subtests.test("the professional: their schedule, with the choice"):
         html = content(page(doctor, reception))
         assert url(ready, "appointment", mine.sysid) in html and url(ready, "appointment", theirs.sysid) not in html
-        assert '<nav class="segmented" aria-label="Agendas mostradas">' in html
+        assert '<nav class="segmented" aria-label="Agendas mostradas"' in html
         assert f'href="{reception}?agendas=mine" aria-current="true">Minha agenda</a>' in html
         assert f'href="{reception}?agendas=all">Ver todas</a>' in html
         # The counts and the refresh keep the choice.
-        assert f'href="{reception}?show=waiting&amp;agendas=mine#board"' in html
+        assert f'href="{reception}?agendas=mine&amp;show=waiting#board"' in html
         assert f'href="{reception}?agendas=mine" data-reception-refresh>' in html
     with subtests.test("Ver todas: every schedule the professional reads"):
         html = content(page(doctor, reception, agendas="all"))

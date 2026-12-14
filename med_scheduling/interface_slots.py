@@ -10,6 +10,7 @@ not ``slots.py``: that one holds the free time slots of a schedule.)
 |---|---|---|---|
 | ``med_scheduling.appointment_actions`` | action | ``appointment_id`` | Appointment page toolbar; the reception board row of an appointment that arrived, is in progress or is over |
 | ``med_scheduling.appointment_panels`` | panel | ``appointment_id`` | Appointment page, below the details (#302); drawn by the core |
+| ``med_scheduling.reception_highlights`` | highlight | ``practice_id`` | Reception counts, after the app's own three (#319): the first highlight of the first contribution |
 
 The subject is only the appointment's ``sysid``. A contribution says in which states of the
 appointment it fits through ``visible(*, actor, appointment_id)``, reading the state by
@@ -42,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 APPOINTMENT_ACTIONS = "med_scheduling.appointment_actions"
 APPOINTMENT_PANELS = "med_scheduling.appointment_panels"
+RECEPTION_HIGHLIGHTS = "med_scheduling.reception_highlights"
 
 SLOTS = (
     Slot(
@@ -70,6 +72,20 @@ SLOTS = (
         audience="member",
         limit=4,
     ),
+    # A count of another app among the reception's (#319): "A receber hoje" of the finance app. The
+    # subject is the practice; the reception draws one highlight as a card like its own counts.
+    Slot(
+        name=RECEPTION_HIGHLIGHTS,
+        owner_app="med_scheduling",
+        kind="highlight",
+        subject=("practice_id",),
+        label=gettext_lazy("Contagens da recepção"),
+        description=gettext_lazy(
+            "Um cartão de outra app ao lado das contagens da recepção, como o que há a receber hoje."
+        ),
+        audience="member",
+        limit=1,
+    ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
 
@@ -84,7 +100,7 @@ ACTION_ICONS = {
 
 
 def declare_slots() -> None:
-    """Called in ``ready()``: the slot of the appointment actions."""
+    """Called in ``ready()``: the slots of the appointment and of the reception."""
     from skeleton.system.slots import declare_slot
 
     for slot in SLOTS:

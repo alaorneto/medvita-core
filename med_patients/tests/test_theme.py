@@ -91,3 +91,29 @@ def test_tabs_never_hide_one_another():
     assert "mask-image" in narrow and "animation-timeline: scroll(self inline)" in narrow
     # The scroll-linked fade is only where the browser has it: elsewhere the end alone fades.
     assert "@supports (animation-timeline: scroll())" in narrow
+
+
+def test_the_identity_and_progress_tones_follow_the_design_files():
+    """The five identity tokens and the fixed "Em andamento" tone, in both schemes (#318, design/medvita.figcraft).
+
+    Identity paints avatars and icon tiles; its text passes AA on its mist. "Em andamento" never follows the brand.
+    """
+    css = THEME.joinpath("theme.css").read_text(encoding="utf-8")
+    light_block, dark_block = css.split("@media (prefers-color-scheme: dark)", 1)
+    light = _tokens(light_block)
+    dark = {**light, **_tokens(dark_block)}
+    assert {key: light[key] for key in light if key.startswith("--mv-identity")} == {
+        "--mv-identity": "#035258",
+        "--mv-identity-mist": "#e8f3f2",
+        "--mv-identity-line": "#c5dedc",
+        "--mv-identity-mid": "#2f8f88",
+        "--mv-identity-soft": "#7fc4be",
+    }
+    assert (dark["--mv-identity"], dark["--mv-identity-mist"]) == ("#6cc0b9", "#0c2a2c")
+    assert (light["--mv-progress-fill"], light["--mv-progress-text"]) == ("#eff6ff", "#1e40af")
+    assert (dark["--mv-progress-fill"], dark["--mv-progress-text"]) == ("#0f1f3d", "#93c5fd")
+    assert (light["--color-canvas"], dark["--color-canvas"]) == ("#fafbfd", "#0a0c12")
+    for tokens in (light, dark):
+        assert _contrast(tokens["--mv-identity"], tokens["--mv-identity-mist"]) >= 4.5
+        assert _contrast(tokens["--mv-progress-text"], tokens["--mv-progress-fill"]) >= 4.5
+    assert re.search(r"\.badge-brand\s*\{[^}]*var\(--mv-progress-fill\)", css)

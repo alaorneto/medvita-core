@@ -5,7 +5,7 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.24.0,<0.25.0"
+    "skeleton": ">=0.27.0,<0.28.0"
   },
   "conflicts": {},
   "dependencies": {},
@@ -24,7 +24,7 @@
       "med_patients"
     ],
     "leaves": [
-      "0010_consent_collected_by_link"
+      "0011_record_infrastructure"
     ]
   },
   "name": "Pacientes",
@@ -150,6 +150,7 @@
         "action": "read",
         "icon_svg": "icons/menu.svg",
         "label": "Pacientes",
+        "subject": "Atendimento",
         "table_key": "med_patients.patientregistry",
         "url_name": "med_patients:list"
       }

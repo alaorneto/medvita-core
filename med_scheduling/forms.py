@@ -15,7 +15,6 @@ from django.utils.translation import gettext_lazy as _
 from skeleton.web.form_widgets import show_when
 
 from .models import (
-    COLORS,
     REGIONAL_COUNCILS,
     Appointment,
     Modality,
@@ -28,17 +27,6 @@ from .models import (
 )
 from .slots import collide
 
-# The colour of a kind of appointment by its pt-BR name (#121): the stored code never reaches the screen.
-COLOR_LABELS = {
-    "blue": _("Azul"),
-    "green": _("Verde"),
-    "amber": _("Âmbar"),
-    "red": _("Vermelho"),
-    "purple": _("Roxo"),
-    "teal": _("Verde-azulado"),
-    "gray": _("Cinza"),
-    "pink": _("Rosa"),
-}
 # The time zones of Brazil the practice chooses from (#138), as the IANA database names them; the form refuses any
 # other. Each label says where it holds and its offset from UTC.
 TIMEZONES = (
@@ -279,7 +267,7 @@ class RescheduleForm(forms.Form):
 
 class CancelForm(forms.Form):
     reason = forms.ChoiceField(
-        label=_("Motivo"),
+        label=_("Motivo do cancelamento"),
         choices=Appointment.CancelReason.choices,
         initial=Appointment.CancelReason.PATIENT,
         widget=Radios,
@@ -468,7 +456,8 @@ class TypeForm(forms.Form):
         widget=Radios,
         help_text=_("A consulta marcada com este tipo nasce presencial ou por teleconsulta; muda até o início."),
     )
-    color = forms.ChoiceField(label=_("Cor"), choices=[(color, COLOR_LABELS[color]) for color in COLORS])
+    # No colour (#317): on the screens colour says the state of an appointment, never its type; the
+    # type is its name in a neutral pill. The stored colour keeps its default and is not shown.
     billing_code = forms.CharField(
         label=_("Código de cobrança"), max_length=40, required=False, help_text=BILLING_CODE_HELP
     )
@@ -494,9 +483,8 @@ class TypeForm(forms.Form):
         (
             _("Atendimento"),
             (
-                ("duration_minutes", 3),
-                ("color", 3),
-                ("billing_code", 6),
+                ("duration_minutes", 4),
+                ("billing_code", 8),
                 ("modality", 12),
                 ("payment_kind", 12),
                 ("requires_room", 6),

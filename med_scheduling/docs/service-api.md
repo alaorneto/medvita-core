@@ -1,6 +1,6 @@
 # API de serviços: Agenda médica
 
-Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/service-api.md).
+Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.27.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -1270,12 +1270,13 @@ Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pesso
 
 ## Encaixe da consulta
 
-A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.27.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
 | `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra de ações da página da consulta (a primeira habilitada é a ação principal) e linha da consulta no quadro da Recepção, quando ela chegou, está em atendimento ou foi realizada (substitui `register_appointment_action`) |
 | `med_scheduling.appointment_panels` | `panel` | `appointment_id` | 4 | Página da consulta, depois dos dados da marcação (#302): a situação de um lembrete ou de uma confirmação, por exemplo. O núcleo desenha cada painel com o template e o `context` da contribuição, que autoriza pelo serviço da própria app; `visible` o esconde |
+| `med_scheduling.reception_highlights` | `highlight` | `practice_id` | 1 | Recepção do dia, um cartão depois das três contagens da própria agenda (#319): o primeiro destaque da contribuição, com rótulo e valor curtos (um total, nunca um paciente); recusado ou com falha, o cartão some sem derrubar a tela |
 
 - **Situação da consulta:** o encaixe não sabe em que situação cada ação cabe. A contribuição diz isso no `visible(*, actor, appointment_id)`, lendo a consulta pelo `SchedulingService` (a agenda precisa estar em `dependencies` da app que contribui): `False`, `NotFound` ou `Forbidden` escondem a ação. É o que fazem "Atender" (`med_records.attend`, 10: chegou e em atendimento) e "Receber" (`med_finance.collect`, 20: chegou, em atendimento e realizada), ambas `POST`, sem porta, para as mesmas pessoas de antes (quem lê a consulta, com as duas apps ativas).
 - **`context`:** opcional, como no núcleo: `None`/`True` habilita e `False` desenha o botão desabilitado; recusado ou com falha, a ação some sem derrubar a tela. A tela só passa o `sysid` e roda o `context` pelo núcleo (`resolve_slot`) apenas quando a contribuição tem um.
@@ -1318,3 +1319,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.12.0 | Grades em lote (#283): `availabilities` (`ScheduleAvailabilityInfo`), as grades semanais de até 200 agendas numa leitura, sem as que o ator não lê. `practice`, `schedules`, `professionals` e `appointment_types` são lidos uma vez por requisição (`request_memo` do núcleo), zerados por qualquer gravação nela |
 | 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `appointment_notice` (`AppointmentNotice`) e `discreet` no tipo de atendimento (#295); `confirm_by_patient` e `cancel_by_patient`, com `confirmed_via`, `cancelled_via` e `booked_via` no fim de `AppointmentDetail` (#296); `appointment_cancelled` e `appointment_confirmed` na versão 2 (#297); `offer_waitlist` na agenda e em `set_online_booking`, `waitlist_offer_candidates` (`WaitlistOffer`) e `book_from_waitlist_by_patient` (#298); o evento `return_requested` e `return_notice` (`ReturnNotice`, #299); `inactive_patients` (#301); o encaixe `med_scheduling.appointment_panels` (#302) |
 | 0.12.0 | Busca global (#315): `appointments(code="")`, com padrão, acha a consulta pelo número (`A0000123`, sem diferenciar maiúscula); os provedores `med_scheduling.schedules` e `med_scheduling.appointments` ficam em `search.py`, fora do contrato |
+| 0.12.0 | Sistema de design nas telas (#317): o encaixe `med_scheduling.reception_highlights` (#319), um cartão de outra app entre as contagens da Recepção; a Recepção, o Dia e o cancelamento da consulta seguem o desenho novo, sem mudar serviço |

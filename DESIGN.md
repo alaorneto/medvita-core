@@ -1,7 +1,7 @@
 ---
 name: Medvita
-description: Three-layer design system (v6): Skeleton base (fixed neutrals, five fixed state tones, categorical palette, IBM Plex Sans in sentence case, components and shell), Medvita theme (12 colour tokens: brand blue for action and identity teal for avatars/tiles/secondary series, logo and name), and Medvita product extension (subject-grouped rail and clinical domain components).
-source: "design/medvita.figcraft (generated from the Skeleton design generator with the Medvita theme) and design/medvita-telas.figcraft; system v6"
+description: Three-layer design system: Skeleton base (fixed neutrals, five fixed state tones, categorical palette, IBM Plex Sans in sentence case, components and shell), Medvita theme (12 colour tokens: brand blue for action and identity teal for avatars/tiles/secondary series, logo and name), and Medvita product extension (subject-grouped rail and clinical domain components).
+source: "design/medvita.figcraft (generated from the Skeleton design generator with the Medvita theme) and design/medvita-telas.figcraft"
 colors:
   # Layer 2 — Medvita Theme (12 colour tokens: 7 brand + 5 identity)
   medvita-blue: "#1273c4"
@@ -297,11 +297,11 @@ components:
     textColor: "{colors.medvita-blue-link}"
 ---
 
-# Design System: Medvita (v6)
+# Design System: Medvita
 
 ## Overview
 
-**Source of truth:** design system **v6**, versioned in this repository under `design/` ([Design files](#design-files-design)): `design/medvita.figcraft` (the Skeleton library in the Medvita theme plus the Medvita domain page) and `design/medvita-telas.figcraft` (Medvita Core and Business screens, the Medvita extension boards and the four-mode theme board). Board codes in this document (`00`–`07`, `E0`–`E2`, `C01`–`C23`, `M1`, `V1`–`V6`, `B02`–`B05`, `M2a`–`M2b`) name frames of `medvita-telas.figcraft`; the Skeleton platform boards (`Q1`, `S01`–`S28`, `T01`–`T45`) moved to `design/skeleton-telas.figcraft` in the Skeleton repository. Whenever a screen and this document diverge, update both in the same PR.
+**Source of truth:** the design system versioned in this repository under `design/` ([Design files](#design-files-design)), with no version number in its name (the version is the commit): `design/medvita.figcraft` (the Skeleton library in the Medvita theme plus the Medvita Domínio page) and `design/medvita-telas.figcraft` (Medvita Core and Business screens brought from the former `v7` material, the Medvita extension boards and the four-mode theme board). Board names in this document are the frames of `medvita-telas.figcraft`: `Cnn` is the frame `Core nn · …` of the page **Telas · Medvita Core** (for example `C01` = `Core 01 · Recepção do dia`), frames without a number are cited by their name (`Core · Paciente · Cadastro (abas + segmentado)`), `E0`–`E2` are the page **Extensão · Medvita** and `00`–`07` the foundation pages of the library. The Skeleton platform boards moved to `design/skeleton-telas.figcraft` in the Skeleton repository. Whenever a screen and this document diverge, update both in the same PR.
 
 ### Three-layer architecture
 
@@ -331,6 +331,21 @@ The design files live in this repository, next to the code they describe. File n
 | `design/tools/build_medvita.py` | The Medvita build: the theme (12 colour tokens), the logo mark (`icon.svg`) and the Domínio page. | Versioned code. |
 | `design/tools/.build/` | JSON scripts written by each build. | Ignored by git. |
 
+### Core screens and where they live
+
+Every frame of the page **Telas · Medvita Core**, the screen that implements it and the issue of epic #317 that delivers it. Shell frames (rail, header, global search, help, mobile drawer, Plano e aplicativos) belong to the Skeleton core (`alaorneto/skeleton#1276`).
+
+| Frame | Screen (template) | Issue |
+|---|---|---|
+| `Core 01 · Recepção do dia`, `Core 01b · … linha do dia aberta`, `Core · Recepção filtrada por contagem`, `Core 14 · … chegada registrada (desfazer)`, `Core 13 · … sem conexão`, `Core 08 · Recepção no celular (390)`, `Core 09`/`18`/`19` (dark) | `med_scheduling/reception.html` | #319 |
+| `Core 02 · Agenda do dia`, `Core 07 · Confirmação de ação que não se desfaz` | `med_scheduling/day.html`, `confirm_cancel.html` | #320 |
+| `Core 03 · Pacientes`, `Core 12 · … busca sem resultado`, `Core 11 · Cadastrar paciente`, `Core 04 · Paciente · Resumo`, `Core · Paciente · Cadastro (abas + segmentado)`, `Core 16`/`17` (dark) | `med_patients/list.html`, `form.html`, `summary.html`, `detail.html` | #321 |
+| `Core · Prontuário do paciente (ações agrupadas)`, `Core · Atendimento em edição (menos botões)` | `med_records/patient_section.html`, `encounter_edit.html` | #322 |
+| `Core 06 · Financeiro · Caixa do dia`, `Core · Financeiro · Contas a pagar (navegação em níveis)` | `med_finance/desk.html`, `bills.html` | #323 |
+| `Core · Configuração da clínica (etapas e subetapas)`, `… no celular (390)` | `med_patients/clinic_setup.html` | #324 |
+| `Core 15`/`20` Plano e aplicativos, `Core 21`/`22` Ajuda, `Core 23` Menu no celular, `Core · Busca global (Ctrl K)` | Skeleton shell | `alaorneto/skeleton#1276`, `#1278` |
+| Screens without a frame of their own | every other template of the four apps | #325 |
+
 ### How Medvita extends Skeleton
 
 Medvita changes only what the Skeleton theme contract allows: the **12 `tema/` colour tokens**, the **logo** and the **product name**. The Medvita file is therefore not drawn here: `build_medvita.py` runs the Skeleton generator (`design/tools/build_library.py` of a Skeleton checkout, see the Skeleton `DESIGN.md`) with a `Theme` carrying those three things, and adds the Domínio page through the generator's `extra` hook. Base, state tones, categorical palette, type, spacing, every component and the screen patterns come from Skeleton unchanged, so a change to a Skeleton component reaches Medvita at the next build.
@@ -338,9 +353,9 @@ Medvita changes only what the Skeleton theme contract allows: the **12 `tema/` c
 **Where a component goes:** a component goes to the Skeleton core whenever it could serve another project or app; Medvita works basically on theme customisation. The Domínio page holds only:
 
 - **`Medvita/Faixa do paciente`**, the one Medvita component (age, allergies and continuous-use markers, current encounter), built from the Skeleton `Marcador`;
-- Medvita's words on Skeleton components: the reception day schedule (Skeleton `Agenda/Linha do dia` with one resource per professional), the status vocabulary (Skeleton `Pílula de estado`), the appointment types (Skeleton `Categoria`) and free slots (Skeleton `Horário`).
+- Medvita's words on Skeleton components: the reception day schedule (Skeleton `Agenda/Linha do dia` with one resource per professional), the status vocabulary (Skeleton `Pílula de estado`), the appointment types (Skeleton `Marcador` in its neutral tone) and free slots (Skeleton `Horário`).
 
-The day schedule and the category dot started as Medvita domain components and moved to Skeleton because any booking product can use them.
+The day schedule started as a Medvita domain component and moved to Skeleton because any booking product can use them.
 
 **Why a generated file and not an extended library collection:** FigCraft has libraries (`library.add`) and extended collections (`library.extendCollection`), but an extended collection only recolours layers bound to its own variables; components copied from a library keep the library's variables and ignore the extension's mode (tested: an imported primary button kept the Skeleton blue). Running the Skeleton generator with the Medvita theme gives Medvita the same components bound to its own variables, without copying any component code.
 
@@ -365,7 +380,7 @@ The `figcraft-sistema-de-design` skill (plugin of the same name) is the guide fo
 
 The brand blue is **not** hard-coded in `theme.css`. `theme.json` declares `tokens.brand_color: "#1273c4"` so the Skeleton core generates the `--color-cobalt-50…950` scale and dark-mode accessible variants automatically. A clinic with its own brand colour overrides it by cascade order (`med_patients/tests/test_theme.py` refuses `--color-cobalt-*`, `--color-brand*`, `--color-fg-brand*` and `--color-focus` inside `theme.css`).
 
-| v6 Token | Usage | Light | Dark |
+| Token | Usage | Light | Dark |
 |---|---|---|---|
 | `marca` | Primary button fill, active rail bar, counter fill, accent | `#1273C4` | `#1273C4` |
 | `marca-hover` | Primary button hover/active | `#0F5EA1` | `#0F5EA1` |
@@ -377,9 +392,9 @@ The brand blue is **not** hard-coded in `theme.css`. `theme.json` declares `toke
 
 ### Identity teal (5 theme tokens — identity only, never clickable)
 
-Introduced in v6 (`01 Fundamentos`, `06 Contrato`, `E0`) as the five identity tokens of the Medvita theme:
+The five identity tokens of the Medvita theme (Cores collection of `design/medvita.figcraft`, exposed to the apps as `--mv-identity`, `--mv-identity-mist`, `--mv-identity-line`, `--mv-identity-mid` and `--mv-identity-soft`):
 
-| v6 Token | Usage | Light | Dark |
+| Token | Usage | Light | Dark |
 |---|---|---|---|
 | `identidade` | Avatar initials, icon tile foreground | `#035258` | `#6CC0B9` |
 | `identidade-névoa` | Avatar and icon tile background | `#E8F3F2` | `#0C2A2C` |
@@ -411,7 +426,15 @@ The five state tones live in the Base and **never** track the theme colour (`01 
 
 ### Fixed Base Categorical Palette & Clinical Meanings (`01`, `E1`)
 
-Eight fixed Base hues (`blue #2563EB`, `green #16A34A`, `amber #D97706`, `red #E11D48`, `purple #7C3AED`, `teal #0D9488`, `gray #64748B`, `pink #DB2777`, with dark variants) paint **only** an 8 px round dot beside the written label — never a card fill or side stripe. Medvita maps them to appointment types (`Consulta`, `Retorno`, `Encaixe`, `Procedimento`, `Avaliação`, `Teleconsulta`, `Sem tipo`, `Pré-natal`).
+Eight fixed Base hues (`blue #2563EB`, `green #16A34A`, `amber #D97706`, `red #E11D48`, `purple #7C3AED`, `teal #0D9488`, `gray #64748B`, `pink #DB2777`, with dark variants) paint **only** an 8 px round dot beside the written label — never a card fill or side stripe.
+
+**Medvita does not colour appointment types (#317).** On the agenda colour already says the state of the appointment (`Confirmada` is green, `Faltou` is red); a type dot in the same row, red for `Retorno` beside a green `Confirmada`, made two colour codes compete and read as a state. So:
+
+- The **type the clinic registered** (`Consulta`, `Retorno`, `Procedimento`, `Pré-natal`…) is its name in a **neutral pill** (`marker` in the neutral tone): no colour, no dot. The clinic names its types freely, so there is no icon to give them.
+- What the **system knows** about an appointment is an **icon with its word**, in the text colour (icon in `--color-body-subtle`): `Encaixe` (`fit_in`, Tabler `clock-plus`), `Teleconsulta` (`telehealth`, `video`), `Prioritário` (`legal_priority`, `accessible`); the walk-in queue keeps its number. Never the icon alone.
+- **Colour on the agenda is the state only**, through `status_badge` on the five fixed tones.
+
+A type has no colour field; the stored key of older types is kept and never shown.
 
 ### Charts (`E2`)
 
@@ -428,7 +451,7 @@ Primary series in brand blue (`#1273C4`), comparison in slate or identity teal (
 
 One family, fixed in the Base: **IBM Plex Sans Variable** (self-hosted by Skeleton, weights 100–700, `font-display: swap`; `tokens.font: "default"`, `fonts: []`), plus system monospace (`ui-monospace`, Cascadia Mono, SF Mono) for codes, tokens, CPFs and seal digests. Hierarchy comes from weight (400, 500, 600) and size; all labels use sentence case; numbers use tabular numerals (`font-variant-numeric: tabular-nums`).
 
-| Role (v6) | Size / Line height | Weight & notes | Usage |
+| Role | Size / Line height | Weight & notes | Usage |
 |---|---|---|---|
 | **Título da página (`h1`)** | `28 / 36 px` (`24 / 32` mobile) | `600`, `-0.015em` (`-0.4 px`) | One `h1` per page |
 | **Título de bloco (`h2`)** | `18 / 28 px` | `600`, `-0.015em` (`-0.3 px`) | Block and card headings |
@@ -489,19 +512,19 @@ Rules:
 - **Plans, suites and add-ons live in Settings:** **Configurações › Plano e aplicativos** (`C15`) shows what the clinic subscribes to (Medvita Core, Medvita Business, Add-ons) and which menu group each app occupies.
 - **New apps:** enter the group of the primary record they create (the nutritional add-on is clinical patient data → **Atendimento**).
 
-### Navigation in three levels (`02`, `V1`, `V2`) — *One Shape Per Level*
+### Navigation in three levels (`02`, `Core · Financeiro · Contas a pagar`, `Core · Paciente · Cadastro`) — *One Shape Per Level*
 
 Never render two navigation levels with the same visual shape:
 1. **Level 1 — Underlined tabs (`link-tabs`):** switch pages within an area (3 px brand bottom bar, 1 px base rule, 16 px icon, optional counter; up to 7 tabs visible, overflow in "Mais"). Examples: Agenda (`Dia · Recepção · Marcar · Lista de espera · Agendas · Configuração`), Financeiro (`Caixa · Contas a receber · Contas a pagar · Recibos · Contabilidade · Relatórios · Configuração`), Paciente (`Resumo · Consultas · Prontuário · Financeiro · Cadastro · Linha do tempo · Privacidade`).
-2. **Level 2 — Segmented control (`segmented`):** switches views inside a tab (grey track, active white card, no icons). Replaces `patient-subtabs` under Paciente › Cadastro (`Dados pessoais · Responsáveis · Convênios · Consentimentos`, `V2`), powers Contas a pagar (`Contas · Fornecedores · Recorrentes`, `V1`) and Prontuário (`Linha do prontuário · Documentos · Exames · Anexos`, `V3`). Six or more views become in-page lateral sub-navigation.
+2. **Level 2 — Segmented control (`segmented`):** switches views inside a tab (grey track, active white card, no icons). Replaces `patient-subtabs` under Paciente › Cadastro (`Dados pessoais · Responsáveis · Convênios · Consentimentos`, `Core · Paciente · Cadastro (abas + segmentado)`), powers Contas a pagar (`Contas · Fornecedores · Recorrentes`, `Core · Financeiro · Contas a pagar (navegação em níveis)`) and Prontuário (`Linha do prontuário · Documentos · Exames · Anexos`, `Core · Prontuário do paciente (ações agrupadas)`). Six or more views become in-page lateral sub-navigation.
 3. **Level 3 — Filter chips (`filter-chips`):** 32 px toggle chips filtering the active list (active state: brand border, check mark, brand mist fill; up to 4 options as chips, more than 4 as 36 px filter controls).
 
-### Reception first viewport (`C01`, `C01b`, `M1`)
+### Reception first viewport (`C01`, `C01b`, `Core · Recepção filtrada por contagem`)
 
 The reception screen opens directly on the day's queue:
 1. **Linha do dia** (collapsed by default, showing "Agora · HH:MM" and free slots per professional; expands on demand to show the continuous timeline).
-2. **Four clickable stat cards** with identity-teal icon tiles (`Aguardando`, `Em atendimento`, `Próximas hoje`, `A receber hoje`) — clicking a count filters the table immediately (`M1`), highlighting the card with brand border and "Filtrando".
-3. **Single table of today's appointments** with waiting time, type dot + written name, fixed status pill and `btn-soft` advancing action (`Chamar`, `Registrar chegada`, `Abrir atendimento`), plus the **"Ao vivo · atualizado às HH:MM"** indicator (`C13` shows **"Sem conexão · dados das HH:MM"** when offline).
+2. **Four clickable stat cards** with identity-teal icon tiles (`Aguardando`, `Em atendimento`, `Próximas hoje`, `A receber hoje`) — clicking a count filters the table immediately (`Core · Recepção filtrada por contagem`), highlighting the card with brand border and "Filtrando".
+3. **Single table of today's appointments** with waiting time, type as a neutral pill with its written name, fixed status pill and `btn-soft` advancing action (`Chamar`, `Registrar chegada`, `Abrir atendimento`), plus the **"Ao vivo · atualizado às HH:MM"** indicator (`C13` shows **"Sem conexão · dados das HH:MM"** when offline).
 
 ### Mobile & Print
 
@@ -512,15 +535,15 @@ The reception screen opens directly on the day's queue:
 
 **The Borders Over Shadows Rule:** flat by default. Separation comes from 1 px `line` (`#E2E8F0` / `#2A3142`) borders and the step from `ground` (`#FAFBFD`) to `card` (`#FFFFFF`). Hairline lift (`shadow-card`) is subtle in light mode and off in dark mode; real shadow (`shadow-pop`) is reserved for floating menus, command palettes and dialogs.
 
-- **Radii (fixed in Base):** `6 px` markers & seal box, `8 px` controls & time slots, `12 px` cards & tables, `9999 px` pills, counters, avatars & type dots.
+- **Radii (fixed in Base):** `6 px` markers & seal box, `8 px` controls & time slots, `12 px` cards & tables, `9999 px` pills, counters & avatars.
 - **Line style:** solid 1 px border for scheduled periods; dashed border for walk-in cards, ended periods or "Acrescentar" targets. The **only** coloured 4 px leading edge in the system is the irreversible confirmation box (`#D97706`).
 
 ## Components
 
-### Actions, buttons & menus (`02`, `04`, `V3`, `V4`)
+### Actions, buttons & menus (`02`, `04`, `Core · Prontuário do paciente`, `Core · Atendimento em edição`)
 
 - **One primary action per screen:** top right of the page header, or **on the left of the sticky form action bar** (`btn-primary`, verb + object: "Marcar consulta", "Cadastrar paciente", "Salvar alterações"; never bare "Salvar", "Incluir", "Enviar").
-- **Hierarchy:** at most 1 primary + 2 secondary buttons visible; remaining actions group into **"Novo"** (grouped by kind with single-key shortcuts such as `N` Atendimento, `D` Documento, `E` Pedido de exame, `V3`) or **"…"** (`more-menu`), with destructive actions last after a separator in red.
+- **Hierarchy:** at most 1 primary + 2 secondary buttons visible; remaining actions group into **"Novo"** (grouped by kind with single-key shortcuts such as `N` Atendimento, `D` Documento, `E` Pedido de exame, `Core · Prontuário do paciente (ações agrupadas)`) or **"…"** (`more-menu`), with destructive actions last after a separator in red.
 - **Soft button (`btn-soft`, 32 px):** the **only** strong button inside a table row, reserved strictly for the advancing action that is not "open" (`Chamar`, `Receber`, `Atribuir pacote`).
 - **Destructive actions:** `btn-danger-outline` opens the flow (isolated at the far end of form bars or danger zones); `btn-danger` is used exclusively on the final confirmation submit.
 
@@ -531,11 +554,11 @@ The reception screen opens directly on the day's queue:
 3. **Irreversible → Confirmation page (`Página`):** 4 px amber-bar box ("O que muda, e não se desfaz"), automatic checks ("Conferência"), reason field when applicable, `btn-danger` with verb + "Cancelar" (`C07`).
 4. **Destroys someone's data → Confirmation page + typed word (`Página + digitação`):** same page plus typing the requested confirmation word (validated on server) and recent authentication.
 
-### Screen States, Live Indicator & Side Panel (`04`, `C12`, `C13`, `M2b`)
+### Screen States, Live Indicator & Side Panel (`04`, `C12`, `C13`, Business side panel)
 
 - **Five designed states for every screen:** (1) with data, (2) empty first use (explains purpose + first step), (3) empty by filter (echoes filter + "Limpar filtros", `C12`), (4) **skeleton loading** in the real table/card shape (never a bare centre spinner), (5) error ("Não carregou" + what wasn't lost + "Tentar de novo" + `request_id`) — plus **No access** (shows role + who can grant + "Pedir acesso").
 - **Live indicator:** "Ao vivo · atualizado às HH:MM" / "Sem conexão · dados das HH:MM" on live operational screens (Recepção, Caixa).
-- **Side panel (drawer):** contextual fixes that keep the list visible behind (e.g., `M2b` fixing a rejected payer CPF in Receita Saúde), degrading to a dedicated page without JavaScript.
+- **Side panel (drawer):** contextual fixes that keep the list visible behind (e.g., the Business board fixing a rejected payer CPF in Receita Saúde), degrading to a dedicated page without JavaScript.
 
 ### Tables (`02`, `04`)
 
@@ -544,13 +567,13 @@ The reception screen opens directly on the day's queue:
 - **Clickable rows:** the entire row (52–60 px) opens the record, indicated by a trailing chevron `›` (no "Abrir" links). Buttons inside a row exist only for actions other than opening (`btn-soft` 32 px).
 - **Columns:** primary name first (`cell-primary`), technical codes on second line (`cell-secondary`, never `<br>`), numbers right-aligned (`col-num`), dates via `|moment`, money via `|brl`, states via `status_badge`, headers `12/600` sentence case.
 
-### Forms & Setup Wizard (`04`, `07`, `V5`, `V6`)
+### Forms & Setup Wizard (`04`, `07`, `C11`, `Core · Configuração da clínica`)
 
 - **Anatomy:** sections by context in titled cards (never a 1-field section), 12-column grid summing to 12, label above / help below, only optional fields marked "(opcional)" (never `*` legend), format example in placeholder, error replacing help with fix guidance.
 - **Choices:** 2–5 options use `ChoiceCards` (72 px, icon + one-line description, sensible default checked where safe); 6+ options use searchable `select`.
 - **Support column & computed fields:** optional side column shows summary/preview or external rules (never a required field). System-computed fields (CEP address, slug, totals) arrive prefilled and stay editable.
 - **Sticky action bar:** primary action on the **left**, secondary "Cancelar" beside it, auto-saved draft status visible, destructive action isolated on the opposite end. `Ctrl Enter` submits where appropriate; `data-warn-unsaved` warns on dirty leave.
-- **Setup wizard (`V5`, `V6`):** long multi-step flows (such as **Configuração da clínica**: 4 stages, 10 steps) use vertical stages with substeps in a side rail (only current stage expanded, two-scale progress "4 de 10 passos" and "passo 3 de 4", estimated minutes per substep, completed stages collapse to a summary line with "Revisar"; compact segmented bar on mobile `V6`).
+- **Setup wizard (`Core · Configuração da clínica (etapas e subetapas)` and `… no celular (390)`):** long multi-step flows (such as **Configuração da clínica**: 4 stages, 10 steps) use vertical stages with substeps in a side rail (only current stage expanded, two-scale progress "4 de 10 passos" and "passo 3 de 4", estimated minutes per substep, completed stages collapse to a summary line with "Revisar"; compact segmented bar on mobile).
 
 ### Medvita Domain Components (`E1 Componentes de dominio`)
 
@@ -558,8 +581,8 @@ Every domain component is assembled exclusively from Base pieces and tokens. In 
 
 1. **Linha do dia (`E1`, `C01`, `C01b`):** card + legend + continuous hour grid (08h–18h) + one row per professional with room + vertical "Agora · HH:MM" line + blocks in Base state tones (`Aguardando` attention, `Em atendimento` in-progress, `Agendada` neutral), `identidade-linha` for `Concluída`, white for free time, `wash` for non-working blocks (`Almoço`, `Fechado`) + free slot count on the right. Collapsed by default with `Expandir`/`Recolher`.
 2. **Horários livres (`E1`, `B04`):** secondary buttons 44 px tall (`slot-option`); selected slot takes `marca-névoa` fill and `marca` border.
-3. **Tipos de consulta (`E1`):** 8 px dot from the fixed Base categorical palette + written name in body text. Never dot without text, never side stripe.
-4. **Faixa do paciente (`E1`, `V3`, `V4`):** persistent clinical header card in Prontuário showing age, active allergies (attention markers), ongoing medications (in-progress markers), last encounter summary and current appointment context — always visible so the clinician never relies on memory.
+3. **Tipos de consulta (`E1`):** the type's name in a neutral pill; fit-in, telehealth and priority as an icon with its word in the text colour. No colour: colour on the agenda is the state (#317).
+4. **Faixa do paciente (`E1`, `Core · Prontuário do paciente`, `Core · Atendimento em edição`):** persistent clinical header card in Prontuário showing age, active allergies (attention markers), ongoing medications (in-progress markers), last encounter summary and current appointment context — always visible so the clinician never relies on memory.
 5. **Vocabulário de situações (`E1` — mapped strictly onto the 5 fixed Base tones):**
 
 | Area | Neutro | Atenção | Em andamento | Feito | Falha |
@@ -585,9 +608,9 @@ Apps from Medvita Business plug into Core screens via Skeleton slots, events and
 
 ### Icons
 
-**One concept, one icon** across the core and all Medvita apps (`#144`). Grid: 24 px, stroke **`1.75`** (`--icon-stroke` in v6; `16 px` in controls/tabs, `20 px` in card/summary headings), decorative (`aria-hidden`) always paired with text or `aria-label`.
+**One concept, one icon** across the core and all Medvita apps (`#144`). Grid: 24 px, stroke **`1.75`** (`--icon-stroke`; `16 px` in controls/tabs, `20 px` in card/summary headings), decorative (`aria-hidden`) always paired with text or `aria-label`.
 
-- **Icon library alignment:** v6 design boards illustrate with **Lucide** (`E2`); the current Medvita Core implementation draws domain concepts with **Tabler Icons v3.52.0** (MIT, `med_patients/LICENSES/tabler-icons.txt`) on the same 24 px stroke grid (`med_patients/templatetags/med_icons.py`, verified by `tests/test_icons.py`) alongside the Skeleton core's Heroicons. Any stroke/family convergence is tracked in `#318` and `alaorneto/skeleton#1275`.
+- **Icon library alignment:** The design boards illustrate with **Lucide** (`E2`); the current Medvita Core implementation draws domain concepts with **Tabler Icons v3.52.0** (MIT, `med_patients/LICENSES/tabler-icons.txt`) on the same 24 px stroke grid (`med_patients/templatetags/med_icons.py`, verified by `tests/test_icons.py`) alongside the Skeleton core's Heroicons. Any stroke/family convergence is tracked in `#318` and `alaorneto/skeleton#1275`.
 - **One verb, one action icon:** save `check`, conclude `check-circle`, cancel/clear/dismiss `close`, back `arrow-left`, continue `arrow-right`, edit `pencil`, remove `trash`, deactivate/revoke `ban`, reactivate `restore`, end `archive`, swap/refresh `refresh`, see times `clock`, more `chevron-down` / `ellipsis`, next/previous `chevron-right`/`chevron-left`, download `download`, upload `arrow-up-tray`, pause/resume `player-pause`/`player-play`, print `printer`.
 - **App menu icons (`<app>/icons/menu.svg`):** each app draws the icon of its main concept (`Agenda médica` schedule, `Pacientes` patient, `Prontuário` chart, `Financeiro` cash desk) inside its **subject group** in the rail. The suite mark `icon.svg` identifies `io.medvita.core` in **Configurações › Plano e aplicativos** (`C15`) and in `/platform/apps/`, not as a rail group header.
 
@@ -602,7 +625,7 @@ Apps from Medvita Business plug into Core screens via Skeleton slots, events and
 - **Do** make the entire table row open the record (trailing chevron `›`), let the table be the card (never inside `.card`), end empty loops with `empty-row.html` + concept icon + next step, and use `btn-soft` (32 px) only for non-open advancing row actions.
 - **Do** execute reversible actions immediately with an 8-second **Desfazer** toast (`Ctrl Z`), and apply the 4-tier confirmation ladder for costly, irreversible and data-destroying actions.
 - **Do** design all five screen states (with data, empty first use, empty by filter, skeleton loading, error with `request_id`) plus No access, and show "Ao vivo" / "Sem conexão" on live operational screens.
-- **Do** write dates with `|moment`, money with `|brl` in tabular figures, appointment types beside their categorical dot, and communication channels in explicit text.
+- **Do** write dates with `|moment`, money with `|brl` in tabular figures, appointment types as a neutral pill (never a colour), and communication channels in explicit text.
 - **Do** give every mobile control and time slot at least a 44 px target, and hide shell/navigation in print only by class.
 
 ### Don't:

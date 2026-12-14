@@ -81,7 +81,9 @@ def test_the_desk_links_to_the_configuration_only_for_who_configures(ready):  # 
 def test_the_closed_desk_has_one_form_to_open_it(ready):  # noqa: F811
     html = main(assert_safe(client_for(ready.a.reception).get(url(ready, "desk"))))
     opening = html.split("Contas em aberto até hoje", 1)[0]
-    assert opening.count('<form method="post"') == 1 and 'name="opening_amount"' in opening
+    assert (
+        opening.count('<form method="post"') - opening.count('class="palette-form"')
+    ) == 1 and 'name="opening_amount"' in opening
     assert 'name="kind"' not in html and 'name="counted_amount"' not in html
 
 
@@ -91,7 +93,9 @@ def test_a_new_item_has_its_own_page(ready):  # noqa: F811
     assert f'href="{url(ready, "settings_price_new")}"' in listing and "Novo item" in listing
     assert 'name="code"' not in listing  # The list draws no form.
     page = main(assert_safe(finance.get(url(ready, "settings_price_new"))))
-    assert page.count('<form method="post"') == 1 and 'placeholder="consulta"' in page
+    assert (
+        page.count('<form method="post"') - page.count('class="palette-form"')
+    ) == 1 and 'placeholder="consulta"' in page
     assert f'href="{url(ready, "settings_prices")}"' in page  # "Cancelar"
     saved = finance.post(
         url(ready, "settings_price_new"),
@@ -119,7 +123,7 @@ def test_changing_a_price_has_its_own_page(ready):  # noqa: F811
     change = url(ready, "settings_price_change", item.sysid)
     assert f'href="{change}"' in page and 'name="amount"' not in page
     form = main(assert_safe(finance.get(change)))
-    assert form.count('<form method="post"') == 1 and 'name="valid_from"' in form
+    assert (form.count('<form method="post"') - form.count('class="palette-form"')) == 1 and 'name="valid_from"' in form
     today = ready.today()
     saved = finance.post(change, {"amount": "300,00", "valid_from": today.isoformat(), "idempotency_key": "c"})
     assert saved.status_code == 302 and saved["Location"] == url(ready, "settings_price", item.sysid)
@@ -137,7 +141,9 @@ def test_renaming_a_desk_has_its_own_page(ready):  # noqa: F811
     rename = url(ready, "settings_desk", desk.sysid)
     assert f'href="{rename}"' in listing and 'name="name"' not in listing
     page = main(assert_safe(admin.get(rename)))
-    assert page.count('<form method="post"') == 1 and f'value="{desk.name}"' in page
+    assert (
+        page.count('<form method="post"') - page.count('class="palette-form"')
+    ) == 1 and f'value="{desk.name}"' in page
     saved = admin.post(rename, {"name": "Caixa principal", "expected_revision": desk.revision})
     assert saved.status_code == 302 and saved["Location"] == url(ready, "settings_desks")
     after = admin.get(saved["Location"]).content.decode()

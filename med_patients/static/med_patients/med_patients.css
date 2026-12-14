@@ -59,3 +59,76 @@
     radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) left center / 1rem 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) right center / 1rem 100% no-repeat scroll;
 }
+
+/* Core 03 · Pacientes (#321): the search grows, the code in mono, the whole row opens the record (no script). */
+.patient-filters { align-items: end; }
+.patient-filters .patient-search { flex: 1 1 18rem; max-width: 24rem; }
+.patient-code { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-body-subtle); }
+.patient-row { position: relative; }
+.patient-row .cell-person-name a::after { content: ""; position: absolute; inset: 0; }
+.patient-row:hover { background: var(--color-neutral-secondary-soft); }
+.patient-row:focus-within { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.patient-open { width: 2rem; color: var(--color-body-subtle); text-align: right; }
+.patient-row .cell-person-name a { color: inherit; font-weight: 500; text-decoration: none; }
+.patient-row:hover .cell-person-name a { text-decoration: underline; }
+
+/* Core 03c (#321): each section of the registration in its own card; the buttons stay at the foot while the form scrolls. */
+.patient-form { display: grid; gap: 1rem; max-width: 56rem; }
+.patient-form > .form-section { margin: 0; padding: 1.25rem 1.5rem 1.5rem; border: 1px solid var(--color-default); border-radius: var(--radius-card); background: var(--color-neutral-primary-soft); }
+.patient-form > .form-section > legend { float: left; width: 100%; margin-bottom: 1rem; font-size: 1.0625rem; font-weight: 600; }
+.patient-form > .form-section > legend + * { clear: both; }
+.patient-form-actions { position: sticky; bottom: 0; z-index: 1; margin: 0 -0.25rem; padding: 0.875rem 0.25rem; border-top: 1px solid var(--color-default); background: var(--color-canvas); }
+
+/* Core 03d (#321): the patient's header, the avatar beside the name and the breadcrumb above it. */
+
+.patient-avatar { margin-top: 1.5rem; }
+.patient-breadcrumbs { margin-bottom: 0.25rem; }
+
+/* Core 08 · Configuração da clínica (#324): the steps by app in a panel with the progress, the step in a card. */
+.setup-layout { display: grid; gap: 1.5rem; align-items: start; }
+@media (min-width: 64rem) { .setup-layout { grid-template-columns: 20rem minmax(0, 1fr); } }
+.setup-panel { display: grid; gap: 0.75rem; }
+.setup-progress { display: flex; justify-content: space-between; margin: 0; font-size: 0.875rem; font-weight: 600; }
+.setup-progress span:last-child { color: var(--color-body-subtle); font-weight: 500; }
+.setup-progress-meter { width: 100%; height: 0.5rem; }
+.setup-stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.setup-stage { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; column-gap: 0.75rem; padding: 0.5rem 0; }
+.setup-stage-mark { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 999px; border: 1px solid var(--color-default); font-size: 0.8125rem; font-weight: 600; color: var(--color-body-subtle); }
+.setup-stage.is-done .setup-stage-mark { border-color: transparent; background: var(--color-success-soft, var(--color-neutral-secondary-soft)); color: var(--color-success); }
+.setup-stage.is-current .setup-stage-mark { border-color: transparent; background: var(--color-brand); color: var(--color-white); }
+.setup-stage-label { font-weight: 600; color: var(--color-heading); }
+.setup-stage.is-current .setup-stage-label { color: var(--color-fg-brand); }
+.setup-stage-count { font-size: 0.75rem; color: var(--color-body-subtle); }
+.setup-stage.is-done .setup-stage-count { color: var(--color-success); }
+.setup-substeps { grid-column: 2 / -1; list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.75rem; border-left: 2px solid var(--color-default); display: grid; gap: 0.125rem; }
+.setup-substeps li { font-size: 0.875rem; }
+.setup-substeps a, .setup-substeps span { display: block; padding: 0.375rem 0.625rem; border-radius: 0.5rem; color: var(--color-body-subtle); text-decoration: none; }
+.setup-substeps li.is-done a::before { content: "✓ "; color: var(--color-success); }
+.setup-substeps li.is-current a { background: var(--color-neutral-secondary-soft); color: var(--color-fg-brand); font-weight: 600; }
+.setup-substeps a:hover { color: var(--color-heading); }
+.setup-card { display: grid; gap: 0.75rem; }
+.setup-card > .page-eyebrow { margin: 0; }
+.setup-card-title { margin: 0; font-size: 1.375rem; }
+.setup-card .page-description { margin: 0; }
+.setup-card > .form-actions { margin-top: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--color-default); }
+/* On a phone the steps fold into "Ver todos os passos" above the step (Core 08 mobile). */
+.setup-panel-phone > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; color: var(--color-fg-brand); font-weight: 600; }
+.setup-panel-phone[open] > summary { margin-bottom: 0.75rem; }
+@media (max-width: 63.99rem) { .setup-panel { display: none; } }
+@media (min-width: 64rem) { .setup-panel-phone { display: none; } }
+
+/* Core 04 (#321): on a wide screen, what is clinical and the appointments in the wide column, the money and the
+   registration beside them; a panel this file does not know stays in the wide column. Presentation only: the
+   order and the content still come from summary_panels and each app. */
+@media (min-width: 64rem) {
+  .patient-summary { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-auto-flow: row dense; align-items: start; }
+  .patient-summary > .patient-summary-panel { grid-column: 1; }
+  .patient-summary > [data-panel^="med_finance."], .patient-summary > [data-panel="med_patients.coverage"] { grid-column: 2; }
+  .patient-summary > [data-panel="med_records.allergies"] { order: -1; }
+}
+
+/* Core · Paciente · Cadastro (#321): the sub-pages of Cadastro in a segmented control, each section of the data a card. */
+.patient-subtabs { margin-bottom: 1.25rem; }
+.patient-registration { display: grid; gap: 1rem; }
+.patient-registration > .form-section { margin: 0; padding: 1.25rem 1.5rem; border: 1px solid var(--color-default); border-radius: var(--radius-card); background: var(--color-neutral-primary-soft); }
+.patient-registration > .form-section .form-section-title { margin-top: 0; border-bottom: 0; padding-bottom: 0; }

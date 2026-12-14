@@ -124,7 +124,7 @@ def test_the_list_finds_by_the_end_of_the_phone_and_by_the_guardian(ready, caplo
     assert "98765" not in page  # Only the end of the phone is shown.
     page = assert_safe(by_guardian)
     assert lucas.display_name in page and mariana.display_name not in page
-    assert "responsável: Juliana Oliveira" in page
+    assert "Responsável: Juliana Oliveira" in page
     page = short.content.decode()
     assert short.status_code == 200 and mariana.display_name not in page
     assert "Informe ao menos os 4 dígitos finais do telefone." in page

@@ -2,7 +2,7 @@
 
 from skeleton.service_api.inspection import app_slots
 
-from ...interface_slots import ACTION_ICONS, APPOINTMENT_ACTIONS, APPOINTMENT_PANELS
+from ...interface_slots import ACTION_ICONS, APPOINTMENT_ACTIONS, APPOINTMENT_PANELS, RECEPTION_HIGHLIGHTS
 
 
 def test_the_appointment_declares_its_actions_slot():
@@ -21,7 +21,11 @@ def test_the_appointment_declares_its_actions_slot():
 def test_the_appointment_declares_its_panels_slot():
     """#302: the panels of other apps on the appointment page, by the sysid only."""
     slot = next(item for item in app_slots()["med_scheduling"].slots if item.name == APPOINTMENT_PANELS)
-    assert {item.name for item in app_slots()["med_scheduling"].slots} == {APPOINTMENT_ACTIONS, APPOINTMENT_PANELS}
+    assert {item.name for item in app_slots()["med_scheduling"].slots} == {
+        APPOINTMENT_ACTIONS,
+        APPOINTMENT_PANELS,
+        RECEPTION_HIGHLIGHTS,
+    }
     assert (slot.owner_app, slot.kind, slot.subject, slot.audience, slot.limit) == (
         "med_scheduling",
         "panel",
@@ -75,3 +79,16 @@ def test_a_deprecated_action_becomes_the_equivalent_contribution():
     assert (made.context, made.template, made.table_key, made.capability) == (None, "", "", "")
     assert page_code(made) == "med_example.look" and icon_of(made) == ""
     assert action_contribution(action) == made  # The same action again: an equal contribution.
+
+
+def test_the_reception_declares_its_highlights_slot_and_the_finance_fills_it():
+    """#319: one card beside the counts of the reception, by the practice only (never a patient)."""
+    slot = next(item for item in app_slots()["med_scheduling"].slots if item.name == RECEPTION_HIGHLIGHTS)
+    assert (slot.owner_app, slot.kind, slot.subject, slot.limit) == (
+        "med_scheduling",
+        "highlight",
+        ("practice_id",),
+        1,
+    )
+    found = [item for item in app_slots()["med_finance"].contributions if item.slot == RECEPTION_HIGHLIGHTS]
+    assert [(item.name, str(item.label)) for item in found] == [("med_finance.receivable_today", "A receber hoje")]

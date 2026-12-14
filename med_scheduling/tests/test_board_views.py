@@ -16,7 +16,7 @@ from .booking import SP, at, book, prepare, second_schedule
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)", re.IGNORECASE)
 UNSAFE = re.compile(r"\sstyle=|\son[a-z]+=", re.IGNORECASE)
 CSS = Path(__file__).resolve().parents[1] / "static" / "med_scheduling" / "med_scheduling.css"
-ITEM = re.compile(r'<li class="board-(?P<kind>[a-z]+) br-(?P<row>\d+) bs-(?P<span>\d+)(?P<rest>[^"]*)">')
+ITEM = re.compile(r'<li class="day-item[^"]*">')
 
 
 # The decorative icons before a label (#144) are left out of markup comparisons.
@@ -55,19 +55,22 @@ def day_page(ready, client=None, day=None):
 
 
 def items(html):
-    """The items of the board in the order of the page: kind, first row, rows, the other classes and the markup."""
+    """The appointments of the day in the order of the page (#320): the address of each and its markup."""
     found = []
-    matches = list(ITEM.finditer(html))
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else html.index("</ol>", match.end())
-        found.append(
-            (match["kind"], int(match["row"]), int(match["span"]), match["rest"].split(), html[match.end() : end])
-        )
+    for match in ITEM.finditer(html):
+        end = html.index("</li>", match.end())
+        address = re.search(r'href="[^"]*/appointments/([0-9a-f-]+)/"', html[match.end() : end]).group(1)
+        found.append((address, html[match.end() : end]))
     return found
 
 
 def free_links(html):
-    return [unescape(href) for href in re.findall(r'<a class="board-free-link" href="([^"]+)"', html)]
+    return [unescape(href) for href in re.findall(r'<a class="slot" href="([^"]+)">', html)]
+
+
+def free_times(html):
+    """The free times of the day, linked or not, as the page writes them."""
+    return re.findall(r'class="slot(?: day-slot-static)?"(?: href="[^"]+")?><time[^>]*>(\d\d:\d\d)</time>', html)
 
 
 def let_finance_read(ready):
@@ -105,40 +108,21 @@ def block_monday(ready, start=0, end=24):
         )
 
 
-# ------------------------------------------------------------------------------------- #135 the board
+# ------------------------------------------------------------- #135, #320 the day in a card per schedule
 
 
-def test_each_appointment_takes_the_rows_of_its_time_and_length(ready):
+def test_each_appointment_is_listed_by_time_with_the_free_times(ready):
     appointment = book(ready, 9)
     longer = book(ready, 10, duration_minutes=60, key="long")
     html = day_page(ready)
-    # The axis: 08:00 to 12:00 by 15 minutes (16 rows), one label per hour, under the row of the heads.
-    assert 'class="day-board board-step-15"' in html and 'class="board-axis bs-17"' in html
-    assert re.findall(r'<span class="board-hour br-(\d+) bs-4">(\d\d:00)</span>', html) == [
-        ("2", "08:00"),
-        ("6", "09:00"),
-        ("10", "10:00"),
-        ("14", "11:00"),
-    ]
-    board = items(html)
-    placed = {
-        re.search(r'href="[^"]*/appointments/([0-9a-f-]+)/"', markup).group(1): (row, span)
-        for kind, row, span, _rest, markup in board
-        if kind == "appointment"
-    }
-    assert placed == {str(appointment.sysid): (5, 2), str(longer.sysid): (9, 4)}
-    # The period is the band behind them, from its start to its end.
-    assert [(row, span) for kind, row, span, _rest, _markup in board if kind == "band"] == [(1, 16)]
-    # The free times fill the gaps: 08:00, 08:30, 09:30 and 11:00, 11:30, each 30 minutes long.
-    assert [(row, span) for kind, row, span, _rest, _markup in board if kind == "free"] == [
-        (1, 2),
-        (3, 2),
-        (7, 2),
-        (13, 2),
-        (15, 2),
-    ]
-    # Nothing crosses: one lane.
-    assert "lanes-" not in html and " bl-" not in html
+    # Core 02 (#320): one card per schedule, its name, the count and how full the day is.
+    assert f'<section class="card day-card" aria-labelledby="schedule-{ready.schedule.sysid}">' in html
+    assert "2 consultas" in html
+    assert re.search(r'<meter class="day-occupation" min="0" max="7" value="2"', html)
+    # The appointments by time, each one to its page; the free times fill the gaps.
+    assert [address for address, _markup in items(html)] == [str(appointment.sysid), str(longer.sysid)]
+    assert free_times(html) == ["08:00", "08:30", "09:30", "11:00", "11:30"]
+    assert "Horários livres" in html
 
 
 def test_a_free_time_opens_the_booking_with_the_schedule_the_day_and_the_time(ready):
@@ -163,7 +147,7 @@ def test_a_free_time_opens_the_booking_with_the_schedule_the_day_and_the_time(re
     assert re.search(rf'<option value="{ready.schedule.sysid}" selected>', booking)
 
 
-def test_a_fit_in_and_a_walk_in_period_show_on_the_board(ready):
+def test_a_fit_in_and_a_walk_in_period_show_on_the_day(ready):
     set_grid(
         ready,
         AvailabilityRuleInput(0, 8 * 60, 12 * 60, date(2026, 1, 1)),
@@ -172,17 +156,13 @@ def test_a_fit_in_and_a_walk_in_period_show_on_the_board(ready):
     book(ready, 9)
     book(ready, 9, 15, key="fit", fit_in=True)
     html = day_page(ready)
-    # The axis runs from 08:00 to 16:00, the walk-in period included.
-    assert 'class="board-axis bs-33"' in html
-    board = items(html)
-    appointments = [(row, span, rest) for kind, row, span, rest, _markup in board if kind == "appointment"]
-    # The fit-in (09:15–09:45) covers the time 09:30 too, so its card reaches 10:00 (#209).
-    assert appointments == [(5, 2, ["bl-1"]), (6, 3, ["bl-2"])]
-    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>09:30</time></span>', html)
-    assert 'class="board-items lanes-2"' in html and "Encaixe" in html
-    (session,) = [(row, span, markup) for kind, row, span, _rest, markup in board if kind == "session"]
-    assert session[:2] == (25, 8) and "Ordem de chegada · 14:00–16:00" in session[2] and "0 de 5 vagas" in session[2]
-    (offer,) = re.findall(r'href="([^"]+)">Marcar neste período', session[2])
+    listed = items(html)
+    assert len(listed) == 2 and "Encaixe" in listed[1][1]
+    # The fit-in (09:15–09:45) covers the time 09:30 too (#209).
+    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>09:30</time></span>', listed[1][1])
+    session = html.split('<div class="day-other">', 1)[1]
+    assert "Ordem de chegada · 14:00–16:00" in session and "0 de 5 vagas" in session
+    (offer,) = re.findall(r'href="([^"]+)">Marcar neste período', session)
     assert parse_qs(urlsplit(unescape(offer)).query)["slot"] == [f"walk_in:{at(ready, 14).astimezone(UTC).isoformat()}"]
 
 
@@ -195,12 +175,8 @@ def test_a_blocked_day_offers_no_free_time(ready):
     assert free_links(day_page(ready))
     block_monday(ready)
     html = day_page(ready)
-    assert free_links(html) == [] and "Marcar neste período" not in html
-    board = items(html)
-    # The block shows over the periods it takes, clipped to the axis; the band says the period is blocked.
-    blocks = [(row, span, markup) for kind, row, span, _rest, markup in board if kind == "block"]
-    assert [item[:2] for item in blocks] == [(1, 32)] and "Bloqueio · Férias" in blocks[0][2]
-    assert "Hora marcada · bloqueado" in html
+    assert free_links(html) == [] and "Marcar neste período" not in html and "Horários livres" not in html
+    assert re.search(r'<p class="day-block">Bloqueio · Férias · <span class="board-hours">', html)
     week = safe(client_for(ready.a.reception).get(url(ready, "week", ready.schedule.sysid), {"start": ready.monday}))
     monday = week[week.index(f'datetime="{ready.monday.isoformat()}"') :]
     assert url(ready, "book") not in monday[: monday.index("</tr>")]
@@ -210,19 +186,17 @@ def test_a_period_that_ended_offers_no_free_time(ready, monkeypatch):
     late = datetime.combine(ready.monday, time(13), tzinfo=SP)
     monkeypatch.setattr("django.utils.timezone.now", lambda: late)
     html = day_page(ready)
-    assert free_links(html) == [] and "Hora marcada · encerrado" in html
-    (band,) = [rest for kind, _row, _span, rest, _markup in items(html) if kind == "band"]
-    assert "board-ended" in band
+    assert free_links(html) == [] and free_times(html) == [] and "Horários livres" not in html
 
 
 def test_a_day_without_periods_and_who_only_reads(ready):
     tuesday = ready.monday + timedelta(days=1)
     html = day_page(ready, day=tuesday)
-    assert "Sem atendimento neste dia." in html and "board-axis" not in html and "<ol" not in html
+    assert "Sem atendimento neste dia." in html and 'class="day-list"' not in html and "<meter" not in html
     # Who reads the schedule and does not write it sees the free times, without a link or the tools of the day.
     reader = let_finance_read(ready)
     html = day_page(ready, reader)
-    assert free_links(html) == [] and html.count('class="board-free-text"') == 8
+    assert free_links(html) == [] and html.count('class="slot day-slot-static"') == 8
     assert "Bloquear este dia" not in html and "Alterar este dia" not in html
 
 
@@ -256,28 +230,23 @@ def test_the_professional_opens_the_day_on_their_own_schedule(ready, subtests):
         assert str(ready.schedule.sysid) not in response.content.decode()
 
 
-def test_the_board_at_both_widths(ready):
+def test_the_day_at_both_widths(ready):
     book(ready, 9)
+    second_schedule(ready)
     html = day_page(ready)
     css = CSS.read_text(encoding="utf-8")
-    # On a phone (the default rules) the board is a list per schedule; the grid is from 640 px only.
-    assert re.search(r"\.day-board \{ display: flex; flex-direction: column;", css)
-    assert re.search(r"\.board-axis \{ display: none; \}", css)
-    wide = css[css.index("@media (min-width: 40rem) {\n  .board-scroll") :]
-    day_board_rule = re.search(r"\.day-board \{([^}]*)\}", wide)
-    assert day_board_rule and "display: grid;" in day_board_rule.group(1) and "grid-template-rows: subgrid" in wide
-    # On an empty day without .board-axis, the first schedule column must not fall into a fixed 3rem axis track.
-    assert "grid-template-columns: 3rem" not in day_board_rule.group(1)
-    assert re.search(r"\.day-board:has\(> \.board-axis\) \{ grid-template-columns: 3rem; \}", wide)
-    # So a phone reads each schedule in time order: the items of a column come in the order of their rows.
-    rows = [row for _kind, row, _span, _rest, _markup in items(html)]
-    assert rows == sorted(rows)
-    # Every placement the page uses has its rule in the stylesheet, and none is written in style=.
-    for name in set(re.findall(r"\b(b[rsl]-\d+)\b", html)):
-        assert f".{name} {{" in css, name
-    # The wide board scrolls inside its own box, never the page.
-    assert re.search(r"\.board-scroll \{ overflow-x: auto;", wide)
-    assert 'class="board-scroll"' in html
+    # Core 02 (#320): the cards fill the width and fall one under the other on a phone, by the stylesheet alone.
+    assert re.search(
+        r"\.day-cards \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(min\(100%, 20rem\), 1fr\)\)", css
+    )
+    assert html.count('class="card day-card"') == 2 and "board-axis" not in html
+    # With two schedules the page starts with a jump to each card (markup only).
+    assert (
+        len(re.findall(r'<a href="#schedule-[^"]+">', html.split('class="board-jump', 1)[1].split("</nav>", 1)[0])) == 2
+    )
+    # In each card the appointments come in time order, so a phone reads them as the day goes.
+    starts = re.findall(r'class="day-item-title" href="[^"]+"><time datetime="([^"]+)"', html)
+    assert starts == sorted(starts)
 
 
 def test_the_free_times_of_the_week_lead_to_the_booking(ready):
@@ -292,7 +261,7 @@ def test_the_free_times_of_the_week_lead_to_the_booking(ready):
 
 def test_the_board_leads_to_blocking_the_day(ready):
     html = day_page(ready)
-    (address,) = re.findall(r'<a href="([^"]+)">Bloquear este dia', html)
+    (address,) = re.findall(r'<a class="nav-link" href="([^"]+)">Bloquear este dia', html)
     address = unescape(address)
     block = url(ready, "schedule-block", ready.schedule.sysid)
     assert address == f"{block}?date={ready.monday.isoformat()}"
@@ -340,7 +309,9 @@ def test_the_address_of_the_schedule_is_its_routine(ready):
     assert page.endswith(f"/schedules/{ready.schedule.sysid}/")
     html = safe(client.get(page))
     assert "Bloqueios" in html and "Dias alterados" in html and "Grade semanal" not in html
-    assert '<form method="post"' not in html and 'name="periods-weekdays"' not in html
+    assert (
+        re.search(r'<form method="post"(?![^>]*palette-form)', html) is None and 'name="periods-weekdays"' not in html
+    )
     configure = url(ready, "settings-schedule", ready.schedule.sysid)
     assert f'href="{configure}"' in html and "Configurar esta agenda" in html
     # The page takes no form.
@@ -356,7 +327,9 @@ def test_a_day_is_blocked_in_two_clicks_from_the_schedule(ready):
     html = safe(client.get(schedule))
     assert re.search(rf'<a class="btn btn-secondary" href="{block}">\s*Bloquear um dia</a>', without_icons(html))
     html = safe(client.get(block))
-    assert 'id="block-heading"' in html and html.count('<form method="post"') == 1
+    assert (
+        'id="block-heading"' in html and (html.count('<form method="post"') - html.count('class="palette-form"')) == 1
+    )
     assert f'href="{schedule}"' in html and "Cancelar" in html
     today = re.search(r'name="block-day"[^>]*value="([0-9-]+)"', html).group(1)
     assert not re.search(r'name="block-(start|end)"[^>]*required', html)
@@ -442,7 +415,10 @@ def test_the_settings_buttons_say_what_they_save(ready, subtests):
         with subtests.test(page=name):
             html = without_icons(safe(client.get(url(ready, name))))
             buttons = re.findall(r'<button type="submit" class="btn (btn-[a-z]+)">\s*([^<]+)</button>', html)
-            assert buttons == [("btn-primary", label)] and html.count('<form method="post"') == 1
+            assert (
+                buttons == [("btn-primary", label)]
+                and (html.count('<form method="post"') - html.count('class="palette-form"')) == 1
+            )
     html = safe(client.get(url(ready, "settings-practice")))
     assert re.search(r'<select name="practice-timezone"[^>]*>', html)
     assert re.search(r'<option value="America/Sao_Paulo" selected>', html)
@@ -482,14 +458,10 @@ def test_an_appointment_longer_than_the_time_holds_every_time_it_covers(ready):
     """A 45-minute appointment at 10:00 on a grid of 30 minutes: 10:00 and 10:30 taken, 11:00 free."""
     appointment = book(ready, 10, duration_minutes=45, key="long")
     html = day_page(ready)
-    board = items(html)
-    (card,) = [entry for entry in board if entry[0] == "appointment"]
-    # The axis is by 15 minutes from 08:00: the card starts at 10:00 (row 9) and reaches 11:00 (4 rows).
-    assert (card[1], card[2]) == (9, 4) and str(appointment.sysid) in card[4]
-    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>10:30</time></span>', card[4])
-    free = [unescape(markup) for kind, _row, _span, _rest, markup in board if kind == "free"]
-    assert any("11:00" in markup for markup in free)
-    assert not any("10:30" in markup for markup in free)
+    ((address, markup),) = items(html)
+    assert address == str(appointment.sysid)
+    assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>10:30</time></span>', markup)
+    assert "11:00" in free_times(html) and "10:30" not in free_times(html)
 
 
 def slot_fields(ready, minutes, revision=None):
@@ -563,16 +535,3 @@ def test_who_does_not_manage_the_schedule_neither_sees_nor_changes_the_duration(
         assert other.post(address, slot_fields(ready, 15)).status_code == 404
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().schedule(actor=actor, schedule_id=ready.schedule.sysid).slot_minutes == 30
-
-
-def test_on_a_phone_the_day_jumps_to_each_schedule(ready):
-    """#221: the schedules of the day come one under the other on a phone; a list above opens each one."""
-    assert "board-jump" not in day_page(ready)  # One schedule: nothing to jump to.
-    second_schedule(ready)
-    html = day_page(ready)
-    jump = html.split('<nav class="board-jump', 1)[1].split("</nav>", 1)[0]
-    targets = re.findall(r'href="#(schedule-[0-9a-f-]+)"', jump)
-    assert len(targets) == 2 and all(f'id="{target}"' in html for target in targets)
-    # From 640 px the schedules stand side by side and the list leaves; no script either way.
-    css = CSS.read_text(encoding="utf-8")
-    assert ".board-jump { display: none; }" in css.split("@media (min-width: 40rem) {")[-1]

@@ -1,7 +1,9 @@
 """The order of the suite's apps in the core's left rail and on the home (#312).
 
-The core groups the entries of a suite under its name and lists them in the order of ``members`` in
-``suite.json``: the day's work first. Rendered here as the browser gets it, from the home page.
+The core lists the entries in the order of ``members`` in ``suite.json``: the day's work first. Since
+core 0.26 the rail groups them by the ``subject`` of each navigation entry, never by suite (#344,
+alaorneto/skeleton#1276): Atendimento for the first three, Gestão for the finance app, which joins
+the group before it while it is the only app of its subject. Rendered here as the browser gets it.
 """
 
 import re
@@ -30,7 +32,9 @@ def test_the_rail_and_the_home_list_the_apps_in_the_suite_order(clinic):
 
     rail = html[html.index('id="org-sidebar"') :]
     rail = rail[: rail.index("</nav>")]
-    assert "Medvita Core" in rail
+    assert ">Atendimento<" in rail
+    assert "Medvita Core" not in rail
+    # The suite's order survives the grouping by subject (alaorneto/skeleton#1316, core 0.26.1).
     assert _app_order(rail) == list(MENU_ORDER)
 
     home = html[html.index("</nav>") :]

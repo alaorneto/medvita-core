@@ -77,8 +77,8 @@ def test_the_encounter_list_says_the_appointment_and_the_professional(ready, cha
         .get(reverse("med_records:patient_section", args=(ready.org_a.pk, chart.patient_id)))
         .content.decode()
     )
-    row = html[html.index('id="encounters-heading"') :]
-    row = row[: row.index("</tr>", row.index("<tbody>"))]
+    row = html[html.index('<ol class="records-line') :]
+    row = row[: row.index("</li>")]
     assert f"Consulta {appointment.code} de" in row and ">Dra. Ana<" in row
 
 
