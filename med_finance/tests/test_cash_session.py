@@ -1,5 +1,8 @@
 """Cash sessions: opening, supplies and withdrawals posted to the ledger, closing with the difference."""
 
+from datetime import UTC, datetime, time, timedelta
+from unittest import mock
+
 import pytest
 
 from skeleton.contrib.ledger.service_api import LedgerService
@@ -28,6 +31,26 @@ def move(ready, session, kind, amount, key, user=None):
         return service().add_movement(
             actor=actor, session_id=session.sysid, kind=kind, amount=amount, reason="Troco", idempotency_key=key
         )
+
+
+def test_a_movement_is_posted_on_the_clinic_day(ready, subtests):
+    """22:30 in São Paulo is 01:30 UTC of the next day: the entry takes the clinic's day, not the UTC one (#341)."""
+    session = open_session(ready)
+    today = ready.today()
+    moments = {
+        "22:30 in the clinic, the next day in UTC": datetime.combine(
+            today + timedelta(days=1), time(1, 30), tzinfo=UTC
+        ),
+        "noon in the clinic": datetime.combine(today, time(15), tzinfo=UTC),
+    }
+    for name, moment in moments.items():
+        with mock.patch("django.utils.timezone.now", return_value=moment):
+            movement = move(ready, session, "supply", 100, name)
+        with ready.as_user(ready.a.admin) as actor:
+            entries = service().ledger_entries(actor=actor, start=today, end=today + timedelta(days=1))
+        (entry,) = (item for item in entries.items if item.source_id == movement.sysid)
+        with subtests.test(name):
+            assert entry.date == today
 
 
 def test_open_move_and_close(ready, subtests):

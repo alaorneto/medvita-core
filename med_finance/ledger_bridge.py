@@ -223,13 +223,14 @@ def reverse_settlement(actor: Any, *, title_id: UUID, settlement_id: UUID, on: d
     )
 
 
-def post_movement(actor: Any, *, movement: Any, desk: Any, idempotency_key: str) -> UUID:
+def post_movement(actor: Any, *, movement: Any, desk: Any, on: date, idempotency_key: str) -> UUID:
+    """Post a supply or a withdrawal on ``on``, the day of the movement on the clinic's clock (#341)."""
     rule = "med_finance.cash_supply" if movement.kind == "supply" else "med_finance.cash_withdrawal"
     entry = _ledger().post(
         actor=actor,
         rule=rule,
         amounts={"amount": movement.amount},
-        date=movement.at.date(),
+        date=on,
         description=movement.reason[:200],
         source_id=movement.pk,
         idempotency_key=idempotency_key,
