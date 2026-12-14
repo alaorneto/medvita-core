@@ -255,6 +255,10 @@ def pages(clinic):
         )
         (archive,) = records.archives(actor=doctor)
         (marker, *_rest) = records.lab_markers(actor=doctor, archive_id=archive.sysid, query="glucose fasting")
+        basic = next(
+            item for item in records.report_templates(actor=doctor, archive_id=archive.sysid) if item.source == "app"
+        )
+        report = records.draft_report(actor=doctor, chart_id=chart.sysid, template_ref=basic.ref, idempotency_key="l")
         records.set_lab_result(
             actor=doctor,
             result_set_id=results.header.sysid,
@@ -271,6 +275,7 @@ def pages(clinic):
         (doctor, reverse("med_records:document_edit", args=(org, document.header.sysid))),
         (doctor, reverse("med_records:lab_order_edit", args=(org, order.header.sysid))),
         (doctor, reverse("med_records:lab_results_edit", args=(org, results.header.sysid))),
+        (doctor, reverse("med_records:report_edit", args=(org, report.header.sysid))),
         (doctor, reverse("med_records:patient_section", args=(org, patient.sysid))),
         # The records' pages of one form each (#240): what the chart's header and the settings open.
         *(

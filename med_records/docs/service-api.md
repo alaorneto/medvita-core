@@ -1419,6 +1419,21 @@ What the records app is to a person (#218), for the menu and the entry page only
 | `manages` | `bool` |
 | `configured` | `bool` |
 
+### `ReportFieldInfo`
+
+A typed value of an app's report template (#358): the ``SectionField`` with its labels as text.
+
+| Campo | Tipo |
+|---|---|
+| `name` | `str` |
+| `label` | `str` |
+| `kind` | `str` |
+| `required` | `bool` |
+| `unit` | `str` |
+| `min` | `str` |
+| `max` | `str` |
+| `choices` | `tuple[tuple[str, str], ...]` |
+
 ### `ReportHeader`
 
 An exam report without its sections nor values (#359): what lists show.
@@ -1458,8 +1473,8 @@ One exam report with its content (#359); reading it is recorded in the trail.
 | `order_code` | `str` |
 | `template_ref` | `str` |
 | `template_version` | `int` |
-| `fields` | `tuple[SectionField, ...]` |
-| `values` | `tuple[tuple[str, Any], ...]` |
+| `fields` | `tuple[ReportFieldInfo, ...]` |
+| `values` | `tuple[tuple[str, str], ...]` |
 | `phrases` | `tuple[str, ...]` |
 | `required_sections` | `tuple[str, ...]` |
 | `writable` | `bool` |
@@ -1512,7 +1527,7 @@ A report template the editor offers (#358): one of the clinic or one an app ship
 | `version` | `int` |
 | `source` | `str` |
 | `sections` | `tuple[tuple[str, str, str], ...]` |
-| `fields` | `tuple[SectionField, ...]` |
+| `fields` | `tuple[ReportFieldInfo, ...]` |
 | `exam_codes` | `tuple[str, ...]` |
 | `phrases` | `tuple[str, ...]` |
 | `is_active` | `bool` |

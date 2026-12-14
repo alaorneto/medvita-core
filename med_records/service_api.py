@@ -151,6 +151,7 @@ __all__ = [
     "ReportSection",
     "ReportTemplate",
     "register_report_template",
+    "ReportFieldInfo",
     "ReportTemplateInfo",
     "ReportHeader",
     "ReportInfo",
@@ -2641,6 +2642,36 @@ def _range_photo(row: Any) -> dict[str, str]:
 
 
 @dataclass(frozen=True, slots=True)
+class ReportFieldInfo:
+    """A typed value of an app's report template (#358): the ``SectionField`` with its labels as text.
+
+    ``min`` and ``max`` are canonical decimal text (dot), empty without a limit.
+    """
+
+    name: str
+    label: str
+    kind: str
+    required: bool
+    unit: str
+    min: str
+    max: str
+    choices: tuple[tuple[str, str], ...]
+
+
+def report_field_info(field: SectionField) -> ReportFieldInfo:
+    return ReportFieldInfo(
+        field.name,
+        str(field.label),
+        field.kind,
+        field.required,
+        field.unit,
+        "" if field.min is None else str(Decimal(str(field.min))),
+        "" if field.max is None else str(Decimal(str(field.max))),
+        tuple((code, str(label)) for code, label in field.choices),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class ReportTemplateInfo:
     """A report template the editor offers (#358): one of the clinic or one an app ships.
 
@@ -2656,7 +2687,7 @@ class ReportTemplateInfo:
     version: int
     source: str
     sections: tuple[tuple[str, str, str], ...]
-    fields: tuple[SectionField, ...]
+    fields: tuple[ReportFieldInfo, ...]
     exam_codes: tuple[str, ...]
     phrases: tuple[str, ...]
     is_active: bool
@@ -2702,7 +2733,7 @@ class ReportInfo:
 
     ``sections`` and ``data`` are ``(name, label, text)`` as the reading shows them. For the editor
     of its author's draft, ``fields`` and ``values`` (``(name, value)``, the value as stored:
-    text, ISO date, decimal in text) give the structured values, ``phrases`` the ready sentences
+    text, ISO date, canonical decimal, "1" for yes) give the structured values, ``phrases`` the ready sentences
     and ``required_sections`` what must be filled to issue. ``attachments`` are the chart's images
     linked to the report. ``can_rectify`` says whether the actor may open its correction (#361).
     """
@@ -2717,8 +2748,8 @@ class ReportInfo:
     order_code: str
     template_ref: str
     template_version: int
-    fields: tuple[SectionField, ...]
-    values: tuple[tuple[str, Any], ...]
+    fields: tuple[ReportFieldInfo, ...]
+    values: tuple[tuple[str, str], ...]
     phrases: tuple[str, ...]
     required_sections: tuple[str, ...]
     writable: bool
@@ -2879,7 +2910,7 @@ def _app_template_info(template: Any) -> ReportTemplateInfo:
         version=template.version,
         source="app",
         sections=tuple((item.name, str(item.label), str(item.default_text)) for item in template.sections),
-        fields=template.fields,
+        fields=tuple(report_field_info(field) for field in template.fields),
         exam_codes=template.exam_codes,
         phrases=tuple(str(item) for item in template.phrases),
         is_active=True,
@@ -2925,7 +2956,7 @@ def _report_info(actor: Any, report: ExamReport) -> ReportInfo:
     writable_archives = _writable_ids(actor, Archive)
     draft = report.status == ExamReport.Status.DRAFT
     writable = draft and report.author_id == actor.pk and report.chart.archive_id in writable_archives
-    fields: tuple[Any, ...] = ()
+    fields: tuple[ReportFieldInfo, ...] = ()
     phrases: tuple[str, ...] = ()
     required: tuple[str, ...] = ("conclusion",) if report.template_ref.startswith(ARCHIVE_PREFIX) else ()
     if report.template_ref.startswith(ARCHIVE_PREFIX):
@@ -2939,7 +2970,7 @@ def _report_info(actor: Any, report: ExamReport) -> ReportInfo:
     else:
         template = REPORT_TEMPLATES.get(report.template_ref, report.template_version)
         if template is not None:
-            fields = template.fields
+            fields = tuple(report_field_info(field) for field in template.fields)
             phrases = tuple(str(item) for item in template.phrases)
             required = tuple(item.name for item in template.sections if item.required)
     attachments: tuple[AttachmentInfo, ...] = ()
@@ -2977,7 +3008,7 @@ def _report_info(actor: Any, report: ExamReport) -> ReportInfo:
         report.template_ref,
         report.template_version,
         fields if writable else (),
-        tuple((item["name"], item.get("raw")) for item in report.data) if writable else (),
+        tuple((item["name"], _raw_text(item.get("raw"))) for item in report.data) if writable else (),
         phrases if writable else (),
         required,
         writable,
@@ -3034,6 +3065,13 @@ def _report_values(fields: tuple[Any, ...], values: object) -> list[dict[str, An
             raise InvalidInput({field.name: [problem]})
         stored.append({"name": field.name, "label": str(field.label), "value": field_value(field, value), "raw": raw})
     return stored
+
+
+def _raw_text(raw: object) -> str:
+    """A stored value of the draft as the editor takes it back: text, canonical number, ISO date, "1" for yes."""
+    if isinstance(raw, bool):
+        return "1" if raw else ""
+    return "" if raw is None else str(raw)
 
 
 def _exam_names(codes: tuple[str, ...]) -> dict[str, str]:

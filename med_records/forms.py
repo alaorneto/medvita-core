@@ -942,6 +942,17 @@ class NewReportForm(forms.Form):
 REPORT_IMAGE_TYPES = ("image/jpeg", "image/png")
 
 
+def _limits(field: Any) -> Any:
+    """A report field (``ReportFieldInfo``, limits as text) with the numeric limits the section controls take."""
+    from dataclasses import replace
+
+    return replace(
+        field,
+        min=float(field.min) if field.min else None,
+        max=float(field.max) if field.max else None,
+    )
+
+
 class ReportForm(PrivateForm):
     """The draft of a report (#359): the exam, the template's values, one text per section and the images.
 
@@ -957,12 +968,14 @@ class ReportForm(PrivateForm):
         self.initial.setdefault("exam_name", info.header.exam_name)
         for field in info.fields:
             name = f"v_{field.name}"
-            self.fields[name] = _field(field)
+            self.fields[name] = _field(_limits(field))
             value = raw.get(field.name)
-            if field.kind == "decimal" and value is not None:
-                value = str(value).replace(".", ",")
+            if field.kind == "decimal" and value:
+                value = value.replace(".", ",")
             elif field.kind == "date" and value:
                 value = date.fromisoformat(value)
+            elif field.kind == "boolean":
+                value = value == "1"
             self.initial.setdefault(name, value)
         required = set(info.required_sections)
         for name, label, text in info.sections:
