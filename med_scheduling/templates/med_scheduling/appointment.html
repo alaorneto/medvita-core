@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format skeleton_slots med_scheduling_labels med_icons %}{% block title %}{{ row.code }} · {% translate "Consulta" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format skeleton_markdown skeleton_slots med_scheduling_labels med_icons %}{% block title %}{{ row.code }} · {% translate "Consulta" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_scheduling/med_scheduling.css' %}"><script src="{% static 'med_scheduling/med_scheduling.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow"><a href="{% url 'med_scheduling:day' organization_id %}?date={{ queue_day }}">{% translate "Agenda" %}</a> · {{ row.code }}</p>
@@ -23,7 +23,7 @@
   <div class="field field-span-4"><dt>{% translate "Modalidade" %}</dt><dd>{{ row.modality|scheduling_label:"modality" }}</dd></div>
   <div class="field field-span-4"><dt>{% translate "Pagamento" %}</dt><dd>{% if coverage %}{{ coverage }}{% else %}{{ row.payment_kind|scheduling_label:"payment_kind" }}{% endif %}</dd></div>
   <div class="field field-span-4"><dt>{% translate "Prioridade" %}</dt><dd>{% if detail.is_priority %}{{ "warning"|scheduling_marker|marker:_("Prioritário") }} {% translate "Atendimento prioritário (Lei&nbsp;10.048)" %}{% else %}{% translate "Sem prioridade" %}{% endif %}</dd></div>
-  <div class="field field-span-12"><dt>{% translate "Observação da recepção" %}</dt><dd class="whitespace-pre-line">{{ detail.notes|default:"—" }}</dd></div>
+  <div class="field field-span-12"><dt>{% translate "Observação da recepção" %}</dt><dd>{% if detail.notes %}{{ detail.notes|markdown:"emphasis,lists" }}{% else %}—{% endif %}</dd></div>
 </dl></section>
 </div>
 <dl class="meta-list mb-6">

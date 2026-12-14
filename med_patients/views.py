@@ -22,12 +22,14 @@ from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, linebreaks
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext, gettext_noop
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework.response import Response
 
 from skeleton.api.openapi import Operation, results
 from skeleton.api.views import request_fields
+from skeleton.common.markdown import MarkdownTooLong, render_html
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
 
@@ -479,11 +481,26 @@ def _link(scheme: str, value: str, text: str) -> Any:
     return format_html('<a href="{}:{}">{}</a>', scheme, value, text) if value else ""
 
 
+def _note_html(text: str) -> str:
+    """An administrative note as the core renders Markdown (#375): only the editor's features, HTML escaped.
+
+    The same output as ``{{ text|markdown:"emphasis,lists" }}``; a note stored before a limit existed is shown as
+    escaped text with its line breaks.
+    """
+    if not text:
+        return ""
+    try:
+        html = render_html(text, features=patient_forms.NOTE_FEATURES)
+    except MarkdownTooLong:
+        html = linebreaks(text)
+    return mark_safe(f'<div class="markdown">{html}</div>')  # noqa: S308 - render_html escapes the text
+
+
 def patient_reading(patient: Any) -> tuple[Any, dict[str, Any]]:
     """The registration read on the grid it is edited on (#162): the edit form filled with the patient.
 
     The values the form would show raw come formatted: CPF and CEP with their punctuation, the phones
-    and the e-mail as links, the notes with their line breaks. Empty reads "—" (the core's value grid).
+    and the e-mail as links, the notes formatted as their editor wrote them (#375). Empty reads "—" (the core's value grid).
     """
     from .templatetags.med_patients_labels import _postal_code, patient_cpf, patient_phone
 
@@ -495,7 +512,7 @@ def patient_reading(patient: Any) -> tuple[Any, dict[str, Any]]:
         "phone": _link("tel", patient.phone, patient_phone(patient.phone)),
         "phone_secondary": _link("tel", patient.phone_secondary, patient_phone(patient.phone_secondary)),
         "email": _link("mailto", patient.email, patient.email),
-        "notes": linebreaks(patient.notes) if patient.notes else "",
+        "notes": _note_html(patient.notes),
     }
     return form, values
 

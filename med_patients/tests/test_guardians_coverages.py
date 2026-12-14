@@ -253,6 +253,18 @@ def test_a_guardian_is_edited(ready):
     assert (saved.name, saved.is_legal_representative, saved.sysid) == ("Maria Mãe", True, row.sysid)
 
 
+def test_the_guardian_note_is_read_formatted_and_escaped(ready):
+    """#375: the note is Markdown from the core's editor; the page renders it on the server, escaping HTML."""
+    patient = new_patient(ready)
+    note = "**Ligar** depois das 18h\nfalar com a filha\n\n- celular\n- fixo\n\n<script>alert(1)</script>"
+    with ready.as_user(ready.a.reception) as actor:
+        service().add_guardian(actor=actor, patient_id=patient.sysid, data=GuardianInput(name="Mae", notes=note))
+    page = _client(ready.a.reception).get(_url(ready, "guardians", patient.sysid)).content.decode()
+    assert "<strong>Ligar</strong> depois das 18h<br>" in page
+    assert "<li>celular</li>" in page
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+
+
 def test_the_edits_refuse_a_stale_revision(ready, subtests):
     patient = new_patient(ready)
     row = _coverage(ready, patient)
