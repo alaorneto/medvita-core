@@ -61,25 +61,36 @@ def write_access(
     target_app: str = "",
     via: str = "",
 ) -> None:
-    """Write the row of a read, once per person, action, target and origin within ``DEDUPLICATION``."""
+    """Write the row of a read, once per person, action, target and origin within ``DEDUPLICATION``.
+
+    The lines of the chart already written by this person from this origin in the window are read
+    once per request (#364): a patient page records the chart, its lists and the reads of other
+    apps, each one a check of its own before. After a record write the core's ``request_memo``
+    keeps nothing, so a line this request wrote is always seen by the next check.
+    """
+    from skeleton.service_api import request_memo
     from skeleton.tenancy.context import current_context
 
     from .models import AccessLog
 
     now = timezone.now()
     origin, client_id = request_origin(current_context().source or "")
-    recent = AccessLog.objects.filter(
-        chart_id=chart.pk,
-        actor_id=actor.pk,
-        action=action,
-        target_app=target_app,
-        target_table=target_table,
-        target_id=target_id,
-        origin=origin,
-        client_id=client_id,
-        at__gte=now - DEDUPLICATION,
+
+    def written() -> frozenset[tuple[Any, ...]]:
+        rows = AccessLog.objects.filter(
+            chart_id=chart.pk,
+            actor_id=actor.pk,
+            origin=origin,
+            client_id=client_id,
+            at__gte=now - DEDUPLICATION,
+        )
+        return frozenset(rows.values_list("action", "target_app", "target_table", "target_id"))
+
+    recent = request_memo(
+        "med_records.recent_reads", (chart.pk, getattr(actor, "pk", None), origin, client_id), written
     )
-    if recent.exists():
+    # Text, not the enum member of a caller: a member hashes by its name, never equal to the column's value.
+    if (str(action), str(target_app), str(target_table), target_id) in recent:
         return
     AccessLog(
         organization_id=chart.organization_id,

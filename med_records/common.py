@@ -161,6 +161,38 @@ def row(actor: Any, model: type, row_id: object, *, field: str, write: bool, loc
     return found
 
 
+def readable_row(actor: Any, model: type, row_id: object, *, field: str) -> Any:
+    """``row`` for reading, read once per request (#364): the same row, built again for each caller.
+
+    A patient page asks for the same chart from the header, each list of the tab and each app that
+    records a read: one query each. The values of the authorized row are kept by the core's
+    ``request_memo`` (never the model itself) and every call gets its own instance of them, so no
+    caller sees another's changes. ``NotFound`` when unreadable is not kept. Only for reading: a
+    write reads the row again through ``row(..., write=True)``, and after any record write the
+    request reads it again too.
+    """
+    pk = as_uuid(row_id, field=field)
+    names = tuple(item.attname for item in model._meta.concrete_fields)
+
+    def load() -> tuple[str, tuple[Any, ...]]:
+        rows = authorized(model, user=actor, action="read")
+        found = rows.filter(pk=pk).values_list(*names).first()
+        if found is None:
+            raise NotFound()
+        return rows.db, tuple(found)
+
+    using, values = request_memo("med_records.readable_row", (model._meta.label_lower, pk), load)
+    return model.from_db(using, list(names), list(values))
+
+
+def keep_readable_rows(model: type, rows: Any) -> None:
+    """Keep ``rows``, already read through ``authorized(..., action="read")``, for ``readable_row`` (#364)."""
+    names = tuple(item.attname for item in model._meta.concrete_fields)
+    for item in rows:
+        values = (item._state.db, tuple(getattr(item, name) for name in names))
+        request_memo("med_records.readable_row", (model._meta.label_lower, item.pk), lambda values=values: values)
+
+
 def changes_dict(changes: object) -> dict[str, Any]:
     if not isinstance(changes, tuple) or not all(isinstance(item, tuple) and len(item) == 2 for item in changes):
         raise InvalidInput({"changes": [gettext("Use pares (campo, valor).")]})
