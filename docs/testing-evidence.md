@@ -367,3 +367,14 @@ Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; 
 - `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; as telas no navegador com o núcleo publicado (conferidas antes com o núcleo em preparação).
+
+## Núcleo v0.28.0 (2026-12-14, #368)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.28.0 instalado das rodas anexadas à release (`django_skeleton-0.28.0` e `skeleton_protocol-0.20.0`), PostgreSQL descartável do `dev_postgres.py`, variáveis do `tools/devenv.py`; branch do #368 sobre a `main` em `ef59feb`.
+
+- `python tools/system_checks.py` → 0 mensagens.
+- `python -m pytest -q -n 6 --dist loadfile --deselect tests/test_page_budget.py` → 2313 passed, 1306 subtests, nenhuma falha (44 min).
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 passed, 227 páginas; duas medianas acima de 240 ms e abaixo dos 300 ms: o caixa do financeiro (`med_finance:desk`) pela recepção (285,7 ms) e pelo financeiro (278,6 ms).
+- `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; as telas no navegador.
