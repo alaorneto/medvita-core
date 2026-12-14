@@ -309,6 +309,7 @@ RecordsService().record_read(
 - O add-on autoriza a própria leitura e chama em seguida. O método autoriza pela leitura do prontuário (`NotFound` para prontuário ilegível, sem gravar), não devolve conteúdo e não lê nada do add-on.
 - `target_app` é conferida pela pilha de chamadas: só a própria app, ativa (`Forbidden("foreign_app")`, `Unavailable`). `target_table` é tabela dela com `TableSpec`; `action` é `read`, `print` ou `export`; `via` é um código interno curto, sem dado pessoal.
 - O prontuário vem do sujeito do encaixe (`chart_id` nos do prontuário) ou de `RecordsService().charts_for_patient(actor=..., patient_id=...)`. A trilha mostra o nome da app e o rótulo da tabela, com a mesma janela de 5 minutos das leituras do prontuário.
+- `charts_for_patient`, `chart` e a conferência da trilha em `record_read` são lidos uma vez por requisição ([#364](https://github.com/alaorneto/medvita-core/issues/364)): a contribuição de um add-on pede o prontuário que a página já leu sem pagar outra consulta, e vários `record_read` do mesmo prontuário custam a leitura dele e a das linhas recentes, uma vez. Não guarde `ChartInfo` por conta própria além da requisição.
 
 É contrato de todo add-on que lê conteúdo clínico: a trilha só cobre o que ele grava. `ExampleService.read_note`, em `tests/apps/med_example/service_api.py`, é o exemplo; a referência completa está em [`med_records/docs/service-api.md`](../med_records/docs/service-api.md#pontos-de-extensão).
 

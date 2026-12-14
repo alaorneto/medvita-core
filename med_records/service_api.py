@@ -1347,8 +1347,13 @@ def _trail_archive_ids(actor: Any) -> set[UUID]:
     The owner of an archive (a personal one) and who manages its access (an administrator) read the
     trail; it narrows the clinical reading of the archive, never widens it (#218): an owner who lost
     the reading of its archive, or an administrator who reads no clinical content of it, reads no
-    trail either.
+    trail either. Read once per request (#364).
     """
+    key = getattr(actor, "pk", None)
+    return set(request_memo("med_records.trail_archive_ids", key, lambda: frozenset(_load_trail_archive_ids(actor))))
+
+
+def _load_trail_archive_ids(actor: Any) -> set[UUID]:
     from django.core.exceptions import PermissionDenied
 
     clinical = _clinical_ids(actor)
@@ -1412,7 +1417,10 @@ def _default_writable_archive(actor: Any) -> Archive:
 
 
 def _chart(actor: Any, chart_id: object, *, write: bool = False) -> PatientChart:
-    return common.row(actor, PatientChart, chart_id, field="chart_id", write=write)
+    if write:
+        return common.row(actor, PatientChart, chart_id, field="chart_id", write=True)
+    # Read once per request (#364): a patient page asks for the same chart a dozen times.
+    return common.readable_row(actor, PatientChart, chart_id, field="chart_id")
 
 
 def _readable_patient(actor: Any, patient_id: object) -> Any:
@@ -2868,16 +2876,26 @@ class RecordsService(ServiceAPI):
         Cada um diz se o ator lê a trilha dele (``can_read_access_log``, #202).
         Autorização: leitura de cada arquivo; o paciente não é conferido (sem arquivo legível, vazio).
         Erros: InvalidInput para identificador inválido.
-        Efeitos: nenhum.
+        Efeitos: nenhum. Lido uma vez por requisição (#364): a aba e as contribuições das apps
+        perguntam de novo.
         """
 
         pk = as_uuid(patient_id, field="patient_id")
-        rows = common.authorized(PatientChart, user=actor, action="read").filter(patient_id=pk)
-        writable, trails = _writable_ids(actor, Archive), _trail_archive_ids(actor)
-        return tuple(
-            chart_info(row, writable=row.archive_id in writable, can_read_access_log=row.archive_id in trails)
-            for row in rows.order_by("opened_at")[:50]
-        )
+
+        def load() -> tuple[ChartInfo, ...]:
+            rows = list(
+                common.authorized(PatientChart, user=actor, action="read")
+                .filter(patient_id=pk)
+                .order_by("opened_at")[:50]
+            )
+            common.keep_readable_rows(PatientChart, rows)  # The tab reads each of them again by its id.
+            writable, trails = _writable_ids(actor, Archive), _trail_archive_ids(actor)
+            return tuple(
+                chart_info(row, writable=row.archive_id in writable, can_read_access_log=row.archive_id in trails)
+                for row in rows
+            )
+
+        return request_memo("med_records.charts_for_patient", pk, load)
 
     @service_method(read_only=True, since="0.12.0")
     def charted_patients(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[UUID, ...]:
@@ -5320,7 +5338,9 @@ class RecordsService(ServiceAPI):
         tabela da ``target_app`` com TableSpec, ``action`` fora de ``read``, ``print`` e ``export``,
         ``target_id`` inválido e ``via`` fora do formato de código interno (até 80 caracteres).
         Efeitos: grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora);
-        a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só.
+        a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só. O prontuário e as
+        linhas recentes dele são lidos uma vez por requisição (#364): vários registros do mesmo
+        prontuário numa página custam essas duas leituras.
         """
         from skeleton.service_api.applications import ApplicationService
 

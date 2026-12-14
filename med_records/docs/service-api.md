@@ -150,7 +150,7 @@ The charts of a patient in the archives the actor reads.
 
 - **Autorização:** leitura de cada arquivo; o paciente não é conferido (sem arquivo legível, vazio).
 - **Erros:** InvalidInput para identificador inválido.
-- **Efeitos:** nenhum.
+- **Efeitos:** nenhum. Lido uma vez por requisição (#364): a aba e as contribuições das apps perguntam de novo.
 
 #### `confirm_lab_results(*, actor, result_set_id, expected_revision) -> LabResultSetInfo`
 
@@ -478,7 +478,7 @@ Record in the chart's read trail a read of clinical content of the calling app (
 
 - **Autorização:** leitura do arquivo do prontuário; ``target_app`` é a app do código que chama (pela pilha, como os registries), nunca o próprio prontuário, e está ativa na organização.
 - **Erros:** NotFound para prontuário ilegível; Forbidden("foreign_app") para ``target_app`` que não é a app que chama; Unavailable para ``target_app`` inativa; InvalidInput para ``target_table`` que não é tabela da ``target_app`` com TableSpec, ``action`` fora de ``read``, ``print`` e ``export``, ``target_id`` inválido e ``via`` fora do formato de código interno (até 80 caracteres).
-- **Efeitos:** grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora); a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só.
+- **Efeitos:** grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora); a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só. O prontuário e as linhas recentes dele são lidos uma vez por requisição (#364): vários registros do mesmo prontuário numa página custam essas duas leituras.
 
 #### `remove_consumption(*, actor, encounter_id, consumption_id, expected_revision) -> EncounterInfo`
 
