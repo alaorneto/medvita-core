@@ -104,7 +104,7 @@ Valores sempre em inteiros de centavos.
 
 ### Dados fiscais do pagamento
 
-O financeiro não emite documento fiscal: as apps de Receita Saúde (Medvita Pro) e de NFS-e (Medvita Business) partem de `payment_registered`, cujo payload só tem identificadores, e leem o resto por `fiscal_data(payment_id=...)`, com o recibo emitido ou não.
+O financeiro não emite documento fiscal: as apps de Receita Saúde e de NFS-e (Medvita Business) partem de `payment_registered`, cujo payload só tem identificadores, e leem o resto por `fiscal_data(payment_id=...)`, com o recibo emitido ou não.
 
 - **Emitente fiscal do caixa.** `fiscal_issuer` diz quem emite: o consultório (`practice`, o padrão: razão social, ou o nome, e o CPF ou CNPJ do consultório) ou o profissional da consulta (`professional`, para o médico autônomo que recebe direto dentro de uma clínica: nome e CPF dele). Com `professional`, uma conta sem consulta, ou cujo profissional não tem CPF, volta ao consultório; `issuer_kind` diz qual valeu. `set_fiscal_issuer` muda a configuração com CAS, para quem altera o caixa; nada já emitido muda.
 - **O que sai.** Valor, data, forma e parcelas do pagamento; emitente; profissional (nome, conselho, CPF); pagador (o da conta ou, sem ele, o paciente, com nome civil e CPF); beneficiário (o paciente atendido); descrição dos itens; o número do recibo vivo, quando há; e a situação do pagamento: um pagamento estornado continua respondendo, marcado `reversed`, para que o documento já emitido seja cancelado.

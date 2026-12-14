@@ -1,6 +1,6 @@
 # Pontos de extensão
 
-Guia de quem escreve um add-on da suíte (um pacote Pro ou Business, uma especialidade como nutrição, laudos, lembretes): onde pôr informação nas telas das quatro apps, como contribuir para elas sem depender da app dona, como somar permissões aos perfis da clínica e onde aparecem as configurações. Nada aqui exige mudar `med_patients`, `med_scheduling`, `med_records` ou `med_finance`. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md) da raiz; o desenho das apps, em [arquitetura](architecture.md).
+Guia de quem escreve um add-on da suíte (o Medvita Business, uma especialidade como nutrição, laudos, lembretes): onde pôr informação nas telas das quatro apps, como contribuir para elas sem depender da app dona, como somar permissões aos perfis da clínica e onde aparecem as configurações. Nada aqui exige mudar `med_patients`, `med_scheduling`, `med_records` ou `med_finance`. As regras gerais (importar só o `service_api` de outra app, dados pessoais e de saúde fora de URL, log e evento) estão no [`AGENTS.md`](../AGENTS.md) da raiz; o desenho das apps, em [arquitetura](architecture.md).
 
 | Mecanismo | Para quê | A app dona vai em `dependencies`? |
 |---|---|---|
