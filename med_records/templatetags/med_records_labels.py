@@ -22,6 +22,40 @@ from ..models import (
 
 register = template.Library()
 
+
+@register.filter
+def records_when(value: object) -> str:
+    """The "Quando" of a record of the chart's trail (#376), in a <time>: the day ("14 dez") over the hour ("09:40").
+
+    An instant is read on the active clock (the clinic's, on every records page) and has the day and the hour;
+    a date (the collection of results) has only the day. Empty for none: a draft document has no moment yet.
+    """
+    from datetime import date, datetime
+
+    from django.utils import timezone
+    from django.utils.dateformat import format as date_format
+    from django.utils.html import format_html
+
+    if not isinstance(value, date):
+        return ""
+    if isinstance(value, datetime):
+        local = timezone.localtime(value) if timezone.is_aware(value) else value
+        return format_html(
+            '<time class="records-when" datetime="{}"><span class="records-when-day">{}</span> '
+            '<span class="records-when-time">{}</span></time>',
+            local.isoformat(timespec="seconds"),
+            date_format(local, "j b"),
+            date_format(local, "H:i"),
+        )
+    day = timezone.localtime(value) if isinstance(value, datetime) and timezone.is_aware(value) else value
+    day = day.date() if isinstance(day, datetime) else day
+    return format_html(
+        '<time class="records-when" datetime="{}"><span class="records-when-day">{}</span></time>',
+        day.isoformat(),
+        date_format(day, "j b"),
+    )
+
+
 CHOICES = {
     "allergy_category": Allergy.Category,
     "allergy_severity": Allergy.Severity,

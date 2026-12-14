@@ -50,7 +50,7 @@ def test_every_record_is_a_row_with_its_moment_its_marker_and_its_card(ready, ch
     encounter_row = found[position[old.header.code]]
     stamp = re.search(r'<time class="records-when" datetime="([^"]+)">', encounter_row).group(1)
     moment = datetime.fromisoformat(stamp)  # On the clinic's clock (São Paulo), the same instant.
-    assert moment == old.header.occurred_at and moment.utcoffset() == timedelta(hours=-3)
+    assert moment == old.header.occurred_at.replace(microsecond=0) and moment.utcoffset() == timedelta(hours=-3)
     assert f">{moment:%H:%M}</span></time>" in encounter_row
     results_row = found[position[results.header.code]]
     assert f'datetime="{three_days_ago.isoformat()}"' in results_row and "records-when-time" not in results_row
@@ -88,10 +88,8 @@ def test_the_later_pages_have_no_newest_marker(ready, chart):  # noqa: F811
 
 def test_the_moment_reads_day_and_hour_or_only_the_day():
     at = timezone.make_aware(datetime(2026, 12, 14, 9, 40))
-    html = render_to_string("med_records/_timeline_when.html", {"entry": SimpleNamespace(at=at, date_only=False)})
+    html = render_to_string("med_records/_timeline_when.html", {"entry": SimpleNamespace(at=at)})
     assert '<span class="records-when-day">14 dez</span> <span class="records-when-time">09:40</span>' in html
-    day = render_to_string(
-        "med_records/_timeline_when.html", {"entry": SimpleNamespace(at=date(2026, 3, 2), date_only=True)}
-    )
+    day = render_to_string("med_records/_timeline_when.html", {"entry": SimpleNamespace(at=date(2026, 3, 2))})
     assert 'datetime="2026-03-02"' in day and "2 mar" in day and "records-when-time" not in day
     assert render_to_string("med_records/_timeline_when.html", {"entry": SimpleNamespace(at=None)}).strip() == ""

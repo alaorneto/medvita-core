@@ -1179,7 +1179,6 @@ def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
                     "kind": "lab_results",
                     "when": _local_moment(item.collected_on),
                     "at": item.collected_on,
-                    "date_only": True,
                     "item": item,
                 }
             )
