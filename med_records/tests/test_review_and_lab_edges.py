@@ -219,8 +219,8 @@ def test_an_issued_order_has_no_discard_and_the_direct_post_is_refused(ready, ch
     discard = url(ready, "lab_order_discard", info.header.sysid)
     assert discard not in client.get(url(ready, "lab_order", info.header.sysid)).content.decode()
     assert client.get(discard).status_code == 404
-    # The core's confirmation describes again on POST (alaorneto/skeleton#1280): the issued order has nothing to discard.
-    assert client.post(discard, {"revision": issued.header.revision}).status_code == 404
+    refused = client.post(discard, {"revision": issued.header.revision})
+    assert refused.status_code == 302 and refused["Location"] == url(ready, "lab_order", info.header.sysid)
     with ready.as_user(ready.a.doctor) as doctor:
         assert service().lab_order(actor=doctor, order_id=info.header.sysid).header.status == "issued"
         with pytest.raises(Conflict) as conflict:

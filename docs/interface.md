@@ -1,12 +1,12 @@
 # Interface: navegação, rotina, configuração e formulários
 
-Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo o **sistema de design de `design/`** ([`DESIGN.md`](../DESIGN.md), epic [#317](https://github.com/alaorneto/medvita-core/issues/317), documentação em [#329](https://github.com/alaorneto/medvita-core/issues/329); base em [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/ui-design.md)). As regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, como os três níveis de navegação se estruturam, **quantos** formulários cada página tem e **quanto tempo** ela pode levar para abrir.
+Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo o **sistema de design de `design/`** ([`DESIGN.md`](../DESIGN.md), epic [#317](https://github.com/alaorneto/medvita-core/issues/317), documentação em [#329](https://github.com/alaorneto/medvita-core/issues/329); base em [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.26.0/docs/ui-design.md)). As regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, como os três níveis de navegação se estruturam, **quantos** formulários cada página tem e **quanto tempo** ela pode levar para abrir.
 
 ## 1. Trilho por assunto, três níveis de navegação e configuração
 
 ### Trilho por assunto (nunca por suíte)
 
-O menu lateral agrupa os aplicativos por **assunto de trabalho**, nunca por suíte ou plano (`DESIGN.md`, prancha `E0` e tela `C15`; suporte no núcleo em `alaorneto/skeleton#1276`):
+O menu lateral agrupa os aplicativos por **assunto de trabalho**, nunca por suíte ou plano (`DESIGN.md`, prancha `E0` e tela `C15`). Cada app declara o assunto no campo `subject` da entrada de `runtime.navigation` do manifesto (núcleo 0.26, `alaorneto/skeleton#1276`, #344); o núcleo junta um assunto de uma app só ao grupo vizinho:
 
 - **Atendimento:** Agenda médica, Pacientes, Prontuário, Telemedicina (e o add-on nutricional quando contratado).
 - **Relacionamento:** Mensagens, Portal do paciente (enquanto o Portal não existir/não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens fica em Atendimento).
@@ -57,7 +57,7 @@ Cada app organiza sua configuração pelos conceitos próprios: Agenda médica t
 
 ## 4. Toda tela abre dentro do orçamento de tempo
 
-O orçamento de tempo das páginas do núcleo ([skeleton#1170](https://github.com/alaorneto/skeleton/issues/1170), [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)) vale para as telas das quatro apps, de rotina e de configuração: cada uma responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms). *Tela* é o que a pessoa espera: um `GET` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos (`.ics`, impressão em arquivo) e ações `POST` ficam de fora.
+O orçamento de tempo das páginas do núcleo ([skeleton#1170](https://github.com/alaorneto/skeleton/issues/1170), [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.26.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)) vale para as telas das quatro apps, de rotina e de configuração: cada uma responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms). *Tela* é o que a pessoa espera: um `GET` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos (`.ics`, impressão em arquivo) e ações `POST` ficam de fora.
 
 O que pode passar disso nunca roda na requisição que desenha a tela:
 
