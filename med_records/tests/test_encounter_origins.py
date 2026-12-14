@@ -59,15 +59,22 @@ def attend(ready, chart, appointments):
 
 
 def statements(ready, patient):
-    """The SQL statements of the second opening of the chart's tab (the first warms the caches and the trail)."""
+    """The SQL statements of a warm opening of the chart's tab (the first opening warms the caches and the trail).
+
+    The fewer of two measured openings: a per-process cache of the core with a 60 s life (instance
+    identity, file location) may expire inside one of them on a slow runner, never inside both.
+    """
     client = Client()
     client.force_login(ready.a.doctor)
     path = reverse("med_records:patient_section", args=(ready.org_a.pk, patient.sysid))
     assert client.get(path).status_code == 200
-    with CaptureQueriesContext(connection) as captured:
-        response = client.get(path)
-    assert response.status_code == 200
-    return len(captured.captured_queries), response.content.decode()
+    counts = []
+    for _ in range(2):
+        with CaptureQueriesContext(connection) as captured:
+            response = client.get(path)
+        assert response.status_code == 200
+        counts.append(len(captured.captured_queries))
+    return min(counts), response.content.decode()
 
 
 def test_the_chart_reads_the_appointments_of_its_encounters_at_once(ready):

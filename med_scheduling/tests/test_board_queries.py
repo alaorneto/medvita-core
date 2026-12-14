@@ -25,15 +25,22 @@ def ready(clinic):
 
 
 def statements(ready, name, *args, **query):
-    """The SQL statements of the second opening of a page (the first warms the caches of the process)."""
+    """The SQL statements of a warm opening of a page (the first opening warms the caches of the process).
+
+    The fewer of two measured openings: a per-process cache of the core with a 60 s life (instance
+    identity, file location) may expire inside one of them on a slow runner, never inside both.
+    """
     client = Client()
     client.force_login(ready.a.reception)
     path = reverse(f"med_scheduling:{name}", args=(ready.org_a.pk, *args))
     assert client.get(path, query).status_code == 200
-    with CaptureQueriesContext(connection) as captured:
-        response = client.get(path, query)
-    assert response.status_code == 200
-    return len(captured.captured_queries), response.content.decode()
+    counts = []
+    for _ in range(2):
+        with CaptureQueriesContext(connection) as captured:
+            response = client.get(path, query)
+        assert response.status_code == 200
+        counts.append(len(captured.captured_queries))
+    return min(counts), response.content.decode()
 
 
 def add_schedule(ready, number):
