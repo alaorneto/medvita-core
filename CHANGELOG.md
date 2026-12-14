@@ -2,6 +2,38 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.14.0](https://github.com/alaorneto/medvita-core/compare/v0.13.0...v0.14.0) — 2026-12-14
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** bump the Skeleton core to v0.29.0 (PR [#384](https://github.com/alaorneto/medvita-core/pull/384)) — `!` em 25192a3: bump the Skeleton core to v0.29.0; BREAKING CHANGE em 25192a3: the suite requires the core >=0.29.0,<0.30.0. Instances; `!` em título do PR: bump the Skeleton core to v0.29.0; label `breaking-change`; A suíte passa a exigir o núcleo >=0.29.0,<0.30.0; instâncias na 0.28 sobem núcleo e suíte juntos (Atualizar tudo para 0.29.0). Em 0.x a quebra sobe o minor.
+
+### Funcionalidades
+
+- Cadastrar modelos de laudo por tipo de exame ([#358](https://github.com/alaorneto/medvita-core/issues/358)) — PR [#371](https://github.com/alaorneto/medvita-core/pull/371)
+- Emitir o laudo do exame com selo e PDF ([#359](https://github.com/alaorneto/medvita-core/issues/359)) — PR [#371](https://github.com/alaorneto/medvita-core/pull/371)
+- Acompanhar a fila de laudos pendentes ([#360](https://github.com/alaorneto/medvita-core/issues/360)) — PR [#371](https://github.com/alaorneto/medvita-core/pull/371)
+- Retificar o laudo emitido ([#361](https://github.com/alaorneto/medvita-core/issues/361)) — PR [#371](https://github.com/alaorneto/medvita-core/pull/371)
+- Mostrar o laudo ao paciente e na página do paciente ([#362](https://github.com/alaorneto/medvita-core/issues/362)) — PR [#371](https://github.com/alaorneto/medvita-core/pull/371)
+- **records:** prove the report PDF, read-only access, rectification by another and add-on templates (PR [#382](https://github.com/alaorneto/medvita-core/pull/382)) — parte de [#358](https://github.com/alaorneto/medvita-core/issues/358), [#359](https://github.com/alaorneto/medvita-core/issues/359), [#361](https://github.com/alaorneto/medvita-core/issues/361)
+
+### Melhorias
+
+- Trazer a aba Prontuário a 85 % do orçamento com a suíte sozinha ([#372](https://github.com/alaorneto/medvita-core/issues/372)) — PR [#385](https://github.com/alaorneto/medvita-core/pull/385)
+- Usar o editor Markdown nos demais campos de texto longo da suíte ([#375](https://github.com/alaorneto/medvita-core/issues/375)) — PR [#381](https://github.com/alaorneto/medvita-core/pull/381)
+
+### Correções
+
+- Igualar de novo a altura dos cards lado a lado no Resumo do paciente ([#373](https://github.com/alaorneto/medvita-core/issues/373)) — PR [#374](https://github.com/alaorneto/medvita-core/pull/374)
+
+### Documentação
+
+- Decidir o modelo do laudo de exame e registrar a decisão ([#357](https://github.com/alaorneto/medvita-core/issues/357)) — PR [#371](https://github.com/alaorneto/medvita-core/pull/371)
+
+### Manutenção
+
+- Subir o núcleo para a v0.29.0 ([#383](https://github.com/alaorneto/medvita-core/issues/383)) — PR [#384](https://github.com/alaorneto/medvita-core/pull/384)
+
 ## [0.13.0](https://github.com/alaorneto/medvita-core/compare/v0.12.0...v0.13.0) — 2026-12-14
 
 ### ⚠ Mudanças incompatíveis
