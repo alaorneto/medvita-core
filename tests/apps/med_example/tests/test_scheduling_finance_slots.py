@@ -112,9 +112,12 @@ def route(ready, name, state):
 
 
 def board_row(ready, html, state):
-    """The reception board's row of the appointment in ``state``."""
-    code = ready.appointments[state].code
-    rows = [row for row in re.findall(r"<tr>.*?</tr>", html, re.S) if f">{code}<" in row]
+    """The reception board's row of the appointment in ``state``, found by the link to the appointment.
+
+    Since #319 the row of who arrived shows "Chegou às …" under the name, not the code.
+    """
+    link = reverse("med_scheduling:appointment", args=(ready.org, ready.appointments[state].sysid))
+    rows = [row for row in re.findall(r"<tr>.*?</tr>", html, re.S) if f'href="{link}"' in row]
     assert len(rows) == 1, state
     return rows[0]
 
@@ -178,24 +181,26 @@ def test_the_reception_board_offers_them_from_the_arrival_on(solo, subtests):
     with subtests.test("scheduled: the desk's own steps only"):
         row = board_row(ready, html, "scheduled")
         assert "Atender" not in row and "Receber" not in row and "Registrar chegada" in row
+    with subtests.test("completed: off the board, which shows what still needs the desk (#319)"):
+        link = reverse("med_scheduling:appointment", args=(ready.org, ready.appointments["completed"].sysid))
+        assert f'href="{link}"' not in html
     for state, labels in (
         ("arrived", ("Atender", "Receber", "Ver notas")),
         ("in_progress", ("Atender", "Receber")),
-        ("completed", ("Receber",)),
     ):
         with subtests.test(state=state):
             row = board_row(ready, html, state)
-            code = ready.appointments[state].code
             for label, name in (
                 ("Atender", "med_records:attend"),
                 ("Receber", "med_finance:collect"),
                 ("Ver notas", "med_example:look"),
             ):
+                # The next step in sight, the others in "Mais ações" (#319): each a POST form with CSRF.
                 form = re.compile(
                     rf'<form method="post" action="{re.escape(route(ready, name, state))}">'
                     rf'<input type="hidden" name="csrfmiddlewaretoken"[^>]*>'
-                    rf'<button type="submit" class="btn btn-secondary btn-sm">{label}'
-                    rf'<span class="sr-only"> · consulta {code}</span></button></form>'
+                    rf'<button type="submit" class="[^"]*">(?:<svg.*?</svg>)?{label}',
+                    re.S,
                 )
                 assert bool(form.search(row)) == (label in labels), (state, label)
 
