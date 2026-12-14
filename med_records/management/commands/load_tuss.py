@@ -49,14 +49,16 @@ class Command(BaseCommand):
         # Nothing is ever removed: a lab order keeps the code and the term it was written with.
         with command_context(reason="med_records:load_tuss"), transaction.atomic():
             existing = {row.code: row for row in LabExam.objects.filter(code__in=[code for code, _ in rows])}
+            new = []
             for code, term in rows:
                 search = fold(f"{code} {term}")[:320]
                 row = existing.get(code)
                 if row is None:
-                    LabExam(code=code, term=term, group=code[:5], version=release, search_text=search).save()
-                    created += 1
+                    new.append(LabExam(code=code, term=term, group=code[:5], version=release, search_text=search))
                 elif row.term != term:
                     row.term, row.version, row.search_text = term, release, search
                     row.save(update_fields={"term", "version", "search_text"})
                     updated += 1
+            # New exams go in batches, through the core's bulk_create, which validates each record as save() does.
+            created = len(LabExam.objects.bulk_create(new, batch_size=1000))
         self.stdout.write(f"{created} created, {updated} updated, {len(rows) - created - updated} unchanged.")
