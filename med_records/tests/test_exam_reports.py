@@ -296,6 +296,53 @@ def test_an_app_template_carries_typed_values(ready, chart):
         assert dict((name, value) for name, _label, value in filled.data)["fe"] == "62,5"
 
 
+def test_whom_only_reads_the_archive_reads_the_report_but_writes_none(ready, chart):
+    from skeleton.service_api.access import AccessService
+
+    archive = archive_of(ready)
+    with ready.as_user(ready.a.admin) as admin:
+        AccessService().grant_record_access(
+            actor=admin,
+            table_key="med_records.archive",
+            record_id=archive,
+            action="read",
+            membership_user_id=ready.a.reception.pk,
+        )
+    report = issued_report(ready, chart)
+    open_draft = draft(ready, chart, key="open")
+    with ready.as_user(ready.a.reception) as reader:
+        assert service().report(actor=reader, report_id=report.header.sysid).header.status == "issued"
+        assert not service().report(actor=reader, report_id=report.header.sysid).can_rectify
+        with pytest.raises((Forbidden, NotFound)):
+            service().draft_report(
+                actor=reader, chart_id=chart.sysid, template_ref=BASIC_TEMPLATE.code, idempotency_key="reader"
+            )
+        with pytest.raises((Forbidden, NotFound)):  # It reads the archive but writes nothing in it.
+            service().issue_report(
+                actor=reader, report_id=open_draft.header.sysid, expected_revision=open_draft.header.revision
+            )
+        with pytest.raises((Forbidden, NotFound)):
+            service().rectify_report(
+                actor=reader, report_id=report.header.sysid, reason="Leitura", idempotency_key="reader-r"
+            )
+
+
+def test_another_professional_who_does_not_administer_the_archive_does_not_rectify(ready, chart):
+    other = ready.shared_person("report-colleague", ("professionals",))
+    report = issued_report(ready, chart)
+    with ready.as_user(other, ready.org_a) as colleague:
+        assert service().report(actor=colleague, report_id=report.header.sysid).header.code == report.header.code
+        with pytest.raises(Forbidden):
+            service().rectify_report(
+                actor=colleague, report_id=report.header.sysid, reason="Outro autor", idempotency_key="other"
+            )
+    with ready.as_user(ready.a.admin) as admin:  # Who administers the archive rectifies.
+        correction = service().rectify_report(
+            actor=admin, report_id=report.header.sysid, reason="Correção do arquivo", idempotency_key="admin"
+        )
+    assert correction.replaces_code == report.header.code
+
+
 # ----------------------------------------------------------------------------------- #360: the queue
 
 
@@ -395,6 +442,42 @@ def test_the_pdf_body_escapes_the_report_text():
     body = pdf_markdown(info, "Maria {Laudo}")
     # The sections keep their Markdown; the braces of every text are literal for the core's placeholders.
     assert "{{nome}}" in body and "{{Laudo}}" in body and "{{x}}" in body and "**negrito**" in body
+
+
+def test_the_pdf_of_an_issued_report_is_queued_rendered_and_downloaded(ready, chart):
+    from skeleton.testing.jobs import run_pending_jobs
+
+    report = issued_report(ready, chart)
+    other = issued_report(ready, chart, key="other")
+    open_draft = draft(ready, chart, key="open")
+    with ready.as_user(ready.a.doctor) as doctor:
+        with pytest.raises(Conflict):
+            service().issue_report_pdf(actor=doctor, report_id=open_draft.header.sysid, idempotency_key="draft-pdf")
+        queued = service().issue_report_pdf(actor=doctor, report_id=report.header.sysid, idempotency_key="pdf")
+        again = service().issue_report_pdf(actor=doctor, report_id=report.header.sysid, idempotency_key="pdf")
+        assert again.sysid == queued.sysid, "the same key gives the same document"
+    run_pending_jobs()
+    with ready.as_user(ready.a.doctor) as doctor:
+        (listed,) = service().report_pdfs(actor=doctor, report_id=report.header.sysid)
+        assert listed.sysid == queued.sysid
+        # The core renders with WeasyPrint; without it (a machine or a runner without the engine) the job
+        # fails the document with ``renderer_unavailable`` and there is nothing to download.
+        assert listed.state in ("available", "failed")
+        if listed.state == "available":
+            assert listed.page_count >= 1
+            url = service().report_pdf_url(actor=doctor, report_id=report.header.sysid, pdf_id=listed.sysid)
+            assert url and str(chart.patient_id) not in url and "Maria" not in url
+        else:
+            with pytest.raises(NotFound):
+                service().report_pdf_url(actor=doctor, report_id=report.header.sysid, pdf_id=listed.sysid)
+        with pytest.raises(NotFound):  # A PDF of another report.
+            service().report_pdf_url(actor=doctor, report_id=other.header.sysid, pdf_id=listed.sysid)
+    with ready.as_user(ready.a.reception) as reception:
+        with pytest.raises(NotFound):
+            service().report_pdfs(actor=reception, report_id=report.header.sysid)
+    with ready.as_user(ready.b.doctor, ready.org_b) as stranger:
+        with pytest.raises(NotFound):
+            service().issue_report_pdf(actor=stranger, report_id=report.header.sysid, idempotency_key="b")
 
 
 # ----------------------------------------------------------------------------------- #362: the pages
