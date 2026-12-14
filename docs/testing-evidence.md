@@ -378,3 +378,16 @@ Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; 
 - `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; as telas no navegador.
+
+## Núcleo v0.29.0 (2026-12-14, #383)
+
+**Local.** Linux (container de nuvem, 4 vCPUs), CPython 3.13, núcleo v0.29.0 instalado das rodas anexadas à release por `tools/install_core.sh` (`django_skeleton-0.29.0` e `skeleton_protocol-0.20.0`, conferidas pelo `SHA256SUMS`), PostgreSQL 16 local com `ci_skeleton_test` e um banco por worker; branch do #383 sobre a `main` em `8a92983`.
+
+- `python tools/system_checks.py` → 0 mensagens.
+- `python -m django makemigrations --check --dry-run` → sem mudanças.
+- `python -m pytest -q -n 4 --dist loadfile --deselect tests/test_page_budget.py` → 2362 passed, 1307 subtests, nenhuma falha (13 min 35 s).
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 passed, 233 páginas; nenhuma mediana acima de 80 % dos 300 ms.
+- `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` → sem problemas. `appearance check-package` do tema → pacote válido. `build-suite` com chave descartável, `tools/check_package.py` nos quatro `.skapp` (0 problemas), `validate` de cada `.skapp`, `inspect` do `.sksuite` e `index` + `validate-index` do índice formato 4 → sem erro.
+- `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o índice reassinado sem a suíte no formato 2 (roda no CI do PR); as telas no navegador.
