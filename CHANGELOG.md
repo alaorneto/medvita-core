@@ -2,6 +2,34 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.13.0](https://github.com/alaorneto/medvita-core/compare/v0.12.0...v0.13.0) — 2026-12-14
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** bump the Skeleton core to v0.28.0 (PR [#370](https://github.com/alaorneto/medvita-core/pull/370)) — `!` em 70d4849: bump the Skeleton core to v0.28.0; BREAKING CHANGE em 70d4849: the suite requires core >=0.28.0,<0.29.0. Update the; `!` em título do PR: bump the Skeleton core to v0.28.0; label `breaking-change`; A suíte passa a exigir o núcleo >=0.28.0,<0.29.0 (requisito mínimo elevado); instâncias no núcleo 0.27 sobem núcleo e suíte juntos. Em 0.x a quebra sobe o minor.
+
+### Funcionalidades
+
+- Buscar CID-10 e pedir exames dentro do editor do atendimento ([#352](https://github.com/alaorneto/medvita-core/issues/352)) — PR [#365](https://github.com/alaorneto/medvita-core/pull/365)
+- Mostrar o prontuário do paciente em linha do tempo ([#354](https://github.com/alaorneto/medvita-core/issues/354)) — PR [#365](https://github.com/alaorneto/medvita-core/pull/365)
+- Carregar a CID-10 do DATASUS e os exames da TUSS na instalação ([#353](https://github.com/alaorneto/medvita-core/issues/353)) — PR [#366](https://github.com/alaorneto/medvita-core/pull/366)
+
+### Melhorias
+
+- Usar o editor Markdown e o rótulo Observações nos campos de texto do prontuário ([#348](https://github.com/alaorneto/medvita-core/issues/348)) — PR [#365](https://github.com/alaorneto/medvita-core/pull/365)
+- Mostrar só os campos preenchidos na consulta e na impressão do atendimento ([#349](https://github.com/alaorneto/medvita-core/issues/349)) — PR [#365](https://github.com/alaorneto/medvita-core/pull/365)
+- Pôr máscara e unidade dentro dos campos numéricos ([#350](https://github.com/alaorneto/medvita-core/issues/350)) — PR [#365](https://github.com/alaorneto/medvita-core/pull/365)
+- Buscar com a lupa dentro do campo e resultado ao digitar em toda a suíte ([#351](https://github.com/alaorneto/medvita-core/issues/351)) — PR [#365](https://github.com/alaorneto/medvita-core/pull/365)
+- Reduzir o custo da aba Prontuário e do registro de leituras na trilha ([#364](https://github.com/alaorneto/medvita-core/issues/364)) — PR [#367](https://github.com/alaorneto/medvita-core/pull/367)
+
+### Correções
+
+- Mostrar as listas vazias da recepção como tabelas com a linha vazia do núcleo ([#355](https://github.com/alaorneto/medvita-core/issues/355)) — PR [#363](https://github.com/alaorneto/medvita-core/pull/363)
+
+### Manutenção
+
+- Subir o núcleo para a v0.28.0 ([#368](https://github.com/alaorneto/medvita-core/issues/368)) — PR [#370](https://github.com/alaorneto/medvita-core/pull/370)
+
 ## [0.12.0](https://github.com/alaorneto/medvita-core/compare/v0.11.0...v0.12.0) — 2026-12-14
 
 ### ⚠ Mudanças incompatíveis
