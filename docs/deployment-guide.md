@@ -7,26 +7,26 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 1. Ligue as bibliotecas first-party de que a suíte depende: `SKELETON_BUNDLED_APPS=calendar,ledger`. Elas fornecem tabelas, serviços e telas de configuração em **Configurações → Apps**; não aparecem no menu nem têm disponibilidade ou ativação próprias.
 2. Instale a suíte **Medvita Core** (`io.medvita.core`, com `med_patients`, `med_scheduling`, `med_records` e `med_finance`) de uma só vez pela fonte GitHub do repositório ([abaixo](#instalar-pela-fonte-github)), ou envie o `io.medvita.core-<versão>.sksuite` e os quatro `.skapp` da release na aba "Enviar pacote" de `/platform/updates/apps/` e use os digests juntos em "Instalar" (o plano vira o da suíte). Nos dois casos o agente precisa aprovar o publicador `katua-tech`. A suíte instalada é uma unidade: os quatro membros sobem, atualizam e saem juntos, sempre na mesma versão, e nenhum deles é instalado, atualizado ou retirado sozinho (`suite_member`).
 3. Torne a suíte disponível para a organização da clínica em `/platform/suites/io.medvita.core/availability/` (ou `set_app_availability --suite`): a disponibilidade vale para os quatro membros de uma vez, e a tela de cada membro diz "Definida pela suíte". As bibliotecas `calendar` e `ledger` acompanham automaticamente as apps que dependem delas.
-4. Carregue a tabela CID-10, que o repositório não distribui: baixe a oficial do DATASUS, converta para um CSV `code;description` (uma linha por código, como `J45.0;Asma predominantemente alérgica`) e rode:
+4. As tabelas de referência do prontuário vêm com a instalação (#353): ao migrar, o `med_records` carrega o que ainda falta, a partir da pasta `refdata` da app ([origem, versão e licença](../med_records/refdata/README.md)):
+
+   - a **CID-10** do DATASUS (`cid10_datasus.csv`, categorias e subcategorias);
+   - os **exames laboratoriais da TUSS** (ANS, tabela 22, grupo 4.03, `tuss_22_laboratorio.csv`), que o pedido de exames oferece ao lado dos marcadores e imprime com o código TUSS;
+   - o **catálogo de marcadores** de referência `v1` (`lab_catalog_v1.csv`, #186), com faixas genéricas de adultos, cada uma com a fonte; o laboratório da clínica pode sobrepô-las na página "Catálogo de exames".
+
+   Uma tabela já carregada fica como está: migrar de novo não muda nada. Quem mantém tabelas próprias desliga a carga com `MED_RECORDS_REFERENCE_DATA=off` no ambiente e usa os comandos, que validam o arquivo inteiro antes de gravar, numa transação, e dizem o número da linha de um erro:
 
    ```bash
-   python -m django load_icd10 cid10.csv            # só valida
-   python -m django load_icd10 cid10.csv --confirm  # grava; repetir só atualiza descrições
+   python -m django load_icd10 cid10.csv --confirm                                     # repetir só atualiza descrições
+   python -m django load_tuss tuss.csv --version 202611 --confirm                      # repetir só atualiza termos
+   python -m django load_lab_catalog med_records/refdata/lab_catalog_v1.csv --version v1 --confirm
    ```
+
+   Sem `--confirm`, os comandos só validam. Uma TUSS mais nova se carrega por cima (os pedidos já feitos guardam o código e o termo com que foram escritos); uma correção do catálogo de marcadores é uma versão nova (`--version v2`), que cria linhas novas sem alterar as da anterior. Os arquivos são gerados a partir dos oficiais por `tools/refdata_icd10.py` e `tools/refdata_tuss.py`.
 
    A busca de CID-10 usa texto completo em português e partes de palavras. Para usar o índice trigram nos trechos e tolerar erro de digitação, a extensão `pg_trgm` (o `bootstrap.sql` do núcleo a cria quando o servidor a tem) precisa existir **antes** da migração 0031 do `med_records`, que só cria o índice trigram se a encontrar. Sem ela, a busca continua funcionando, sem tolerância a erro de digitação, e o trecho no meio de uma palavra só é procurado quando a busca indexada não acha nada.
 
-5. Carregue o catálogo de exames de referência (#186), que vem no pacote do prontuário (`med_records/refdata/lab_catalog_v1.csv`; numa instalação pelo pacote, na pasta `refdata` da app instalada). As faixas são valores de referência genéricos de adultos, cada uma com a fonte; o laboratório da clínica pode sobrepô-las na página "Catálogo de exames" ([origem e formato](../med_records/refdata/README.md)):
-
-   ```bash
-   python -m django load_lab_catalog med_records/refdata/lab_catalog_v1.csv --version v1            # só valida
-   python -m django load_lab_catalog med_records/refdata/lab_catalog_v1.csv --version v1 --confirm  # grava
-   ```
-
-   O arquivo inteiro é validado antes de gravar, numa transação, e um erro diz o número da linha. Rodar de novo a mesma versão não muda nada; uma correção é uma versão nova (`--version v2`), que cria linhas novas sem alterar as da anterior (resultados já lançados continuam apontando para elas).
-
-6. Em `/platform/packages/`, crie os pacotes que levam as quatro apps (pacote base e, se quiser, add-ons) e, com a cobrança ligada, dê preço a cada um (seção 4).
-7. Ative a marca Medvita: instalar a suíte não ativa o tema. Em `/platform/appearance/`, na tabela "Temas de apps", pré-visualize o tema "Medvita" (da app Pacientes) e clique em "Ativar". Ele troca as cores nos modos claro e escuro, o logo, o ícone, o nome do produto e o rodapé da instância; a marca própria de cada clínica continua valendo nas telas dela. Pelo console: `python manage.py appearance show` mostra o tema ativo. Uma instância que prefere enviar o pacote encontra o `medvita-theme-<versão>.zip` anexado à release. Desinstalar o `med_patients` tira o tema do catálogo e a instância volta ao tema do núcleo (a prévia de desinstalação avisa).
+5. Em `/platform/packages/`, crie os pacotes que levam as quatro apps (pacote base e, se quiser, add-ons) e, com a cobrança ligada, dê preço a cada um (seção 4).
+6. Ative a marca Medvita: instalar a suíte não ativa o tema. Em `/platform/appearance/`, na tabela "Temas de apps", pré-visualize o tema "Medvita" (da app Pacientes) e clique em "Ativar". Ele troca as cores nos modos claro e escuro, o logo, o ícone, o nome do produto e o rodapé da instância; a marca própria de cada clínica continua valendo nas telas dela. Pelo console: `python manage.py appearance show` mostra o tema ativo. Uma instância que prefere enviar o pacote encontra o `medvita-theme-<versão>.zip` anexado à release. Desinstalar o `med_patients` tira o tema do catálogo e a instância volta ao tema do núcleo (a prévia de desinstalação avisa).
 
 ### Instalar pela fonte GitHub
 

@@ -1,0 +1,1459 @@
+code;term
+40301010;3-metil histidina, pesquisa e/ou dosagem no soro
+40301028;5-nucleotidase - pesquisa e/ou dosagem
+40301036;Acetaminofen - pesquisa e/ou dosagem
+40301044;Acetilcolinesterase, em eritrócitos - pesquisa e/ou dosagem
+40301052;Acetona, pesquisa e/ou dosagem no soro
+40301060;Ácido ascórbico (vitamina C) - pesquisa e/ou dosagem
+40301079;Ácido beta hidroxi butírico - pesquisa e/ou dosagem
+40301087;Ácido fólico, pesquisa e/ou dosagem nos eritrócitos
+40301095;Ácido glioxílico - pesquisa e/ou dosagem
+40301109;Ácido láctico (lactato) - pesquisa e/ou dosagem
+40301117;Ácido orótico - pesquisa e/ou dosagem
+40301125;Ácido oxálico - pesquisa e/ou dosagem
+40301133;Ácido pirúvico - pesquisa e/ou dosagem
+40301141;Ácido siálico - pesquisa e/ou dosagem
+40301150;Ácido úrico - pesquisa e/ou dosagem
+40301168;Ácido valpróico - pesquisa e/ou dosagem
+40301176;Ácidos biliares - pesquisa e/ou dosagem
+40301184;Ácidos graxos livres - pesquisa e/ou dosagem
+40301192;Ácidos orgânicos (perfil quantitativo)
+40301206;Acilcarnitinas (perfil qualitativo)
+40301214;Acilcarnitinas (perfil quantitativo)
+40301222;Albumina - pesquisa e/ou dosagem
+40301230;Aldolase - pesquisa e/ou dosagem
+40301249;Alfa-1-antitripsina, pesquisa e/ou dosagem no soro
+40301257;Alfa-1-glicoproteína ácida - pesquisa e/ou dosagem
+40301265;Alfa-2-macroglobulina - pesquisa e/ou dosagem
+40301273;Alumínio, pesquisa e/ou dosagem no soro
+40301281;Amilase - pesquisa e/ou dosagem
+40301290;Aminoácidos, fracionamento e quantificação
+40301303;Amiodarona - pesquisa e/ou dosagem
+40301311;Amitriptilina, nortriptilina (cada) - pesquisa e/ou dosagem
+40301320;Amônia - pesquisa e/ou dosagem
+40301338;Anfetaminas, pesquisa e/ou dosagem
+40301346;Antibióticos, pesquisa e/ou dosagem no soro, cada
+40301354;Apolipoproteína A (Apo A) - pesquisa e/ou dosagem
+40301362;Apolipoproteína B (Apo B) - pesquisa e/ou dosagem
+40301370;Barbitúricos, antidepressivos tricíclicos (cada) - pesquisa e/ou dosagem
+40301389;Beta-glicuronidase - pesquisa e/ou dosagem
+40301397;Bilirrubinas (direta, indireta e total) - pesquisa e/ou dosagem
+40301400;Cálcio - pesquisa e/ou dosagem
+40301419;Cálcio iônico - pesquisa e/ou dosagem
+40301427;Capacidade de fixação de ferro - pesquisa e/ou dosagem
+40301435;Carbamazepina - pesquisa e/ou dosagem
+40301443;Carnitina livre - pesquisa e/ou dosagem
+40301451;Carnitina total e frações - pesquisa e/ou dosagem
+40301460;Caroteno - pesquisa e/ou dosagem
+40301478;Ceruloplasmina - pesquisa e/ou dosagem
+40301486;Ciclosporina, methotrexate - cada - pesquisa e/ou dosagem
+40301494;Clearance de ácido úrico
+40301508;Clearance de creatinina
+40301516;Clearance de fosfato
+40301524;Clearance de uréia
+40301532;Clearance osmolar
+40301540;Clomipramina - pesquisa e/ou dosagem
+40301559;Cloro - pesquisa e/ou dosagem
+40301567;Cobre - pesquisa e/ou dosagem
+40301575;Cocaína, pesquisa e/ou dosagem
+40301583;Colesterol (HDL) - pesquisa e/ou dosagem
+40301591;Colesterol (LDL) - pesquisa e/ou dosagem
+40301605;Colesterol total - pesquisa e/ou dosagem
+40301613;Cotinina - pesquisa e/ou dosagem
+40301621;Creatina - pesquisa e/ou dosagem
+40301630;Creatinina - pesquisa e/ou dosagem
+40301648;Creatino fosfoquinase total (CK) - pesquisa e/ou dosagem
+40301656;Creatino fosfoquinase - fração MB - massa - pesquisa e/ou dosagem
+40301664;Creatino fosfoquinase - fração MB - atividade - pesquisa e/ou dosagem
+40301672;Cromatografia de aminoácidos (perfil qualitatitivo) - pesquisa e/ou dosagem
+40301680;Curva glicêmica (4 dosagens) via oral ou endovenosa
+40301699;Desidrogenase alfa-hidroxibutírica - pesquisa e/ou dosagem
+40301702;Desidrogenase glutâmica - pesquisa e/ou dosagem
+40301710;Desidrogenase isocítrica - pesquisa e/ou dosagem
+40301729;Desidrogenase láctica - pesquisa e/ou dosagem
+40301737;Desidrogenase láctica - isoenzimas fracionadas - pesquisa e/ou dosagem
+40301745;Benzodiazepínicos e similares (cada) - pesquisa e/ou dosagem
+40301753;Digitoxina ou digoxina - pesquisa e/ou dosagem
+40301761;Eletroferese de proteínas
+40301770;Eletroforese de glicoproteínas
+40301788;Eletroforese de lipoproteínas
+40301796;Enolase - pesquisa e/ou dosagem
+40301800;Etossuximida - pesquisa e/ou dosagem
+40301818;Fenilalanina, pesquisa e/ou dosagem
+40301826;Fenitoína - pesquisa e/ou dosagem
+40301834;Fenobarbital - pesquisa e/ou dosagem
+40301842;Ferro sérico - pesquisa e/ou dosagem
+40301850;Formaldeído - pesquisa e/ou dosagem
+40301869;Fosfatase ácida fração prostática - pesquisa e/ou dosagem
+40301877;Fosfatase ácida total - pesquisa e/ou dosagem
+40301885;Fosfatase alcalina - pesquisa e/ou dosagem
+40301893;Fosfatase alcalina com fracionamento de isoenzimas - pesquisa e/ou dosagem
+40301907;Fosfatase alcalina fração óssea - Elisa - pesquisa e/ou dosagem
+40301915;Fosfatase alcalina termo-estável - pesquisa e/ou dosagem
+40301923;Fosfolipídios - pesquisa e/ou dosagem
+40301931;Fósforo - pesquisa e/ou dosagem
+40301940;Fósforo, prova de reabsorção tubular
+40301958;Frutosaminas (proteínas glicosiladas) - pesquisa e/ou dosagem
+40301966;Frutose - pesquisa e/ou dosagem
+40301974;Galactose - pesquisa e/ou dosagem
+40301982;Galactose 1-fosfatouridil transferase, pesquisa e/ou dosagem
+40301990;Gama-glutamil transferase - pesquisa e/ou dosagem
+40302016;Gasometria (pH, pCO2, SA, O2, excesso base) - pesquisa e/ou dosagem
+40302024;Gasometria + Hb + Ht + Na + K + Cl + Ca + glicose + lactato (quando efetuado no gasômetro) - pesquisa e/ou dosagem
+40302032;Glicemia após sobrecarga com dextrosol ou glicose - pesquisa e/ou dosagem
+40302040;Glicose - pesquisa e/ou dosagem
+40302059;Glicose-6-fosfato deidrogenase (G6FD) - pesquisa e/ou dosagem
+40302067;Haptoglobina - pesquisa e/ou dosagem
+40302075;Hemoglobina glicada (A1 total) - pesquisa e/ou dosagem
+40302083;Hemoglobina plasmática livre - pesquisa e/ou dosagem
+40302091;Hexosaminidase A - pesquisa e/ou dosagem
+40302105;Hidroxiprolina - pesquisa e/ou dosagem
+40302113;Homocisteína - pesquisa e/ou dosagem
+40302121;Imipramina - desipramina - pesquisa e/ou dosagem
+40302130;Amilase ou alfa-amilase, isoenzimas - pesquisa e/ou dosagem
+40302148;Isomerase fosfohexose - pesquisa e/ou dosagem
+40302156;Isoniazida - pesquisa e/ou dosagem
+40302164;Lactose, teste de tolerância
+40302172;Leucino aminopeptidase - pesquisa e/ou dosagem
+40302180;Lidocaina - pesquisa e/ou dosagem
+40302199;Lipase - pesquisa e/ou dosagem
+40302202;Lipase lipoprotéica - pesquisa e/ou dosagem
+40302210;Lipoproteína (a) - Lp (a) - pesquisa e/ou dosagem
+40302229;Lítio - pesquisa e/ou dosagem
+40302237;Magnésio - pesquisa e/ou dosagem
+40302245;Mioglobina, pesquisa e/ou dosagem
+40302253;Nitrogênio amoniacal - pesquisa e/ou dosagem
+40302261;Nitrogênio total - pesquisa e/ou dosagem
+40302270;Osmolalidade - pesquisa e/ou dosagem
+40302288;Oxcarbazepina, pesquisa e/ou dosagem
+40302296;Piruvato quinase - pesquisa e/ou dosagem
+40302300;Porfirinas quantitativas (cada) - pesquisa e/ou dosagem
+40302318;Potássio - pesquisa e/ou dosagem
+40302326;Pré-albumina - pesquisa e/ou dosagem
+40302334;Primidona - pesquisa e/ou dosagem
+40302342;Procainamida - pesquisa e/ou dosagem
+40302350;Propanolol - pesquisa e/ou dosagem
+40302369;Proteína ligadora do retinol - pesquisa e/ou dosagem
+40302377;Proteínas totais - pesquisa e/ou dosagem
+40302385;Proteínas totais albumina e globulina - pesquisa e/ou dosagem
+40302393;Quinidina - pesquisa e/ou dosagem
+40302407;Reserva alcalina (bicarbonato) - pesquisa e/ou dosagem
+40302415;Sacarose, teste de tolerância
+40302423;Sódio - pesquisa e/ou dosagem
+40302431;Succinil acetona - pesquisa e/ou dosagem
+40302440;Sulfonamidas livre e acetilada (% de acetilação) - pesquisa e/ou dosagem
+40302458;Tacrolimus - pesquisa e/ou dosagem
+40302466;Tálio, pesquisa e/ou dosagem
+40302474;Teofilina - pesquisa e/ou dosagem
+40302482;Teste de tolerância a insulina ou hipoglicemiantes orais (até 6 dosagens)
+40302490;Tirosina - pesquisa e/ou dosagem
+40302504;Transaminase oxalacética (amino transferase aspartato) - pesquisa e/ou dosagem
+40302512;Transaminase pirúvica (amino transferase de alanina) - pesquisa e/ou dosagem
+40302520;Transferrina - pesquisa e/ou dosagem
+40302539;Triazolam - pesquisa e/ou dosagem
+40302547;Triglicerídeos - pesquisa e/ou dosagem
+40302555;Trimipramina - pesquisa e/ou dosagem
+40302563;Tripsina imuno reativa (IRT) - pesquisa e/ou dosagem
+40302571;Troponina - pesquisa e/ou dosagem
+40302580;Uréia - pesquisa e/ou dosagem
+40302598;Urobilinogênio - pesquisa e/ou dosagem
+40302601;Vitamina A, pesquisa e/ou dosagem
+40302610;Vitamina E - pesquisa e/ou dosagem
+40302628;Xilose, teste de absorção à
+40302636;Lipídios totais - pesquisa e/ou dosagem
+40302644;Maltose, teste de tolerância
+40302652;Mucopolissacaridose, pesquisa e/ou dosagem
+40302679;Ocitocinase, pesquisa e/ou dosagem
+40302687;Procalcitonina - pesquisa e/ou dosagem
+40302695;Colesterol (VLDL) - pesquisa e/ou dosagem
+40302709;Teste oral de tolerância à glicose - 2 dosagens
+40302717;Eletroforese de proteínas de alta resolução
+40302725;Imunofixação - cada fração
+40302733;Hemoglobina glicada (Fração A1c) - pesquisa e/ou dosagem
+40302741;Lamotrigina - pesquisa e/ou dosagem
+40302750;Perfil lipídico / lipidograma (lípidios totais, colesterol, triglicerídios e eletroforese lipoproteínas) - pesquisa e/ou dosagem
+40302768;PAPP-A - pesquisa e/ou dosagem
+40302776;Peptídeo natriurético BNP/PROBNP - pesquisa e/ou dosagem
+40302784;Vitamina B1, pesquisa e/ou dosagem
+40302792;Vitamina B2, pesquisa e/ou dosagem
+40302806;Vitamina B3, pesquisa e/ou dosagem
+40302814;Vitamina B6, pesquisa e/ou dosagem
+40302822;Vitamina D2, pesquisa e/ou dosagem
+40302830;"Vitamina ""D"" 25 HIDROXI, pesquisa e/ou dosagem (Vitamina D3)"
+40302849;Vitamina K,- pesquisa e/ou dosagem
+40302857;6-Monoacetilmorfina urinária
+40302865;7 Dihidrocolesterol, dosagem
+40302873;Ácido Gama-hidroxibutirico, dosagem soro
+40302881;Ácido Micofenólico, dosagem soro
+40302890;Ácidos graxos cadeia longa
+40302903;Ácidos graxos cadeia muito longa
+40302911;AP 50, dosagem
+40302920;Atividade de precalicreina
+40302938;Beta 2 transferrina
+40302946;Bilirrubina transcutânea [labo]
+40302954;Cartilagem oligomérica proteína (COMP)
+40302962;Cistatina C
+40302989;Clearance de amilase
+40302997;Colágeno ensaio de ligação
+40303012;Alfa -1-antitripsina, (fezes) - pesquisa e/ou dosagem
+40303020;Anal Swab, pesquisa de oxiúrus
+40303039;Coprológico funcional (caracteres, pH, digestibilidade, amônia, ácidos orgânicos e interpretação)
+40303047;Eosinófilos, pesquisa nas fezes
+40303055;Gordura fecal, dosagem
+40303063;Hematoxilina férrica, pesquisa de protozoários nas fezes
+40303071;Identificação de helmintos, exame de fragmentos - nas fezes
+40303080;Larvas (fezes), pesquisa
+40303098;Leucócitos e hemácias, pesquisa nas fezes
+40303101;Leveduras, pesquisa nas fezes
+40303110;Parasitológico - nas fezes
+40303128;Parasitológico, colheita múltipla com fornecimento do líquido conservante nas fezes
+40303136;Sangue oculto, pesquisa nas fezes
+40303144;Shistossoma, pesquisa ovos em fragmentos mucosa após biópsia retal
+40303152;Substâncias redutoras nas fezes - pesquisa
+40303160;Tripsina, prova de (digestão da gelatina)
+40303179;Esteatócrito, triagem para gordura fecal
+40303187;Estercobilinogênio fecal, dosagem
+40303195;Gordura fecal, pesquisa de
+40303209;Helicobacter pylori nas fezes
+40303217;Lactoferrina fecal
+40303225;Nitrôgenio fecal, dosagem
+40303241;Toxina botuliníca, pesquisa (fezes)
+40303250;Sangue oculto nas fezes, pesquisa imunológica
+40303268;Oograma nas fezes
+40303276;Resíduos alimentares, identificação, fezes
+40303284;Elastase pancreática fecal
+40303292;Fibrinopeptídeo A, antígeno
+40303306;Hemoglobina A2, cromatografia
+40303314;Hemoglobina cromatografia
+40303322;TAT - complexo Trombina/Antitrombiona
+40303330;Dosagem fecal de calprotectina
+40304019;Anticoagulante lúpico, pesquisa
+40304027;Anticorpo anti A e B, pesquisa e/ou dosagem
+40304035;Anticorpos antiplaquetários, citometria de fluxo
+40304043;Anticorpos irregulares - pesquisa e/ou dosagem
+40304051;Anticorpos irregulares, pesquisa (meio salino a temperatura ambiente e 37º e teste indireto de coombs)
+40304060;Antitrombina III, dosagem
+40304078;Ativador tissular de plasminogênio (TPA) - pesquisa e/ou dosagem
+40304086;CD... (antígeno de dif. Celular, cada determinação) - pesquisa e/ou dosagem
+40304094;Citoquímica para classificar leucemia: esterase, fosfatase leucocitária, PAS, peroxidase ou SB, etc - cada
+40304108;Coombs direto
+40304116;Enzimas eritrocitárias, (adenilatoquinase, desidrogenase láctica, fosfofructoquinase, fosfoglicerato quinase, gliceraldeído, 3 - fosfato desidrogenase, glicose fosfato isomerase, glicose 6 - fosfato desidrogenase, glutation peroxidase, glutation
+40304132;Falcização, teste de
+40304140;Fator 4 plaquetário, dosagens
+40304159;Fator II, dosagem
+40304167;Fator IX, dosagem
+40304175;Fator V, dosagem
+40304183;Fator VIII, dosagem
+40304191;Fator VIII, dosagem do antígeno (Von Willebrand)
+40304205;Fator VIII, dosagem do inibidor
+40304213;Fator X, dosagem
+40304221;Fator XI, dosagem
+40304230;Fator XII, dosagem
+40304248;Fator XIII, pesquisa
+40304256;Fenotipagem do sistema Rh-Hr (anti Rho(D) + anti Rh(C) + anti Rh(E)
+40304264;Fibrinogênio, teste funcional, dosagem
+40304272;Filária, pesquisa
+40304280;Grupo ABO, classificação reversa - determinação
+40304299;Grupo sanguíneo ABO, e fator Rho (inclui Du) - determinação
+40304302;Ham, teste de (hemólise ácida)
+40304310;Heinz, corpúsculos, pesquisa
+40304329;Hemácias fetais, pesquisa
+40304337;Hematócrito, determinação do
+40304345;Hemoglobina, dosagem
+40304353;Hemoglobina (eletroforese) - pesquisa e/ou dosagem
+40304361;Hemograma com contagem de plaquetas ou frações (eritrograma, leucograma, plaquetas)
+40304370;Hemossedimentação, (VHS) - pesquisa e/ou dosagem
+40304388;Hemossiderina (siderócitos), sangue ou urina - pesquisa e/ou dosagem
+40304396;Heparina, dosagem
+40304400;Inibidor do TPA (PAI) - pesquisa e/ou dosagem
+40304418;Leucócitos, contagem
+40304434;Meta-hemoglobina, determinação da
+40304450;Plaquetas, teste de agregação (por agente agregante), cada
+40304469;Plasminogênio, dosagem
+40304477;Plasmódio, pesquisa
+40304485;Medula óssea, aspiração para mielograma ou microbiológico
+40304493;Produtos de degradação da fibrina, qualitativo - pesquisa e/ou dosagem
+40304507;Proteína C - pesquisa e/ou dosagem
+40304515;Proteína S, teste funcional
+40304523;Protoporfirina eritrocitária livre - zinco - pesquisa e/ou dosagem
+40304531;Prova do laço
+40304540;Resistência globular, curva de
+40304558;Reticulócitos, contagem
+40304566;Retração do coágulo - pesquisa
+40304574;Ristocetina, co-fator, teste funcional, dosagem
+40304582;Tempo de coagulação - determinação
+40304590;Tempo de protrombina - determinação
+40304604;Tempo de reptilase - determinação
+40304612;Tempo de sangramento de IVY - deteminação
+40304620;Tempo de trombina - determinação
+40304639;Tempo de tromboplastina parcial ativada - determinação
+40304647;Tripanossoma, pesquisa
+40304655;Tromboelastograma - pesquisa e/ou dosagem
+40304663;Alfa-2antiplasmina, teste funcional
+40304671;Anticorpo antimieloperoxidase, MPO - pesquisa e/ou dosagem
+40304680;Fator VII - pesquisa e/ou dosagem
+40304698;Fator XIII, dosagem, teste funcional
+40304701;Imunofenotipagem para doença residual mínima (*)
+40304710;Imunofenotipagem para hemoglobinúria paroxistica noturna (*)
+40304728;Imunofenotipagem para leucemias agudas ou sindrome mielodisplásica (*)
+40304736;Imunofenotipagem para linfoma não hodgkin / sindrome linfoproliferativa crônica (*)
+40304744;Imunofenotipagem para perfil imune (*)
+40304752;Fator IX, dosagem do inibidor
+40304760;Inibidor dos fatores da hemostasia, triagem
+40304779;Produtos de degradação da fibrina, quantitativo - pesquisa e/ou dosagem
+40304787;Proteína S livre, dosagem
+40304809;Consumo de protrombina - pesquisa e/ou dosagem
+40304817;Enzimas eritrocitárias, rastreio para deficiência
+40304825;Esplenograma (citologia)
+40304833;Hemoglobina instabilidade a 37 graus C - pesquisa e/ou dosagem
+40304841;Hemoglobina, solubilidade (HbS e HbD) - pesquisa e/ou dosagem
+40304850;Hemoglobinopatia - triagem (El.HB., hemoglob. fetal. reticulócitos, corpos de H, T. falcização hemácias, resist. osmótica, termo estabilidade)
+40304868;Estreptozima - pesquisa e/ou dosagem
+40304876;Sulfo-hemoglobina, determinação da
+40304884;Coombs indireto
+40304892;Mielograma
+40304906;Dímero D - pesquisa e/ou dosagem
+40304914;Tempo de sangramento (Duke) - determinação
+40304922;Coagulograma (TS, TC, prova do laço, retração do coágulo, contagem de plaquetas, tempo de protombina, tempo de tromboplastina, parcial ativado) - pesquisa e/ou dosagem
+40304930;Baço, exame de esfregaço de aspirado
+40304949;Linfonodo, exame de esfregaço de aspirado
+40304957;Adenograma (inclui hemograma)
+40304965;Alfa 1 anti tripsina, fenotipagem
+40304973;Alfa talassemia anal molecular sangue
+40304981;Analisador da função plaquetaria PFA-100
+40305015;1,25-dihidroxi vitamina D - pesquisa e/ou dosagem
+40305040;17-cetogênicos (17-CGS) - pesquisa e/ou dosagem
+40305058;17-cetogênicos cromatografia - pesquisa e/ou dosagem
+40305066;17-cetosteróides (17-CTS) - cromatografia - pesquisa e/ou dosagem
+40305074;17-cetosteróides relação alfa/beta - pesquisa e/ou dosagem
+40305082;17-cetosteróides totais (17-CTS) - pesquisa e/ou dosagem
+40305090;17-hidroxipregnenolona - pesquisa e/ou dosagem
+40305112;Ácido 5 hidróxi indol acético, dosagem na urina
+40305120;Ácido homo vanílico - pesquisa e/ou dosagem
+40305163;AMP cíclico - pesquisa e/ou dosagem
+40305210;Cortisol livre - pesquisa e/ou dosagem
+40305228;Curva glicêmica (6 dosagens) - pesquisa e/ou dosagem
+40305236;Curva insulínica (6 dosagens) - pesquisa e/ou dosagem
+40305279;Dosagem de receptor de progesterona ou de estrogênio
+40305287;Enzima conversora da angiotensina (ECA) - pesquisa e/ou dosagem
+40305295;Eritropoietina - pesquisa e/ou dosagem
+40305341;Gad-Ab-antidescarboxilase do ácido - pesquisa e/ou dosagem
+40305368;Glucagon, dosagem
+40305384;Hormônio antidiurético (vasopressina) - pesquisa e/ou dosagem
+40305406;"IGF BP3 (proteína ligadora dos fatores de crescimento ""insulin-like"") - pesquisa e/ou dosagem"
+40305422;Leptina - pesquisa e/ou dosagem
+40305449;N-telopeptídeo - pesquisa e/ou dosagem
+40305465;Paratormônio - PTH ou fração (cada) - pesquisa e/ou dosagem
+40305490;Piridinolina - pesquisa e/ou dosagem
+40305503;Pregnandiol - pesquisa e/ou dosagem
+40305511;Pregnantriol - pesquisa e/ou dosagem
+40305546;Prova do LH-Rh, dosagem do FSH sem fornecimento de medicamento (cada)
+40305554;Prova do LH-Rh, dosagem do LH sem fornecimento de medicamento (cada)
+40305562;Prova do TRH-HPR, dosagem do HPR sem fornecimento do material (cada)
+40305570;Prova do TRH-TSH, dosagem do TSH sem fornecimento do material (cada)
+40305589;Prova para diabete insípido (restrição hídrica NaCL 3% vasopressina)
+40305597;Estrogênios totais (fenolesteróides) - pesquisa e/ou dosagem
+40305600;Iodo protéico (PBI) - pesquisa e/ou dosagem
+40305619;Lactogênico placentário hormônio - pesquisa e/ou dosagem
+40305627;Provas de função tireoideana (T3, T4, índices e TSH)
+40305635;Somatotrófico coriônico (HCS ou PHL) - pesquisa e/ou dosagem
+40305740;11-desoxicorticosterona - pesquisa e/ou dosagem
+40305759;Hormônio gonodotrofico corionico qualitativo (HCG-Beta-HCG) - pesquisa
+40305767;Hormônio gonodotrofico corionico quantitativo (HCG-Beta-HCG) - dosagem
+40305775;Macroprolactina - pesquisa e/ou dosagem
+40305783;17-hidroxicorticosteróides (17-OHS) - pesquisa e/ou dosagem
+40306011;Adenovírus, IgG - pesquisa e/ou dosagem
+40306020;Adenovírus, IgM - pesquisa e/ou dosagem
+40306046;Anticandida - IgG e IgM (cada) - pesquisa e/ou dosagem
+40306054;Anti-actina - pesquisa e/ou dosagem
+40306062;Anti-DNA - pesquisa e/ou dosagem
+40306070;Anti-JO1 - pesquisa e/ou dosagem
+40306089;Anti-LA/SSB - pesquisa e/ou dosagem
+40306097;Anti-LKM-1 - pesquisa e/ou dosagem
+40306100;Anti-RNP - pesquisa e/ou dosagem
+40306119;Anti-Ro/SSA - pesquisa e/ou dosagem
+40306127;Anti-Sm - pesquisa e/ou dosagem
+40306135;Anticardiolipina - IgA - pesquisa e/ou dosagem
+40306143;Anticardiolipina - IgG - pesquisa e/ou dosagem
+40306151;Anticardiolipina - IgM - pesquisa e/ou dosagem
+40306160;Anticentrômero - pesquisa e/ou dosagem
+40306178;Anticorpo anti-DNAse B - pesquisa e/ou dosagem
+40306186;Anticorpo anti-hormônio do crescimento - pesquisa e/ou dosagem
+40306194;Anticorpo antivírus da hepatite E (total) - pesquisa e/ou dosagem
+40306208;Anticorpos anti-ilhota de langherans - pesquisa e/ou dosagem
+40306216;Anticorpos anti-influenza A, IgG - pesquisa e/ou dosagem
+40306224;Anticorpos anti-influenza A, IgM - pesquisa e/ou dosagem
+40306232;Anticorpos anti-influenza B, IgG - pesquisa e/ou dosagem
+40306240;Anticorpos anti-influenza B, IgM - pesquisa e/ou dosagem
+40306259;Anticorpos antiendomisio - IgG, IgM, IgA (cada) - pesquisa e/ou dosagem
+40306267;Anticorpos naturais - isoaglutininas, pesquisas
+40306275;Anticorpos naturais - isoaglutininas, titulagem
+40306283;Anticortex supra-renal - pesquisa e/ou dosagem
+40306291;Antiescleroderma (SCL 70) - pesquisa e/ou dosagem
+40306305;Antigliadina (glúten) - IgA - pesquisa e/ou dosagem
+40306313;Antigliadina (glúten) - IgG - pesquisa e/ou dosagem
+40306321;Antigliadina (glúten) - IgM - pesquisa e/ou dosagem
+40306330;Antimembrana basal - pesquisa e/ou dosagem
+40306348;Antimicrossomal - pesquisa e/ou dosagem
+40306356;Antimitocondria - pesquisa e/ou dosagem
+40306364;Antimitocondria, M2 - pesquisa e/ou dosagem
+40306372;Antimúsculo cardíaco - pesquisa e/ou dosagem
+40306380;Antimúsculo estriado - pesquisa e/ou dosagem
+40306399;Antimúsculo liso - pesquisa e/ou dosagem
+40306402;Antineutrófilos (anca) C - pesquisa e/ou dosagem
+40306410;Antineutrófilos (anca) P - pesquisa e/ou dosagem
+40306429;Antiparietal - pesquisa e/ou dosagem
+40306437;Antiperoxidase tireoideana - pesquisa e/ou dosagem
+40306445;Aslo - pesquisa e/ou dosagem
+40306453;Aspergilus, reação sorológica
+40306461;Avidez de IgG para toxoplasmose, citomegalia, rubéloa, EB e outros, cada - pesquisa e/ou dosagem
+40306470;Beta-2-microglobulina - pesquisa e/ou dosagem
+40306488;Biotinidase atividade da, qualitativo - pesquisa e/ou dosagem
+40306496;Blastomicose, reação sorológica
+40306500;Brucela - IgG - pesquisa e/ou dosagem
+40306518;Brucela - IgM - pesquisa e/ou dosagem
+40306526;Brucela, prova rápida
+40306534;C1q - pesquisa e/ou dosagem
+40306542;C3 proativador - pesquisa e/ou dosagem
+40306550;C3A (fator B) - pesquisa e/ou dosagem
+40306569;CA 50 - pesquisa e/ou dosagem
+40306577;CA-242 - pesquisa e/ou dosagem
+40306585;CA-27-29 - pesquisa e/ou dosagem
+40306593;Caxumba, IgG - pesquisa e/ou dosagem
+40306607;Caxumba, IgM - pesquisa e/ou dosagem
+40306615;Chagas IgG - pesquisa e/ou dosagem
+40306623;Chagas IgM - pesquisa e/ou dosagem
+40306631;Chlamydia - IgG - pesquisa e/ou dosagem
+40306640;Chlamydia - IgM - pesquisa e/ou dosagem
+40306658;Cisticercose, AC - pesquisa e/ou dosagem
+40306666;Citomegalovírus IgG - pesquisa e/ou dosagem
+40306674;Citomegalovírus IgM - pesquisa e/ou dosagem
+40306682;Clostridium difficile, toxina A - pesquisa e/ou dosagem
+40306690;Complemento C2 - pesquisa e/ou dosagem
+40306704;Complemento C3 - pesquisa e/ou dosagem
+40306712;Complemento C4 - pesquisa e/ou dosagem
+40306720;Complemento C5 - pesquisa e/ou dosagem
+40306739;Complemento CH-100 - pesquisa e/ou dosagem
+40306747;Complemento CH-50 - pesquisa e/ou dosagem
+40306755;Crio-aglutinina, globulina, dosagem, cada
+40306763;Crio-aglutinina, globulina, pesquisa, cada
+40306771;Cross match (prova cruzada de histocompatibilidade para transplante renal)
+40306780;"Cultura ou estimulação dos linfócitos ""in vitro"" por concanavalina, PHA ou pokweed"
+40306798;Dengue - IgG e IgM (cada) - pesquisa e/ou dosagem
+40306801;Echovírus (painel) sorologia para
+40306810;Equinococose (Hidatidose), reação sorológica
+40306828;Equinococose, IDR - pesquisa e/ou dosagem
+40306836;Esporotricose, reação sorológica
+40306844;Esporotriquina, IDR - pesquisa e/ou dosagem
+40306852;Fator antinúcleo, (FAN) - pesquisa e/ou dosagem
+40306860;Fator reumatóide, quantitativo - pesquisa e/ou dosagem
+40306879;Filaria sorologia - pesquisa e/ou dosagem
+40306887;Genotipagem do sistema HLA
+40306895;Giardia, reação sorológica
+40306909;Helicobacter pylori - IgA - pesquisa e/ou dosagem
+40306917;Helicobacter pylori - IgG - pesquisa e/ou dosagem
+40306925;Helicobacter pylori - IgM - pesquisa e/ou dosagem
+40306933;Hepatite A - HAV - IgG - pesquisa e/ou dosagem
+40306941;Hepatite A - HAV - IgM - pesquisa e/ou dosagem
+40306950;Hepatite B - HBCAC - IgG (anti-core IgG ou Acoreg) - pesquisa e/ou dosagem
+40306968;Hepatite B - HBCAC - IgM (anti-core IgM ou Acorem) - pesquisa e/ou dosagem
+40306976;Hepatite B - HBeAC (anti HBE) - pesquisa e/ou dosagem
+40306984;"Hepatite B - HBeAG (antígeno ""E"") - pesquisa e/ou dosagem"
+40306992;Hepatite B - HBSAC (anti-antígeno de superfície) - pesquisa e/ou dosagem
+40307018;Hepatite B - HBSAG (AU, antígeno austrália) - pesquisa e/ou dosagem
+40307026;Hepatite C - anti-HCV - pesquisa e/ou dosagem
+40307034;Hepatite C - anti-HCV - IgM - pesquisa e/ou dosagem
+40307042;Hepatite C - imunoblot - pesquisa e/ou dosagem
+40307050;Hepatite delta, anticorpo IgG - pesquisa e/ou dosagem
+40307069;Hepatite delta, anticorpo IgM - pesquisa e/ou dosagem
+40307077;Hepatite delta, antígeno - pesquisa e/ou dosagem
+40307085;Herpes simples - IgG - pesquisa e/ou dosagem
+40307093;Herpes simples - IgM - pesquisa e/ou dosagem
+40307107;Herpes zoster - IgG - pesquisa e/ou dosagem
+40307115;Herpes zoster - IgM - pesquisa e/ou dosagem
+40307123;Hipersensibilidade retardada (intradermo reação IDeR ) candidina, caxumba, estreptoquinase-dornase, PPD, tricofitina, vírus vacinal, outro(s), cada
+40307131;Histamina, dosagem
+40307140;Histona - pesquisa e/ou dosagem
+40307158;Histoplasmose, reação sorológica
+40307166;HIV - antígeno P24 - pesquisa e/ou dosagem
+40307174;HIV1 ou HIV2, pesquisa de anticorpos
+40307182;HIV1+ HIV2, (determinação conjunta), pesquisa de anticorpos
+40307190;HLA-DR - pesquisa e/ou dosagem
+40307204;HLA-DR+DQ - pesquisa e/ou dosagem
+40307212;HTLV1 ou HTLV2 pesquisa de anticorpo (cada)
+40307220;IgA - pesquisa e/ou dosagem
+40307239;IgA na saliva - pesquisa e/ou dosagem
+40307247;IgD - pesquisa e/ou dosagem
+40307255;IgE, grupo específico, cada - pesquisa e/ou dosagem
+40307263;IgE, por alérgeno (cada) - pesquisa e/ou dosagem
+40307271;IgE, total - pesquisa e/ou dosagem
+40307280;IgG - pesquisa e/ou dosagem
+40307298;IgG, subclasses 1,2,3,4 (cada) - pesquisa e/ou dosagem
+40307301;IgM - pesquisa e/ou dosagem
+40307310;Imunocomplexos circulantes - pesquisa e/ou dosagem
+40307328;Imunocomplexos circulantes, com células Raji - pesquisa e/ou dosagem
+40307336;Imunoeletroforese (estudo da gamopatia) - pesquisa e/ou dosagem
+40307344;Inibidor de C1 esterase - pesquisa e/ou dosagem
+40307352;Isospora, pesquisa de antígeno - pesquisa e/ou dosagem
+40307360;Ito (cancro mole), IDeR - pesquisa e/ou dosagem
+40307379;Kveim (sarcoidose), IDeR - pesquisa e/ou dosagem
+40307387;Legionella - IgG e IgM (cada) - pesquisa e/ou dosagem
+40307395;Leishmaniose - IgG e IgM (cada) - pesquisa e/ou dosagem
+40307409;Leptospirose - IgG - pesquisa e/ou dosagem
+40307417;Leptospirose - IgM - pesquisa e/ou dosagem
+40307425;Leptospirose, aglutinação - pesquisa
+40307433;"Linfócitos T ""helper"" contagem de (IF com OKT-4) (CD-4+) citometria de fluxo"
+40307441;Linfócitos T supressores contagem de (IF com OKT-8) (D-8) citometria de fluxo
+40307450;Listeriose, reação sorológica
+40307468;Lyme - IgG - pesquisa e/ou dosagem
+40307476;Lyme - IgM - pesquisa e/ou dosagem
+40307484;Malária - IgG - pesquisa e/ou dosagem
+40307492;Malária - IgM - pesquisa e/ou dosagem
+40307506;Mantoux, IDeR
+40307514;MCA (antígeno cárcino-mamário) - pesquisa e/ou dosagem
+40307522;Micoplasma pneumoniae - IgG - pesquisa e/ou dosagem
+40307530;Micoplasma pneumoniae - IgM - pesquisa e/ou dosagem
+40307565;Mononucleose - Epstein BARR - IgG - pesquisa e/ou dosagem
+40307573;Mononucleose, anti-VCA (EBV) IgG - pesquisa e/ou dosagem
+40307581;Mononucleose, anti-VCA (EBV) IgM - pesquisa e/ou dosagem
+40307590;Montenegro, IDeR
+40307603;Outros testes bioquímicos para determinação do risco fetal (cada)
+40307611;Parvovírus - IgG, IgM (cada) - pesquisa e/ou dosagem
+40307620;Peptídio intestinal vasoativo, dosagem
+40307638;PPD (tuberculina), IDeR
+40307654;Proteína C, teste imunológico
+40307662;Proteína eosinofílica catiônica (ECP) - pesquisa e/ou dosagem
+40307689;Reação sorológica para coxsackie, neutralização IgG
+40307697;Rubéola - IgG - pesquisa e/ou dosagem
+40307700;Rubéola - IgM - pesquisa e/ou dosagem
+40307719;Schistosomose - IgG - pesquisa e/ou dosagem
+40307727;Schistosomose - IgM - pesquisa e/ou dosagem
+40307735;Sífilis - FTA-ABS-IgG - pesquisa
+40307743;Sífilis - FTA-ABS-IgM - pesquisa
+40307751;Sífilis - TPHA - pesquisa
+40307760;Sífilis - VDRL
+40307778;Teste de inibição da migração dos linfócitos (para cada antígeno)
+40307786;Teste respiratório para H. Pylori
+40307794;Toxocara cannis - IgG - pesquisa e/ou dosagem
+40307808;Toxocara cannis - IgM - pesquisa e/ou dosagem
+40307816;Toxoplasmina, IDeR
+40307824;Toxoplasmose IgG - pesquisa e/ou dosagem
+40307832;Toxoplasmose IgM - pesquisa e/ou dosagem
+40307840;Urease, teste rápido para helicobacter pylori
+40307859;Vírus sincicial respiratório - Elisa - IgG - pesquisa e/ou dosagem
+40307867;Waaler-Rose (fator reumatóide) - pesquisa e/ou dosagem
+40307875;Western Blot (anticorpos anti-HIV) - pesquisa e/ou dosagem
+40307883;Western Blot (anticorpos anti-HTVI ou HTLVII) (cada) - pesquisa e/ou dosagem
+40307891;Widal, reação de
+40307905;Alérgenos - perfil antigênico (painel C/36 antígenos) - pesquisa e/ou dosagem
+40307913;Anti-DMP - pesquisa e/ou dosagem
+40307921;Anti-hialuronidase, determinação da
+40307930;Antidesoxiribonuclease B, neutralização quantitativa - pesquisa e/ou dosagem
+40307948;Antifígado (glomérulo, tub. Renal corte rim de rato), IFI - pesquisa e/ou dosagem
+40307956;Antígenos metílicos solúveis do BCG (1 aplicação)
+40307964;Chagas, hemoaglutinação
+40307972;Chagas (Machado Guerreiro)
+40307999;Complemento C3, C4 - turbid. ou nefolométrico C3A - pesquisa e/ou dosagem
+40308014;Crioglobulinas, caracterização - imunoeletroforese
+40308022;DNCB - teste de contato
+40308030;Fator reumatóide, teste do látex (qualitativo) - pesquisa
+40308049;Frei (linfogranuloma venéreo), IDeR - pesquisa e/ou dosagem
+40308065;Gonococo - hemaglutinação (HA)
+40308081;Hidatidose (equinococose) IDi dupla - pesquisa e/ou dosagem
+40308090;NBT estimulado
+40308120;Sarampo - anticorpos IgG - pesquisa e/ou dosagem
+40308138;Sarampo - anticorpos IgM - pesquisa e/ou dosagem
+40308154;Toxoplasmose - IgA - pesquisa e/ou dosagem
+40308162;Varicela, IgG - pesquisa e/ou dosagem
+40308170;Varicela, IgM - pesquisa e/ou dosagem
+40308197;Vírus sincicial respiratório - pesquisa direta
+40308200;Weil Felix (Ricketsiose), reação de aglutinação
+40308219;Anticorpo anti Saccharamyces - ASCA - pesquisa e/ou dosagem
+40308235;HER2 dosagem do receptor
+40308243;Poliomelite sorologia
+40308251;Proteína Amiloide A - pesquisa e/ou dosagem
+40308278;Schistosomose, pesquisa
+40308286;Sífilis anticorpo total - pesquisa e/ou dosagem
+40308294;Sífilis IgM - pesquisa e/ou dosagem
+40308308;Amebíase, IgG - pesquisa e/ou dosagem
+40308316;Amebíase, IgM - pesquisa e/ou dosagem
+40308324;Gonococo - IgG - pesquisa e/ou dosagem
+40308332;Gonococo - IgM - pesquisa e/ou dosagem
+40308340;Mononucleose, sorologia para (Monoteste ou Paul-Bunnel), cada
+40308359;Psitacose - IgG - pesquisa e/ou dosagem
+40308367;Psitacose - IgM - pesquisa e/ou dosagem
+40308375;Psitacose - IgA - pesquisa e/ou dosagem
+40308383;Proteína C reativa, qualitativa - pesquisa
+40308391;Proteína C reativa, quantitativa - pesquisa e/ou dosagem
+40308405;Aslo, quantitativo - pesquisa e/ou dosagem
+40308413;Paracoccidioidomicose, anticorpos totais / IgG - pesquisa e/ou dosagem
+40308421;Ameba, pesquisa
+40308430;Ameba, pesquisa antígeno nas fezes, Elisa
+40308448;Anti 68 KD (Cóclea)
+40308456;Anti citosol hepático
+40308464;Anti cromatina - IgG
+40308472;Anti GM1 - IgG/IgM
+40308480;Anti HU (ANNA1), dosagem sangue
+40308499;Anti KU
+40308502;Anti parainfluenza tipo 1,2,3
+40308510;Anti PCNA
+40308529;Anticorpos antipneumococos
+40308537;Anti RI (Western Blot)
+40308545;Anti ribossomal P
+40308553;Anti transglutaminase tecidual - IgA
+40308561;Anti transglutaminase tecidual - IgG
+40308570;Anti YO (PCA1), dosagem sangue
+40308588;Anti YO (PCA1), dosagem líquor
+40308596;Anticorpos anti 21 hidroxilase
+40308618;Anticorpos anti anexina
+40308626;Anticorpos anti antígeno hepático solúvel
+40308634;Anticorpos anti coccidióides, soro
+40308642;Anticorpos anti colágeno tipo 2
+40308650;Anticorpos anti fator intrinseco
+40308669;Anticorpos anti febre, qualquer soro
+40308677;Anticorpos anti Fibrilarina
+40308685;Anticorpos anti fosfatidilserina - IgA/IgG/IgM
+40308693;Anticorpos anti granulócitos
+40308707;Anticorpos anti Hantavirus
+40308723;Anticorpos anti líquor bartonella
+40308731;Anticorpos anti líquor gangliosídeo, painel
+40308740;Anticorpos anti líquor GM1
+40308758;Anticorpos anti MAG
+40308766;Anticorpos anti MI-2 auto
+40308774;Anticorpos anti Mielina
+40308782;Anticorpos anti neuronal nuclear 1 e 2 LCR
+40308790;Anticorpos anti pele
+40308804;Anticorpos anti peptídeo cíclico citrulinado - IgG
+40308812;Anticorpos anti PM1
+40308820;Anticorpos anti reticulina
+40308839;Anticorpos anti strongilóides
+40308847;Anticorpos anti sulfatídeo
+40308855;Anticorpos anti vírus herpes 6 líquor - IgG/IgM
+40308863;Anticorpos anti vírus herpes 6
+40308871;Anticorpos anti vírus rábico
+40308880;Anticorpos arbovírus, painel
+40308898;Anticorpos Beta 2 glicoproteina I - IgG/IgM/IgA
+40308901;Acetilcolina, anticorpos bloqueador receptor
+40308910;Anticorpos contra canal de cálcio regulado por voltagem
+40308928;Anticorpos Coxsackie A, outros materiais
+40308936;Anticorpos CV2 auto, soro
+40308944;Anticorpos Desmogleina tipo 1 e 3
+40308952;Anticorpos Fosfatidilcolina - IgG/IgM/IgA
+40308960;Anticorpos Gangliosídeos, soro
+40308979;Anticorpos Gd1A - IgG
+40308987;Anticorpos Gd1A - IgM
+40308995;Anticorpos Gd1B - IgG
+40309010;Adenosina de aminase (ADA) - pesquisa e/ou dosagem em líquidos orgânicos
+40309029;Bioquímica ICR (proteínas + pandy + glicose + cloro) - pesquisa e/ou dosagem em líquidos orgânicos
+40309037;Células, contagem total e específica - pesquisa e/ou dosagem em líquidos orgânicos
+40309045;Células, pesquisa de células neoplásicas (citologia oncótica) - pesquisa e/ou dosagem em líquidos orgânicos
+40309053;Criptococose, cândida, aspérgilus (látex) - pesquisa e/ou dosagem em líquidos orgânicos
+40309061;Eletroforese de proteínas no líquor, com concentração - pesquisa e/ou dosagem em líquidos orgânicos
+40309070;H. Influenzae, S. Pneumonieae, N. Meningitidis A, B e C W135 (cada) - pesquisa e/ou dosagem em líquidos orgânicos
+40309088;Haemophilus influenzae - pesquisa de anticorpos (cada)- pesquisa e/ou dosagem em líquidos orgânicos
+40309096;Índice de imunoprodução (eletrof. e IgG em soro e líquor) - pesquisa e/ou dosagem
+40309100;LCR ambulatorial rotina (aspectos cor + índice de cor + contagem global e específica de leucócitos e hemácias + citologia oncótica + proteína + glicose + cloro + eletroforese com concentração + IgG + reações para neurocisticercose (2) + reações para neuroles (2)).
+40309118;LCR hospitalar neurologia (aspectos cor + índices de cor + contagem global e específica de leucócitos e hemácias + proteína + glicose + cloro + reações para neurocisticercose (2) + reações para neurolues (2) + bacterioscopia + cultura + látex para bactérias).
+40309126;LCR pronto socorro (aspectos cor + índice de cor + contagem global e específica de leucócitos e hemácias + proteína + glicose + cloro + lactato + bacterioscopia + cultura + látex para bactérias)
+40309134;Pesquisa de bandas oligoclonais por isofocalização - pesquisa e/ou dosagem em líquidos orgânicos
+40309142;Proteína mielina básica, anticorpo anti - pesquisa e/ou dosagem em líquidos orgânicos
+40309150;Punção cisternal subocciptal com manometria para coleta de líquido cefalorraqueano
+40309169;Punção lombar com manometria para coleta de líquido cefalorraqueano
+40309177;"Nonne-Apple; reação"
+40309185;Takata-Ara, reação
+40309193;Babesia microti em líquor
+40309207;Coccidióides em líquor
+40309215;Líquor cisticercose Western Blot
+40309231;Líquor imunofenotipagem T e B
+40309240;Líquor índice IgG para citomegalovirus
+40309258;Líquor látex para meningite
+40309266;Aminoácidos no líquido cefalorraquidiano
+40309304;Anticorpo antiespermatozóide - pesquisa e/ou dosagem em líquidos orgânicos
+40309312;Espermograma (caracteres físicos, pH, fludificação, motilidade, vitalidade, contagem e morfologia)
+40309320;"Espermograma e teste de penetração ""in vitro"", velocidade penetração vertical, colocação vital, teste de revitalização"
+40309401;Clements, teste
+40309410;Espectrofotometria de líquido amniótico
+40309428;Fosfolipídios (relação lecitina/esfingomielina) - pesquisa e/ou dosagem em líquidos orgânicos
+40309436;Maturidade pulmonar fetal - - pesquisa e/ou dosagem em líquidos orgânicos
+40309444;Rotina do líquido amniótico-amniograma (citológico espectrofotometria, creatinina e teste de clements)
+40309452;Azul de nilo no líquido amniótico
+40309509;Cristais com luz polarizada - pesquisa e/ou dosagem em líquidos orgânicos
+40309517;Ragócitos, pesquisa
+40309525;Rotina líquido sinovial - caracteres físicos, citologia, proteínas, ácido úrico, látex p/ F.R., BACT.
+40310019;A fresco, exame
+40310035;Antibiograma p/ bacilos álcool-resistentes - drogas de 2 linhas
+40310043;Antígenos fúngicos, pesquisa
+40310051;B.A.A.R. (Ziehl ou fluorescência, pesquisa direta e após homogeneização) - pesquisa
+40310060;Bacterioscopia (Gram, Ziehl, Albert etc), por lâmina
+40310078;Chlamydia, cultura
+40310086;Cólera - identificação (sorotipagem incluída)
+40310094;Corpúsculos de Donovani, pesquisa direta de
+40310108;Criptococo (tinta da China), pesquisa de
+40310116;Criptosporidium, pesquisa
+40310124;Cultura bacteriana (em diversos materiais biológicos)
+40310132;Cultura para bactérias anaeróbicas
+40310140;Cultura para fungos
+40310159;Cultura para mycobacterium
+40310167;Cultura quantitativa de secreções pulmonares, quando necessitar tratamento prévio c/ N.C.A.
+40310175;Cultura, fezes: salmonela, shigellae e esc. Coli enteropatogênicas, enteroinvasora (sorol. Incluída) + campylobacter SP. + E. Coli entero-hemorrágica
+40310183;Cultura, fezes: salmonella, shigella e escherichia coli enteropatogênicas (sorologia incluída)
+40310191;Cultura, herpesvírus ou outro
+40310205;Cultura, micoplasma ou ureaplasma
+40310213;Cultura, urina com contagem de colônias
+40310221;Estreptococos - A, teste rápido
+40310230;Fungos, pesquisa de (a fresco lactofenol, tinta da China)
+40310248;Hemocultura (por amostra)
+40310256;Hemocultura automatizada (por amostra)
+40310264;Hemocultura para bactérias anaeróbias (por amostra)
+40310272;Hemophilus (bordetella) pertussis - pesquisa
+40310280;Hansen, pesquisa de (por material)
+40310299;Leptospira (campo escuro após concentração) pesquisa
+40310302;Microorganismos - teste de sensibilidade a drogas MIC, por droga testada
+40310310;Paracoccidioides, pesquisa de
+40310329;Pneumocysti carinii, pesquisa por coloração especial
+40310337;Rotavírus, pesquisa, Elisa
+40310345;Treponema (campo escuro) - pesquisa
+40310353;Vacina autógena
+40310361;Citomegalovírus - shell vial - pesquisa
+40310370;Microsporídia, pesquisa nas fezes
+40310388;Sarcoptes scabei, pesquisa
+40310400;Cultura automatizada - MICROBIOLOGIA
+40310418;Antibiograma (teste de sensibilidade e antibióticos e quimioterápicos), por bactéria - não automatizado
+40310426;Antibiograma automatizado
+40310434;Leishmania, pesquisa
+40310442;Chlamydia pneumoniae, painel
+40310450;CMV para imunofluorescência direta
+40310469;Cultura para listeria
+40310477;Gardnerella, cultura
+40310485;Helicobacter pylori, cultura de biópsia
+40310493;Herpes para imunofluorescência direta
+40310515;Pesquisa de antígenos bacterianos
+40310523;Pesquisa de antígenos entamoeba histolytica
+40310531;Poder bactericida (pós administração de antibiótico)
+40310540;Protozoários, cultura para
+40310558;Streptococcus B hemol cultura qualquer material
+40310566;Teste de sensibilidade mycobacterium cepas de bactérias
+40310574;Trichomonas, cultura para
+40310582;Yersinia enterocolitica
+40310590;Antígenos bacterianos / vários materiais
+40310604;Antifungigrama
+40310612;Chlamydia trachomatis, exame direto para vários materiais
+40310620;Cultura, para agentes multirresistentes, por material
+40310639;Demodex folliculorum, pesquisa
+40310647;Cultura quantitativa queimados (pele)
+40310655;Influenza vírus, isolamento
+40310663;Lactamase, teste da cepa
+40310671;Cultura em leite materno
+40310680;Acanthamoeba, pesquisa, vários materiais
+40310698;Acanthamoeba, cultura
+40310701;Corynebacterium diphiteriae, pesquisa
+40310710;Pesquisa de VRE
+40310728;Fungos morfologia/bioquímica
+40310736;Identificação de bactérias por método sorológico/bioquímico
+40311015;Ácido cítrico - pesquisa e/ou dosagem na urina
+40311023;Ácido homogentísico - pesquisa e/ou dosagem na urina
+40311031;Alcaptonúria - pesquisa e/ou dosagem na urina
+40311040;Cálculos urinários - análise
+40311058;Catecolaminas fracionadas - dopamina, epinefrina, norepinefrina (cada) - pesquisa e/ou dosagem na urina
+40311066;Cistinúria, pesquisa
+40311074;Coproporfirina III - pesquisa e/ou dosagem na urina
+40311082;Corpos cetônicos, pesquisa - na urina
+40311090;Cromatografia de açúcares - na urina
+40311104;Dismorfismo eritrocitário, pesquisa (contraste de fase) - na urina
+40311112;Erros inatos do metabolismo baterias de testes químicos de triagem em urina (mínimo de 6 testes)
+40311120;Frutosúria, pesquisa
+40311139;Galactosúria, pesquisa
+40311147;Lipóides, pesquisa - na urina
+40311155;Melanina, pesquisa - na urina
+40311163;Metanefrinas urinárias, dosagem
+40311171;Microalbuminúria
+40311180;Pesquisa ou dosagem de um componente urinário
+40311198;Porfobilinogênio, pesquisa - na urina
+40311201;Proteínas de Bence Jones, pesquisa - na urina
+40311210;Rotina de urina (caracteres físicos, elementos anormais e sedimentoscopia)
+40311228;Uroporfirinas, dosagem
+40311236;2,5-hexanodiona, dosagem na urina
+40311244;Cistina - pesquisa e/ou dosagem na urina
+40311252;Porfobilinogênio - na urina
+40311260;Acidez titulável - pesquisa e/ou dosagem na urina
+40311279;Bartituratos - pesquisa e/ou dosagem na urina
+40311287;Beta mercapto-lactato-disulfidúria,pesquisa - na urina
+40311295;Contagem sedimentar de Addis
+40311309;Eletroforese de proteínas urinárias, com concentração
+40311317;Fenilcetonúria, pesquisa
+40311325;Histidina, pesquisa - na urina
+40311333;Inclusão citomegálica, pesquisa de células com - na urina
+40311341;Mioglobina, pesquisa - na urina
+40311350;Osmolalidade, determinação - na urina
+40311368;Prova de concentração (Fishberg ou Volhard) - na urina
+40311376;Prova de diluição - na urina
+40311384;Sobrecarga de água, prova - na urina
+40311392;Tirosinose, pesquisa - na urina
+40311406;Fenciclidina na urina (amostra isolada)
+40311414;Ferro urinário (urina 24h)
+40311422;Gordura na urina, pesquisa de
+40311430;Hemoglobina livre na urina (amostra isolada)
+40311449;MDMA (Êxtase), triagem (urina)
+40311457;Pesquisa de espermatozóide na urina
+40311465;Substâncias redutoras, pesquisa (urina)
+40311473;Teste de concentração urinária após DDAVP
+40311481;Urina, pesquisa antígeno para Legionella
+40311490;Urocitograma
+40311503;Pesquisa de sulfatídeos e material metacromático na urina
+40311511;Teste de fluxo lateral para detecção de lipoarabinomanano em urina (LF - LAM)
+40312011;Cristalização do muco cervical, pequisa
+40312020;Cromatina sexual, pesquisa
+40312046;Iontoforese para a coleta de suor, com dosagem de cloro
+40312054;Muco-nasal, pesquisa de eosinófilos e mastócitos
+40312062;Perfil metabólico para litíase renal: sangue (Ca, P, AU, Cr) urina: (Ca, AU, P, citr, pesq. Cistina) AMP-cíclico
+40312070;Gastroacidograma - secreção basal para 60' e 4 amostras após o estímulo (fornecimento de material inclusive tubagem), teste
+40312089;Hollander (inclusive tubagem), teste
+40312097;Pancreozima - secretina no suco duodenal, teste
+40312100;Rotina da biles A, B, C e do suco duodenal (caracteres físicos e microscópicos inclusive tubagem)
+40312119;Tubagem duodenal
+40312127;Perfil reumatológico (ácido úrico, eletroforese de proteínas, FAN, VHS, prova do látex P/F. R, W. Rose)
+40312135;pH - tornassol - pesquisa
+40312143;"Prova atividade de febre reumática (aslo, eletroforese de proteínas, muco-proteínas e proteína ""C"" reativa)"
+40312151;Provas de função hepática (bilirrubinas, eletroforese de proteínas, FA, TGO, TGP e Gama-PGT)
+40312160;Teste do pezinho básico (TSH neonatal + fenilalanina + eletroforese de Hb para triagem de hemopatias)
+40312178;Teste do pezinho ampliado (TSH neonatal + 17 OH progesterona + fenilalanina + Tripsina imuno-reativa + eletroforese de Hb para triagem de hemopatias)
+40312186;Cálculo biliar, análise química
+40312194;Coleta de escarro induzida
+40312208;Cristalografia análise de cálculo
+40312216;Esclerose múltipla, painel
+40312224;Espectrometria de massa em tandem
+40312232;Identificação de verme
+40312240;Isolamento de microorganismos especiais
+40312259;Lavado gástrico, colheita por
+40312267;Líquido pleural citológico
+40312275;Pepsinogenio 2
+40312283;Perfil para líquidos biológicos
+40312291;Proteína 14-3-3
+40312305;Prova de restrição calórica
+40312313;Prova fármaco-dinâmica
+40312321;Semiologia para impotência
+40312330;Sexagem fetal
+40312364;Vírus respiratório, triagem aspirado nasofaringeo
+40312372;Vírus respiratório, triagem lavado nasofaringeo
+40312380;Vírus respiratório, triagem secreção orofaringe
+40312399;Vírus respiratório, triagem secreção traqueal
+40312402;Vírus respiratório, triagem swab nasal
+40312410;Teste respiratório da xylose
+40312429;Teste respiratório de intolerância a frutose
+40312437;Teste respiratório de intolerância a glicose
+40312445;Teste respiratório de intolerânica a lactose
+40312453;Teste respiratório de intolerância a sacarose
+40312461;Teste respiratório de intolerância a sorbitol
+40312470;Teste respiratório da lactulose (8 amostras)
+40312488;Teste respiratório de hidrogênio H2 expiratório
+40313018;Ácido delta aminolevulínico (para chumbo inorgânico) - pesquisa e/ou dosagem
+40313026;Ácido delta aminolevulínico desidratase (para chumbo inorgânico) - pesquisa e/ou dosagem
+40313034;Ácido fenilglioxílico (para estireno) - pesquisa e/ou dosagem
+40313042;Ácido hipúrico (para tolueno) - pesquisa e/ou dosagem
+40313050;Ácido mandélico (para estireno) - pesquisa e/ou dosagem
+40313069;Ácido metilhipúrico (para xilenos) - pesquisa e/ou dosagem
+40313077;Ácido salicílico - pesquisa e/ou dosagem
+40313085;Azida sódica, teste da (para deissulfeto de carbono)
+40313093;Carboxihemoglobina (para monóxido de carbono diclorometano) - pesquisa e/ou dosagem
+40313107;Chumbo - pesquisa e/ou dosagem
+40313115;Colinesterase (para carbamatos organofosforados) - pesquisa e/ou dosagem
+40313123;Coproporfirinas (para chumbo inorgânico) - pesquisa e/ou dosagem
+40313131;Dialdeído malônico - pesquisa e/ou dosagem
+40313140;Etanol - pesquisa e/ou dosagem
+40313158;Fenol (para benzeno, fenol) - pesquisa e/ou dosagem
+40313166;Flúor (para fluoretos) - pesquisa e/ou dosagem
+40313182;Meta-hemoglobina (para anilina nitrobenzeno) - pesquisa e/ou dosagem
+40313190;Metais Al, As, Cd, Cr, Mn, Hg, Ni, Zn, Co, outro (s) absorção atômica (cada) - pesquisa e/ou dosagem
+40313204;Metanol - pesquisa e/ou dosagem
+40313212;P-aminofenol (para anilina) - pesquisa e/ou dosagem
+40313220;P-nitrofenol (para nitrobenzeno) - pesquisa e/ou dosagem
+40313239;Protoporfirinas livres (para chumbo inorgânico) - pesquisa e/ou dosagem
+40313247;Protoporfirinas Zn (para chumbo inorgânico) - pesquisa e/ou dosagem
+40313255;Selênio, dosagem
+40313263;Sulfatos orgânicos ou inorgânicos, pesquisa (cada)
+40313271;Tiocianato (para cianetos nitrilas alifáticas) - pesquisa e/ou dosagem
+40313280;Triclorocompostos totais (para tetracloroetileno, tricloroetano, tricloroetileno) - pesquisa e/ou dosagem
+40313298;Ácido acético - pesquisa e/ou dosagem
+40313301;Ácido metil malônico - pesquisa e/ou dosagem
+40313310;Cromo - pesquisa e/ou dosagem
+40313328;Zinco - pesquisa e/ou dosagem
+40313336;Salicilatos, pesquisa
+40313344;Metil Etil Cetona - pesquisa e/ou dosagem
+40313352;Berílio, soro
+40313360;Brometo, sangue total
+40314014;Apolipoproteína E, genotipagem
+40314022;Citomegalovírus - qualitativo, por PCR - pesquisa
+40314030;Citomegalovírus - quantitativo, por PCR - pesquisa
+40314049;Cromossomo philadelfia - pesquisa
+40314057;Fator V de Leiden por PCR - pesquisa
+40314065;Doenças do gene CFTL (fibrose cística) pesquisa de uma mutação (DF508)
+40314073;Hepatite B (qualitativo) PCR - pesquisa
+40314081;Hepatite B (quantitativo) PCR - pesquisa
+40314090;Hepatite C (qualitativo) por PCR - pesquisa
+40314103;Hepatite C (quantitativo) por PCR - pesquisa
+40314111;Hepatite C - genotipagem - pesquisa
+40314120;HIV - carga viral PCR - pesquisa
+40314138;HIV - qualitativo por PCR - pesquisa
+40314146;HIV, genotipagem - pesquisa
+40314154;HPV (vírus do papiloma humano) + subtipagem quando necessário PCR - pesquisa
+40314162;HTLV I / II por PCR (cada) - pesquisa
+40314170;Mycobactéria PCR - pesquisa
+40314189;Parvovírus por PCR - pesquisa
+40314197;Proteína S total + livre, dosagem
+40314200;Rubéola por PCR - pesquisa
+40314219;Sífilis por PCR - pesquisa
+40314227;Toxoplasmose por PCR - pesquisa
+40314235;X frágil por PCR - pesquisa
+40314243;Chlamydia por biologia molecular - pesquisa
+40314251;Citogenética de medula óssea
+40314260;Amplificação de material por biologia molecular (outros agentes)
+40314278;Pesquisa de outros agentes por PCR
+40314286;Pesquisa de mutação de alelo específico por PCR
+40314294;Resistência a agentes antivirais por biologia molecular (cada droga) - pesquisa
+40314308;Quantificação de outros agentes por PCR
+40314316;SCIH tipagem molecular de bactérias
+40314324;Clonalidade para células B, detecção por PCR, vários materiais
+40314332;Clonalidade para células T, detecção por PCR, sangue total
+40314340;Coronavirus, detecção por PCR
+40314359;Epstein BARR vírus por PCR
+40314367;Hepatite B, genotipagem
+40314375;Herpes vírus humano 1,2 por PCR
+40314383;Herpes vírus humano 6,7 por PCR
+40314391;Herpes vírus humano 8 por PCR
+40314405;Herpes vírus zoster, (Varicella) por PCR
+40314413;Hepatite C quantitativo por TMA
+40314421;HPV, genotipagem
+40314430;HLA B27, fenotipagem/genotipagem
+40314448;HPV oncoproteínas virais E6/E7, pesquisa
+40314456;Clostridium Difficile Toxigênico, pesquisa DNA, fezes
+40314472;Detecção de bactérias e fungos em sangue periférico (Septifast), por PCR
+40314480;Análise de quimerismo pós transplante (STR), cada
+40314499;Teste de biologia molecular para hiperplasia adrenal congênita
+40314502;HIV amplificação do DNA por PCR
+40314510;Pesquisa de mutação pré-core vírus hepatite B
+40314529;TMA qualitativo para hepatite C
+40314537;Chlamydia, amplificação de DNA por PCR
+40314545;Mycobactéria, amplificação de DNA por PCR
+40314561;Vírus Zika - por PCR
+40314570;Identificação multiplex por PCR painel com até 25 agentes
+40314588;Identificação multiplex por PCR painel com 26 a 40 agentes
+40314596;Quantificação de TRECs e KRECs
+40314600;Teste molecular para nódulos de tireoide por perfil de microRNA (miRNA), por nódulo
+40314618;SARS-CoV-2 (CORONAVÍRUS COVID-19) - PESQUISA POR RT - PCR
+40314626;PCR em tempo real para vírus influenza A e B
+40314642;Mycobacterium leprae (bacilo de hansen), detecção de resistência a antibióticos por PCR
+40314650;Mycobacterium leprae (bacilo de hansen), pesquisa PCR em tempo real
+40314669;Teste para detecção do vírus monkeypox (MPXV) por biologia molecular em diversos materiais biológicos, por estágio ou por local da lesão
+40314677;Teste de hibridização com sonda em linha (LPA 1ª linha) para Complexo Mycobacterium Tuberculosis (MTBC)
+40314685;Teste de hibridização com sonda em linha (LPA 2ª linha) para Complexo Mycobacterium Tuberculosis (MTBC)
+40316017;17-alfa-hidroxiprogesterona - pesquisa e/ou dosagem
+40316025;3 alfa androstonediol glucoronídeo (3ALFDADIOL) - pesquisa e/ou dosagem
+40316033;Ácido vanilmandélico (VMA) - pesquisa e/ou dosagem
+40316041;Adrenocorticotrófico, hormônio (ACTH) - pesquisa e/ou dosagem
+40316050;Aldosterona - pesquisa e/ou dosagem
+40316068;Alfa-fetoproteína - pesquisa e/ou dosagem
+40316076;Androstenediona - pesquisa e/ou dosagem
+40316084;Anticorpo anti-receptor de TSH (TRAB) - pesquisa e/ou dosagem
+40316092;Anticorpos antiinsulina - pesquisa e/ou dosagem
+40316106;Anticorpos antitireóide (tireoglobulina) - pesquisa e/ou dosagem
+40316114;Antígeno Austrália (HBSAG) - pesquisa e/ou dosagem
+40316122;Antígeno carcinoembriogênico (CEA) - pesquisa e/ou dosagem
+40316130;Antígeno específico prostático livre (PSA livre) - pesquisa e/ou dosagem
+40316149;Antígeno específico prostático total (PSA) - pesquisa e/ou dosagem
+40316157;Anti-TPO - pesquisa e/ou dosagem
+40316165;Calcitonina - pesquisa e/ou dosagem
+40316173;Catecolaminas - pesquisa e/ou dosagem
+40316181;Composto S (11-desoxicortisol) - pesquisa e/ou dosagem
+40316190;Cortisol - pesquisa e/ou dosagem
+40316203;Crescimento, hormônio do (HGH) - pesquisa e/ou dosagem
+40316211;Dehidroepiandrosterona (DHEA) - pesquisa e/ou dosagem
+40316220;Dehidrotestosterona (DHT) - pesquisa e/ou dosagem
+40316238;Drogas (imunossupressora, anticonvulsivante, digitálico, etc.) cada - pesquisa e/ou dosagem
+40316246;Estradiol - pesquisa e/ou dosagem
+40316254;Estriol - pesquisa e/ou dosagem
+40316262;Estrona - pesquisa e/ou dosagem
+40316270;Ferritina - pesquisa e/ou dosagem
+40316289;Folículo estimulante, hormônio (FSH) - pesquisa e/ou dosagem
+40316297;Gastrina - pesquisa e/ou dosagem
+40316300;Globulina de ligação de hormônios sexuais (SHBG) - pesquisa e/ou dosagem
+40316319;Globulina transportadora da tiroxina (TBG) - pesquisa e/ou dosagem
+40316327;Gonadotrófico coriônico, hormônio (HCG) - pesquisa e/ou dosagem
+40316335;Hormônio luteinizante (LH) - pesquisa e/ou dosagem
+40316343;Imunoglobulina (IGE) - pesquisa e/ou dosagem
+40316351;Índice de tiroxina livre (ITL) - pesquisa e/ou dosagem
+40316360;Insulina - pesquisa e/ou dosagem
+40316378;Marcadores tumorais (CA 19.9, CA 125, CA 72-4, CA 15-3, etc.) cada - pesquisa e/ou dosagem
+40316386;Osteocalcina - pesquisa e/ou dosagem
+40316394;Peptídeo C - pesquisa e/ou dosagem
+40316408;Progesterona - pesquisa e/ou dosagem
+40316416;Prolactina - pesquisa e/ou dosagem
+40316424;PTH - pesquisa e/ou dosagem
+40316432;Renina - pesquisa e/ou dosagem
+40316440;Somatomedina C (IGF1) - pesquisa e/ou dosagem
+40316459;Sulfato de dehidroepiandrosterona (S-DHEA) - pesquisa e/ou dosagem
+40316467;T3 livre - pesquisa e/ou dosagem
+40316475;T3 retenção - pesquisa e/ou dosagem
+40316483;T3 reverso - pesquisa e/ou dosagem
+40316491;T4 livre - pesquisa e/ou dosagem
+40316505;Testosterona livre - pesquisa e/ou dosagem
+40316513;Testosterona total - pesquisa e/ou dosagem
+40316521;Tireoestimulante, hormônio (TSH) - pesquisa e/ou dosagem
+40316530;Tireoglobulina - pesquisa e/ou dosagem
+40316548;Tiroxina (T4) - pesquisa e/ou dosagem
+40316556;Triiodotironina (T3) - pesquisa e/ou dosagem
+40316564;Vasopressina (ADH) - pesquisa e/ou dosagem
+40316572;Vitamina B12 - pesquisa e/ou dosagem
+40316580;Adiponectina
+40316599;AMP cíclico nefrogênico na urina (24h)
+40316602;AMP cíclico nefrogênico na urina (amostra isolada)
+40316610;Anabolizantes esteróides na urina (amostra isolada)
+40316629;Androsterona
+40316637;Angiotensina II
+40316645;Anticorpos antinucleossomo, soro
+40316653;Antígenos prostático específico complexado, soro
+40316661;Aquaporina 4 (AQP4)
+40316670;Capacidade de ligação da vitamina B12
+40316688;Corticosterona
+40316696;CRH
+40316718;Cromogranina A, soro
+40316726;Curva de peptídeo C e insulina
+40316734;Curva glicêmica (7 dosagens) via oral ou endovenosa ou potencializada
+40316742;DCB
+40316750;Dehidro rodamina teste de oxidação
+40316769;Deoxicorticosterona, dosagem
+40316777;Dosagem de 18 hidroxicortisterona
+40316785;Dosagem de ácido hipúrico em urina
+40316793;Dosagem de ácido trans-mucônico em urina
+40316807;Fator de crescimento vascular endotelial (VEGF)
+40316815;Fator II de crescimento, símile a insulina
+40316823;Fator liberador hormônio do crescimento GH
+40316831;Glicose após estímulo/glucagon
+40316840;Glicosuria fracionada (4 dosagens)
+40316858;Globulina ligadora do cortisol
+40316866;Gonadotrofina coriônica - hemaglutinação ou látex
+40316874;HGH estímulo com exercício e clonidina, HGH
+40316882;Hipoglicemiantes (sulfonilurea painel)
+40316890;Hormônio anti muleriano
+40316904;Hormônio estimulador do alfa melanócito
+40316912;ICA 512
+40316920;IGFBP-1
+40316939;IGFBP-2
+40316947;Índice de recuperação da tireoglobulina
+40316955;Insulina livre
+40316963;Insulina total e livre
+40316971;Megateste
+40316998;Melatonina (sangue)
+40317013;Monitorização de glicose 1 dia
+40317021;Monitorização de glicose 2 dias
+40317030;Monitorização de glicose 3 dias
+40317056;Pregnenolona, dosagem
+40317064;Pró-insulina
+40317072;Proteína ligadora hormônio de crescimento GH
+40317080;Prova de sobrecarga de glicose para insulina
+40317099;Receptor fator de crescimento epidermal
+40317102;Sub-unidade Alfa hormônios glicoproteicos
+40317110;Sub-unidade Beta da gonadotrofina coriônica livre
+40317129;Teste com ACTH para dosagem de DHEA
+40317137;Teste com cálcio para dosar calcitonina (Calcitonina após estímulo com cálcio)
+40317145;Teste com cortrosina para 17 alfa hidroxiprogesterona
+40317153;Teste com estímulo para renina após captopril
+40317161;Teste de estímulo com cortrosina para11 desoxicortisol
+40317170;Teste de estímulo com TRH para dosagem de GH
+40317188;Teste de estímulo do GH pela insulina (4 dosagens de GH)
+40317196;Teste de estímulo do GH pelo exercício (cada dosagem de GH)
+40317200;Teste de estímulo do GH pelo glucagon (4 dosagens de GH)
+40317218;Teste de reserva funcional com l-arginina
+40317226;Teste de supressão do GH pela sobrecarga de glicose (cada dosagem de GH)
+40317234;Tetrahidroaldosterona
+40317242;TRH, dosagem do
+40317250;Curva insulínica e glicêmica clássica
+40317269;Curva insulínica e glicêmica (2 dosagens)
+40317277;Curva insulínica e glicêmica (3 dosagens)
+40317285;Curva insulínica e glicêmica (4 dosagens)
+40317293;Curva insulínica e glicêmica (5 dosagens)
+40317307;Curva insulínica e glicêmica (7 dosagens)
+40317315;Curva insulínica e glicêmica (8 dosagens)
+40317323;Curva insulínica e glicêmica (9 dosagens)
+40317331;Curva glicêmica prolongada (7 dosagens)
+40317340;C-Telopeptídeo
+40317366;Grelina, polipeptídeo liberador da gastrina, dosagem
+40317374;Cortisol ritmo (2 dosagens)
+40317382;Testosterona na saliva, dosagem
+40317390;Curva insulínica e glicêmica (6 dosagens)
+40317404;Metanefrinas urinária após clonidina
+40317412;Paratomônio, proteína relacionada, dosagem
+40317420;Proteína ligadora do hormônio de crescimento (HGH), dosagem
+40317439;Restrição hídrica, teste
+40317447;Teste de estímulo para cortisol com insulina (cada)
+40317455;Teste para CRH para dosar ACTH e cortisol
+40317463;Curva de HGH com clonidina (cada dosagem)
+40317471;Prova funcional de estímulo da prolactina após TRH sem fornecimento do medicamento (por dosagem)
+40317480;Prova de Testosterona, após HCG sem fornecimento do medicamento (por dosagem)
+40317498;Dosagem de p2PSA
+40319016;APT teste
+40319024;Atividade de protease fator Von Willebrand
+40319032;Cadeia Kappa leve livre
+40319040;Cadeia Kappa-Lambda leve livre
+40319059;Células tumorais circulante mama Cellsearch
+40319067;Coenzima Q10
+40319075;Fator alfa necrose tumoral
+40319083;Fator B properdin, dosagem soro
+40319091;Fator X ativado
+40319105;Ferro medula óssea
+40319113;Hemácias, contagem
+40319121;Hemácias, tempo de sobrevida das
+40319130;Hemoglobina fetal, dosagem
+40319148;Hemólise
+40319156;Índice de segmentação dos neutrófilos
+40319164;Linfócitos, cultura com candida albicans
+40319172;Microesferócitos, pesquisa de
+40319180;Molibidenio (sangue)
+40319199;Neutrófilos, pesquisa de
+40319202;Pesquisa de alfa talassemia
+40319210;Pesquisa de beta talassemia
+40319229;Hemoglobina H, pesquisa
+40319237;Protrombina fragmento 1 e 2
+40319245;Prova funcional DDAVP - hemofilia
+40319253;Prova funcional DDAVP - Von Willebrand (1hora)
+40319261;Prova funcional DDAVP - Von Willebrand (4horas)
+40319270;Tempo de Lise de Euglobulina
+40319288;Teste cruzado de grupos sanguíneos
+40319296;Teste de estímulo DDAQVP para dosagem de cortisol e ACTH
+40319300;Viscosidade plasmática ou sanguínea
+40319318;Análise de multímeros para pacientes com doença de Von Willebrand
+40319326;Protrombina, pesquisa de mutação
+40319334;CD 52 marcador isolado
+40319342;Disfibrinogenemia, pesquisa
+40319350;HPA1 genotipagem
+40319369;CD3, imunofenotipagem
+40319377;CD34, imunofenotipagem
+40319385;Ciclina D1, imunofenotipagem
+40319393;Adesividade plaquetária
+40319407;Tempo de coagulação ativado (TCA)
+40319415;Teste de viabilidade celular, citometria de fluxo, outros materiais
+40319423;Anti-fator Xa, atividade
+40319431;Cross match plaquetário
+40319440;Fator II, dosagem do inibidor
+40319458;Fator VII, dosagem do inibidor
+40319466;Fibrinogênio quantitativo, nefelometria
+40319474;Hemoglobinopatias, neonatal, sangue periférico
+40319482;Imunofenotipagem Imunod nível 2
+40321010;Colesterol esterificado
+40321029;Deficiência da MCAD
+40321037;Deficiente de carboidrato, transferrina
+40321045;Dexametasona
+40321053;Dióxido de carbono, dosagem
+40321061;Dosagem de cafeína
+40321070;Dosagem de cortisona
+40321088;Dosagem de eletrólitos (sol. diálise)
+40321096;Dosagem de ferro em tecido hepático
+40321100;Dosagem de metilfenidato
+40321118;Dosagem de mitotane
+40321126;Dosagem de pema, soro
+40321134;Drogas de abuso, triagem
+40321142;Efexor, dosagem
+40321169;Estrôncio, dosagem
+40321193;Haloperidol, dosagem
+40321207;Homocistina, pesquisa de
+40321223;Carbapenem, dosagem - Meropenem e Imipenem
+40321231;Índice de saturação de ferro
+40321240;Inibina A
+40321258;Inibina B, dosagem
+40321266;Interleucina 10
+40321274;Interleucina 1B
+40321282;Interleucina 6
+40321290;Isoenzimas de CPK
+40321304;Isotretinoina, dosagem
+40321312;Itraconazol
+40321320;Ketamina, dosagem soro
+40321339;Kunkel (sulfato de zinco), reação de
+40321347;Levetiracetam, dosagem
+40321355;Lindane, dosagem
+40321363;Maconha, dosagem soro
+40321371;Macroamilase
+40321380;Marcadores cardíacos diagnósticos
+40321398;Metanefrinas plasmáticas
+40321401;Morfina (sangue)
+40321410;Neurontin
+40321428;Nicotina qualitativa urina (amostra isolada)
+40321436;Nifedipina, dosagem
+40321444;Opiáceos quantitativo (urina)
+40321452;Painel qualitativo para diurético (urina)
+40321460;Paroxetina, dosagem
+40321479;Penicilina, dosagem
+40321487;Pesquisa de nitritos
+40321495;Polipeptídeo pancreático
+40321509;Porfirinas fracionadas plasmáticas
+40321517;Prozac, dosagem (sangue)
+40321525;Reserpina, dosagem
+40321533;Resistência a proteína C ativada
+40321541;Respiridona, dosagem
+40321550;Serotonina (sangue)
+40321568;Sirolimus, dosagem
+40321576;Somatostatina
+40321584;Substância P, dosagem
+40321592;Tioridazina, dosagem
+40321606;Titânio, dosagem
+40321614;Topiramato, dosagem (sangue)
+40321622;Toxina botulinica, pesquisa (alimentos)
+40321630;Toxina botulinica, pesquisa (sangue)
+40321657;Trifluoperazina, dosagem soro
+40321665;Triptase, dosagem
+40321673;Vanádio, dosagem
+40321681;Vigabatrina, dosagem
+40321690;Cefalexina dosagem
+40321703;Ceftriaxona dosagem
+40321711;Clindamicina, dosagem
+40321720;Clobazam dosagem
+40321738;Clonazepan, dosagem
+40321746;Clorpromazina, dosagem
+40321754;Clozapina, dosagem
+40321762;Colinesterase com inibição de Dibucaina
+40321770;Disopiramida, dosagem
+40321789;Dissulfiram, dosagem
+40321797;Doxepina, dosagem
+40321800;Flunitrazepam, dosagem
+40321819;Fluoxetina, dosagem
+40321827;Galactocerebrosidase, dosagem
+40321835;Heroína, dosagem
+40321843;Heroína, dosagem, cabelo
+40321851;Interleucina 4, dosagem
+40321860;Interleucina 8, dosagem
+40321878;Iodo, dosagem na urina
+40321886;Isopropanol, sangue total
+40321894;Lioresal, dosagem
+40321908;Isopropanol, urina
+40321916;Lorazepam, dosagem
+40321924;LSD, dosagem
+40321932;LSD, dosagem cabelo
+40321940;Macrocreatinoquinase, pesquisa
+40321959;Manganes eritrocitário, dosagem
+40321967;Manganes sérico, dosagem
+40321975;Maprotilina, dosagem
+40321983;Midazolam, dosagem
+40321991;Opiaceos, detecção
+40322017;Opiaceos, detecção no cabelo
+40322025;Pirimetamina, dosagem
+40322033;Serotonina, dosagem urinária
+40322041;Sulfadiazina, dosagem
+40322050;Sulfametoxazol, dosagem
+40322068;Sulfapiridina, dosagem
+40322076;Sulfisoxazol, dosagem
+40322084;Swelling test
+40322092;Tetrahidrocanabinol (maconha), dosagem
+40322106;Tetrahidrocanabinol (maconha), dosagem, cabelo
+40322114;Vancomicina, dosagem
+40322122;Vitamina H (Biotina), dosagem
+40322130;Zolpidem, dosagem
+40322149;Ácido 2 Tio-Tiazolidina 4 carboxílico
+40322157;Ácido fitânico
+40322165;Ácido hialuronico
+40322173;Iduronato-2 sulfatase, dosagem
+40322181;N-Acetilgalactosaminidase, dosagem
+40322190;N-Acetilglicosaminidase, dosagem
+40322203;Neopterina, dosagem
+40322211;N-Metil formamida, dosagem
+40322220;Pentaclorofenol, dosagem
+40322238;Piretróides inseticidas, dosagem
+40322246;Receptor solúvel de transferrina
+40322254;Superoxido dismutase, dosagem
+40322262;Vitamina B5 (Pantofenato), dosagem
+40322270;Ácido cítrico (Citrato), dosagem sangue
+40322289;Ácido cítrico (Citrato), dosagem esperma
+40322297;Creatina eritrocitária
+40322300;Curva glicêmica clássica (5 dosagens)
+40322319;Everolimus, dosagem
+40322327;Radicais livre no soro
+40322335;Radicais livre na urina
+40322343;Teste de absorção de triglicérides (sobrecarga)
+40322351;10,11 Epóxido carbamazepinam, soro
+40322360;Alfa fetoproteína L3, líquor
+40322378;Albumina, líquor
+40322386;Alfa-galactosidade, dosagem plásmatica
+40322394;Alfa L-iduronase, plasma
+40322408;Bicarbonato na urina, amostra isolada
+40322416;Carnitina, dosagem
+40322424;Cistatina C, dosagem no sangue
+40322432;Cobre eritrocitário, dosagem
+40322440;Cocaína, dosagem, sangue total
+40322459;Colesterol LDL peroxidada
+40322467;Índice de ácido úrico/creatinina
+40322475;Índice de cálcio/creatinina
+40322483;Índice de proteína/creatinina
+40322491;Tripsina, dosagem
+40322505;Zinco eritrocitário, dosagem
+40322513;Transcobalamina, dosagem
+40322521;Acetoacetato, dosagem
+40322530;Biperideno, dosagem
+40322548;Catalase eritrocitária
+40322556;1,3-Beta-D-Glucan, soro
+40322564;Amiloidose - TTR
+40322572;Determinação da razão dos níveis séricos in vitro da tirosina-quinase-1 semelhante a fms solúvel (sFIt-1): fator de crescimento placentário (PIGF)
+40322580;Teicoplanina, dosagem
+40323013;Anticorpos GQ1B - IgG
+40323021;Anticorpos Hama
+40323030;Acetilcolina, anticorpos ligador receptor
+40323048;Acetilcolina, anticorpos modulador receptor
+40323056;Anticorpos neutralizado do interferon
+40323064;Anticorpos PLA-2, soro
+40323080;Anticorpos protombina - IgG/IgM
+40323099;Anticorpos vírus Herpes 8
+40323102;Antigenemia para citomegalovirus
+40323110;Antígenos de aspergillus galactomannan
+40323129;Antígenos inalatórios anticorpos
+40323137;Antígenos proteinas S
+40323145;BTA qualitatitvo na urina (amostra isolada)
+40323153;C4d fragmento
+40323161;C6 complemento
+40323170;C7 complemento
+40323188;C8 complemento
+40323196;C9 complemento
+40323200;Campylobacter, sorologia
+40323218;Cisticercose Western Blot
+40323234;Coxsackie A,
+40323242;Detecção antígeno histoplasma (urina)
+40323250;Detecção de CMV para RNA nasba
+40323269;Detecção de enterovirus no líquor
+40323307;Entamoeba histolytica, pesquisa (abscesso hepático)
+40323315;Epstein BARR antígeno nuclear - IgM
+40323323;Esquisocitos, pesquisa de
+40323331;Febre amarela, sorologia
+40323340;Febre do mediterrâneo
+40323358;Fenotiazinas qualitativas urina
+40323366;Fenotipagem virtual para HIV
+40323374;Fosfatidil glicerol - IgG/IgM/IgA
+40323382;Fosfatidiletanolamina - IgG/IgM/IgA
+40323404;Hepatite E - IgM/IgG
+40323412;Heptimax, dosagem
+40323420;Herpes vírus 7 - IgG/IgM
+40323439;Herpes vírus, citologia (pesquisa de células herpet) ou IFD
+40323447;Hipersensibilidade pneumonite triagem
+40323455;Histoplasma, pesquisa de
+40323471;HLA locus C
+40323480;Imunofenotipagem T e B
+40323498;Isoprostano
+40323501;Kleihauer
+40323510;Lyme para Western Blot
+40323528;Mata autoanticorpo
+40323536;Neisseria meningitidis IgG resp vacinal
+40323552;Neuropatia motora, painel
+40323579;Perfil para anticorpos anti gangliosídeo
+40323587;Pesquisa antígeno da legionella
+40323595;Pesquisa de adenovirus
+40323609;Pesquisa de antígenos de giardia lamblia
+40323617;Pesquisa de células Tzanck
+40323625;Pesquisa de influenza A e B por imunofluorescência
+40323641;Pesquisa direta anticorpos anti plaqueta - IgG
+40323650;Pesquisa para Gardnerella
+40323668;Pesquisa para haemophilus ducreyi
+40323676;Pesquisa rápida para influenza A e B
+40323684;Pesquisa rápida para vírus sincicial respiratório
+40323692;Plaquetas induzidas por heparina anticorpo
+40323706;Proteína C antígeno
+40323714;Proteína ligadora fração C4 complemento
+40323722;Proteína para ribossomal anticorpo soro
+40323730;Reatividade contra painel de linfócitos
+40323749;Receptor de interleucina 2
+40323757;Rubéola, IHA para
+40323765;Screening para anticorpos anti HLA
+40323773;Sorologia para Babesia microti
+40323781;Sorologia para febre da montanha rochosa
+40323790;Sub-classes de IgA
+40323803;T3 autoanticorpo
+40323811;T4 autoanticorpo
+40323846;Tularemia, anti
+40323854;Unidades avançadas - triagem HCG
+40323862;Vírus respiratório, pesquisa rápida
+40323870;West Nile sorologia líquor LCR
+40323889;ZAP-70
+40323897;Anticorpos antidifteria
+40323900;Anticorpos antitétano
+40323919;Teste rápido para detecção de HIV em gestante
+40323927;Filagrina, anticorpos IgG
+40323935;Bartonella, anticorpos IgG
+40323943;Bartonella, anticorpos IgM
+40323951;Borrelia burgdorferi em líquor, anticorpos IgG
+40323960;Borrelia burgdorferi em líquor, anticorpos IgM
+40323978;Cadeias leves livres Kappa/Lambda em urina, dosagem
+40323986;Calprotectina, detecção nas fezes
+40323994;Contraimunoeletroforese
+40324010;Bordetella pertussis (Coqueluche) anticorpos IgG
+40324028;Coxiella burnetti (febre Q), anticorpos IgG
+40324036;Coxiella burnetti (febre Q), anticorpos IgM
+40324044;Coxsackie A9, anticorpos IgM
+40324052;Coxsackie B1-6, anticorpos IgM
+40324060;Epstein BARR vírus antígeno precoce, anticorpos
+40324079;HIV1/2, anticorpos (teste rápido)
+40324087;Imunoglobulina M, dosagem no líquor
+40324095;LKM, pesquisa de anticorpos por Western Blot
+40324109;Norovirus, pesquisa
+40324117;Profilagrina, anticorpos IgG
+40324125;Proteinase 3, anticorpo
+40324141;SP 100/PML, anticorpo IgG
+40324150;Neuronal nuclear IgG, anticorpos, soro
+40324168;Complemento C1 R, pesquisa e/ou dosagem
+40324176;Chikungunya, anticorpos
+40324184;Gangliosídeo 4, anticorpos
+40324192;Antígeno NS1 do vírus da dengue, pesquisa
+40324206;Antígenos de histocompatibilidade (séries A ou B)
+40324214;Anticorpos contra canal de potássio regulado por voltagem
+40324222;Fosfatidilserina, anticorpos IgG
+40324230;Fosfatidilserina, anticorpos IgM
+40324249;Fosfatidilserina, anticorpos IgA
+40324257;HU (anti neurônio), anticorpos
+40324265;Cadeias leves livres Kappa/Lambda, dosagem, sangue
+40324273;Cadeias leves livres Kappa/Lambda, dosagem, líquor
+40324290;Chlamydia pneumoniae, anticorpos, IgA
+40324303;CTX interligadores C terminais
+40324311;Profilagrina, anticorpos, soro
+40324320;Filagrina, anticorpos, soro
+40324338;Glicoproteína Beta 2, anticorpos, IgG
+40324346;Glicoproteína Beta 2, anticorpos, IgM
+40324354;Glicoproteína Beta 2, anticorpos, IgA
+40324362;Hepatite E - anticorpos IgG
+40324370;Hepatite E - anticorpos, IgM
+40324389;HLA-DQ, teste de histocompatibilidade de alta resolução, sangue total
+40324397;Imunoglobulina G, líquor
+40324400;Mitocôndria, pesquisa de anticorpos por Western Blot, soro
+40324419;Saccharomyces cerevisiae (ASCA), anticorpos, IgA
+40324427;Saccharomyces cerevisiae (ASCA), anticorpos, IgG
+40324435;Receptor insulina, anticorpos
+40324443;Rotavírus, anticorpos
+40324451;Antígeno HTLV III (HIV), EIE
+40324460;Estreptococus A, sorologia
+40324478;Imunoglobulina A, dosagem no líquor
+40324486;Trichinella Spiralis, anticorpos
+40324494;RNA Polimerase III, anticorpos
+40324508;Mycobacterium Tuberculosis, IgM, anticorpos
+40324516;Células Sesary, pesquisa
+40324524;Determinação de Apoptose
+40324532;Tirosina Fosfatase (IA2), anticorpos
+40324559;Dengue, anticorpos IgG, soro (teste rápido)
+40324567;Dengue, anticorpos IgM, soro (teste rápido)
+40324575;Ehrlichia chaffeensis, sorologia para
+40324583;Toxina butoliníca A, anticorpo
+40324591;Vírus Zika - IgG
+40324605;Vírus Zika – IgM
+40324613;Febre amarela - IgG
+40324621;Febre amarela - IgM
+40324630;Febre amarela, pesquisa por PCR
+40324648;Ensaio para dosagem da liberação de interferon gama
+40324656;Anticorpo anti-NMDAR
+40324664;Anticorpo anti-MOG
+40324672;Anticorpo anti-AMPAR, dosagem sangue
+40324680;Anticorpos anti-GABAR
+40324699;Anticorpos anti-LGI1, dosagem sangue
+40324702;Anticorpos anti-CASPR2
+40324710;Anticorpos anti-HMG-CoA redutase (anti-hmgcoar), dosagem
+40324729;Anticorpos anti tiroquinase músculo específica (anti-MUSK), dosagem
+40324737;Anticorpos anti-VGKC, dosagem
+40324745;Anticorpo anti-LGi1, dosagem líquor
+40324753;Anticorpo anti-AMPAR, dosagem líquor
+40324761;Anti HU (ANNA1), dosagem líquor
+40324770;SARS-CoV-2 (Coronavírus COVID-19), pesquisa de anticorpos IgA, IgG ou IgM (cada par)
+40324788;SARS-CoV-2 (Coronavírus COVID-19), pesquisa de anticorpos IgA, IgG ou IgM, isolada por classe de imunoglobulina
+40324796;SARS-CoV-2 (Coronavírus COVID-19), pesquisa de anticorpos totais (IgA, IgG, IgM)
+40324800;Teste anti-SARS-CoV-2 (Coronavírus COVID-19), pesquisa quantitativa de anticorpos (IgG) neutralizantes
+40325016;Teste SARS-COV-2 (Coronavírus COVID-19), teste rápido para anticorpos totais, IgM ou IgG, IgM e IgG
+40325024;Teste SARS-COV-2 (Coronavírus COVID-19), teste rápido para detecção de antígeno
+40325040;Mycobacterium leprae (bacilo de hansen), IgM, anticorpos (teste rápido)

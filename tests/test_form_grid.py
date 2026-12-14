@@ -57,7 +57,8 @@ def test_the_vital_signs_take_the_rows_of_the_issue():
     (vitals,) = [kind for kind in BASIC_TYPES if kind.code == "med_records.vitals"]
     (group,) = form_layout(section_form(vitals))
     spans = [item["span"] for item in group["fields"] if item["bound"].name != "text"]
-    assert _rows(spans) == [[3, 3, 3, 3], [4, 4, 4], [6, 6]]
+    # #350: the pressure is one control ("120/80"), as wide as the systolic and the diastolic were together.
+    assert _rows(spans) == [[6, 3, 3], [4, 4, 4], [6, 6]]
 
 
 def _form(factory):

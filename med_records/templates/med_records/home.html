@@ -5,8 +5,8 @@
 {# #240: the routine leads to Configurações › Prontuário only by this explicit link, for who changes something there. #}{% if manager and not reading.configured or settings_url %}<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if manager and not reading.configured %}<a class="btn btn-primary" href="{% url 'med_patients:clinic_setup' organization_id %}">{% med_icon "configuration" "size-4" %}{% translate "Continuar a configuração da clínica" %}</a>{% elif settings_url %}<a class="btn btn-secondary" href="{{ settings_url }}">{% med_icon "configuration" "size-4" %}{% translate "Configurar o prontuário" %}</a>{% endif %}</nav>{% endif %}</div>
 {% if archives %}{% include "med_records/_nav.html" %}
 {# POST, not GET (#133): the term (a name, a CPF) stays out of the URL, the history and the server logs. #}
-<form method="post" class="filter-bar mb-4" role="search" aria-label="{% translate "Buscar paciente" %}">{% csrf_token %}<div class="field"><label for="q">{% translate "Paciente (nome, CPF, código ou telefone)" %}</label><input id="q" name="q" type="search" value="{{ query }}" maxlength="100" autocomplete="off" spellcheck="false"></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "search" "size-4" %}{% translate "Buscar" %}</button></div></form>
-{% if search_error %}{% include "skeleton/web/components/error-summary.html" with message=search_error title=_("Não foi possível buscar") extra_class="mb-4" %}
+{# #351: the magnifier inside the field; with the script the results come as the person types. #}<form method="post" class="filter-bar mb-4" role="search" aria-label="{% translate "Buscar paciente" %}" data-live-search="patient-results">{% csrf_token %}{% translate "Paciente (nome, CPF, código ou telefone)" as search_label %}{% include "med_patients/_search_field.html" with id="q" value=query label=search_label maxlength=100 %}</form>
+<div id="patient-results" data-live-region>{% if search_error %}{% include "skeleton/web/components/error-summary.html" with message=search_error title=_("Não foi possível buscar") extra_class="mb-4" %}
 {% elif results is not None %}
 <h2 class="section-heading" id="results-heading">{% translate "Pacientes encontrados" %}</h2>
 <div class="table-scroll table-stack mb-6"><table aria-labelledby="results-heading">
@@ -14,7 +14,7 @@
 <tbody>{% for item in results %}<tr><td data-label="{% translate "Paciente" %}"><a class="cell-primary" href="{% url 'med_records:patient_section' organization_id item.sysid %}">{{ item.display_name }}</a><span class="cell-secondary" translate="no">{{ item.code }}</span></td><td class="col-date" data-label="{% translate "Nascimento" %}">{% if item.birth_date %}{{ item.birth_date|moment:"date" }}{% else %}—{% endif %}</td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum paciente encontrado.") hint=_("Confira a grafia ou busque pelo CPF ou pelo código.") icon="patient"|concept_icon app_icon_markup="patient"|med_icon_shapes %}{% endfor %}</tbody></table></div>
 {% if results|length == 20 %}<p class="helptext mb-6">{% translate "Mostrando os 20 primeiros. Refine a busca para achar outro." %}</p>{% endif %}
-{% endif %}
+{% endif %}</div>
 <h2 class="section-heading" id="archives-heading">{% translate "Arquivos clínicos que você lê" %}</h2>
 <ul class="item-list" aria-labelledby="archives-heading">{% for item in archives %}<li><span>{{ item.name }}{% if item.is_default %} {{ "default"|marker }}{% endif %}</span></li>{% endfor %}</ul>
 {% elif manager and not reading.configured %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum arquivo clínico que você possa ler.") hint=_("Configure o prontuário para a clínica começar a registrar atendimentos.") %}

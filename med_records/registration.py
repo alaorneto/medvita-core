@@ -251,6 +251,26 @@ def register_icd10() -> None:
     )
 
 
+def register_lab_exams() -> None:
+    """The TUSS laboratory exams (#353): global, read by every order, written only by the load."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import LabExam
+
+    register(
+        TableSpec(
+            model=LabExam,
+            description=_("Exames laboratoriais da TUSS (ANS, tabela 22), globais, carregados na instalação."),
+            label=_("Exames da TUSS"),
+            scope="global",
+            read_fields=("code", "term", "group", "version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+
+
 def register_lab_catalog() -> None:
     """The reference lab catalog (global, loaded by ``load_lab_catalog``) and the archive's own catalog (#186)."""
     from skeleton.system.registry import TableSpec, register

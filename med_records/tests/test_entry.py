@@ -192,22 +192,30 @@ def test_history_shows_type_reason_and_pages(ready, patient, chart):
     html = page.content.decode()
     assert page.status_code == 200 and 'class="records-line' in html and "Retomar rascunho" in html
     prefix = url(ready, "encounter", first.header.sysid).rsplit(str(first.header.sysid), 1)[0]
-    assert len(re.findall(rf'class="records-entry-date" href="{re.escape(prefix)}[0-9a-f-]{{36}}/"', html)) == 50
+    # #354: the timeline pages by 20 encounters; the oldest of 51 is on the third page.
+    assert len(re.findall(rf'class="records-entry-date" href="{re.escape(prefix)}[0-9a-f-]{{36}}/"', html)) == 20
     assert 'rel="next"' in html and "cursor=" in html
-    assert first.header.code not in html  # The oldest is on the second page.
-    next_url = re.search(r'href="(\?[^"]*cursor=[^"]*)"', html).group(1).replace("&amp;", "&")
-    older = doctor.get(section + next_url)
+    assert first.header.code not in html
+
+    def following(page_html):
+        next_url = re.search(r'href="(\?[^"]*cursor=[^"]*)"', page_html).group(1).replace("&amp;", "&")
+        return doctor.get(section + next_url)
+
+    middle_html = following(html).content.decode()
+    assert 'rel="next"' in middle_html and first.header.code not in middle_html
+    older = following(middle_html)
     older_html = older.content.decode()
     assert older.status_code == 200 and first.header.code in older_html and 'rel="next"' not in older_html
-    assert "Consulta" in older_html and "Dor de cabeça" in older_html and "…" in older_html
-    assert ("Dor de cabeça " * 20).strip() not in older_html  # Cut to a line.
-    assert second.header.code in html or second.header.code in older_html
+    assert "Consulta" in older_html and "Dor de cabeça" in older_html
+    assert second.header.code in html + middle_html + older_html
+    html += middle_html
     assert "Sinais vitais" in html + older_html and "Retorno" in html + older_html
     assert NAME not in title_of(older)
     assert doctor.get(section + "?cursor=not-a-cursor").status_code == 404
     with ready.as_user(ready.a.admin) as admin:
-        actions = {entry.action for entry in RecordsService().access_log(actor=admin, chart_id=chart.sysid).items}
-    assert "view_chart" in actions
+        log = RecordsService().access_log(actor=admin, chart_id=chart.sysid, page_size=100).items
+    actions = {entry.action for entry in log}
+    assert {"view_chart", "view_encounter"} <= actions  # #354: the timeline reads each encounter it shows.
 
 
 def test_resume_is_only_for_the_actors_draft(ready, patient, chart):

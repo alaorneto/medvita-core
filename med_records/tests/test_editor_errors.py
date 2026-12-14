@@ -48,7 +48,7 @@ def test_a_required_field_of_an_extension_is_marked_and_refused_empty():
 
 def test_a_temperature_out_of_range_is_told_on_the_field_and_nothing_is_saved(ready, draft):  # noqa: F811
     before = info(ready, draft).header.revision
-    data = two_cards(ready, draft, first_text="não se perde", systolic="", action="save")
+    data = two_cards(ready, draft, first_text="não se perde", pressure="", action="save")
     data["s1-temperature"] = "50,7"
     response = doctor_client(ready).post(edit_url(ready, draft), data)
     assert response.status_code == 400
@@ -56,7 +56,7 @@ def test_a_temperature_out_of_range_is_told_on_the_field_and_nothing_is_saved(re
     assert re.search(r'id="id_s1-temperature_error"[^>]*>\s*<li>Use um valor entre 30 e 45 °C.', html)
     assert re.search(r'<input[^>]*name="s1-temperature"[^>]*aria-invalid="true"', html)
     links = dict(LINK.findall(html.split("data-error-summary", 1)[1].split("</div>", 1)[0]))
-    assert links == {"id_s1-temperature": "Sinais vitais · Temperatura (°C): Use um valor entre 30 e 45 °C."}
+    assert links == {"id_s1-temperature": "Sinais vitais · Temperatura: Use um valor entre 30 e 45 °C."}
     assert 'value="50,7"' in html and "não se perde" in html
     assert info(ready, draft).header.revision == before
 
@@ -66,7 +66,7 @@ def test_the_item_used_and_the_template_name_come_back_as_typed(ready, draft):  
         register_consumable_provider(
             "med_records.test_stock", lambda *, actor: (ConsumableItem("gauze", "Gaze estéril", "un"),)
         )
-        data = two_cards(ready, draft, first_text="x", systolic="", action="consumption_add")
+        data = two_cards(ready, draft, first_text="x", pressure="", action="consumption_add")
         data.update(
             {"item": "med_records.test_stock|gauze", "quantity": "dois", "lot": "L-77", "template_name": "Curativo"}
         )
@@ -82,4 +82,4 @@ def test_the_editor_loads_the_optional_script_and_says_what_enter_does_without_i
     html = doctor_client(ready).get(edit_url(ready, draft)).content.decode()
     assert re.search(r'<script src="[^"]*med_records/med_records\.js" defer>', html)
     assert "data-unsaved-warning" in html and "data-enter-action" in html
-    assert "Use o botão Buscar: Enter salva o rascunho." in html
+    assert "Use a lupa para buscar: Enter salva o rascunho." in html

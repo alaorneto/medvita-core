@@ -1,0 +1,63 @@
+/* A number with its unit or prefix inside the box (#350, med_patients/fields.py). Only the core's tokens. */
+
+.unit-input { position: relative; display: block; }
+.unit-input > input { font-variant-numeric: tabular-nums; }
+.unit-input-affix {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  font-size: var(--text-sm);
+  line-height: var(--leading-5);
+  color: var(--color-body-subtle);
+  white-space: nowrap;
+}
+.unit-input-unit { inset-inline-end: 0.75rem; }
+.unit-input-prefix { inset-inline-start: 0.75rem; }
+
+/* The room of the affix: its length in characters, plus the gap to the text. */
+.unit-input-u1 > input { padding-inline-end: calc(1ch + 1.5rem); }
+.unit-input-u2 > input { padding-inline-end: calc(2ch + 1.5rem); }
+.unit-input-u3 > input { padding-inline-end: calc(3ch + 1.5rem); }
+.unit-input-u4 > input { padding-inline-end: calc(4ch + 1.5rem); }
+.unit-input-u5 > input { padding-inline-end: calc(5ch + 1.5rem); }
+.unit-input-u6 > input { padding-inline-end: calc(6ch + 1.5rem); }
+.unit-input-u7 > input { padding-inline-end: calc(7ch + 1.5rem); }
+/* A unit longer than seven characters (a lab unit such as "mUI/mL ou µUI/mL") gets at most ten characters of
+   the box, cut with an ellipsis; the whole unit is still read with the field. */
+.unit-input-long > input { padding-inline-end: calc(min(10ch, 45%) + 1.5rem); }
+.unit-input-long > .unit-input-unit {
+  display: block;
+  max-width: min(10ch, 45%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  align-self: center;
+  margin-block: auto;
+  block-size: fit-content;
+}
+.unit-input-p1 > input { padding-inline-start: calc(1ch + 1.5rem); }
+.unit-input-p2 > input { padding-inline-start: calc(2ch + 1.5rem); }
+.unit-input-p3 > input { padding-inline-start: calc(3ch + 1.5rem); }
+
+/* The help of a masked field says the format. In a dense row (a field of half the grid or less) it shows
+   while the field is being filled, so the row of vital signs is not a wall of hints; the example stays
+   in the empty field. A wider field shows it always. The field points at it either way. */
+.form-field:is(.field-span-2, .field-span-3, .field-span-4, .field-span-5, .field-span-6):has(> .unit-input) > .helptext {
+  display: none;
+}
+.form-field:is(.field-span-2, .field-span-3, .field-span-4, .field-span-5, .field-span-6):has(> .unit-input):focus-within > .helptext {
+  display: block;
+}
+
+@media (forced-colors: active) {
+  .unit-input-affix { color: GrayText; }
+}
+
+/* A search field of the suite (#351, med_patients/_search_field.html): the core's .search-field, the magnifier
+   inside, as wide as its place in the form. */
+.live-search .search-field { width: 100%; }
+[data-live-region][aria-busy="true"] { opacity: 0.6; transition: opacity 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  [data-live-region][aria-busy="true"] { transition: none; }
+}

@@ -205,7 +205,7 @@ def test_the_panels_take_their_place_by_order_around_the_example_app_s_own(ready
         with subtests.test("chart tab: the example app's overview above the encounters"):
             html = html_of(doctor.get(urls["chart"]))
             assert "Visão de exemplo" in html and '<p class="example-panel">Notas: 1</p>' in html
-            assert html.index("Visão de exemplo") < html.index('id="encounters-heading"')
+            assert html.index("Visão de exemplo") < html.index('id="timeline-heading"')
         with subtests.test("signed encounter: the added panels around the example app's own, by order"):
             html = html_of(doctor.get(urls["encounter"]))
             assert re.findall(r'data-panel="([a-z_.]+)"', html) == [

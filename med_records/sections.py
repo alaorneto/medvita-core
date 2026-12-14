@@ -321,7 +321,8 @@ BASIC_TYPES = (
         ),
         has_text=False,
     ),
-    SectionType("med_records.free_text", _("Texto livre")),
+    # #348: the code stays; the label says what the section holds.
+    SectionType("med_records.free_text", _("Observações adicionais")),
     # #200: the measures of a nutrition or medical assessment; the BMI is computed on saving, never typed.
     SectionType(
         ANTHROPOMETRY,

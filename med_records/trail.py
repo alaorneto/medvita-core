@@ -51,6 +51,53 @@ def record_access(actor: Any, chart: Any, action: str, target: Any = None) -> No
     )
 
 
+def record_accesses(actor: Any, chart: Any, action: str, targets: list[Any]) -> None:
+    """Record the reads of several targets of one chart at once (#354): one query finds those already recorded.
+
+    The same row and the same five-minute window as ``record_access``; a page that reads twenty
+    encounters costs one query (plus a row for each target not read in the window), not twenty.
+    """
+    from skeleton.tenancy.context import current_context
+
+    from .models import AccessLog
+
+    if not targets:
+        return
+    now = timezone.now()
+    origin, client_id = request_origin(current_context().source or "")
+    table = targets[0]._meta.label_lower
+    recent = set(
+        AccessLog.objects.filter(
+            chart_id=chart.pk,
+            actor_id=actor.pk,
+            action=action,
+            target_app="",
+            target_table=table,
+            target_id__in=[target.pk for target in targets],
+            origin=origin,
+            client_id=client_id,
+            at__gte=now - DEDUPLICATION,
+        ).values_list("target_id", flat=True)
+    )
+    for target in targets:
+        if target.pk in recent:
+            continue
+        recent.add(target.pk)
+        AccessLog(
+            organization_id=chart.organization_id,
+            chart_id=chart.pk,
+            actor_id=actor.pk,
+            action=action,
+            target_app="",
+            target_table=table,
+            target_id=target.pk,
+            via="",
+            origin=origin,
+            client_id=client_id,
+            at=now,
+        ).save()
+
+
 def write_access(
     actor: Any,
     chart: Any,

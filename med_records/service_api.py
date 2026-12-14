@@ -63,6 +63,7 @@ from .models import (
     EncounterSection,
     EntryTemplate,
     LabCategory,
+    LabExam,
     LabMarker,
     LabOrder,
     LabOrderItem,
@@ -121,6 +122,7 @@ __all__ = [
     "register_consumable_provider",
     "DraftInfo",
     "EncounterLine",
+    "LabExamInfo",
     "LabMarkerInfo",
     "LabRangeInfo",
     "LabPanelInfo",
@@ -532,6 +534,16 @@ class Icd10Info:
     code: str
     description: str
     is_category: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LabExamInfo:
+    """A laboratory exam of the TUSS (#353): ``ref`` is ``t:<code>``, what ``add_lab_order_items`` takes."""
+
+    ref: str
+    code: str
+    term: str
+    version: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -2188,6 +2200,26 @@ def _touch_order(order: LabOrder) -> None:
     _mark_entry(PatientChart.objects.get(pk=order.chart_id))
 
 
+def _lab_exam_info(row: LabExam) -> LabExamInfo:
+    return LabExamInfo(f"t:{row.code}", row.code, row.term, row.version)
+
+
+def tuss_item_name(code: str, term: str) -> str:
+    """The name a TUSS exam takes in an order: the term and the code the health plan reads (#353)."""
+    suffix = f" (TUSS {code})"
+    return term[: 120 - len(suffix)].rstrip() + suffix
+
+
+def _usable_exam(code: object) -> LabExam:
+    """A TUSS laboratory exam an order may use, by its 8-digit code."""
+    if not isinstance(code, str) or not code.isdigit() or len(code) != 8:
+        raise InvalidInput({"exam_codes": [gettext("Exame da TUSS desconhecido.")]})
+    row = LabExam.objects.filter(code=code).first()
+    if row is None:
+        raise InvalidInput({"exam_codes": [gettext("Exame da TUSS desconhecido.")]})
+    return row
+
+
 def _usable_marker(actor: Any, archive: Archive, ref: object) -> Any:
     """A marker an order may use: of the catalog (current version) or an active own marker of the archive."""
     try:
@@ -3047,6 +3079,60 @@ class RecordsService(ServiceAPI):
             lines.append(EncounterLine(encounter_header(row), types, reason))
         return Page(tuple(lines), page.next_cursor, page.page_size)
 
+    @service_method(read_only=True, since="0.13.0")
+    def encounter_timeline(
+        self, *, actor: Any, chart_id: UUID, cursor: str | None = None, page_size: int = 20
+    ) -> Page[EncounterInfo]:
+        """The chart's encounters with their sections, newest first, a page at a time (#354).
+
+        A linha do tempo da aba Prontuário: o conteúdo de cada atendimento da página vem numa leitura
+        só (uma consulta para as seções e outra para os adendos, nenhuma por atendimento). Rascunhos
+        aparecem a todos os leitores do arquivo, como em ``encounter``; o consumo de itens não vem.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível; InvalidInput para cursor inválido ou tamanho fora de 1 a 20.
+        Efeitos: registra na trilha a leitura do prontuário e a de cada atendimento da página, como a
+        página do atendimento.
+        """
+        from .trail import record_access, record_accesses
+
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 20:
+            raise InvalidInput({"page_size": [gettext("Use de 1 a 20 atendimentos por página.")]})
+        chart = _chart(actor, chart_id)
+        rows = (
+            common.authorized(Encounter, user=actor, action="read")
+            .filter(chart=chart)
+            .select_related("chart")
+            .order_by("-occurred_at", "-sysid")
+        )
+        page = paginate(
+            rows, convert=lambda row: row, cursor=cursor, page_size=page_size, key=("-occurred_at", "-sysid")
+        )
+        ids = [row.pk for row in page.items]
+        sections: dict[UUID, list[SectionInfo]] = {}
+        found = common.authorized(EncounterSection, user=actor, action="read").filter(encounter_id__in=ids)
+        for section in found.order_by("position", "section_type", "sysid"):
+            sections.setdefault(section.encounter_id, []).append(section_info(section))
+        addenda: dict[UUID, list[EncounterHeader]] = {}
+        later = common.authorized(Encounter, user=actor, action="read").filter(
+            amends_id__in=ids, sealed_at__isnull=False
+        )
+        for row in later.order_by("sealed_at", "sysid"):
+            addenda.setdefault(row.amends_id, []).append(encounter_header(row))
+        writable = chart.archive_id in _writable_ids(actor, Archive)
+        record_access(actor, chart, "view_chart")
+        record_accesses(actor, chart, "view_encounter", list(page.items))
+        items = []
+        for row in page.items:
+            items.append(
+                EncounterInfo(
+                    encounter_header(row),
+                    tuple(sections.get(row.pk, ())),
+                    tuple(addenda.get(row.pk, ())),
+                    writable and row.sealed_at is None and row.author_id == actor.pk,
+                )
+            )
+        return Page(tuple(items), page.next_cursor, page.page_size)
+
     @service_method(read_only=True, since="0.2.0")
     def my_drafts(self, *, actor: Any, chart_id: UUID | None = None, limit: int = 50) -> tuple[DraftInfo, ...]:
         """The actor's own drafts (encounters and documents), latest change first; with ``chart_id``, that chart's.
@@ -3591,6 +3677,39 @@ class RecordsService(ServiceAPI):
             raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
         rows = search_icd10_codes(query, limit)
         return tuple(Icd10Info(row.code, row.description, row.is_category) for row in rows)
+
+    # ------------------------------------------------------------------ TUSS laboratory exams (#353)
+
+    @service_method(read_only=True, since="0.13.0")
+    def search_lab_exams(self, *, actor: Any, query: str, limit: int = 20) -> tuple[LabExamInfo, ...]:
+        """TUSS laboratory exams by code prefix (``40304``) or by words of the term, without accents nor case.
+
+        Cada palavra precisa aparecer no código ou no termo; os termos mais curtos vêm primeiro.
+        A tabela vem com a instalação (``refdata/tuss_22_laboratorio.csv``); sem ela, devolve vazio.
+        Autorização: qualquer ator da organização com a app ativa (a tabela é pública e global).
+        Erros: InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
+        Efeitos: nenhum.
+        """
+        from django.db.models.functions import Length
+
+        from .services import search_words
+
+        if not isinstance(query, str) or not query.strip() or len(query) > 100:
+            raise InvalidInput({"query": [gettext("Informe de 1 a 100 caracteres.")]})
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
+        text = query.strip()
+        rows = LabExam.objects.all()
+        if text.isdigit():
+            rows = rows.filter(code__startswith=text)
+        else:
+            words = search_words(text)
+            if not words:
+                return ()
+            for word in words:
+                rows = rows.filter(search_text__contains=word)
+        rows = rows.annotate(size=Length("term")).order_by("size", "code")[:limit]
+        return tuple(_lab_exam_info(row) for row in rows)
 
     # ------------------------------------------------------------------ lab catalog (#186)
 
@@ -4450,9 +4569,10 @@ class RecordsService(ServiceAPI):
         order_id: UUID,
         panel_code: str | None = None,
         marker_refs: tuple[str, ...] = (),
+        exam_codes: tuple[str, ...] = (),
         expected_revision: int,
     ) -> LabOrderInfo:
-        """Add to the actor's lab order draft the markers of a panel, loose markers, or both.
+        """Add to the actor's lab order draft the markers of a panel, loose markers, TUSS exams, or any of them.
 
         O painel é procurado pelo código entre os que o ator vê no arquivo (o próprio ativo, pessoal
         antes do compartilhado, vence o do catálogo); cada item fotografa a referência, o código e o
@@ -4461,9 +4581,12 @@ class RecordsService(ServiceAPI):
         precisam estar na interseção das regras.
         Autorização: alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
         Erros: NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para painel ou
-        marcador fora do escopo (nada é gravado); InvalidInput sem painel nem marcador, para painel
-        desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado e
-        mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
+        marcador fora do escopo (nada é gravado); InvalidInput sem painel, marcador nem exame, para painel
+        desconhecido ou sem marcador disponível, marcador desconhecido, malformado ou desativado, exame da
+        TUSS desconhecido e mais de 100 exames no pedido; Conflict("issued") ou Conflict("stale_revision").
+        Um exame da TUSS (``exam_codes``, desde 0.13.0, #353) entra com a referência ``t:<código>``, o
+        código como ``marker_code`` e o termo seguido de "(TUSS <código>)" como nome; o escopo o confere
+        pelo código TUSS. Resultado não é lançado por exame da TUSS: segue por marcador.
         Efeitos: grava os itens novos no fim do pedido e sobe a revisão do pedido.
         """
 
@@ -4471,7 +4594,9 @@ class RecordsService(ServiceAPI):
             raise InvalidInput({"panel_code": [gettext("Painel desconhecido.")]})
         if not isinstance(marker_refs, tuple) or len(marker_refs) > LAB_ORDER_ITEMS:
             raise InvalidInput({"marker_refs": [gettext("Escolha até 100 marcadores.")]})
-        if not panel_code and not marker_refs:
+        if not isinstance(exam_codes, tuple) or len(exam_codes) > LAB_ORDER_ITEMS:
+            raise InvalidInput({"exam_codes": [gettext("Escolha até 100 exames.")]})
+        if not panel_code and not marker_refs and not exam_codes:
             raise InvalidInput({"marker_refs": [gettext("Escolha um painel ou ao menos um marcador.")]})
         order = _own_lab_order_draft(actor, order_id, expected_revision)
         archive = order.chart.archive
@@ -4480,7 +4605,10 @@ class RecordsService(ServiceAPI):
             code, name, markers = _order_panel(actor, archive, panel_code)
             wanted += [(marker, code, name) for marker in markers]
         wanted += [(_usable_marker(actor, archive, ref), "", "") for ref in marker_refs]
-        _refuse_outside_scope(actor, [(marker.code, code) for marker, code, _name in wanted])
+        exams = [_usable_exam(code) for code in exam_codes]
+        _refuse_outside_scope(
+            actor, [(marker.code, code) for marker, code, _name in wanted] + [(exam.code, "") for exam in exams]
+        )
         rows = LabOrderItem.objects.filter(order=order)
         present = set(rows.values_list("marker_ref", flat=True))
         position = max(rows.values_list("position", flat=True), default=-1) + 1
@@ -4500,6 +4628,24 @@ class RecordsService(ServiceAPI):
                 marker_name=marker.name,
                 panel_code=code,
                 panel_name=name,
+                position=position,
+            ).save()
+            present.add(ref)
+            position += 1
+            added += 1
+        for exam in exams:
+            ref = f"t:{exam.code}"
+            if ref in present:
+                continue
+            if len(present) >= LAB_ORDER_ITEMS:
+                raise InvalidInput({"exam_codes": [gettext("Use até 100 exames por pedido.")]})
+            common.require_parent(LabOrderItem, order, user=actor, action="create")
+            LabOrderItem(
+                organization_id=order.organization_id,
+                order=order,
+                marker_ref=ref,
+                marker_code=exam.code,
+                marker_name=tuss_item_name(exam.code, exam.term),
                 position=position,
             ).save()
             present.add(ref)

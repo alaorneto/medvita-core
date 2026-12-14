@@ -1,5 +1,21 @@
 # Dados de referência do prontuário
 
+As três tabelas desta pasta vêm com a instalação (#353): depois de cada `migrate`, o `med_records` carrega a que ainda não está no banco, pelos mesmos comandos que um operador usaria (`load_icd10`, `load_tuss`, `load_lab_catalog`). Uma tabela já carregada fica como está. Para manter tabelas próprias, defina `MED_RECORDS_REFERENCE_DATA=off` no ambiente ([guia de implantação](../../docs/deployment-guide.md)).
+
+## `cid10_datasus.csv`: CID-10 do DATASUS
+
+- **Origem:** Ministério da Saúde, DATASUS, "CID-10 — Classificação Estatística Internacional de Doenças e Problemas Relacionados à Saúde", versão 2008, arquivo `CID10CSV.zip` (`http://www2.datasus.gov.br/cid10/V2008/downloads/CID10CSV.zip`), tabelas `CID-10-CATEGORIAS.CSV` e `CID-10-SUBCATEGORIAS.CSV`.
+- **Conversão:** `py -3 -I tools/refdata_icd10.py <CID10CSV.zip>` guarda o código (subcategorias com ponto, `A00.0`) e a descrição completa, ordenados por código, em `code;description` (UTF-8).
+- **Licença:** a tradução brasileira é distribuída pelo DATASUS para uso no SUS e na saúde suplementar, sem cobrança; a classificação é da Organização Mundial da Saúde.
+
+## `tuss_22_laboratorio.csv`: exames laboratoriais da TUSS, versão `202611`
+
+- **Origem:** Agência Nacional de Saúde Suplementar (ANS), Padrão TISS, componente "Representação de Conceitos em Saúde", versão 202611 (`Padrao_TISS_Representacao_de_Conceitos_em_Saude_202611.zip`), tabela 22 "Procedimentos e eventos em saúde", grupo 4.03 (Medicina laboratorial, códigos `403xxxxx`), só os termos sem data de fim de vigência.
+- **Conversão:** `py -3 -I tools/refdata_tuss.py <pacote.zip> 202611` lê a planilha só com a biblioteca padrão e grava `code;term` (UTF-8). A versão fica em `reference_data.TUSS_VERSION`.
+- **Licença:** terminologia pública da ANS, de uso obrigatório na troca de informações da saúde suplementar (Resolução Normativa do Padrão TISS).
+- **Uso:** o pedido de exames oferece estes exames ao lado dos marcadores do catálogo; o item leva o código e o termo ("… (TUSS 40304361)"). O resultado continua lançado por marcador.
+
+
 ## `lab_catalog_v1.csv`: catálogo de exames de referência, versão `v1` (#186)
 
 Marcadores laboratoriais mais pedidos no consultório, com unidade, casas decimais, categoria, código LOINC (quando a correspondência é inequívoca), faixas de referência e painéis pré-definidos. O operador carrega o arquivo na tabela global do prontuário:

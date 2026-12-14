@@ -664,8 +664,8 @@ def test_the_pages_enter_and_confirm_five_markers(ready, chart):
 
     refs = {code: marker_ref(ready, code) for code in FIVE}
     doctor = client_for(ready.a.doctor)
-    tab = doctor.get(url(ready, "patient_section", chart.patient_id)).content.decode()
-    assert "Lançar resultados" in tab and "Nenhum resultado de exame." in tab
+    tab = doctor.get(url(ready, "patient_section", chart.patient_id), {"show": "labs"}).content.decode()
+    assert "Lançar resultados" in tab and "Nenhum pedido ou resultado de exame." in tab
     new = doctor.get(url(ready, "lab_results_new", chart.sysid))
     html = new.content.decode()
     assert new.status_code == 200 and "no-store" in new["Cache-Control"]

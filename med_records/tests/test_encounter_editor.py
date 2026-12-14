@@ -4,7 +4,6 @@ import re
 from collections import Counter
 
 import pytest
-from django.core.management import call_command
 from django.test import Client
 from django.urls import reverse
 
@@ -12,8 +11,6 @@ from skeleton.service_api import NotFound
 
 from ..service_api import RecordsService
 from .helpers import new_patient, open_chart, prepare, save, start
-
-ICD_SAMPLE = "J45;Asma\nJ45.0;Asma predominantemente alérgica\n"
 
 
 @pytest.fixture
@@ -44,7 +41,7 @@ def info(ready, encounter_id):
         return RecordsService().encounter(actor=actor, encounter_id=encounter_id)
 
 
-def two_cards(ready, encounter_id, *, first_text, systolic, action):
+def two_cards(ready, encounter_id, *, first_text, pressure, action):
     """The stored free text (card 0) and a new vitals card (card 1), as the editor posts them."""
     current = info(ready, encounter_id)
     (stored,) = current.sections
@@ -56,14 +53,14 @@ def two_cards(ready, encounter_id, *, first_text, systolic, action):
         "s0-text": first_text,
         "s1-type": "med_records.vitals",
         "s1-position": 0,
-        "s1-systolic": systolic,
+        "s1-pressure": pressure,  # #350: one control for the two numbers.
     }
 
 
 def test_signing_seals_the_text_that_was_never_saved_on_its_own(ready, draft):
     client = doctor_client(ready)
     response = client.post(
-        edit_url(ready, draft), two_cards(ready, draft, first_text="texto novo", systolic="130", action="sign")
+        edit_url(ready, draft), two_cards(ready, draft, first_text="texto novo", pressure="130/85", action="sign")
     )
     assert response.status_code == 302 and response["Location"] == edit_url(ready, draft, "encounter_sign")
     signed = client.post(response["Location"], {"revision": info(ready, draft).header.revision})
@@ -78,21 +75,21 @@ def test_signing_seals_the_text_that_was_never_saved_on_its_own(ready, draft):
 def test_an_invalid_field_keeps_everything_typed_and_saves_nothing(ready, draft):
     before = info(ready, draft).header.revision
     response = doctor_client(ready).post(
-        edit_url(ready, draft), two_cards(ready, draft, first_text="não se perde", systolic="abc", action="sign")
+        edit_url(ready, draft), two_cards(ready, draft, first_text="não se perde", pressure="abc", action="sign")
     )
     assert response.status_code == 400
     html = response.content.decode()
     assert "não se perde" in html and 'value="abc"' in html
-    assert "Nada foi salvo" in html and 'id="id_s1-systolic"' in html and "errorlist" in html
+    assert "Nada foi salvo" in html and 'id="id_s1-pressure"' in html and "errorlist" in html
     after = info(ready, draft)
     assert after.header.revision == before and not after.header.signed
     assert [section.text for section in after.sections] == ["queixa inicial"]
 
 
-@pytest.mark.parametrize("action", ["add", "search", "template", "save"])
+@pytest.mark.parametrize("action", ["add", "template", "save"])
 def test_every_button_saves_what_was_typed(ready, draft, action):
-    data = two_cards(ready, draft, first_text=f"digitado antes de {action}", systolic="", action=action)
-    data.update({"add_type": "med_records.plan", "cid": "asma", "template_name": "Meu modelo"})
+    data = two_cards(ready, draft, first_text=f"digitado antes de {action}", pressure="", action=action)
+    data.update({"add_type": "med_records.plan", "template_name": "Meu modelo"})
     response = doctor_client(ready).post(edit_url(ready, draft), data)
     assert response.status_code in (200, 302), response.status_code
     assert [section.text for section in info(ready, draft).sections] == [f"digitado antes de {action}"]
@@ -105,32 +102,6 @@ def test_the_editor_repeats_no_id(ready, draft):
     chart_tab = reverse("med_records:patient_section", args=(ready.org_a.pk, info(ready, draft).header.patient_id))
     page = doctor_client(ready).get(chart_tab).content.decode()
     assert [name for name, count in Counter(re.findall(r'\bid="([^"]+)"', page)).items() if count > 1] == []
-
-
-def test_a_found_code_goes_into_the_diagnoses(ready, draft, tmp_path):
-    sample = tmp_path / "cid10.csv"
-    sample.write_text(ICD_SAMPLE, encoding="utf-8")
-    call_command("load_icd10", str(sample), "--confirm")
-    current = info(ready, draft)
-    (stored,) = current.sections
-    data = {
-        "revision": current.header.revision,
-        "cards": 2,
-        "s0-section": stored.sysid,
-        "s0-text": "queixa inicial",
-        "s1-type": "med_records.assessment",
-        "s1-position": 0,
-        "s1-diagnoses": "",
-        "cid": "asma",
-    }
-    client = doctor_client(ready)
-    found = client.post(edit_url(ready, draft), {**data, "action": "search"})
-    assert found.status_code == 200 and 'value="use_icd:J45.0"' in found.content.decode()
-    data["revision"] = info(ready, draft).header.revision
-    used = client.post(edit_url(ready, draft), {**data, "action": "use_icd:J45.0"})
-    assert used.status_code == 200
-    diagnoses = next(s for s in info(ready, draft).sections if s.section_type == "med_records.assessment")
-    assert '"code":"J45.0"' in diagnoses.data_json.replace(" ", "")
 
 
 def test_discarding_asks_first_and_only_the_author_discards(ready, draft):
@@ -203,7 +174,7 @@ def test_written_signed_and_amended_through_the_rendered_pages(ready, draft):
     client = doctor_client(ready)
     added = submit(client, edit_url(ready, draft), "Acrescentar", {"add_type": "med_records.vitals"})
     assert added.status_code == 302
-    saved = submit(client, added["Location"], "Salvar rascunho", {"s0-text": "queixa escrita", "s1-systolic": "120"})
+    saved = submit(client, added["Location"], "Salvar rascunho", {"s0-text": "queixa escrita", "s1-pressure": "120/80"})
     assert saved.status_code == 302
     review = submit(client, edit_url(ready, draft), "Revisar e assinar")
     assert review.status_code == 302 and review["Location"] == edit_url(ready, draft, "encounter_sign")

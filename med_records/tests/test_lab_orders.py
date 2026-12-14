@@ -502,8 +502,8 @@ def test_the_pages_order_issue_and_print_a_panel(ready, chart):
     import re
 
     doctor = client_for(ready.a.doctor)
-    tab = doctor.get(url(ready, "patient_section", chart.patient_id)).content.decode()
-    assert url(ready, "lab_order_new", chart.sysid) in tab and "Nenhum pedido de exames." in tab
+    tab = doctor.get(url(ready, "patient_section", chart.patient_id), {"show": "labs"}).content.decode()
+    assert url(ready, "lab_order_new", chart.sysid) in tab and "Nenhum pedido ou resultado de exame." in tab
     assert "Começar o pedido" in doctor.get(url(ready, "lab_order_new", chart.sysid)).content.decode()
     created = doctor.post(url(ready, "lab_order_new", chart.sysid), {"idempotency_key": "page"})
     assert created.status_code == 302
@@ -572,18 +572,136 @@ def test_the_pages_order_issue_and_print_a_panel(ready, chart):
         }
 
 
-def test_an_order_from_the_encounter_editor(ready, chart):
-    from .helpers import start
+# ------------------------------------------------------------------ the order inside the encounter (#352)
+
+
+def encounter_with_text(ready, chart):
+    from .helpers import save, start
 
     encounter = start(ready, chart)
+    save(ready, encounter, "med_records.free_text", text="queixa")
+    with ready.as_user(ready.a.doctor) as doctor:
+        return service().encounter(actor=doctor, encounter_id=encounter.header.sysid)
+
+
+def editor_post(ready, client, encounter_id, action, **fields):
+    """What the editor sends: its one stored card, the action and the lab order's fields."""
+    with ready.as_user(ready.a.doctor) as doctor:
+        info = service().encounter(actor=doctor, encounter_id=encounter_id)
+    (section,) = info.sections
+    data = {
+        "action": action,
+        "revision": info.header.revision,
+        "idempotency_key": f"editor-{action}",
+        "cards": 1,
+        "s0-section": section.sysid,
+        "s0-text": section.text,
+    }
+    data.update(fields)
+    return client.post(url(ready, "encounter_edit", encounter_id), data)
+
+
+def encounter_orders(ready, chart, encounter_id):
+    with ready.as_user(ready.a.doctor) as doctor:
+        return [
+            order
+            for order in service().lab_orders(actor=doctor, chart_id=chart.sysid)
+            if order.encounter_id == encounter_id
+        ]
+
+
+def test_the_order_is_written_in_the_encounter_editor_and_issued_with_the_signature(ready, chart):
+    encounter = encounter_with_text(ready, chart)
+    encounter_id = encounter.header.sysid
     doctor = client_for(ready.a.doctor)
-    editor = doctor.get(url(ready, "encounter_edit", encounter.header.sysid)).content.decode()
-    assert url(ready, "lab_order_new", chart.sysid) in editor and "Pedir exames" in editor
-    created = doctor.post(
-        url(ready, "lab_order_new", chart.sysid), {"encounter": str(encounter.header.sysid), "idempotency_key": "enc"}
+    editor = doctor.get(url(ready, "encounter_edit", encounter_id)).content.decode()
+    assert 'value="lab_panel:lipid_profile"' in editor and 'name="lab-search"' in editor
+    assert url(ready, "lab_marker_search", chart.sysid) in editor
+    assert url(ready, "lab_order_new", chart.sysid) not in editor  # No other page to order from the encounter.
+
+    tsh = marker_ref(ready, "tsh")
+    searched = editor_post(ready, doctor, encounter_id, "lab_search", **{"lab-search": "tsh"})
+    assert searched.status_code == 200 and f'name="lab-pick" value="{tsh}"' in searched.content.decode()
+    assert encounter_orders(ready, chart, encounter_id) == [], "a search writes no order"
+
+    panel = editor_post(
+        ready, doctor, encounter_id, "lab_panel:lipid_profile", **{"lab-clinical_indication": "rastreio **anual**"}
     )
-    order_id = created["Location"].rstrip("/").split("/")[-2]
-    assert current(ready, order_id).header.encounter_id == encounter.header.sysid
+    assert panel.status_code == 200
+    (order,) = encounter_orders(ready, chart, encounter_id)
+    info = current(ready, order.sysid)
+    assert info.header.item_count == 6 and info.clinical_indication == "rastreio **anual**"
+    assert info.header.status == "draft"
+
+    fields = {
+        "lab-order": str(order.sysid),
+        "lab-revision": info.header.revision,
+        "lab-clinical_indication": info.clinical_indication,
+        "lab-pick": [tsh],
+    }
+    assert editor_post(ready, doctor, encounter_id, "save", **fields).status_code == 302
+    info = current(ready, order.sysid)
+    assert [item.marker_code for item in info.items][-1] == "tsh" and len(info.items) == 7
+    page = doctor.get(url(ready, "encounter_edit", encounter_id)).content.decode()
+    assert f'data-picker-present="{tsh}"' in page and f'value="lab_remove:{info.items[-1].sysid}"' in page
+
+    fields.update({"lab-revision": info.header.revision, "lab-pick": []})
+    removed = editor_post(ready, doctor, encounter_id, f"lab_remove:{info.items[-1].sysid}", **fields)
+    assert removed.status_code == 200 and len(current(ready, order.sysid).items) == 6
+
+    review = editor_post(
+        ready, doctor, encounter_id, "sign", **{**fields, "lab-revision": current(ready, order.sysid).header.revision}
+    )
+    assert review.status_code == 302
+    confirm = doctor.get(review["Location"]).content.decode()
+    assert "com 6 exames, será emitido junto" in confirm
+    with ready.as_user(ready.a.doctor) as actor:
+        revision = service().encounter(actor=actor, encounter_id=encounter_id).header.revision
+    signed = doctor.post(review["Location"], {"revision": revision}, follow=True)
+    assert signed.status_code == 200 and f"Pedido de exames {order.code} emitido." in signed.content.decode()
+    issued = current(ready, order.sysid)
+    assert issued.header.status == "issued" and issued.header.seal_digest and issued.document is not None
+
+
+def test_an_encounter_without_exams_writes_no_order(ready, chart):
+    encounter = encounter_with_text(ready, chart)
+    doctor = client_for(ready.a.doctor)
+    assert editor_post(ready, doctor, encounter.header.sysid, "save").status_code == 302
+    assert encounter_orders(ready, chart, encounter.header.sysid) == []
+
+
+def test_a_stale_order_in_the_editor_saves_nothing(ready, chart):
+    encounter = encounter_with_text(ready, chart)
+    encounter_id = encounter.header.sysid
+    doctor = client_for(ready.a.doctor)
+    editor_post(ready, doctor, encounter_id, "lab_panel:lipid_profile")
+    (order,) = encounter_orders(ready, chart, encounter_id)
+    stale = current(ready, order.sysid).header.revision - 1
+    response = editor_post(
+        ready,
+        doctor,
+        encounter_id,
+        "save",
+        **{"lab-order": str(order.sysid), "lab-revision": stale, "lab-clinical_indication": "mudou", "s0-text": "x"},
+    )
+    assert response.status_code == 400 and "O registro mudou" in response.content.decode()
+    assert current(ready, order.sysid).clinical_indication == ""
+    with ready.as_user(ready.a.doctor) as actor:
+        assert service().encounter(actor=actor, encounter_id=encounter_id).sections[0].text == "queixa"
+
+
+def test_the_exam_search_route_answers_boxes_by_post_only(ready, chart):
+    address = url(ready, "lab_marker_search", chart.sysid)
+    doctor = client_for(ready.a.doctor)
+    tsh = marker_ref(ready, "tsh")
+    assert doctor.get(address, {"q": "tsh"}).status_code == 405
+    found = doctor.post(address, {"q": "tsh"})
+    html = found.content.decode()
+    assert found.status_code == 200 and "<html" not in html and f'value="{tsh}"' in html
+    assert f'value="{tsh}"' not in doctor.post(address, {"q": "tsh", "chosen": [tsh]}).content.decode()
+    assert "Nenhum exame encontrado" in doctor.post(address, {"q": "zzzz"}).content.decode()
+    for user in (ready.b.doctor,):
+        assert client_for(user).post(address, {"q": "tsh"}).status_code in (403, 404)
 
 
 def test_the_pages_refuse_who_cannot_order(ready, chart):

@@ -1,4 +1,4 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_records_labels med_icons %}{% block title %}{{ header.code }} · {% translate "Pedido de exames" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_markdown static skeleton_format med_records_labels med_icons %}{% block title %}{{ header.code }} · {% translate "Pedido de exames" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% if patient %}<a href="{% url 'med_records:patient_section' organization_id header.patient_id %}" translate="no">{{ patient.code }}</a> · {% endif %}<span translate="no">{{ header.code }}</span>{% if header.encounter_id %} · <a href="{% url 'med_records:encounter' organization_id header.encounter_id %}">{% translate "Do atendimento" %}</a>{% endif %}</p><h1>{% translate "Pedido de exames" %}</h1><p class="page-description">{{ header.requested_at|moment }} · {% if header.status == "issued" %}{% translate "Emitido" as state_label %}{{ "issued"|records_state:"lab_order"|status_badge:state_label }}{% elif header.status == "discarded" %}{% translate "Descartado" as state_label %}{{ "discarded"|records_state:"lab_order"|status_badge:state_label }}{% else %}{% translate "Rascunho" as state_label %}{{ "draft"|records_state:"lab_order"|status_badge:state_label }}{% endif %}</p></div>
@@ -10,5 +10,5 @@
 <ul class="lab-order-items">{% for item in group.items %}<li>{{ item.marker_name }}</li>{% endfor %}</ul>
 {% empty %}<p class="helptext">{% translate "Nenhum exame no pedido." %}</p>{% endfor %}
 </section>
-<section class="card mb-4" aria-labelledby="indication-heading"><h2 id="indication-heading" class="section-heading">{% translate "Indicação clínica" %}</h2>{% if info.clinical_indication %}<div class="clinical-text">{{ info.clinical_indication }}</div>{% else %}<p class="helptext">{% translate "Sem indicação clínica." %}</p>{% endif %}</section>
+<section class="card mb-4" aria-labelledby="indication-heading"><h2 id="indication-heading" class="section-heading">{% translate "Indicação clínica" %}</h2>{% if info.clinical_indication %}<div class="clinical-text">{{ info.clinical_indication|markdown:"emphasis,underline,heading,lists,quote" }}</div>{% else %}<p class="helptext">{% translate "Sem indicação clínica." %}</p>{% endif %}</section>
 {% endblock %}
