@@ -523,7 +523,7 @@ def _settings_context(request: HttpRequest, organization_id: UUID, section: str,
     return _context(
         organization_id,
         settings_section=section,
-        settings_tabs={"archives": manages, "templates": reads, "labs": reads or manages},
+        settings_tabs={"archives": manages, "templates": reads, "reports": reads, "labs": reads or manages},
         **values,
     )
 
@@ -945,6 +945,11 @@ def _chart_actions(organization_id: UUID, chart: Any, *, primary: bool = True) -
             "icon": "diagnosis",
         },
         {
+            "label": gettext("Emitir laudo"),
+            "url": reverse("med_records:report_new", args=(organization_id, chart.sysid)),
+            "icon": "diagnosis",
+        },
+        {
             "label": gettext("Anexar"),
             "url": reverse("med_records:chart_attach", args=(organization_id, chart.sysid)),
             "icon": "files",
@@ -1236,6 +1241,8 @@ def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
             column_span=len(table.columns) + 2,
             lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
             lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
+            # #362: the chart's reports, the issued ones and the actor's drafts.
+            reports=_service().reports(actor=request.user, chart_id=chart.sysid),
         )
     return render(request, "med_records/patient_labs.html", context)
 
@@ -3011,6 +3018,12 @@ def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) 
     # #188: an issued order receives its results, from the chart's writers.
     context["can_enter_results"] = (
         header.status == "issued" and _service().chart(actor=request.user, chart_id=header.chart_id).writable
+    )
+    # #359: the reports of the order (issued, and the actor's drafts); an issued order is reported from here.
+    context["reports"] = (
+        [item for item in _service().reports(actor=request.user, chart_id=header.chart_id) if item.order_id == order_id]
+        if header.status == "issued"
+        else []
     )
     return render(request, "med_records/lab_order.html", context)
 

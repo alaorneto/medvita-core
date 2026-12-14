@@ -1,0 +1,7 @@
+{
+  "name": "Laudo de exame",
+  "description": "O laudo emitido no prontuário (#362), para entregar ao paciente: o texto selado, o executante e o código de verificação.",
+  "header_markdown": "**{organizacao}**",
+  "footer_markdown": "{titulo} {numero} · emitido em {data}",
+  "body_markdown": "# {titulo}\n"
+}

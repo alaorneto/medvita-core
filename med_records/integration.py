@@ -2,7 +2,8 @@
 
 The "Prontuário" and "Exames" tabs and the allergies panel of the "Resumo" tab show only to who
 reads some clinical archive; the timeline says only "Atendimento registrado", "Documento emitido",
-"Exames pedidos" and "Resultados lançados", never the kind of document, a marker or a value; the
+"Exames pedidos", "Resultados lançados" and "Laudo emitido" (#362), never the kind of document, an
+exam, a conclusion, a marker or a value; the
 data report lists dates, codes and professionals of the records the actor reads, and only dates,
 codes and situation of the lab orders and results. "Atender" (the slot
 ``med_scheduling.appointment_actions``, #177) shows on an appointment that arrived or is in
@@ -199,18 +200,20 @@ def _readable(actor: Any, model: type, patient_id: UUID, *, clinical: bool = Tru
 def timeline_provider(*, actor: Any, patient_id: UUID, before: datetime | None, limit: int) -> tuple[Any, ...]:
     from applications.med_patients.service_api import TimelineEntry
 
-    from .models import ClinicalDocument, Encounter, LabOrder, LabResultSet
+    from .models import ClinicalDocument, Encounter, ExamReport, LabOrder, LabResultSet
 
     size = max(0, int(limit))
     encounters = _readable(actor, Encounter, patient_id)
     documents = _readable(actor, ClinicalDocument, patient_id)
     orders = _readable(actor, LabOrder, patient_id)
     results = _readable(actor, LabResultSet, patient_id)
+    reports = _readable(actor, ExamReport, patient_id).filter(status=ExamReport.Status.ISSUED)
     if before is not None:
         encounters = encounters.filter(sealed_at__lte=before)
         documents = documents.filter(sealed_at__lte=before)
         orders = orders.filter(sealed_at__lte=before)
         results = results.filter(sealed_at__lte=before)
+        reports = reports.filter(sealed_at__lte=before)
     entries = [
         TimelineEntry(
             at=row.sealed_at,
@@ -254,17 +257,29 @@ def timeline_provider(*, actor: Any, patient_id: UUID, before: datetime | None, 
         )
         for row in results.order_by("-sealed_at", "-sysid").only("sysid", "sealed_at")[:size]
     ]
+    # #362: an issued report says only that it was issued: no exam, no conclusion.
+    entries += [
+        TimelineEntry(
+            at=row.sealed_at,
+            source="med_records.records",
+            kind="report",
+            title=gettext("Laudo emitido"),
+            url_name="med_records:report",
+            url_args=(str(row.pk),),
+        )
+        for row in reports.order_by("-sealed_at", "-sysid").only("sysid", "sealed_at")[:size]
+    ]
     return tuple(sorted(entries, key=lambda entry: entry.at, reverse=True)[:size])
 
 
 def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...]:
     """Date, code and professional of each signed encounter and issued document the actor reads.
 
-    Lab orders and result sets (#189) give only the date, the code and the situation: no marker,
-    value or range. The clinical content is not in the automatic report: the professional hands
+    Lab orders, result sets (#189) and exam reports (#362) give only the date, the code and the
+    situation: no marker, value, range, exam or conclusion. The clinical content is not in the automatic report: the professional hands
     over the copy of the chart by printing the records (docs/compliance.md).
     """
-    from .models import ClinicalDocument, Encounter, LabOrder, LabResultSet
+    from .models import ClinicalDocument, Encounter, ExamReport, LabOrder, LabResultSet
 
     lines = []
     for row in _readable(actor, Encounter, patient_id, clinical=False).order_by("occurred_at", "sysid")[:500]:
@@ -295,6 +310,14 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
                 f"{row.collected_on:%Y-%m-%d} · {situation}",
             )
         )
+    reports = list(_readable(actor, ExamReport, patient_id, clinical=False).order_by("issued_at", "sysid")[:500])
+    replaced = {row.replaces_id: row.code for row in reports if row.replaces_id is not None}
+    for row in reports:
+        if row.pk in replaced:
+            situation = gettext("Substituído por %(code)s") % {"code": replaced[row.pk]}
+        else:
+            situation = gettext("Emitido")
+        lines.append((gettext("Laudo %(code)s") % {"code": row.code}, f"{row.issued_at:%Y-%m-%d} · {situation}"))
     return tuple(lines)
 
 

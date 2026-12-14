@@ -1,0 +1,9 @@
+{% extends "med_records/settings_page.html" %}{% load i18n med_icons %}{% block title %}{% if item %}{% translate "Editar o modelo de laudo" %}{% else %}{% translate "Novo modelo de laudo" %}{% endif %} · {{ site_name }}{% endblock %}
+{# #358: a clinic's report template in its own page; saving an existing one writes its next version. #}
+{% block eyebrow %} · {% translate "Modelos de laudo" %}{% endblock %}
+{% block heading %}{% if item %}{% translate "Editar o modelo de laudo" %}{% else %}{% translate "Novo modelo de laudo" %}{% endif %}{% endblock %}
+{% block description %}<p class="page-description">{% if item %}{% blocktranslate with version=item.version %}Versão {{ version }}. Salvar cria a versão seguinte; os laudos já escritos não mudam.{% endblocktranslate %}{% else %}{% blocktranslate with name=archive.name %}Modelo do arquivo {{ name }}. A conclusão é a seção obrigatória do laudo.{% endblocktranslate %}{% endif %}</p>{% endblock %}
+{% block body %}<form method="post" class="card">{% csrf_token %}<input type="hidden" name="archive" value="{{ archive.sysid }}"><input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% if item %}<input type="hidden" name="revision" value="{{ item.revision }}">{% endif %}
+{% include "skeleton/web/components/form-errors.html" %}{% include "med_records/_fields.html" with summarized=True %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Salvar modelo" %}</button><a class="btn btn-ghost" href="{% url 'med_records:settings_report_templates' organization_id %}?archive={{ archive.sysid }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form>
+{% endblock %}
