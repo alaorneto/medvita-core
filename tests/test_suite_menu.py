@@ -34,7 +34,7 @@ def test_the_rail_and_the_home_list_the_apps_in_the_suite_order(clinic):
     rail = rail[: rail.index("</nav>")]
     assert ">Atendimento<" in rail
     assert "Medvita Core" not in rail
-    # Core 0.26.0 orders the entries by app label before grouping: fixed in alaorneto/skeleton#1316.
+    # The suite's order survives the grouping by subject (alaorneto/skeleton#1316, core 0.26.1).
     assert _app_order(rail) == list(MENU_ORDER)
 
     home = html[html.index("</nav>") :]

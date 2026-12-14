@@ -345,6 +345,17 @@ Achado durante o trabalho: pedido pela região, o painel de consultas respondia 
 
 Não rodou: a ficha no navegador, com os painéis chegando depois do cabeçalho.
 
+## Núcleo v0.27.0 (2026-12-14, #344, #317)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.27.0 instalado das rodas anexadas à release (`django_skeleton-0.27.0` e `skeleton_protocol-0.20.0`), PostgreSQL descartável do `dev_postgres.py`, variáveis do `tools/devenv.py`; mesma branch da seção seguinte. A v0.26.1 trouxe a ordem da suíte no trilho (alaorneto/skeleton#1316) e a v0.27.0 a linha do dia pública (alaorneto/skeleton#1314).
+
+- `python tools/system_checks.py` → 0 mensagens (o `skeleton.W019` de `skeleton.web.day_timeline` saiu).
+- `python -m pytest -q -n 6 --dist loadfile` → 2239 passed, 1 skipped, 1303 subtests, nenhuma falha (`tests/test_suite_menu.py` passa).
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 passed, 227 páginas, nenhuma mediana acima de 240 ms.
+- `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR; as telas no navegador.
+
 ## Núcleo v0.26.0 e o sistema de design nas telas (2026-12-14, #344, #317)
 
 **Local.** Windows 11, CPython 3.14, núcleo v0.26.0 instalado das rodas anexadas à release (`django_skeleton-0.26.0` e `skeleton_protocol-0.20.0`), PostgreSQL descartável do `dev_postgres.py`, variáveis do `tools/devenv.py`; branch do #317 com a do #308 (PR #346) mesclada.
