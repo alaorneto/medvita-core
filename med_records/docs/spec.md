@@ -313,6 +313,9 @@ Com token, só `GET`: `POST`, `PATCH`, `PUT` e `DELETE` são sempre 403 `token_n
 - O gráfico de um marcador é SVG do servidor, sem script nem `style=`, com título, descrição, faixa sombreada, os pontos fora da faixa marcados e a tabela com os mesmos valores.
 - A linha do tempo e o relatório do titular não levam exame nem valor; o título das páginas não leva nome, exame nem valor; o destaque "Fora da faixa" só aparece para quem lê o prontuário.
 - Um modelo de laudo alterado grava a versão 2 e o laudo escrito na versão 1 continua com o texto e o nome dela; o profissional que não administra o arquivo recebe `Forbidden` ao cadastrar.
+- O modelo de laudo da app de exemplo (`med_example.eye_report`) só é oferecido com a app ativa na organização; desativada, o rascunho com ele é recusado.
+- Quem só lê o arquivo lê o laudo emitido, mas não abre, emite nem retifica laudo; outro profissional que não administra o arquivo não retifica o laudo de um colega.
+- O PDF do laudo emitido entra na fila do núcleo com a mesma chave devolvendo o mesmo documento; o rascunho não gera PDF; o download de um PDF de outro laudo ou ainda indisponível é `NotFound`.
 - O laudo do pedido emitido sai com o exame que o modelo lauda; emitido, não muda por serviço nem por SQL, e o evento `report_issued` não leva exame nem texto.
 - A fila mostra o pedido emitido até o laudo dele ser emitido; o rascunho descartado o devolve; a recepção e outra organização veem a fila vazia.
 - A retificação emitida marca o original como substituído, com o mesmo `seal_digest`; retificar de novo o original é recusado.
