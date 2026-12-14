@@ -19,8 +19,8 @@ LINK = re.compile(r'<a href="#([^"]*)">([^<]*)</a>')
 
 
 def test_the_messages_say_what_to_type():
-    assert field_errors(VITALS, {"temperature": "50,7"}) == {"temperature": "Use um valor entre 30 e 45 °C."}
-    assert field_errors(VITALS, {"weight": "0,1"}) == {"weight": "Use um valor entre 0,3 e 500 kg."}
+    assert field_errors(VITALS, {"temperature": "50,7"}) == {"temperature": "Entre 30 e 45 °C."}
+    assert field_errors(VITALS, {"weight": "0,1"}) == {"weight": "Entre 0,3 e 500 kg."}
     assert field_errors(VITALS, {"temperature": "36.6a"}) == {
         "temperature": "Use só números, com vírgula para decimais (ex.: 36,5)."
     }
@@ -53,10 +53,10 @@ def test_a_temperature_out_of_range_is_told_on_the_field_and_nothing_is_saved(re
     response = doctor_client(ready).post(edit_url(ready, draft), data)
     assert response.status_code == 400
     html = response.content.decode()
-    assert re.search(r'id="id_s1-temperature_error"[^>]*>\s*<li>Use um valor entre 30 e 45 °C.', html)
+    assert re.search(r'id="id_s1-temperature_error"[^>]*>\s*<li>Entre 30 e 45 °C.', html)
     assert re.search(r'<input[^>]*name="s1-temperature"[^>]*aria-invalid="true"', html)
     links = dict(LINK.findall(html.split("data-error-summary", 1)[1].split("</div>", 1)[0]))
-    assert links == {"id_s1-temperature": "Sinais vitais · Temperatura: Use um valor entre 30 e 45 °C."}
+    assert links == {"id_s1-temperature": "Sinais vitais · Temperatura: Entre 30 e 45 °C."}
     assert 'value="50,7"' in html and "não se perde" in html
     assert info(ready, draft).header.revision == before
 

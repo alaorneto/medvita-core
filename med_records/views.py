@@ -1123,7 +1123,8 @@ def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
     "Tudo" and "Atendimentos" page by the encounters (20 at a time, their content in one read of the
     service, which records the trail); the documents and exams of a page are those between the oldest
     encounter of the page and the one of the page before, so every record appears on exactly one page.
-    "Documentos" and "Exames" list theirs whole, as the tables did.
+    "Documentos" and "Exames" list theirs whole, as the tables did. Each entry carries ``at``, the moment
+    shown in the "Quando" column of the trail (#376): none for a draft document, a date for the results.
     """
     from django.core import signing
     from django.utils import timezone
@@ -1154,6 +1155,7 @@ def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
                 {
                     "kind": "encounter",
                     "when": info.header.occurred_at,
+                    "at": info.header.occurred_at,
                     "item": info.header,
                     "info": info,
                     "sections": _sections(info),
@@ -1165,12 +1167,22 @@ def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
     others: list[dict[str, Any]] = []
     if show in ("all", "documents"):
         for item in service.documents(actor=request.user, chart_id=chart.sysid):
-            others.append({"kind": "document", "when": _local_moment(item.issued_at), "item": item})
+            others.append(
+                {"kind": "document", "when": _local_moment(item.issued_at), "at": item.issued_at, "item": item}
+            )
     if show in ("all", "labs"):
         for item in service.lab_orders(actor=request.user, chart_id=chart.sysid):
-            others.append({"kind": "lab_order", "when": item.requested_at, "item": item})
+            others.append({"kind": "lab_order", "when": item.requested_at, "at": item.requested_at, "item": item})
         for item in service.lab_results(actor=request.user, chart_id=chart.sysid):
-            others.append({"kind": "lab_results", "when": _local_moment(item.collected_on), "item": item})
+            others.append(
+                {
+                    "kind": "lab_results",
+                    "when": _local_moment(item.collected_on),
+                    "at": item.collected_on,
+                    "date_only": True,
+                    "item": item,
+                }
+            )
     if show == "all":
         others = [
             entry
@@ -1179,6 +1191,9 @@ def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
         ]
     entries += others
     entries.sort(key=lambda entry: entry["when"], reverse=True)
+    if entries and not cursor:
+        # #376: the marker of the newest record of the chart is full; the others are hollow.
+        entries[0]["latest"] = True
     if show in ("all", "encounters") and not cursor:
         # The newest encounter comes open, with what was registered; the others, in one line each.
         first = next((entry for entry in entries if entry["kind"] == "encounter"), None)

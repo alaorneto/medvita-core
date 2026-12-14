@@ -30,7 +30,7 @@ def test_a_number_has_its_unit_inside_the_box_the_example_and_the_mask():
     assert 'placeholder="36,5"' in html and 'inputmode="decimal"' in html
     assert 'data-unit-mask="decimal"' in html and 'data-decimals="1"' in html
     assert 'data-min="30"' in html and 'data-max="45"' in html
-    assert 'data-range-message="Use um valor entre 30 e 45 °C."' in html
+    assert 'data-range-message="Entre 30 e 45 °C."' in html
     assert 'aria-describedby="id_s0-temperature_unit id_s0-temperature_helptext"' in html
     assert str(form.fields["temperature"].help_text) == "Com vírgula, até 1 casa decimal, de 30 a 45."
     assert 'inputmode="numeric"' in str(form["heart_rate"]) and 'data-unit-mask="integer"' in str(form["heart_rate"])
@@ -77,8 +77,8 @@ def test_the_pressure_is_one_control_stored_as_its_two_numbers(ready):
     ("typed", "message"),
     [
         ("120", "Informe a sistólica e a diastólica, como 120/80."),
-        ("12/80", "Pressão sistólica: Use um valor entre 30 e 300 mmHg."),
-        ("120/5", "Pressão diastólica: Use um valor entre 20 e 200 mmHg."),
+        ("12/80", "Pressão sistólica: Entre 30 e 300 mmHg."),
+        ("120/5", "Pressão diastólica: Entre 20 e 200 mmHg."),
     ],
 )
 def test_a_pressure_typed_wrong_is_told_on_its_control(typed, message):

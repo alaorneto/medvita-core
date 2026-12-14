@@ -118,8 +118,8 @@ def test_the_seal_covers_the_bmi(ready, draft):
 @pytest.mark.parametrize(
     ("typed", "field", "message"),
     [
-        ({"weight": "0", "height": "1,75"}, "weight", "Use um valor entre 0,3 e 500 kg."),
-        ({"weight": "96", "height": "3,5"}, "height", "Use um valor entre 20 e 260 cm."),
+        ({"weight": "0", "height": "1,75"}, "weight", "Entre 0,3 e 500 kg."),
+        ({"weight": "96", "height": "3,5"}, "height", "Entre 20 e 260 cm."),
         ({"weight": "96", "height": "abc"}, "height", "Use só números, com vírgula para decimais"),
     ],
 )
