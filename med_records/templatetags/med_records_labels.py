@@ -74,6 +74,13 @@ TONES = {
     ("lab_results", "draft"): "neutral",
     ("lab_results", "confirmed"): "success",
     ("lab_results", "superseded"): "neutral",
+    # An exam report (#359–#361): a draft, issued, corrected by a newer issued one, given up; "pending" is an
+    # issued order still waiting for its report in the queue (#360).
+    ("report", "draft"): "neutral",
+    ("report", "pending"): "warning",
+    ("report", "issued"): "success",
+    ("report", "replaced"): "neutral",
+    ("report", "discarded"): "neutral",
     # A result against its photographed range: out of it asks attention, no comparison is neutral.
     ("lab_flag", "low"): "warning",
     ("lab_flag", "high"): "warning",

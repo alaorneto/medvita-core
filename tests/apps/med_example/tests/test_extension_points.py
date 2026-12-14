@@ -254,6 +254,31 @@ def test_records_panels_and_the_kind_of_an_issued_document(ready):
 SUITE = ("med_patients", "med_scheduling", "med_records", "med_finance")
 
 
+def test_the_example_report_template_follows_its_app(ready):
+    """#358: an app's report template is offered only with the app on in the organization."""
+    from skeleton.service_api import InvalidInput
+
+    clinic, patient, _appointment = ready
+    records = RecordsService()
+    with clinic.as_user(clinic.a.doctor) as doctor:
+        chart = records.open_chart(actor=doctor, patient_id=patient.sysid)
+        (archive,) = records.archives(actor=doctor)
+        offered = {item.ref: item for item in records.report_templates(actor=doctor, archive_id=archive.sysid)}
+        report = records.draft_report(
+            actor=doctor, chart_id=chart.sysid, template_ref="med_example.eye_report", idempotency_key="eye"
+        )
+    (field,) = offered["med_example.eye_report"].fields
+    assert (field.name, field.label, field.min, field.max) == ("pressure", "Pressão intraocular", "5", "60")
+    assert [name for name, _label, _text in report.sections] == ["findings", "conclusion"]
+    with clinic.app_disabled("med_example"), clinic.as_user(clinic.a.doctor) as doctor:
+        refs = {item.ref for item in records.report_templates(actor=doctor, archive_id=archive.sysid)}
+        assert "med_example.eye_report" not in refs and "med_records.exam_report" in refs
+        with pytest.raises(InvalidInput):
+            records.draft_report(
+                actor=doctor, chart_id=chart.sysid, template_ref="med_example.eye_report", idempotency_key="eye-off"
+            )
+
+
 @pytest.fixture
 def both(clinic):
     """A and B with the four apps, the example board of each shared with the professionals only, and one
@@ -342,6 +367,32 @@ def document_subject(both, organization):
     return {"document_id": issued.header.sysid}
 
 
+def report_subject(both, organization):
+    """An issued exam report of the clinic's basic template (#359)."""
+    subject = chart_subject(both, organization)
+    side = both.clinic.side(organization)
+    records = RecordsService()
+    with both.clinic.as_user(side.doctor, organization) as doctor:
+        (archive,) = records.archives(actor=doctor)
+        basic = next(
+            item for item in records.report_templates(actor=doctor, archive_id=archive.sysid) if item.source == "app"
+        )
+        draft = records.draft_report(
+            actor=doctor, chart_id=subject["chart_id"], template_ref=basic.ref, idempotency_key=_key()
+        )
+        filled = records.update_report(
+            actor=doctor,
+            report_id=draft.header.sysid,
+            exam_name="Exame de exemplo",
+            sections={"conclusion": "Sem alterações."},
+            expected_revision=draft.header.revision,
+        )
+        issued = records.issue_report(
+            actor=doctor, report_id=filled.header.sysid, expected_revision=filled.header.revision
+        )
+    return {"report_id": issued.header.sysid}
+
+
 def appointment_subject(both, organization):
     """An appointment that arrived: "Ver notas" fits it."""
     patient = _patient(both, organization)
@@ -413,6 +464,7 @@ CONTRACTS = {
     "med_example.draft_look": (draft_subject, "reception"),
     "med_example.signature": (encounter_subject, "reception"),
     "med_example.document": (document_subject, "reception"),
+    "med_example.report": (report_subject, "reception"),
     "med_example.look": (appointment_subject, "reception"),
     "med_example.appointment_notes": (appointment_subject, "reception"),
     "med_example.fiscal": (charge_subject, "doctor"),

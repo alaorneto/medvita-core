@@ -713,6 +713,113 @@ class LabResult(OrganizationRecord):
         ordering = ("position", "sysid")
 
 
+class ArchiveReportTemplate(OrganizationRecord):
+    """An exam report template of the clinic (#358), one row per version of a ``family``.
+
+    Changing a template writes its next version and leaves the old one as it was: a report keeps the
+    reference and the version it was drafted from. ``sections`` are ``{"name", "label", "text"}``
+    (the default text), ``exam_codes`` TUSS codes and ``phrases`` the ready sentences. Only the
+    newest version of a family is ``is_current``; deactivating it hides the family from the editor.
+    """
+
+    archive = models.ForeignKey(Archive, on_delete=models.PROTECT, related_name="+")
+    family = models.UUIDField()
+    version = models.PositiveSmallIntegerField(default=1)
+    name = models.CharField(max_length=120)
+    exam_codes = models.JSONField(default=list, blank=True)
+    sections = models.JSONField(default=list)
+    phrases = models.JSONField(default=list, blank=True)
+    is_current = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+    immutable_fields = ("archive_id", "family", "version", "name", "exam_codes", "sections", "phrases")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "family", "version"), name="med_records_report_template_version"
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "family"),
+                condition=Q(is_current=True, deleted_at__isnull=True),
+                name="med_records_report_template_current",
+            ),
+        ]
+        ordering = ("name", "-version", "sysid")
+
+
+class ExamReport(SealableMixin, OrganizationRecord):
+    """The report of an exam (#359, ADR-009): a draft only its author changes, sealed when issued.
+
+    ``template_ref`` is ``a:<sysid>`` of the clinic's template version or the code of an app's
+    template, with its ``template_version`` and name photographed. ``sections`` are
+    ``{"name", "label", "text"}``, ``data`` the structured values ``{"name", "label", "value"}``
+    already written as the reading shows them, ``attachments`` the ``sysid`` (text) of images of the
+    chart. A correction is a new report that ``replaces`` an issued one, with its ``reason`` (#361).
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", gettext_lazy("Rascunho")
+        ISSUED = "issued", gettext_lazy("Emitido")
+        DISCARDED = "discarded", gettext_lazy("Descartado")
+
+    chart = models.ForeignKey(PatientChart, on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("med_patients.Patient", on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=20)
+    author = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    template_ref = models.CharField(max_length=80)
+    template_version = models.PositiveSmallIntegerField(default=1)
+    template_name = models.CharField(max_length=120)
+    exam_name = models.CharField(max_length=300, blank=True)
+    exam_code = models.CharField(max_length=20, blank=True)
+    sections = models.JSONField(default=list)
+    data = models.JSONField(default=list, blank=True)
+    attachments = models.JSONField(default=list, blank=True)
+    order = models.ForeignKey(LabOrder, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    reason = models.CharField(max_length=500, blank=True)
+    issued_at = models.DateTimeField(null=True, blank=True)
+    author_name = models.CharField(max_length=200, blank=True)
+    author_council = models.CharField(max_length=60, blank=True)
+    # The references and the photograph of the template are immutable from creation; the seal digest covers
+    # them, the sections, the values and the images through ``report_extra``.
+    seal_fields = ("code", "status", "exam_name", "exam_code", "reason", "issued_at", "author_name", "author_council")
+    immutable_fields = (
+        "chart_id",
+        "patient_id",
+        "author_id",
+        "order_id",
+        "encounter_id",
+        "replaces_id",
+        "template_ref",
+        "template_version",
+        "template_name",
+    )
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("organization", "code"), name="med_records_report_code"),
+            models.CheckConstraint(
+                condition=Q(status__in=("draft", "discarded"), issued_at__isnull=True)
+                | Q(status="issued", issued_at__isnull=False),
+                name="med_records_report_issued",
+            ),
+            # One live correction per issued report: a second one is refused (#361).
+            models.UniqueConstraint(
+                fields=("replaces",),
+                condition=Q(replaces__isnull=False, status__in=("draft", "issued"), deleted_at__isnull=True),
+                name="med_records_one_correction_per_report",
+                violation_error_code="unique",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("chart", "created_at"), name="med_records_report_chart"),
+            models.Index(fields=("order",), name="med_records_report_order"),
+        ]
+        ordering = ("-created_at", "sysid")
+
+
 class AccessLog(OrganizationRecord):
     """One read of clinical content of a chart (the core audit covers writes only). Never changes."""
 
@@ -728,6 +835,9 @@ class AccessLog(OrganizationRecord):
         PRINT_LAB_ORDER = "print_lab_order", gettext_lazy("Impressão de pedido de exames")
         # The lab results (#188): one set, or the history of a marker in the chart.
         VIEW_LAB_RESULTS = "view_lab_results", gettext_lazy("Leitura de resultados de exames")
+        # The exam report (#359): its sections are clinical content.
+        VIEW_REPORT = "view_report", gettext_lazy("Leitura de laudo")
+        PRINT_REPORT = "print_report", gettext_lazy("Impressão de laudo")
         # Reads of another app's clinical content, by ``RecordsService.record_read`` (#183), with ``export``.
         READ = "read", gettext_lazy("Leitura")
         PRINT = "print", gettext_lazy("Impressão")

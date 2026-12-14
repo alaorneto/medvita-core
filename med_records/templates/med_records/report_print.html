@@ -1,0 +1,14 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_clock %}{% block title %}{{ header.code }} · {% translate "Impressão" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block content %}{# #362: the printout of an issued report: letterhead, patient, content, executor and the verification code. #}
+<p class="med-records-no-print mb-4"><a href="{% url 'med_records:report' organization_id header.sysid %}">{% translate "Voltar ao laudo" %}</a> · {% translate "Use a impressão do navegador (Ctrl+P)." %}</p>
+<article class="print-page">
+{% if practice %}<header class="mb-6"><p><strong>{{ practice.legal_name|default:practice.name }}</strong></p><p>{% if practice.address %}{{ practice.address }}{% endif %}{% if practice.city %} · {{ practice.city }}/{{ practice.state }}{% endif %}{% if practice.phone %} · {{ practice.phone }}{% endif %}</p></header>{% endif %}
+<h1>{% translate "Laudo" %} · {{ header.exam_name|default:header.template_name }}</h1>
+{% if patient %}<p class="mb-4">{% translate "Paciente:" %} {{ patient.display_name }}</p>{% endif %}
+{% include "med_records/_report_content.html" with printing=True %}
+<p>{% if practice.city %}{{ practice.city }}, {% endif %}{{ header.issued_at|moment:"date" }}</p>
+<div class="signature-block"><p class="signature-line">{{ header.author_name }}{% if info.author_council %} · {{ info.author_council }}{% endif %}</p><p class="helptext">{% translate "Assinatura e carimbo" %}</p></div>
+<footer class="mt-6 helptext"><p>{% translate "Laudo" %} <span translate="no">{{ header.code }}</span> · {% translate "Código de verificação:" %} <span class="seal-digest" translate="no">{{ header.seal_digest }}</span></p><p>{% blocktranslate with when=header.issued_at|moment zone=header.issued_at|zone_label %}Emitido em {{ when }} ({{ zone }}).{% endblocktranslate %}</p>{% if info.replaces_code %}<p>{% blocktranslate with code=info.replaces_code %}Retifica o laudo {{ code }}.{% endblocktranslate %}</p>{% endif %}<p>{% translate "Sem assinatura digital ICP-Brasil." %}</p></footer>
+</article>
+{% endblock %}

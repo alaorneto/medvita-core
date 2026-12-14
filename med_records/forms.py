@@ -7,6 +7,8 @@ no page edits JSON by hand.
 from __future__ import annotations
 
 import re
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from django import forms
@@ -881,3 +883,168 @@ class LabResultsForm(PrivateForm):
 
 ARCHIVE_KINDS = Archive.Kind
 MEDICATION_STATUSES = Medication.Status
+
+
+# ------------------------------------------------------------------------------ exam reports (#358, #359)
+
+
+def _report_codes(value: str) -> tuple[str, ...]:
+    """The TUSS codes typed in a template: separated by commas, spaces or lines; the service checks them."""
+    return tuple(dict.fromkeys(item for item in re.split(r"[\s,;]+", value or "") if item))
+
+
+class ReportTemplateForm(PrivateForm):
+    """A clinic's report template (#358): its name, the exams it reports, the three sections and the phrases."""
+
+    name = forms.CharField(label=_("Nome"), max_length=120)
+    exam_codes = forms.CharField(
+        label=_("Exames (códigos TUSS)"),
+        required=False,
+        max_length=400,
+        help_text=_(
+            "Os códigos de 8 dígitos dos exames que o modelo lauda, separados por vírgula. Vazio: qualquer exame."
+        ),
+    )
+    technique = forms.CharField(label=_("Técnica"), widget=clinical_text(4), required=False)
+    findings = forms.CharField(label=_("Achados"), widget=clinical_text(6), required=False)
+    conclusion = forms.CharField(label=_("Conclusão"), widget=clinical_text(3), required=False)
+    phrases = forms.CharField(
+        label=_("Frases prontas"),
+        widget=forms.Textarea(attrs={"rows": 4}),
+        required=False,
+        help_text=_("Uma por linha. O editor do laudo as mostra para copiar."),
+    )
+    service_aliases = {"sections": "conclusion"}
+
+    def values(self) -> dict[str, Any]:
+        data = self.cleaned_data
+        return {
+            "name": data["name"],
+            "exam_codes": _report_codes(data["exam_codes"]),
+            "sections": {name: data[name] for name in ("technique", "findings", "conclusion")},
+            "phrases": tuple(line.strip() for line in (data["phrases"] or "").splitlines() if line.strip()),
+        }
+
+
+class NewReportForm(forms.Form):
+    """The template and, optionally, the issued lab order of a new report (#359)."""
+
+    template = forms.ChoiceField(label=_("Modelo de laudo"))
+    order = forms.ChoiceField(label=_("Pedido de exames"), required=False)
+    service_aliases = {"template_ref": "template", "order_id": "order"}
+
+    def __init__(self, *args: Any, templates: Any = (), orders: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["template"].choices = [(item.ref, item.name) for item in templates]
+        self.fields["order"].choices = [("", _("Sem pedido: laudo avulso")), *orders]
+
+
+REPORT_IMAGE_TYPES = ("image/jpeg", "image/png")
+
+
+def _limits(field: Any) -> Any:
+    """A report field (``ReportFieldInfo``, limits as text) with the numeric limits the section controls take."""
+    from dataclasses import replace
+
+    return replace(
+        field,
+        min=float(field.min) if field.min else None,
+        max=float(field.max) if field.max else None,
+    )
+
+
+class ReportForm(PrivateForm):
+    """The draft of a report (#359): the exam, the template's values, one text per section and the images.
+
+    The sections are ``s_<name>`` and the values ``v_<name>``; numbers are typed with comma or point.
+    """
+
+    exam_name = forms.CharField(label=_("Exame"), max_length=300, required=False)
+
+    def __init__(self, *args: Any, info: Any, images: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.report_fields = info.fields
+        raw = dict(info.values)
+        self.initial.setdefault("exam_name", info.header.exam_name)
+        for field in info.fields:
+            name = f"v_{field.name}"
+            self.fields[name] = _field(_limits(field))
+            value = raw.get(field.name)
+            if field.kind == "decimal" and value:
+                value = value.replace(".", ",")
+            elif field.kind == "date" and value:
+                value = date.fromisoformat(value)
+            elif field.kind == "boolean":
+                value = value == "1"
+            self.initial.setdefault(name, value)
+        required = set(info.required_sections)
+        for name, label, text in info.sections:
+            self.fields[f"s_{name}"] = forms.CharField(
+                label=label,
+                widget=clinical_text(8 if name == "findings" else 4),
+                required=False,
+                help_text=_("Obrigatória para emitir o laudo.") if name in required else "",
+            )
+            self.initial.setdefault(f"s_{name}", text)
+        choices = [(str(item.sysid), item.filename) for item in images if item.content_type in REPORT_IMAGE_TYPES]
+        if choices:
+            self.fields["attachments"] = forms.MultipleChoiceField(
+                label=_("Imagens do prontuário"),
+                choices=choices,
+                required=False,
+                widget=forms.CheckboxSelectMultiple,
+                help_text=_("As imagens anexadas ao prontuário que acompanham o laudo."),
+            )
+            self.initial.setdefault("attachments", [str(item.sysid) for item in info.attachments])
+        self.service_aliases = {
+            **{name: f"s_{name}" for name, _label, _text in info.sections},
+            **{field.name: f"v_{field.name}" for field in info.fields},
+            "attachment_ids": "attachments",
+        }
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        for field in self.report_fields:
+            name = f"v_{field.name}"
+            value = data.get(name)
+            if field.kind in ("integer", "decimal") and value not in (None, ""):
+                text = str(value).strip().replace(",", ".")
+                try:
+                    data[name] = int(text) if field.kind == "integer" else Decimal(text)
+                except (ValueError, ArithmeticError):
+                    self.add_error(name, _("Informe um número."))
+        return data
+
+    def section_texts(self) -> dict[str, str]:
+        return {name.removeprefix("s_"): value for name, value in self.cleaned_data.items() if name.startswith("s_")}
+
+    def values(self) -> dict[str, Any] | None:
+        if not self.report_fields:
+            return None
+        return {
+            name.removeprefix("v_"): value
+            for name, value in self.cleaned_data.items()
+            if name.startswith("v_") and value not in (None, "")
+        }
+
+    def attachment_ids(self) -> tuple[str, ...]:
+        return tuple(self.cleaned_data.get("attachments") or ())
+
+
+class ReportFilterForm(forms.Form):
+    """The filters of the reports queue (#360): exam (TUSS code), executor and period, in the query."""
+
+    exame = forms.CharField(label=_("Exame (código TUSS)"), required=False, max_length=8)
+    executante = forms.ChoiceField(label=_("Executante"), required=False)
+    de = forms.DateField(label=_("Desde"), required=False, widget=_date())
+    ate = forms.DateField(label=_("Até"), required=False, widget=_date())
+
+    def __init__(self, *args: Any, authors: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["executante"].choices = [("", _("Todos")), *authors]
+
+    def clean_exame(self) -> str:
+        value = (self.cleaned_data.get("exame") or "").strip()
+        if value and not re.fullmatch(r"[0-9]{8}", value):
+            raise forms.ValidationError(_("Informe os 8 dígitos do código TUSS."))
+        return value

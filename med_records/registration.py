@@ -635,8 +635,101 @@ def register_token_scopes() -> None:
     register_token_scope(SCOPE_READ, _("Ler prontuários, atendimentos e documentos pela API"))
 
 
+REPORT_SEQUENCE = "med_records.report"
+
+
+def register_reports() -> None:
+    """The exam reports (#358, #359, ADR-009): the clinic's templates, the reports, the event and the card."""
+    from skeleton.events.registry import EventType, register_event_type
+    from skeleton.sequences.registry import SequenceSpec, register_sequence
+    from skeleton.system.registry import DocumentPolicy, SealPolicy, TableSpec, register
+
+    from .extension import register_report_template
+    from .models import ArchiveReportTemplate, ExamReport
+    from .reports import BASIC_TEMPLATE, PDF_TEMPLATE, register_widget
+
+    register(
+        TableSpec(
+            model=ArchiveReportTemplate,
+            description=_(
+                "Modelos de laudo do arquivo clínico, uma linha por versão; o laudo guarda a versão que usou."
+            ),
+            label=_("Modelos de laudo"),
+            scope="organization",
+            read_fields=(
+                "archive",
+                "family",
+                "version",
+                "name",
+                "exam_codes",
+                "sections",
+                "phrases",
+                "is_current",
+                "is_active",
+            ),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="archive",
+        )
+    )
+    register(
+        TableSpec(
+            model=ExamReport,
+            description=_(
+                "Laudos de exame do prontuário: rascunho do autor até a emissão, que o sela; a correção é um laudo "
+                "novo que substitui o emitido. Seções, valores e exame são dado de saúde."
+            ),
+            label=_("Laudos de exame"),
+            scope="organization",
+            read_fields=(
+                "chart",
+                "patient",
+                "code",
+                "author",
+                "status",
+                "template_ref",
+                "template_version",
+                "template_name",
+                "exam_name",
+                "exam_code",
+                "sections",
+                "data",
+                "attachments",
+                "order",
+                "encounter",
+                "replaces",
+                "reason",
+                "issued_at",
+                "author_name",
+                "author_council",
+                "seal_digest",
+            ),
+            write_fields=(),
+            sensitive_fields=("exam_name", "exam_code", "sections", "data", "attachments", "reason"),
+            personal_fields=("author_name", "author_council"),
+            expose_api=False,
+            access_parent="chart",
+            seal=SealPolicy(attachments="frozen", comments="frozen"),
+            # #362: the PDF handed to the patient, issued by the service from the sealed text.
+            documents=DocumentPolicy(templates=(PDF_TEMPLATE,), issue_action="read"),
+        )
+    )
+    register_sequence(SequenceSpec(key=REPORT_SEQUENCE, period="none", template="L{number:08d}", owner_app=APP_LABEL))
+    register_event_type(
+        EventType(
+            code="med_records.report_issued",
+            table_key="med_records.examreport",
+            payload_fields=("code", "chart", "patient", "status", "replaces", "seal_digest"),
+            owner_app=APP_LABEL,
+        )
+    )
+    register_report_template(BASIC_TEMPLATE)
+    register_widget()
+
+
 def register_slots() -> None:
-    """The five slots of the records screens (#176): clinical strip, chart overview, draft actions and panels."""
+    """The six slots of the records screens (#176, #359): clinical strip, chart overview, draft actions and panels."""
     from .slots import declare_slots
 
     declare_slots()

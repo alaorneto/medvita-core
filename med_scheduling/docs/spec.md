@@ -87,7 +87,7 @@ O `setup` (capacidade `access.manage`) cria o consultório padrão, privado e do
 | `payment_kind` | `private`, `insurance`, `courtesy`: cópia do tipo na marcação, salvo valor explícito; `insurance` quando marcada por um convênio |
 | `coverage_id` | o `sysid` do convênio do paciente pelo qual a consulta foi marcada (#207), lido sempre pelo `PatientService`; só o identificador, sem relação, para que o cadastro continue removendo um convênio já usado; vazio: como diz `payment_kind`. As consultas de antes da coluna ficam sem |
 | `modality` | `in_person` ou `telehealth`: cópia do tipo na marcação, salvo valor explícito; muda até o atendimento começar. As consultas de antes da coluna são `in_person` |
-| `notes`, `cancel_note` | **sensíveis**: observação da recepção pode conter o motivo da consulta; nunca saem em lista nem em evento |
+| `notes`, `cancel_note` | **sensíveis**: observação da recepção pode conter o motivo da consulta; nunca saem em lista nem em evento. Desde #375, `notes` é Markdown do dialeto fechado do núcleo, escrito no editor Markdown só com negrito, itálico e listas (`forms.NOTE_FEATURES`) e lido na página da consulta pelo filtro `markdown` com a mesma lista |
 | `confirmed_at`, `arrived_at`, `started_at`, `completed_at`, `cancelled_at`, `cancel_reason` | carimbos e motivo |
 
 A FK do paciente não é oculta: o banco e o núcleo impedem excluir um paciente com consulta.

@@ -19,6 +19,7 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_records.encounter_draft_actions`` | ``med_example.draft_look`` | action |
 | ``med_records.encounter_panels`` | ``med_example.signature`` | panel |
 | ``med_records.document_panels`` | ``med_example.document`` | panel |
+| ``med_records.report_panels`` | ``med_example.report`` | panel |
 | ``med_scheduling.appointment_actions`` | ``med_example.look`` | action (POST) |
 | ``med_scheduling.appointment_panels`` | ``med_example.appointment_notes`` | panel |
 | ``med_finance.charge_panels`` | ``med_example.fiscal`` | panel |
@@ -118,6 +119,14 @@ def _document(*, actor: Any, document_id: UUID, request: Any = None) -> dict[str
     return {"document_id": document_id}
 
 
+def _report(*, actor: Any, report_id: UUID, request: Any = None) -> dict[str, Any]:
+    """Panel of the issued exam report (#359): the records service reads it first (a draft of another is NotFound)."""
+    from applications.med_records.service_api import RecordsService
+
+    info = RecordsService().report(actor=actor, report_id=report_id)
+    return {"report_code": info.header.code}
+
+
 # --------------------------------------------------------------------------- agenda and finance (#177)
 
 
@@ -210,6 +219,14 @@ def contributions() -> tuple[Any, ...]:
             order=100,
             context=_document,
             template="med_example/document_panel.html",
+        ),
+        made(
+            "med_records.report_panels",
+            "med_example.report",
+            "Laudo de exemplo",
+            order=100,
+            context=_report,
+            template="med_example/report_panel.html",
         ),
         made(
             "med_scheduling.appointment_actions",

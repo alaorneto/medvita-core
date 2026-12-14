@@ -36,6 +36,17 @@ def test_the_registration_reads_in_the_sections_and_widths_of_its_form(ready):
     assert 'class="card max-w-' not in html
 
 
+def test_the_administrative_note_reads_formatted_and_escaped(ready):
+    """#375: the note is Markdown from the core's editor, rendered on the server with its features only."""
+    note = "**Prefere** manhã\nconfirmar por telefone\n\n- carteirinha\n\n<b>x</b> [site](https://example.com)"
+    patient = new_patient(ready, notes=note)
+    html = assert_safe(client_for(ready.a.finance).get(url(ready, "registration", patient.sysid)))
+    assert '<div class="markdown"><p><strong>Prefere</strong> manhã<br>' in html
+    assert "<li>carteirinha</li>" in html
+    assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html
+    assert 'href="https://example.com"' not in html  # links are not a feature of the note
+
+
 def test_the_guardians_coverages_and_consents_show_what_was_collected(ready):
     patient = new_patient(ready)
     with ready.as_user(ready.a.reception) as actor:

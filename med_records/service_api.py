@@ -41,6 +41,8 @@ from .extension import (
     DocumentPanel,
     EncounterPanel,
     LabScope,
+    ReportSection,
+    ReportTemplate,
     SectionField,
     SectionType,
     _caller_label,
@@ -48,6 +50,7 @@ from .extension import (
     register_document_kind,
     register_lab_scope,
     register_pregnancy_status_provider,
+    register_report_template,
     register_section_type,
 )
 from .models import (
@@ -57,11 +60,13 @@ from .models import (
     ArchiveLabMarker,
     ArchiveLabPanel,
     ArchiveLabRange,
+    ArchiveReportTemplate,
     ClinicalDocument,
     Encounter,
     EncounterConsumption,
     EncounterSection,
     EntryTemplate,
+    ExamReport,
     LabCategory,
     LabExam,
     LabMarker,
@@ -143,6 +148,15 @@ __all__ = [
     "LabSetSummary",
     "register_pregnancy_status_provider",
     "AppointmentDrafts",
+    "ReportSection",
+    "ReportTemplate",
+    "register_report_template",
+    "ReportFieldInfo",
+    "ReportTemplateInfo",
+    "ReportHeader",
+    "ReportInfo",
+    "PendingReport",
+    "ReportPdfInfo",
 ]
 
 
@@ -2343,12 +2357,17 @@ def _result_rows(actor: Any, result_set: LabResultSet) -> list[LabResult]:
     return list(rows.order_by("position", "sysid"))
 
 
-def _correction_codes(actor: Any, set_ids: list[UUID]) -> dict[UUID, str]:
-    """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did)."""
+def _correction_codes(actor: Any, set_ids: list[UUID], *, readable: Any = None) -> dict[UUID, str]:
+    """The code of the confirmed set that corrects each of ``set_ids`` (the first confirmed, when two did).
 
+    ``readable`` is ``common.authorized(LabResultSet, ..., action="read")`` already built for the
+    actor by the caller (#372), so the same rule is not built twice.
+    """
+
+    if readable is None:
+        readable = common.authorized(LabResultSet, user=actor, action="read")
     rows = (
-        common.authorized(LabResultSet, user=actor, action="read")
-        .filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
+        readable.filter(supersedes_id__in=set_ids, status=LabResultSet.Status.CONFIRMED)
         .order_by("-confirmed_at")
         .values_list("supersedes_id", "code")
     )
@@ -2622,6 +2641,638 @@ def _range_photo(row: Any) -> dict[str, str]:
         "range_label": row.label,
         "range_source": (row.lab_name if own else row.source)[:200],
     }
+
+
+# ------------------------------------------------------------------ exam reports (#357–#362, ADR-009)
+
+
+@dataclass(frozen=True, slots=True)
+class ReportFieldInfo:
+    """A typed value of an app's report template (#358): the ``SectionField`` with its labels as text.
+
+    ``min`` and ``max`` are canonical decimal text (dot), empty without a limit.
+    """
+
+    name: str
+    label: str
+    kind: str
+    required: bool
+    unit: str
+    min: str
+    max: str
+    choices: tuple[tuple[str, str], ...]
+
+
+def report_field_info(field: SectionField) -> ReportFieldInfo:
+    return ReportFieldInfo(
+        field.name,
+        str(field.label),
+        field.kind,
+        field.required,
+        field.unit,
+        "" if field.min is None else str(Decimal(str(field.min))),
+        "" if field.max is None else str(Decimal(str(field.max))),
+        tuple((code, str(label)) for code, label in field.choices),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ReportTemplateInfo:
+    """A report template the editor offers (#358): one of the clinic or one an app ships.
+
+    ``ref`` is ``a:<sysid>`` of the clinic's version or the code of the app's template; ``source``
+    says which (``archive`` or ``app``). ``sections`` are ``(name, label, default text)``,
+    ``fields`` the structured values of an app's template, ``exam_codes`` the TUSS codes it reports
+    (empty: any exam) and ``phrases`` the ready sentences. ``sysid``, ``archive_id``, ``family`` and
+    ``revision`` are of the clinic's version (empty for an app's template).
+    """
+
+    ref: str
+    name: str
+    version: int
+    source: str
+    sections: tuple[tuple[str, str, str], ...]
+    fields: tuple[ReportFieldInfo, ...]
+    exam_codes: tuple[str, ...]
+    phrases: tuple[str, ...]
+    is_active: bool
+    sysid: UUID | None = None
+    archive_id: UUID | None = None
+    family: UUID | None = None
+    revision: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ReportHeader:
+    """An exam report without its sections nor values (#359): what lists show.
+
+    ``status`` is ``draft``, ``issued``, ``discarded`` or ``replaced`` (issued and corrected by a
+    newer issued report, whose code is ``replaced_by_code``, #361). ``exam_name`` is health data.
+    """
+
+    sysid: UUID
+    chart_id: UUID
+    patient_id: UUID
+    code: str
+    status: str
+    template_name: str
+    exam_name: str
+    author_id: UUID
+    author_name: str
+    created_at: datetime
+    issued_at: datetime | None
+    order_id: UUID | None
+    replaces_id: UUID | None
+    replaced_by_code: str
+    revision: int
+    seal_digest: str
+
+    @property
+    def issued(self) -> bool:
+        return self.issued_at is not None
+
+
+@dataclass(frozen=True, slots=True)
+class ReportInfo:
+    """One exam report with its content (#359); reading it is recorded in the trail.
+
+    ``sections`` and ``data`` are ``(name, label, text)`` as the reading shows them. For the editor
+    of its author's draft, ``fields`` and ``values`` (``(name, value)``, the value as stored:
+    text, ISO date, canonical decimal, "1" for yes) give the structured values, ``phrases`` the ready sentences
+    and ``required_sections`` what must be filled to issue. ``attachments`` are the chart's images
+    linked to the report. ``can_rectify`` says whether the actor may open its correction (#361).
+    """
+
+    header: ReportHeader
+    sections: tuple[tuple[str, str, str], ...]
+    data: tuple[tuple[str, str, str], ...]
+    attachments: tuple[AttachmentInfo, ...]
+    author_council: str
+    reason: str
+    replaces_code: str
+    order_code: str
+    template_ref: str
+    template_version: int
+    fields: tuple[ReportFieldInfo, ...]
+    values: tuple[tuple[str, str], ...]
+    phrases: tuple[str, ...]
+    required_sections: tuple[str, ...]
+    writable: bool
+    can_rectify: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PendingReport:
+    """An item of the reports queue (#360): an issued order waiting for its report, or an open draft.
+
+    ``kind`` is ``order`` (``sysid`` and ``code`` of the order; ``author`` is who ordered) or
+    ``draft`` (of the report; ``author`` is who reports). ``exams`` names the exams to report
+    (health data) and ``since`` is when it started waiting.
+    """
+
+    kind: str
+    sysid: UUID
+    code: str
+    chart_id: UUID
+    patient_id: UUID
+    exams: tuple[str, ...]
+    exam_codes: tuple[str, ...]
+    since: datetime
+    author_id: UUID
+    author_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReportPdfInfo:
+    """A PDF of an issued report (#362), rendered by the core's job: ``state`` is the core's (``available`` to download)."""
+
+    sysid: UUID
+    state: str
+    page_count: int
+    created_at: datetime
+
+
+REPORT_STATUSES = ("draft", "issued", "discarded", "replaced")
+
+
+def report_header(report: Any, *, replaced_by_code: str = "") -> ReportHeader:
+    status = "replaced" if replaced_by_code and report.status == ExamReport.Status.ISSUED else report.status
+    return ReportHeader(
+        report.pk,
+        report.chart_id,
+        report.patient_id,
+        report.code,
+        status,
+        report.template_name,
+        report.exam_name,
+        report.author_id,
+        report.author_name,
+        report.created_at,
+        report.issued_at,
+        report.order_id,
+        report.replaces_id,
+        replaced_by_code,
+        report.revision,
+        report.seal_digest or "",
+    )
+
+
+def report_extra(report: Any) -> dict[str, Any]:
+    """What the seal digest of a report covers besides the frozen columns (#359): references, template and content."""
+    return {
+        "references": {
+            "chart": report.chart_id,
+            "patient": report.patient_id,
+            "author": report.author_id,
+            "order": report.order_id,
+            "encounter": report.encounter_id,
+            "replaces": report.replaces_id,
+        },
+        "template": {"ref": report.template_ref, "version": report.template_version, "name": report.template_name},
+        "sections": [{"name": item["name"], "label": item["label"], "text": item["text"]} for item in report.sections],
+        "data": [{"name": item["name"], "label": item["label"], "value": item["value"]} for item in report.data],
+        "attachments": sorted(report.attachments),
+    }
+
+
+def _report(actor: Any, report_id: object, *, write: bool = False, lock: bool = False) -> ExamReport:
+    """A report the actor reads; a draft (or a discarded one) only its author sees (#359)."""
+    report = common.row(actor, ExamReport, report_id, field="report_id", write=write, lock=lock)
+    if report.status != ExamReport.Status.ISSUED and report.author_id != actor.pk:
+        raise NotFound()
+    return report
+
+
+def _own_report_draft(actor: Any, report_id: object, expected_revision: object) -> ExamReport:
+    report = _report(actor, report_id, write=True, lock=True)
+    if report.status == ExamReport.Status.ISSUED:
+        raise Conflict("issued", gettext("O laudo já foi emitido e não muda."))
+    if report.status == ExamReport.Status.DISCARDED:
+        raise Conflict("discarded", gettext("O rascunho do laudo foi descartado."))
+    common.check_revision(report, expected_revision)
+    return report
+
+
+def _report_corrections(actor: Any, report_ids: list[UUID]) -> dict[UUID, str]:
+    """The code of the issued correction of each report that has one (#361)."""
+    if not report_ids:
+        return {}
+    return dict(
+        common.authorized(ExamReport, user=actor, action="read")
+        .filter(replaces_id__in=report_ids, status=ExamReport.Status.ISSUED)
+        .values_list("replaces_id", "code")
+    )
+
+
+def _manages_archive(actor: Any, archive: Archive) -> bool:
+    """The owner of the archive or who manages its access (#358): who administers its templates."""
+    from django.core.exceptions import PermissionDenied
+
+    if archive.owner_id == actor.pk:
+        return True
+    try:
+        return common.authorized(Archive, user=actor, action="manage_access").filter(pk=archive.pk).exists()
+    except PermissionDenied:
+        return False
+
+
+def _template_archive(actor: Any, archive_id: object) -> Archive:
+    """An archive whose report templates the actor administers: it writes it and owns or manages it."""
+    archive = _archive(actor, archive_id, write=True)
+    if not _manages_archive(actor, archive):
+        raise Forbidden(gettext("Só quem administra o arquivo clínico cadastra modelos de laudo."))
+    return archive
+
+
+def _report_template_row(actor: Any, template_id: object, *, write: bool = False) -> ArchiveReportTemplate:
+    return common.row(actor, ArchiveReportTemplate, template_id, field="template_id", write=write, lock=write)
+
+
+def _archive_template_info(row: ArchiveReportTemplate) -> ReportTemplateInfo:
+    from .reports import archive_ref
+
+    return ReportTemplateInfo(
+        ref=archive_ref(row.pk),
+        name=row.name,
+        version=row.version,
+        source="archive",
+        sections=tuple((item["name"], item["label"], item.get("text", "")) for item in row.sections),
+        fields=(),
+        exam_codes=tuple(row.exam_codes),
+        phrases=tuple(row.phrases),
+        is_active=row.is_active and row.is_current,
+        sysid=row.pk,
+        archive_id=row.archive_id,
+        family=row.family,
+        revision=row.revision,
+    )
+
+
+def _app_template_info(template: Any) -> ReportTemplateInfo:
+    return ReportTemplateInfo(
+        ref=template.code,
+        name=str(template.label),
+        version=template.version,
+        source="app",
+        sections=tuple((item.name, str(item.label), str(item.default_text)) for item in template.sections),
+        fields=tuple(report_field_info(field) for field in template.fields),
+        exam_codes=template.exam_codes,
+        phrases=tuple(str(item) for item in template.phrases),
+        is_active=True,
+    )
+
+
+def _report_source(actor: Any, archive_id: UUID, ref: object, version: int | None = None) -> Any:
+    """What a draft takes from a template: an active clinic's template of the archive or an active app's one.
+
+    With ``version`` (an existing report), the version it was drafted from, active or not.
+    """
+    from .extension import REPORT_TEMPLATES, active_report_templates
+    from .reports import ARCHIVE_PREFIX, app_source, archive_source
+
+    if not isinstance(ref, str) or not ref or len(ref) > 80:
+        raise InvalidInput({"template_ref": [gettext("Escolha o modelo do laudo.")]})
+    if ref.startswith(ARCHIVE_PREFIX):
+        try:
+            pk = UUID(ref.removeprefix(ARCHIVE_PREFIX))
+        except ValueError:
+            raise InvalidInput({"template_ref": [gettext("Escolha o modelo do laudo.")]}) from None
+        rows = common.authorized(ArchiveReportTemplate, user=actor, action="read").filter(pk=pk, archive_id=archive_id)
+        if version is None:
+            rows = rows.filter(is_current=True, is_active=True)
+        row = rows.first()
+        if row is None:
+            raise InvalidInput({"template_ref": [gettext("Modelo de laudo desconhecido ou desativado.")]})
+        return archive_source(row)
+    if version is not None:
+        template = REPORT_TEMPLATES.get(ref, version)
+    else:
+        template = next((item for item in active_report_templates(actor) if item.code == ref), None)
+    if template is None:
+        raise InvalidInput({"template_ref": [gettext("Modelo de laudo desconhecido ou desativado.")]})
+    return app_source(template)
+
+
+def _report_info(actor: Any, report: ExamReport) -> ReportInfo:
+    from .extension import REPORT_TEMPLATES
+    from .reports import ARCHIVE_PREFIX
+
+    corrections = _report_corrections(actor, [report.pk])
+    writable_archives = _writable_ids(actor, Archive)
+    draft = report.status == ExamReport.Status.DRAFT
+    writable = draft and report.author_id == actor.pk and report.chart.archive_id in writable_archives
+    fields: tuple[ReportFieldInfo, ...] = ()
+    phrases: tuple[str, ...] = ()
+    required: tuple[str, ...] = ("conclusion",) if report.template_ref.startswith(ARCHIVE_PREFIX) else ()
+    if report.template_ref.startswith(ARCHIVE_PREFIX):
+        row = (
+            common.authorized(ArchiveReportTemplate, user=actor, action="read")
+            .filter(pk=report.template_ref.removeprefix(ARCHIVE_PREFIX))
+            .only("phrases")
+            .first()
+        )
+        phrases = tuple(row.phrases) if row is not None else ()
+    else:
+        template = REPORT_TEMPLATES.get(report.template_ref, report.template_version)
+        if template is not None:
+            fields = tuple(report_field_info(field) for field in template.fields)
+            phrases = tuple(str(item) for item in template.phrases)
+            required = tuple(item.name for item in template.sections if item.required)
+    attachments: tuple[AttachmentInfo, ...] = ()
+    if report.attachments:
+        from skeleton.service_api.files import FileService
+
+        wanted = set(report.attachments)
+        items = (
+            FileService()
+            .list(actor=actor, table_key="med_records.patientchart", record_id=report.chart_id, page_size=100)
+            .items
+        )
+        attachments = tuple(item for item in items if str(item.sysid) in wanted)
+    replaces_code = ""
+    if report.replaces_id is not None:
+        replaces_code = ExamReport.objects.filter(pk=report.replaces_id).values_list("code", flat=True).first() or ""
+    order_code = ""
+    if report.order_id is not None:
+        order_code = LabOrder.objects.filter(pk=report.order_id).values_list("code", flat=True).first() or ""
+    can_rectify = (
+        report.status == ExamReport.Status.ISSUED
+        and report.pk not in corrections
+        and report.chart.archive_id in writable_archives
+        and (report.author_id == actor.pk or _manages_archive(actor, report.chart.archive))
+    )
+    return ReportInfo(
+        report_header(report, replaced_by_code=corrections.get(report.pk, "")),
+        tuple((item["name"], item["label"], item["text"]) for item in report.sections),
+        tuple((item["name"], item["label"], item["value"]) for item in report.data),
+        attachments,
+        report.author_council,
+        report.reason,
+        replaces_code,
+        order_code,
+        report.template_ref,
+        report.template_version,
+        fields if writable else (),
+        tuple((item["name"], _raw_text(item.get("raw"))) for item in report.data) if writable else (),
+        phrases if writable else (),
+        required,
+        writable,
+        can_rectify,
+    )
+
+
+def _report_values(fields: tuple[Any, ...], values: object) -> list[dict[str, Any]]:
+    """The structured values of an app's template, checked by kind and stored with their reading (#358)."""
+    from datetime import date as date_type
+
+    from .reports import field_value
+
+    if values is None:
+        values = {}
+    if not isinstance(values, dict):
+        raise InvalidInput({"values": [gettext("Informe os valores do laudo.")]})
+    known = {field.name: field for field in fields}
+    unknown = sorted(set(values) - set(known))
+    if unknown:
+        raise InvalidInput({"values": [gettext("Valor que o modelo não tem: %(name)s.") % {"name": unknown[0]}]})
+    stored = []
+    for field in fields:
+        value = values.get(field.name)
+        if value in (None, ""):
+            if field.required:
+                raise InvalidInput({field.name: [gettext("Preencha este campo.")]})
+            continue
+        raw: Any = value
+        problem = ""
+        if field.kind == "text":
+            problem = "" if isinstance(value, str) and len(value) <= 200 else gettext("Use até 200 caracteres.")
+        elif field.kind == "boolean":
+            problem = "" if isinstance(value, bool) else gettext("Responda sim ou não.")
+        elif field.kind == "choice":
+            problem = "" if value in dict(field.choices) else gettext("Escolha uma das opções.")
+        elif field.kind == "date":
+            problem = "" if isinstance(value, date_type) else gettext("Informe uma data.")
+            raw = value.isoformat() if not problem else value
+        elif field.kind in ("integer", "decimal"):
+            number_ok = (
+                isinstance(value, int) and not isinstance(value, bool)
+                if field.kind == "integer"
+                else isinstance(value, (int, Decimal)) and not isinstance(value, bool)
+            )
+            if not number_ok:
+                problem = gettext("Informe um número.")
+            elif (field.min is not None and value < Decimal(str(field.min))) or (
+                field.max is not None and value > Decimal(str(field.max))
+            ):
+                problem = gettext("Valor fora da faixa aceita.")
+            raw = str(value)
+        if problem:
+            raise InvalidInput({field.name: [problem]})
+        stored.append({"name": field.name, "label": str(field.label), "value": field_value(field, value), "raw": raw})
+    return stored
+
+
+def _raw_text(raw: object) -> str:
+    """A stored value of the draft as the editor takes it back: text, canonical number, ISO date, "1" for yes."""
+    if isinstance(raw, bool):
+        return "1" if raw else ""
+    return "" if raw is None else str(raw)
+
+
+def _exam_names(codes: tuple[str, ...]) -> dict[str, str]:
+    """The TUSS term of each code (#353): the table keeps one row per code, of the version loaded."""
+    return dict(LabExam.objects.filter(code__in=codes).values_list("code", "term"))
+
+
+def _reportable_codes(actor: Any, archive_ids: set[UUID]) -> tuple[set[str], dict[UUID, set[str]]]:
+    """The TUSS codes some active template reports (#360): of the apps (any archive) and of each archive."""
+    from .extension import active_report_templates
+
+    common_codes = {code for template in active_report_templates(actor) for code in template.exam_codes}
+    by_archive: dict[UUID, set[str]] = {}
+    rows = common.authorized(ArchiveReportTemplate, user=actor, action="read").filter(
+        archive_id__in=archive_ids, is_current=True, is_active=True
+    )
+    for archive_id, codes in rows.values_list("archive_id", "exam_codes"):
+        by_archive.setdefault(archive_id, set()).update(codes)
+    return common_codes, by_archive
+
+
+def _pending(
+    actor: Any,
+    archive_ids: set[UUID],
+    *,
+    drafts_of: Any = None,
+    exam_code: str = "",
+    author_id: UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = 200,
+) -> list[PendingReport]:
+    """The issued orders of the archives with a reportable exam and no live report, and the open drafts."""
+    if not archive_ids:
+        return []
+    common_codes, by_archive = _reportable_codes(actor, archive_ids)
+    every = common_codes.union(*by_archive.values()) if by_archive else set(common_codes)
+    result: list[PendingReport] = []
+    if every and author_id is None:
+        live = (
+            common.authorized(ExamReport, user=actor, action="read")
+            .filter(order_id__isnull=False)
+            .exclude(status=ExamReport.Status.DISCARDED)
+            .values("order_id")
+        )
+        items = (
+            common.authorized(LabOrderItem, user=actor, action="read")
+            .filter(
+                order__status=LabOrder.Status.ISSUED,
+                order__chart__archive_id__in=archive_ids,
+                marker_code__in=sorted(every if not exam_code else every & {exam_code}),
+            )
+            .exclude(order_id__in=live)
+        )
+        if since is not None:
+            items = items.filter(order__sealed_at__gte=since)
+        if until is not None:
+            items = items.filter(order__sealed_at__lt=until)
+        orders: dict[UUID, dict[str, Any]] = {}
+        for row in items.values(
+            "order_id",
+            "marker_code",
+            "marker_name",
+            "order__code",
+            "order__chart_id",
+            "order__chart__archive_id",
+            "order__patient_id",
+            "order__sealed_at",
+            "order__author_id",
+        ).order_by("order__sealed_at", "order_id", "position")[: limit * 20]:
+            if row["marker_code"] not in common_codes | by_archive.get(row["order__chart__archive_id"], set()):
+                continue
+            entry = orders.setdefault(row["order_id"], {**row, "exams": [], "codes": []})
+            entry["exams"].append(row["marker_name"])
+            entry["codes"].append(row["marker_code"])
+        names = _author_names(actor, {entry["order__author_id"] for entry in orders.values()})
+        result += [
+            PendingReport(
+                "order",
+                order_id,
+                entry["order__code"],
+                entry["order__chart_id"],
+                entry["order__patient_id"],
+                tuple(entry["exams"]),
+                tuple(entry["codes"]),
+                entry["order__sealed_at"],
+                entry["order__author_id"],
+                names.get(entry["order__author_id"], ""),
+            )
+            for order_id, entry in orders.items()
+        ]
+    drafts = common.authorized(ExamReport, user=actor, action="read").filter(
+        status=ExamReport.Status.DRAFT, chart__archive_id__in=archive_ids
+    )
+    if drafts_of is not None:
+        drafts = drafts.filter(author_id=drafts_of)
+    if author_id is not None:
+        drafts = drafts.filter(author_id=author_id)
+    if exam_code:
+        drafts = drafts.filter(exam_code=exam_code)
+    if since is not None:
+        drafts = drafts.filter(created_at__gte=since)
+    if until is not None:
+        drafts = drafts.filter(created_at__lt=until)
+    rows = list(drafts.order_by("created_at", "sysid")[:limit])
+    names = _author_names(actor, {row.author_id for row in rows})
+    result += [
+        PendingReport(
+            "draft",
+            row.pk,
+            row.code,
+            row.chart_id,
+            row.patient_id,
+            (row.exam_name,) if row.exam_name else (),
+            (row.exam_code,) if row.exam_code else (),
+            row.created_at,
+            row.author_id,
+            names.get(row.author_id, ""),
+        )
+        for row in rows
+    ]
+    result.sort(key=lambda item: (item.since, item.sysid))
+    return result[:limit]
+
+
+def _author_names(actor: Any, user_ids: set[Any]) -> dict[Any, str]:
+    """The professional name of each author, by the scheduling service; empty for who has no record."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    if not user_ids:
+        return {}
+    try:
+        professionals = SchedulingService().professionals(actor=actor, active_only=False)
+    except (NotFound, Forbidden):
+        return {}
+    names: dict[Any, str] = {}
+    for professional in professionals:
+        if professional.user_id in user_ids:
+            names[professional.user_id] = professional.display_name
+    return names
+
+
+def _template_values(name: object, sections: object, exam_codes: object, phrases: object) -> dict[str, Any]:
+    """The checked content of a clinic's template version (#358)."""
+    from .reports import EXAM_CODES_LIMIT, PHRASES_LIMIT, TEXT_LIMIT, basic_sections
+
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+        raise InvalidInput({"name": [gettext("Dê um nome de até 120 caracteres.")]})
+    if not isinstance(sections, dict) or set(sections) - {"technique", "findings", "conclusion"}:
+        raise InvalidInput({"sections": [gettext("Informe técnica, achados e conclusão.")]})
+    for key, text in sections.items():
+        if not isinstance(text, str) or len(text) > TEXT_LIMIT:
+            raise InvalidInput({key: [gettext("Texto longo demais.")]})
+    if isinstance(exam_codes, str) or not isinstance(exam_codes, tuple | list):
+        raise InvalidInput({"exam_codes": [gettext("Informe os códigos TUSS dos exames.")]})
+    codes = tuple(dict.fromkeys(exam_codes))
+    if len(codes) > EXAM_CODES_LIMIT or any(
+        not isinstance(code, str) or not re.fullmatch(r"[0-9]{8}", code) for code in codes
+    ):
+        raise InvalidInput({"exam_codes": [gettext("Use até 20 códigos TUSS de 8 dígitos.")]})
+    known = _exam_names(codes)
+    unknown = [code for code in codes if code not in known]
+    if unknown:
+        raise InvalidInput({"exam_codes": [gettext("Código TUSS desconhecido: %(code)s.") % {"code": unknown[0]}]})
+    if isinstance(phrases, str) or not isinstance(phrases, tuple | list):
+        raise InvalidInput({"phrases": [gettext("Informe as frases prontas.")]})
+    lines = [item.strip() for item in phrases if isinstance(item, str) and item.strip()]
+    if len(lines) != len([item for item in phrases if not (isinstance(item, str) and not item.strip())]):
+        raise InvalidInput({"phrases": [gettext("Informe as frases prontas.")]})
+    if len(lines) > PHRASES_LIMIT or any(len(line) > 300 for line in lines):
+        raise InvalidInput({"phrases": [gettext("Use até 40 frases de até 300 caracteres.")]})
+    return {
+        "name": name.strip(),
+        "sections": basic_sections({key: str(text) for key, text in sections.items()}),
+        "exam_codes": list(codes),
+        "phrases": lines,
+    }
+
+
+REPORT_IMAGE_TYPES = ("image/jpeg", "image/png")
+
+
+def _report_attachments(actor: Any, chart: PatientChart, attachment_ids: object) -> list[str]:
+    """The chart's images a report links (#359): JPEG or PNG attached to the chart, up to 20."""
+    from skeleton.service_api.files import FileService
+
+    if isinstance(attachment_ids, str) or not isinstance(attachment_ids, tuple | list) or len(attachment_ids) > 20:
+        raise InvalidInput({"attachment_ids": [gettext("Escolha até 20 imagens do prontuário.")]})
+    wanted = sorted({str(as_uuid(item, field="attachment_ids")) for item in attachment_ids})
+    if not wanted:
+        return []
+    items = FileService().list(actor=actor, table_key="med_records.patientchart", record_id=chart.pk, page_size=100)
+    images = {str(item.sysid) for item in items.items if item.content_type in REPORT_IMAGE_TYPES}
+    if any(item not in images for item in wanted):
+        raise InvalidInput({"attachment_ids": [gettext("Escolha imagens anexadas ao prontuário.")]})
+    return wanted
 
 
 class RecordsService(ServiceAPI):
@@ -3116,26 +3767,22 @@ class RecordsService(ServiceAPI):
         if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 20:
             raise InvalidInput({"page_size": [gettext("Use de 1 a 20 atendimentos por página.")]})
         chart = _chart(actor, chart_id)
-        rows = (
-            common.authorized(Encounter, user=actor, action="read")
-            .filter(chart=chart)
-            .select_related("chart")
-            .order_by("-occurred_at", "-sysid")
-        )
+        # One authorized queryset for the page and its addenda (#372): building one costs more than its query.
+        readable = common.authorized(Encounter, user=actor, action="read")
+        rows = readable.filter(chart=chart).select_related("chart").order_by("-occurred_at", "-sysid")
         page = paginate(
             rows, convert=lambda row: row, cursor=cursor, page_size=page_size, key=("-occurred_at", "-sysid")
         )
         ids = [row.pk for row in page.items]
         sections: dict[UUID, list[SectionInfo]] = {}
-        found = common.authorized(EncounterSection, user=actor, action="read").filter(encounter_id__in=ids)
-        for section in found.order_by("position", "section_type", "sysid"):
-            sections.setdefault(section.encounter_id, []).append(section_info(section))
         addenda: dict[UUID, list[EncounterHeader]] = {}
-        later = common.authorized(Encounter, user=actor, action="read").filter(
-            amends_id__in=ids, sealed_at__isnull=False
-        )
-        for row in later.order_by("sealed_at", "sysid"):
-            addenda.setdefault(row.amends_id, []).append(encounter_header(row))
+        if ids:  # An empty page has no sections nor addenda to read.
+            found = common.authorized(EncounterSection, user=actor, action="read").filter(encounter_id__in=ids)
+            for section in found.order_by("position", "section_type", "sysid"):
+                sections.setdefault(section.encounter_id, []).append(section_info(section))
+            later = readable.filter(amends_id__in=ids, sealed_at__isnull=False)
+            for row in later.order_by("sealed_at", "sysid"):
+                addenda.setdefault(row.amends_id, []).append(encounter_header(row))
         writable = chart.archive_id in _writable_ids(actor, Archive)
         record_access(actor, chart, "view_chart")
         record_accesses(actor, chart, "view_encounter", list(page.items))
@@ -4790,13 +5437,15 @@ class RecordsService(ServiceAPI):
             .exclude(status=LabOrder.Status.DISCARDED)
             .order_by("-requested_at", "-sysid")[:200]
         )
-        counts = dict(
-            common.authorized(LabOrderItem, user=actor, action="read")
-            .filter(order_id__in=[row.pk for row in rows])
-            .values("order_id")
-            .annotate(total=Count("sysid"))
-            .values_list("order_id", "total")
-        )
+        counts: dict[UUID, int] = {}
+        if rows:  # #372: without orders there is no item to count, nor an authorized queryset to build.
+            counts = dict(
+                common.authorized(LabOrderItem, user=actor, action="read")
+                .filter(order_id__in=[row.pk for row in rows])
+                .values("order_id")
+                .annotate(total=Count("sysid"))
+                .values_list("order_id", "total")
+            )
         return tuple(lab_order_header(row, item_count=counts.get(row.pk, 0)) for row in rows)
 
     @service_method(read_only=True, since="0.4.0")
@@ -5097,20 +5746,20 @@ class RecordsService(ServiceAPI):
         from django.db.models import Count
 
         chart = _chart(actor, chart_id)
-        rows = list(
-            common.authorized(LabResultSet, user=actor, action="read")
-            .filter(chart=chart)
-            .order_by("-collected_on", "-created_at", "-sysid")[:200]
-        )
+        readable = common.authorized(LabResultSet, user=actor, action="read")
+        rows = list(readable.filter(chart=chart).order_by("-collected_on", "-created_at", "-sysid")[:200])
         ids = [row.pk for row in rows]
-        counts = dict(
-            common.authorized(LabResult, user=actor, action="read")
-            .filter(result_set_id__in=ids)
-            .values("result_set_id")
-            .annotate(total=Count("sysid"))
-            .values_list("result_set_id", "total")
-        )
-        corrections = _correction_codes(actor, ids)
+        counts: dict[UUID, int] = {}
+        corrections: dict[UUID, str] = {}
+        if ids:  # #372: without sets there is nothing to count nor to correct.
+            counts = dict(
+                common.authorized(LabResult, user=actor, action="read")
+                .filter(result_set_id__in=ids)
+                .values("result_set_id")
+                .annotate(total=Count("sysid"))
+                .values_list("result_set_id", "total")
+            )
+            corrections = _correction_codes(actor, ids, readable=readable)
         return tuple(
             lab_result_set_header(
                 row, result_count=counts.get(row.pk, 0), superseded_by_code=corrections.get(row.pk, "")
@@ -5293,6 +5942,575 @@ class RecordsService(ServiceAPI):
         record_access(actor, chart, "view_lab_results", chart)
         out = sum(1 for row in newest.values() if row.flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
         return LabSetSummary(latest.pk, latest.code, latest.collected_on, len(newest), out)
+
+    # ------------------------------------------------------------------ exam reports (#357–#362, ADR-009)
+
+    @service_method(read_only=True, since="0.13.0")
+    def report_templates(
+        self, *, actor: Any, archive_id: UUID, include_inactive: bool = False
+    ) -> tuple[ReportTemplateInfo, ...]:
+        """The report templates of an archive (#358): the clinic's (current version) and the active apps'.
+
+        Com ``include_inactive``, também os modelos da clínica desativados (a página de cadastro).
+        Os modelos de app aparecem só com a app ativa na organização.
+        Autorização: leitura do arquivo clínico.
+        Erros: NotFound para arquivo ilegível.
+        Efeitos: nenhum.
+        """
+        from .extension import active_report_templates
+
+        archive = _archive(actor, archive_id)
+        rows = common.authorized(ArchiveReportTemplate, user=actor, action="read").filter(
+            archive=archive, is_current=True
+        )
+        if not include_inactive:
+            rows = rows.filter(is_active=True)
+        own = tuple(_archive_template_info(row) for row in rows.order_by("name", "sysid"))
+        return own + tuple(_app_template_info(item) for item in active_report_templates(actor))
+
+    @service_method(read_only=True, since="0.13.0")
+    def report_template(self, *, actor: Any, template_id: UUID) -> ReportTemplateInfo:
+        """One version of a clinic's report template (#358).
+
+        Autorização: leitura do arquivo clínico do modelo.
+        Erros: NotFound.
+        Efeitos: nenhum.
+        """
+        return _archive_template_info(_report_template_row(actor, template_id))
+
+    @service_method(read_only=False, since="0.13.0")
+    def add_report_template(
+        self,
+        *,
+        actor: Any,
+        archive_id: UUID,
+        name: str,
+        sections: dict[str, str],
+        exam_codes: tuple[str, ...] = (),
+        phrases: tuple[str, ...] = (),
+        idempotency_key: str,
+    ) -> ReportTemplateInfo:
+        """Add a report template to the archive (#358): technique, findings and conclusion with their default text.
+
+        ``sections`` maps ``technique``, ``findings`` and ``conclusion`` to the default text (omitted is
+        empty); ``exam_codes`` are TUSS codes (#353) of the exams it reports, up to 20; ``phrases`` the
+        ready sentences, up to 40 of up to 300 characters.
+        Autorização: alteração no arquivo e ser o dono dele ou gerir o acesso dele (quem administra o
+        prontuário); os outros recebem Forbidden.
+        Erros: NotFound; Forbidden; InvalidInput para nome, texto, código TUSS desconhecido ou frase inválida.
+        Efeitos: cria a versão 1 do modelo. A mesma chave devolve o mesmo modelo.
+        """
+        import uuid as uuid_module
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("report_template", actor, key)
+        existing = ArchiveReportTemplate.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _archive_template_info(existing)
+        archive = _template_archive(actor, archive_id)
+        values = _template_values(name, sections, exam_codes, phrases)
+        common.require_parent(ArchiveReportTemplate, archive, user=actor, action="create")
+        row = ArchiveReportTemplate(
+            sysid=sysid,
+            organization_id=archive.organization_id,
+            archive=archive,
+            family=uuid_module.uuid4(),
+            version=1,
+            **values,
+        )
+        row.save()
+        return _archive_template_info(row)
+
+    @service_method(read_only=False, since="0.13.0")
+    def update_report_template(
+        self,
+        *,
+        actor: Any,
+        template_id: UUID,
+        name: str,
+        sections: dict[str, str],
+        exam_codes: tuple[str, ...] = (),
+        phrases: tuple[str, ...] = (),
+        expected_revision: int,
+    ) -> ReportTemplateInfo:
+        """Write the next version of a clinic's report template (#358); the old one does not change.
+
+        Um laudo já emitido, ou em rascunho, continua com a versão de onde saiu.
+        Autorização: como ``add_report_template``, no arquivo do modelo.
+        Erros: NotFound; Forbidden; InvalidInput; Conflict("not_current") para uma versão antiga;
+        Conflict("stale_revision").
+        Efeitos: a versão atual deixa de ser a atual e nasce a seguinte, ativa.
+        """
+        row = _report_template_row(actor, template_id, write=True)
+        archive = _template_archive(actor, row.archive_id)
+        if not row.is_current:
+            raise Conflict("not_current", gettext("Altere a versão atual do modelo."))
+        common.check_revision(row, expected_revision)
+        values = _template_values(name, sections, exam_codes, phrases)
+        row.is_current = False
+        row.save(update_fields={"is_current"})
+        common.require_parent(ArchiveReportTemplate, archive, user=actor, action="create")
+        newer = ArchiveReportTemplate(
+            organization_id=row.organization_id, archive=archive, family=row.family, version=row.version + 1, **values
+        )
+        newer.save()
+        return _archive_template_info(newer)
+
+    @service_method(read_only=False, since="0.13.0")
+    def deactivate_report_template(
+        self, *, actor: Any, template_id: UUID, expected_revision: int
+    ) -> ReportTemplateInfo:
+        """Deactivate a clinic's report template (#358): it leaves the editor; the reports keep it.
+
+        Autorização: como ``add_report_template``, no arquivo do modelo.
+        Erros: NotFound; Forbidden; Conflict("not_current"); Conflict("stale_revision").
+        Efeitos: grava ``is_active`` falso na versão atual.
+        """
+        row = _report_template_row(actor, template_id, write=True)
+        _template_archive(actor, row.archive_id)
+        if not row.is_current:
+            raise Conflict("not_current", gettext("Altere a versão atual do modelo."))
+        common.check_revision(row, expected_revision)
+        common.apply_changes(row, {"is_active": False})
+        return _archive_template_info(row)
+
+    @service_method(read_only=False, since="0.13.0")
+    def draft_report(
+        self,
+        *,
+        actor: Any,
+        chart_id: UUID,
+        template_ref: str,
+        order_id: UUID | None = None,
+        encounter_id: UUID | None = None,
+        idempotency_key: str,
+    ) -> ReportInfo:
+        """Start the actor's draft of an exam report (#359), from a template and an issued order or an encounter.
+
+        ``template_ref`` is the ``ref`` of an active template of the chart's archive (``report_templates``).
+        From an order (issued, of the same chart), the exam is the order's exams the template reports
+        (all of them for a template without codes); a template that reports none of them is refused.
+        Without order, a template of one exam names it. Each section starts with the template's text.
+        Autorização: alteração no arquivo do prontuário.
+        Erros: NotFound; Forbidden; InvalidInput para modelo desconhecido ou desativado, pedido em
+        rascunho ou de outro prontuário, atendimento de outro prontuário ou modelo que não lauda
+        exame do pedido.
+        Efeitos: cria o rascunho com o código da sequência (``L`` e 8 dígitos). A mesma chave devolve
+        o mesmo rascunho.
+        """
+        from skeleton.service_api.sequences import SequenceService
+
+        from .documents import render_placeholders
+        from .registration import REPORT_SEQUENCE
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("report", actor, key)
+        existing = ExamReport.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _report_info(actor, existing)
+        chart = _chart(actor, chart_id, write=True)
+        source = _report_source(actor, chart.archive_id, template_ref)
+        order = None
+        exam_name, exam_code = "", ""
+        if order_id is not None:
+            order = _lab_order(actor, order_id)
+            if order.chart_id != chart.pk:
+                raise InvalidInput({"order_id": [gettext("O pedido de exames é de outro prontuário.")]})
+            if order.status != LabOrder.Status.ISSUED:
+                raise InvalidInput({"order_id": [gettext("Só um pedido emitido recebe laudo.")]})
+            items = list(
+                common.authorized(LabOrderItem, user=actor, action="read")
+                .filter(order=order)
+                .order_by("position", "sysid")
+                .values_list("marker_code", "marker_name")
+            )
+            if source.exam_codes:
+                items = [item for item in items if item[0] in source.exam_codes]
+                if not items:
+                    raise InvalidInput({"template_ref": [gettext("Este modelo não lauda nenhum exame deste pedido.")]})
+                exam_code = items[0][0]
+            exam_name = "; ".join(name for _code, name in items)[:300]
+        elif len(source.exam_codes) == 1:
+            exam_code = source.exam_codes[0]
+            exam_name = _exam_names(source.exam_codes).get(exam_code, "")[:300]
+        encounter = None
+        if encounter_id is not None:
+            encounter = _encounter(actor, encounter_id)
+            if encounter.chart_id != chart.pk:
+                raise InvalidInput({"encounter_id": [gettext("O atendimento é de outro prontuário.")]})
+        texts = [text for _name, _label, text, _required in source.sections]
+        values = _placeholder_values(actor, chart) if any("{{" in text for text in texts) else {}
+        common.require_parent(ExamReport, chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=REPORT_SEQUENCE)
+        report = ExamReport(
+            sysid=sysid,
+            organization_id=chart.organization_id,
+            chart=chart,
+            patient_id=chart.patient_id,
+            code=number.formatted,
+            author_id=actor.pk,
+            template_ref=source.ref,
+            template_version=source.version,
+            template_name=source.name[:120],
+            exam_name=exam_name,
+            exam_code=exam_code,
+            sections=[
+                {"name": name, "label": label, "text": render_placeholders(text, values) if values else text}
+                for name, label, text, _required in source.sections
+            ],
+            order=order,
+            encounter=encounter,
+        )
+        report.save()
+        _mark_entry(chart)
+        return _report_info(actor, report)
+
+    @service_method(read_only=False, since="0.13.0")
+    def update_report(
+        self,
+        *,
+        actor: Any,
+        report_id: UUID,
+        exam_name: str,
+        sections: dict[str, str],
+        values: dict[str, Any] | None = None,
+        attachment_ids: tuple[UUID, ...] = (),
+        expected_revision: int,
+    ) -> ReportInfo:
+        """Change the actor's draft report (#359), with CAS.
+
+        ``sections`` maps the name of a section of the report to its text (Markdown, up to 20 000
+        characters; omitted keeps the text). ``values`` are the structured values of an app's
+        template, by kind (text, ``bool``, choice code, ``date``, ``int`` or ``Decimal``).
+        ``attachment_ids`` are JPEG or PNG images attached to the chart, up to 20.
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden; InvalidInput; Conflict("issued"), Conflict("discarded") ou
+        Conflict("stale_revision").
+        Efeitos: grava o que mudou.
+        """
+        from .reports import TEXT_LIMIT
+
+        report = _own_report_draft(actor, report_id, expected_revision)
+        if not isinstance(exam_name, str) or len(exam_name.strip()) > 300:
+            raise InvalidInput({"exam_name": [gettext("Use até 300 caracteres.")]})
+        if not isinstance(sections, dict):
+            raise InvalidInput({"sections": [gettext("Informe o texto das seções.")]})
+        names = {item["name"] for item in report.sections}
+        unknown = sorted(set(sections) - names)
+        if unknown:
+            raise InvalidInput({"sections": [gettext("Seção que o laudo não tem: %(name)s.") % {"name": unknown[0]}]})
+        for name, text in sections.items():
+            if not isinstance(text, str) or len(text) > TEXT_LIMIT:
+                raise InvalidInput({name: [gettext("Texto longo demais.")]})
+        new_sections = [{**item, "text": sections.get(item["name"], item["text"])} for item in report.sections]
+        data = report.data
+        if values is not None:
+            source = _report_source(actor, report.chart.archive_id, report.template_ref, report.template_version)
+            data = _report_values(source.fields, values)
+        attachments = _report_attachments(actor, report.chart, attachment_ids)
+        if common.apply_changes(
+            report,
+            {"exam_name": exam_name.strip(), "sections": new_sections, "data": data, "attachments": attachments},
+        ):
+            _mark_entry(report.chart)
+        return _report_info(actor, report)
+
+    @service_method(read_only=False, since="0.13.0")
+    def issue_report(self, *, actor: Any, report_id: UUID, expected_revision: int) -> ReportInfo:
+        """Issue the actor's draft report (#359): photograph the executor, seal it and publish ``report_issued``.
+
+        Sem assinatura digital ICP-Brasil: o laudo emitido é selado e nunca mais muda; a correção é um
+        laudo novo (``rectify_report``). A emissão de uma retificação deixa o laudo anterior substituído.
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden; Conflict("empty") com seção obrigatória vazia (a conclusão);
+        Conflict("professional_required") sem ficha de profissional com conselho;
+        Conflict("replaced") quando o laudo que ele retifica já foi retificado por outro;
+        Conflict("issued"), Conflict("discarded") ou Conflict("stale_revision").
+        Efeitos: grava data de emissão, nome e conselho, sela (o resumo cobre as referências, o
+        modelo, as seções, os valores e as imagens) e publica ``med_records.report_issued`` com código,
+        prontuário, paciente, situação, o laudo substituído e o ``seal_digest``, nunca o texto.
+        """
+        from applications.med_scheduling.service_api import SchedulingService
+        from skeleton.records.sealing import seal_record
+        from skeleton.service_api.events import EventService
+
+        report = _own_report_draft(actor, report_id, expected_revision)
+        required = set(_report_info(actor, report).required_sections)
+        empty = [item["label"] for item in report.sections if item["name"] in required and not item["text"].strip()]
+        if empty or not any(item["text"].strip() for item in report.sections):
+            raise Conflict(
+                "empty",
+                gettext("Preencha %(sections)s antes de emitir o laudo.")
+                % {"sections": ", ".join(empty) or gettext("o texto")},
+            )
+        if report.replaces_id is not None and _report_corrections(actor, [report.replaces_id]):
+            raise Conflict("replaced", gettext("O laudo que este retifica já foi retificado por outro."))
+        professional = SchedulingService().my_professional(actor=actor)
+        if professional is None or not professional.council_label:
+            raise Conflict("professional_required", gettext("Só um profissional com conselho cadastrado emite."))
+        report.status = ExamReport.Status.ISSUED
+        report.issued_at = timezone.now()
+        report.author_name = professional.display_name
+        report.author_council = professional.council_label
+        report.save(update_fields={"status", "issued_at", "author_name", "author_council"})
+        current = ExamReport.objects.get(pk=report.pk)
+        sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=report_extra(current))
+        EventService().publish(
+            actor=actor,
+            event_type="med_records.report_issued",
+            record_id=sealed.pk,
+            data=(
+                ("code", sealed.code),
+                ("chart", str(sealed.chart_id)),
+                ("patient", str(sealed.patient_id)),
+                ("status", sealed.status),
+                ("replaces", str(sealed.replaces_id) if sealed.replaces_id else ""),
+                ("seal_digest", sealed.seal_digest),
+            ),
+        )
+        _mark_entry(sealed.chart)
+        return _report_info(actor, sealed)
+
+    @service_method(read_only=False, since="0.13.0")
+    def discard_report(self, *, actor: Any, report_id: UUID, expected_revision: int) -> ReportHeader:
+        """Give up the actor's draft report (#360): it keeps its code, out of the lists and the queue.
+
+        Autorização: alteração no arquivo; só o autor do rascunho.
+        Erros: NotFound; Forbidden; Conflict("issued"), Conflict("discarded") ou Conflict("stale_revision").
+        Efeitos: grava a situação ``discarded``; o pedido de onde ele saiu volta à fila.
+        """
+        report = _own_report_draft(actor, report_id, expected_revision)
+        common.apply_changes(report, {"status": ExamReport.Status.DISCARDED})
+        return report_header(report)
+
+    @service_method(read_only=False, since="0.13.0")
+    def rectify_report(self, *, actor: Any, report_id: UUID, reason: str, idempotency_key: str) -> ReportInfo:
+        """Start the draft that corrects an issued report (#361), with the reason and a copy of its content.
+
+        O laudo emitido não muda; emitida a retificação, ele aparece como substituído, com o código da
+        nova. Um laudo tem uma retificação viva de cada vez.
+        Autorização: alteração no arquivo do laudo, e ser o autor dele ou administrar o arquivo.
+        Erros: NotFound; Forbidden; InvalidInput sem motivo ou com motivo longo (500);
+        Conflict("not_issued") para rascunho; Conflict("replaced") para laudo já retificado;
+        Conflict("correction_open") com outra retificação em rascunho.
+        Efeitos: cria o rascunho com ``replaces`` e um código novo. A mesma chave devolve o mesmo rascunho.
+        """
+        from skeleton.service_api.sequences import SequenceService
+
+        from .registration import REPORT_SEQUENCE
+
+        key = common.key(idempotency_key)
+        sysid = common.deterministic_id("report_correction", actor, key)
+        existing = ExamReport.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return _report_info(actor, existing)
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+            raise InvalidInput({"reason": [gettext("Diga o motivo da retificação, em até 500 caracteres.")]})
+        original = _report(actor, report_id, write=True)
+        if original.status != ExamReport.Status.ISSUED:
+            raise Conflict("not_issued", gettext("Só um laudo emitido é retificado."))
+        if _report_corrections(actor, [original.pk]):
+            raise Conflict("replaced", gettext("Este laudo já foi retificado; retifique o mais recente."))
+        if not (original.author_id == actor.pk or _manages_archive(actor, original.chart.archive)):
+            raise Forbidden(gettext("Só o autor do laudo ou quem administra o arquivo retifica."))
+        if (
+            common.authorized(ExamReport, user=actor, action="read")
+            .filter(replaces=original, status=ExamReport.Status.DRAFT)
+            .exists()
+        ):
+            raise Conflict("correction_open", gettext("Já há uma retificação deste laudo em rascunho."))
+        common.require_parent(ExamReport, original.chart, user=actor, action="create")
+        number = SequenceService().next_number(actor=actor, key=REPORT_SEQUENCE)
+        correction = ExamReport(
+            sysid=sysid,
+            organization_id=original.organization_id,
+            chart_id=original.chart_id,
+            patient_id=original.patient_id,
+            code=number.formatted,
+            author_id=actor.pk,
+            template_ref=original.template_ref,
+            template_version=original.template_version,
+            template_name=original.template_name,
+            exam_name=original.exam_name,
+            exam_code=original.exam_code,
+            sections=original.sections,
+            data=original.data,
+            attachments=original.attachments,
+            order_id=original.order_id,
+            encounter_id=original.encounter_id,
+            replaces=original,
+            reason=reason.strip(),
+        )
+        correction.save()
+        _mark_entry(original.chart)
+        return _report_info(actor, correction)
+
+    @service_method(read_only=True, since="0.13.0")
+    def report(self, *, actor: Any, report_id: UUID, printing: bool = False) -> ReportInfo:
+        """One exam report with its content (#359); the read (or the print) is recorded in the trail.
+
+        Um rascunho (ou um descartado) só o autor lê: os outros recebem NotFound.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para laudo inexistente, de outra organização, ilegível ou rascunho de outro.
+        Efeitos: registra a leitura ou a impressão na trilha do prontuário.
+        """
+        from .trail import record_access
+
+        report = _report(actor, report_id)
+        record_access(actor, report.chart, "print_report" if printing else "view_report", report)
+        return _report_info(actor, report)
+
+    @service_method(read_only=True, since="0.13.0")
+    def reports(self, *, actor: Any, chart_id: UUID) -> tuple[ReportHeader, ...]:
+        """Headers of the chart's reports (#362), newest first, without content: the issued and the actor's drafts.
+
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para prontuário ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+
+        chart = _chart(actor, chart_id)
+        rows = list(
+            common.authorized(ExamReport, user=actor, action="read")
+            .filter(chart=chart)
+            .filter(Q(status=ExamReport.Status.ISSUED) | Q(status=ExamReport.Status.DRAFT, author_id=actor.pk))
+            .order_by("-created_at", "-sysid")[:200]
+        )
+        corrections = _report_corrections(actor, [row.pk for row in rows])
+        return tuple(report_header(row, replaced_by_code=corrections.get(row.pk, "")) for row in rows)
+
+    @service_method(read_only=True, since="0.13.0")
+    def report_panels(self, *, actor: Any, report_id: UUID) -> tuple[PanelInfo, ...]:
+        """The panels other apps add to an issued report (#359), in order; only active apps.
+
+        As ``document_panels``, for the slot ``med_records.report_panels``: a draft has none, and
+        ``visible`` and ``context`` receive ``report_id``.
+        Autorização: leitura do arquivo do prontuário; cada painel lê o que mostra pelo serviço da app dele.
+        Erros: NotFound para laudo inexistente, ilegível ou rascunho de outro.
+        Efeitos: nenhum (a leitura do laudo fica na trilha pela página que o abre).
+        """
+        report = _report(actor, report_id)
+        if report.status != ExamReport.Status.ISSUED:
+            return ()
+        return _panels(actor, slots.REPORT_PANELS, report_id=report.pk)
+
+    @service_method(read_only=True, since="0.13.0")
+    def pending_reports(
+        self,
+        *,
+        actor: Any,
+        exam_code: str = "",
+        author_id: UUID | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> tuple[PendingReport, ...]:
+        """The reports queue (#360): issued orders with an exam some active template reports and no live report,
+        and the open drafts, oldest first (up to 200).
+
+        Só os arquivos que o ator lê. ``exam_code`` (TUSS) filtra os dois; ``author_id`` só os rascunhos
+        desse executante (e tira os pedidos); ``since`` e ``until`` o início da espera.
+        Autorização: leitura de algum arquivo clínico; sem ela, a fila é vazia.
+        Erros: InvalidInput para código ou período inválidos.
+        Efeitos: nenhum.
+        """
+        if not isinstance(exam_code, str) or (exam_code and not re.fullmatch(r"[0-9]{8}", exam_code)):
+            raise InvalidInput({"exam_code": [gettext("Informe o código TUSS do exame.")]})
+        start = as_utc(since, field="since") if since is not None else None
+        end = as_utc(until, field="until") if until is not None else None
+        author = as_uuid(author_id, field="author_id") if author_id is not None else None
+        return tuple(
+            _pending(actor, _clinical_ids(actor), exam_code=exam_code, author_id=author, since=start, until=end)
+        )
+
+    @service_method(read_only=True, since="0.13.0")
+    def pending_report_count(self, *, actor: Any) -> int:
+        """How many reports wait for the actor (#360, the dashboard card): the pending orders of the archives
+        the actor writes and the actor's own drafts.
+
+        Autorização: nenhuma além de ser membro; sem arquivo que escreve, zero.
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        archives = _writable_ids(actor, Archive)
+        items = _pending(actor, archives, drafts_of=actor.pk)
+        return len(items)
+
+    @service_method(read_only=False, since="0.13.0")
+    def issue_report_pdf(self, *, actor: Any, report_id: UUID, idempotency_key: str) -> ReportPdfInfo:
+        """Queue the PDF of an issued report for the patient (#362), rendered by the core's job.
+
+        O PDF leva o paciente, o exame, os valores, as seções com texto, o executante e o código de
+        verificação, no modelo de documento ``io.medvita.records.laudo`` (a cópia da clínica dele vence).
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound; Conflict("not_issued") para rascunho.
+        Efeitos: registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave
+        devolve o mesmo documento.
+        """
+        from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.documents import DocumentService
+
+        from .reports import PDF_TEMPLATE, pdf_markdown
+        from .trail import record_access
+
+        key = common.key(idempotency_key)
+        report = _report(actor, report_id)
+        if report.status != ExamReport.Status.ISSUED:
+            raise Conflict("not_issued", gettext("Só um laudo emitido gera PDF."))
+        info = _report_info(actor, report)
+        patient = PatientService().summary(actor=actor, patient_id=report.patient_id)
+        document = DocumentService().issue(
+            actor=actor,
+            table_key="med_records.examreport",
+            record_id=report.pk,
+            template=PDF_TEMPLATE,
+            title=gettext("Laudo"),
+            body_markdown=pdf_markdown(info, patient.display_name),
+            number=report.code,
+            idempotency_key=key,
+        )
+        record_access(actor, report.chart, "print_report", report)
+        return ReportPdfInfo(document.sysid, document.state, document.page_count, document.created_at)
+
+    @service_method(read_only=True, since="0.13.0")
+    def report_pdfs(self, *, actor: Any, report_id: UUID) -> tuple[ReportPdfInfo, ...]:
+        """The PDFs of a report (#362), newest first (up to 20).
+
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para laudo ilegível ou rascunho de outro.
+        Efeitos: nenhum.
+        """
+        from skeleton.service_api.documents import DocumentService
+
+        report = _report(actor, report_id)
+        items = (
+            DocumentService()
+            .list_for_record(actor=actor, table_key="med_records.examreport", record_id=report.pk, page_size=20)
+            .items
+        )
+        return tuple(ReportPdfInfo(item.sysid, item.state, item.page_count, item.created_at) for item in items)
+
+    @service_method(read_only=True, since="0.13.0")
+    def report_pdf_url(self, *, actor: Any, report_id: UUID, pdf_id: UUID) -> str:
+        """The authorized download address of an available PDF of the report (#362); recorded in the trail.
+
+        Autorização: leitura do arquivo do prontuário (o download é reautorizado pelo núcleo a cada pedido).
+        Erros: NotFound para PDF de outro laudo, ilegível ou ainda não disponível.
+        Efeitos: registra a impressão na trilha do prontuário.
+        """
+        from skeleton.service_api.documents import DocumentService
+
+        from .trail import record_access
+
+        report = _report(actor, report_id)
+        pk = as_uuid(pdf_id, field="pdf_id")
+        documents = DocumentService()
+        found = documents.get(actor=actor, document_id=pk)
+        if found.table_key != "med_records.examreport" or found.record_id != report.pk:
+            raise NotFound()
+        url = documents.download_url(actor=actor, document_id=pk)
+        record_access(actor, report.chart, "print_report", report)
+        return url
 
     # ------------------------------------------------------------------ read trail and attachments
 

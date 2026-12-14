@@ -1,0 +1,2 @@
+{% extends "med_records/confirm_review.html" %}{% load i18n %}{# #359: "Revisar e emitir" of a report: the content that will be sealed. Only the author of the draft reaches it. #}
+{% block review %}<div data-review-body>{% include "med_records/_report_content.html" %}</div>{% endblock %}

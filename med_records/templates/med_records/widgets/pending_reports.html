@@ -1,0 +1,3 @@
+{% load i18n med_icons %}{# #360: how many reports wait for the actor (med_records.reports.pending_context); never a patient nor an exam. #}{% if count %}<p class="font-medium text-heading">{% blocktranslate count counter=count %}{{ counter }} laudo pendente{% plural %}{{ counter }} laudos pendentes{% endblocktranslate %}</p>
+<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Pedidos emitidos com exame a laudar e os seus rascunhos de laudo." %}</p>
+<p class="mt-4"><a class="btn btn-secondary btn-sm" href="{{ pending_url }}">{% med_icon "diagnosis" "size-4" %}{% translate "Abrir a fila de laudos" %}</a></p>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "Nenhum laudo pendente." %}</p>{% endif %}

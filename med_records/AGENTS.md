@@ -4,22 +4,22 @@ Regras do núcleo: `AGENTS.md` do Skeleton (link no [`AGENTS.md` da raiz](../AGE
 
 ## Propósito e limites
 
-Registro clínico: prontuário do paciente por arquivo clínico, atendimentos com seções estruturadas, assinatura por selo, adendos, alergias, medicamentos em uso, CID-10, modelos, documentos simples, anexos e trilha de leitura.
+Registro clínico: prontuário do paciente por arquivo clínico, atendimentos com seções estruturadas, assinatura por selo, adendos, alergias, medicamentos em uso, CID-10, modelos, documentos simples, laudos de exame (#356), anexos e trilha de leitura.
 
-**Não faz:** assinatura digital ICP-Brasil, receita de controlados, laudo de exame, telemedicina.
+**Não faz:** assinatura digital ICP-Brasil, receita de controlados, imagem DICOM e PACS, telemedicina.
 
 ## Tabelas
 
 - Contêiner `Archive` (arquivo clínico da clínica ou de um profissional).
-- Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument`, `LabOrder`, `LabResultSet` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `LabOrderItem` (do pedido de exames); `LabResult` (do conjunto de resultados); `EntryTemplate`, `ArchiveLabMarker`, `ArchiveLabRange` e `ArchiveLabPanel` (do arquivo).
+- Derivadas: `PatientChart` (do arquivo); `Encounter`, `Allergy`, `Medication`, `ClinicalDocument`, `LabOrder`, `LabResultSet`, `ExamReport` e `AccessLog` (do prontuário); `EncounterSection` (do atendimento); `LabOrderItem` (do pedido de exames); `LabResult` (do conjunto de resultados); `EntryTemplate`, `ArchiveLabMarker`, `ArchiveLabRange`, `ArchiveLabPanel` e `ArchiveReportTemplate` (do arquivo).
 - Globais, não expostas, escritas só por comando: `Icd10Code` (`load_icd10`); `LabExam` (`load_tuss`, exames laboratoriais da TUSS, #353); `LabMarker`, `LabReferenceRange` e `LabPanel` (`load_lab_catalog`, versões novas nunca alteram as antigas). A instalação chama esses comandos sozinha depois do `migrate` para a tabela ainda vazia (`reference_data.py`, desligável com `MED_RECORDS_REFERENCE_DATA=off`); só um comando abre o contexto de sistema que o núcleo aceita para tabela global (check E019).
-- Seladas: `Encounter` (com `EncounterSection`), `ClinicalDocument`, `LabOrder` (com `LabOrderItem`, #187) e `LabResultSet` (com `LabResult`, #188).
+- Seladas: `Encounter` (com `EncounterSection`), `ClinicalDocument`, `LabOrder` (com `LabOrderItem`, #187), `LabResultSet` (com `LabResult`, #188) e `ExamReport` (#359).
 - Todo conteúdo clínico é `sensitive_fields`.
 
 ## Serviços e pontos de extensão
 
-- Oferece `RecordsService`, os registries `register_section_type`, `register_document_kind`, `register_lab_scope` (regra de quem pede quais exames, só restringe, #187) e `register_pregnancy_status_provider` (gestação ativa para as faixas dos resultados, #188) e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento e do documento, #176); `register_encounter_panel` e `register_document_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
-- Publica `encounter_signed`, `document_issued`, `lab_order_issued` e `lab_results_confirmed`, com o `seal_digest`.
+- Oferece `RecordsService`, os registries `register_section_type`, `register_document_kind`, `register_lab_scope` (regra de quem pede quais exames, só restringe, #187) e `register_pregnancy_status_provider` (gestação ativa para as faixas dos resultados, #188), `register_report_template` (modelos de laudo com valores tipados, #358) e os encaixes de interface de `slots.py` (faixa clínica, visão do prontuário, ações do rascunho e painéis do atendimento, do documento e do laudo, #176, #359); `register_encounter_panel` e `register_document_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
+- Publica `encounter_signed`, `document_issued`, `lab_order_issued`, `lab_results_confirmed` e `report_issued` (#359), com o `seal_digest`.
 - Consome `PatientService`, `SchedulingService` e os serviços de selo, arquivos e eventos do núcleo.
 - Contribui para outras apps em `registration.py` e `integration.py`: guarda de retenção, passo de configuração, ação "Atender" nas consultas, abas "Prontuário" e "Exames" (só para quem lê um arquivo), o destaque "Fora da faixa" na faixa clínica, linha do tempo e relatório do titular.
 - Superfícies: páginas em `views.py` (todas `never_cache`) e API REST só de leitura em `api.py`; nenhuma consulta modelo.
@@ -28,7 +28,7 @@ Registro clínico: prontuário do paciente por arquivo clínico, atendimentos co
 
 ## Invariantes do domínio
 
-1. Atendimento ou documento assinado não muda nem é excluído; correção é adendo ou substituição.
+1. Atendimento, documento ou laudo assinado não muda nem é excluído; correção é adendo, substituição ou retificação.
 2. Rascunho só é alterado e descartado pelo autor.
 3. Conteúdo clínico nunca aparece em auditoria, evento, notificação, log, linha do tempo ou erro.
 4. Toda leitura de conteúdo clínico grava a trilha de leitura.
