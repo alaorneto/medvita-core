@@ -2,6 +2,51 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.12.0](https://github.com/alaorneto/medvita-core/compare/v0.11.0...v0.12.0) — 2026-12-14
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** subir o núcleo para a v0.24.0 (PR [#327](https://github.com/alaorneto/medvita-core/pull/327)) — `!` em 37dee9f: bump Skeleton core to v0.24.0; BREAKING CHANGE em 37dee9f: the suite requires the Skeleton core >=0.24.0,<0.25.0. Update; `!` em título do PR: subir o núcleo para a v0.24.0; label `breaking-change`; A suíte passou a exigir o núcleo >=0.24.0,<0.25.0; o #342 sobe de novo, para a 0.27.
+- **suite:** apply the Medvita design system on core v0.27.0 (PR [#342](https://github.com/alaorneto/medvita-core/pull/342)) — `!` em d10998c: bump the Skeleton core to v0.26.0; BREAKING CHANGE em d10998c: the suite requires core >=0.26.0,<0.27.0. Update the; `!` em aeacee0: bump the Skeleton core to v0.27.0; BREAKING CHANGE em aeacee0: the suite requires core >=0.27.0,<0.28.0. Update the; `!` em título do PR: apply the Medvita design system on core v0.27.0; label `breaking-change`
+
+### Funcionalidades
+
+- Registrar pacientes, agenda, prontuário e financeiro na busca global do núcleo ([#315](https://github.com/alaorneto/medvita-core/issues/315)) — PR [#331](https://github.com/alaorneto/medvita-core/pull/331)
+
+### Melhorias
+
+- Mover os rascunhos do prontuário para uma aba própria ([#313](https://github.com/alaorneto/medvita-core/issues/313)) — PR [#316](https://github.com/alaorneto/medvita-core/pull/316)
+- Ordenar as apps no menu: Agenda médica, Pacientes, Prontuário, Financeiro ([#312](https://github.com/alaorneto/medvita-core/issues/312)) — PR [#314](https://github.com/alaorneto/medvita-core/pull/314)
+- Abrir as telas do paciente dentro do orçamento de 300 ms ([#283](https://github.com/alaorneto/medvita-core/issues/283)) — PR [#346](https://github.com/alaorneto/medvita-core/pull/346)
+- Montar o quadro do dia e a semana sem consulta por agenda e por dia ([#309](https://github.com/alaorneto/medvita-core/issues/309)) — PR [#346](https://github.com/alaorneto/medvita-core/pull/346)
+- Ler em lote os agendamentos das páginas do prontuário ([#310](https://github.com/alaorneto/medvita-core/issues/310)) — PR [#346](https://github.com/alaorneto/medvita-core/pull/346)
+- Adiar os painéis de resumo e a linha do tempo do paciente ([#311](https://github.com/alaorneto/medvita-core/issues/311)) — PR [#346](https://github.com/alaorneto/medvita-core/pull/346)
+- Tema Medvita nos 12 tokens e DESIGN.md conferido com design/ ([#318](https://github.com/alaorneto/medvita-core/issues/318)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Recepção conforme design/: contagens que filtram, tabela única e linha do dia ([#319](https://github.com/alaorneto/medvita-core/issues/319)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Agenda do dia e confirmação irreversível conforme design/ ([#320](https://github.com/alaorneto/medvita-core/issues/320)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Pacientes conforme design/: lista, resumo, cadastro e formulário ([#321](https://github.com/alaorneto/medvita-core/issues/321)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Prontuário e atendimento com ações agrupadas conforme design/ ([#322](https://github.com/alaorneto/medvita-core/issues/322)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Financeiro conforme design/: caixa do dia e contas a pagar ([#323](https://github.com/alaorneto/medvita-core/issues/323)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Configuração da clínica em etapas e subetapas conforme design/ ([#324](https://github.com/alaorneto/medvita-core/issues/324)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+- Levar as demais telas do Core aos padrões de design/ ([#325](https://github.com/alaorneto/medvita-core/issues/325)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+
+### Correções
+
+- Lançar o suprimento e a sangria no dia da clínica, não no dia em UTC ([#341](https://github.com/alaorneto/medvita-core/issues/341)) — PR [#343](https://github.com/alaorneto/medvita-core/pull/343)
+
+### Documentação
+
+- Atualizar o DESIGN.md e a documentação do Medvita Core para o sistema de design v6 ([#329](https://github.com/alaorneto/medvita-core/issues/329)) — PR [#330](https://github.com/alaorneto/medvita-core/pull/330)
+- Versionar o sistema de design do Medvita como extensão do Skeleton em design/ ([#335](https://github.com/alaorneto/medvita-core/issues/335)) — PR [#336](https://github.com/alaorneto/medvita-core/pull/336)
+- Tirar o Medvita Pro da linha de produto ([#292](https://github.com/alaorneto/medvita-core/issues/292)) — PR [#345](https://github.com/alaorneto/medvita-core/pull/345)
+
+### Manutenção
+
+- Subir o núcleo para a v0.24.0 ([#326](https://github.com/alaorneto/medvita-core/issues/326)) — PR [#327](https://github.com/alaorneto/medvita-core/pull/327)
+- Trocar o gatilho pull_request_target do workflow de PRs empilhados, bloqueado em repositórios públicos ([#337](https://github.com/alaorneto/medvita-core/issues/337)) — PR [#338](https://github.com/alaorneto/medvita-core/pull/338)
+- Atualizar o skill dev-workflow para a 1.3.1 (gatilho do workflow de evidências) ([#339](https://github.com/alaorneto/medvita-core/issues/339)) — PR [#340](https://github.com/alaorneto/medvita-core/pull/340)
+- Subir o núcleo para a v0.27.0 ([#344](https://github.com/alaorneto/medvita-core/issues/344)) — PR [#342](https://github.com/alaorneto/medvita-core/pull/342)
+
 ## [0.11.0](https://github.com/alaorneto/medvita-core/compare/v0.10.0...v0.11.0) — 2026-12-11
 
 ### ⚠ Mudanças incompatíveis
