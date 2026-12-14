@@ -42,6 +42,8 @@ No PowerShell: `python tools/devenv.py --powershell | Invoke-Expression`.
 | `TEST_DATABASE_URL` | banco de teste com a role `skeleton_runtime` (asserções) |
 | `TEST_MIGRATION_DATABASE_URL` | o mesmo banco com a role `skeleton_owner` (migrations) |
 | `SKELETON_TEST_PG_DUMP` | opcional: caminho do `pg_dump` da mesma versão do servidor |
+| `SKELETON_TEST_TEMPLATE_CACHE` | opcional: diretório do cache do template (padrão `var/test-template-cache`); `0` desliga |
+| `SKELETON_TEST_SCHEMA_REUSE` | opcional: `0` recria o schema em todo teste, sem reaproveitamento |
 
 As duas URLs têm senha: ficam no ambiente ou num `.env` na raiz, que o Git ignora e que os settings do hospedeiro leem. O script nunca as imprime.
 
@@ -59,9 +61,14 @@ Para rodar em paralelo (`-n N`), provisione também um banco por worker: `med_gw
 
 Sem PostgreSQL instalado, o script `dev_postgres.py` da pasta `tools` de um clone do Skeleton sobe um servidor descartável (sem Docker) com `local_skeleton_test` e um banco por worker (`--workers 8`); `python tools/dev_postgres.py env` mostra as URLs a copiar para o `.env`.
 
-A fixture migra o schema uma vez por execução (o primeiro worker migra e os outros leem o `pg_dump` dele) e, antes de cada teste, o recria a partir desse `pg_dump`. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero, como a fixture do núcleo.
+A fixture usa o cache do template e o reaproveitamento do schema do kit de testes do núcleo (`skeleton.testing.schema`, #369):
 
-Retratos (#252): o primeiro teste de um worker que monta a `clinic`, e depois um fixture simples feito só sobre ela (`ready(clinic)`, depois `chart(ready)`), guarda um `pg_dump` do schema logo depois de cada um e uma cópia do valor. Os testes seguintes do worker que pedem o mesmo fixture recriam o schema a partir desse retrato e recebem uma cópia do valor, sem rodar o fixture: cada teste continua começando de um schema recriado do zero, só que já com as linhas que o fixture escreveria. Entra no retrato só o fixture de escopo de função, sem `yield`, sem `params` e cujo único argumento é o elo anterior, e só quando nada antes dele no teste mexe no banco ou no relógio (`tests/snapshots.py`); o resto roda como sempre. Um `ready` que precisa de estado fora do banco (`override_settings`, `monkeypatch`, arquivos) pede esse fixture ou usa `yield`, e fica fora do retrato. `MED_TEST_SNAPSHOTS=0` desliga os retratos.
+- **Cache do template entre execuções.** O `pg_dump` do schema migrado fica em `var/test-template-cache` (ignorado pelo Git). A chave cobre as quatro apps, `tests/apps`, o `conftest.py`, as versões do núcleo, das bibliotecas, do PostgreSQL e do `pg_dump`, as apps instaladas e as variáveis `SKELETON_*`. Editar só testes mantém o cache; editar uma app migra de novo. Sem o template no cache, um worker migra e os outros esperam por ele. `SKELETON_TEST_TEMPLATE_CACHE=0` desliga o cache e qualquer outro valor muda o diretório; no CI, cada job usa um diretório vazio, e por isso migra uma vez.
+- **Reaproveitamento do schema entre testes.** Antes de cada teste, o kit apaga como `skeleton_owner` as linhas que o teste anterior gravou, devolve as sequências e confere que nada mais mudou. Uma mudança de estrutura, de linha semeada pelas migrations, um erro ou uma dúvida dá a recriação do schema a partir do template, e um teste que parte de outro template (outro retrato, abaixo) também. `SKELETON_TEST_SCHEMA_REUSE=0` recria o schema em todo teste.
+
+A execução termina com uma linha de quantos schemas foram migrados, lidos do cache, recriados e reaproveitados, e dos motivos de cada recriação. Sem `pg_dump`, ou com `MED_TEST_SCHEMA_TEMPLATE=0`, cada teste migra do zero, como a fixture do núcleo.
+
+Retratos (#252): o primeiro teste de um worker que monta a `clinic`, e depois um fixture simples feito só sobre ela (`ready(clinic)`, depois `chart(ready)`), guarda um `pg_dump` do schema logo depois de cada um e uma cópia do valor. Os testes seguintes do worker que pedem o mesmo fixture partem desse retrato e recebem uma cópia do valor, sem rodar o fixture. Cada teste continua começando exatamente do schema e das linhas do retrato, que é mais um template do kit: o schema é recriado a partir dele, ou reaproveitado quando o teste anterior partiu do mesmo retrato. Entra no retrato só o fixture de escopo de função, sem `yield`, sem `params` e cujo único argumento é o elo anterior, e só quando nada antes dele no teste mexe no banco ou no relógio (`tests/snapshots.py`); o resto roda como sempre. Um `ready` que precisa de estado fora do banco (`override_settings`, `monkeypatch`, arquivos) pede esse fixture ou usa `yield`, e fica fora do retrato. `MED_TEST_SNAPSHOTS=0` desliga os retratos.
 
 ## Comandos
 

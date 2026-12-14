@@ -1,14 +1,16 @@
 """Snapshots of the test database after ``clinic`` and the fixtures built only on it (#252).
 
-Every database test starts from schema ``skeleton`` recreated from a ``pg_dump`` (``skeleton_db``),
-and almost every one then builds the clinic and the ``ready`` of its module: two organizations, eight
-people, four apps and the setup of each app, the same rows test after test. Here the first test of a
-worker that builds such a fixture keeps a ``pg_dump`` of the schema right after it, with a copy of
-the fixture's value; the next tests of the worker that ask for the same fixture restore that dump
-instead of the empty schema and get a fresh copy of the value, without running the fixture.
+Every database test starts from schema ``skeleton`` as migrated (``skeleton_db``), and almost every
+one then builds the clinic and the ``ready`` of its module: two organizations, eight people, four
+apps and the setup of each app, the same rows test after test. Here the first test of a worker that
+builds such a fixture keeps a template of the schema right after it (``pg_dump``, a
+``SchemaTemplate`` of the core's kit), with a copy of the fixture's value; the next tests of the
+worker that ask for the same fixture start from that template instead of the migrated schema and
+get a fresh copy of the value, without running the fixture.
 
-Every test still starts from a schema recreated from scratch by the owner; only the starting rows
-are the ones the fixture would have written. A fixture takes part (a link of the chain) only when:
+Every test still starts from exactly the template's schema and rows: the core's kit recreates the
+schema from it, or deletes the rows the previous test wrote when that test started from the same
+template (#369); only the starting rows are the ones the fixture would have written. A fixture takes part (a link of the chain) only when:
 
 - it is ``clinic`` itself, or a plain function fixture whose only argument is the previous link
   (``ready(clinic)``, then ``chart(ready)``): no generator, no params, no other fixture, so nothing
@@ -67,7 +69,7 @@ _NEUTRAL_MODULES = ("_pytest.", "pytest_django.", "xdist.", "conftest")
 
 @dataclass(frozen=True)
 class Snapshot:
-    sql: str
+    template: Any  # The SchemaTemplate of the core's kit: kept, so that the same object is asked for again.
     values: tuple[Any, ...]
 
 
@@ -87,14 +89,15 @@ class Plan:
 
     definitions: tuple[Any, ...]
     keys: tuple[tuple[str, ...], ...]
-    dump: Callable[[], str | None]
+    dump: Callable[[], Any]
     seeded: tuple[Any, ...] = ()
     values: list[Any] = field(default_factory=list)
 
     @property
-    def restore_sql(self) -> str | None:
+    def restore_template(self) -> Any:
+        """The template of the deepest snapshot this test starts from, or None for the migrated schema."""
         snapshot = _SNAPSHOTS.get(self.keys[len(self.seeded) - 1]) if self.seeded else None
-        return snapshot.sql if snapshot else None
+        return snapshot.template if snapshot else None
 
     def index(self, fixturedef: Any) -> int | None:
         return next((position for position, known in enumerate(self.definitions) if known is fixturedef), None)
@@ -112,8 +115,8 @@ class Plan:
         except Exception:  # noqa: BLE001 - any value that cannot be copied only turns this snapshot off
             _SNAPSHOTS[key] = None
             return
-        sql = self.dump()
-        _SNAPSHOTS[key] = Snapshot(sql, values) if sql is not None else None
+        template = self.dump()
+        _SNAPSHOTS[key] = Snapshot(template, values) if template is not None else None
 
 
 def _definition(item: Any, name: str) -> Any:
@@ -201,7 +204,7 @@ def eligible_chain(item: Any) -> list[tuple[str, Any]]:
     return eligible
 
 
-def plan(item: Any, dump: Callable[[], str | None]) -> Plan | None:
+def plan(item: Any, dump: Callable[[], Any]) -> Plan | None:
     """Plan of ``item``, kept in its stash: the deepest snapshot to restore and the links to keep."""
     if not enabled():
         return None

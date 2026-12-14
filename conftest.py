@@ -5,12 +5,18 @@ with two additions the distributed fixture does not have:
 
 - each pytest-xdist worker uses a database of its own (``<base>_gwN_skeleton_test``), so the suite
   runs in parallel (``-n``);
-- schema ``skeleton`` is migrated once per run, by the first worker, and then restored from a
-  ``pg_dump`` of it before each test, instead of migrating for every test. Without ``pg_dump`` (or
-  with ``MED_TEST_SCHEMA_TEMPLATE=0``) every test migrates, exactly as the core fixture does;
+- schema ``skeleton`` is migrated only when the code that shapes it changed: the ``pg_dump`` of
+  the migrated schema is kept between runs in ``var/test-template-cache`` by the core's test kit
+  (``skeleton.testing.schema``, #369), and one worker builds it while the others wait. Before each
+  test the kit deletes the rows the previous test wrote and checks the schema against the
+  template, or recreates the schema from it. Without ``pg_dump`` (or with
+  ``MED_TEST_SCHEMA_TEMPLATE=0``) every test migrates, exactly as the core fixture does;
+  ``SKELETON_TEST_TEMPLATE_CACHE=0`` turns the cache off and ``SKELETON_TEST_SCHEMA_REUSE=0`` the
+  reuse;
 - a test that asks for ``clinic`` (and the plain fixtures built only on it, such as ``ready``)
   starts from a snapshot of the database right after them, when the worker already has one
-  (``tests/snapshots.py``; ``MED_TEST_SNAPSHOTS=0`` turns it off);
+  (``tests/snapshots.py``; ``MED_TEST_SNAPSHOTS=0`` turns it off). A snapshot is one more template
+  of the kit: tests that start from the same one reuse the schema between them;
 - ``--shard I/N`` keeps one of N slices of the test files, for parallel CI jobs (``tests/shards.py``).
 
 The barriers are the core's: ``disposable_database_pair()`` refuses a database that is not a
@@ -24,7 +30,6 @@ import os
 import re
 import shutil
 import subprocess
-import time
 import warnings
 from collections.abc import Iterator
 from pathlib import Path
@@ -39,8 +44,10 @@ SELECTED_ENV = "SKELETON_TEST_WORKER_DATABASE_SELECTED"
 SUFFIX = "_skeleton_test"
 PG_DUMP_ENV = "SKELETON_TEST_PG_DUMP"
 TEMPLATE_ENV = "MED_TEST_SCHEMA_TEMPLATE"
-# How long a worker waits for the template of the worker that migrates before migrating itself.
-TEMPLATE_WAIT_SECONDS = 900
+ROOT = Path(__file__).resolve().parent
+# What shapes the migrated schema, besides the installed core: the four apps, the apps of the
+# tests and this file. Broad on purpose: an edit costs one migrate, a missed input a wrong schema.
+CACHE_SOURCES = ("med_patients", "med_scheduling", "med_records", "med_finance", "tests/apps", "conftest.py")
 _WORKER = re.compile(r"gw(0|[1-9][0-9]{0,2})")
 _RESTRICT = re.compile(r"^\\(un)?restrict [A-Za-z0-9]+$")
 _CREATE_SCHEMA = "CREATE SCHEMA skeleton;"
@@ -85,8 +92,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    from skeleton.testing.schema import register_schema_summary
     from tests import shards, snapshots
 
+    # The run ends with one line of how its schemas were built: migrated, cached, recreated, reused.
+    register_schema_summary(config.pluginmanager)
     if config.getoption("shard"):
         try:
             shards.parse(config.getoption("shard"))
@@ -133,39 +143,30 @@ def _configure(config: dict[str, Any]) -> None:
     connections["default"].settings_dict = normalized
 
 
-def _owner_connection(pair: Any) -> Any:
-    import psycopg
-
-    connection = psycopg.connect(pair.owner, autocommit=True)
-    identity = connection.execute("SELECT current_database(), current_user").fetchone()
-    role = connection.execute(
-        "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname=current_user"
-    ).fetchone()
-    if identity != (pair.database, "skeleton_owner") or role is None or any(role):
-        connection.close()
-        raise RuntimeError("The migration connection is not the unprivileged owner of the test database.")
-    return connection
-
-
 def _migrate(pair: Any) -> None:
     from django.contrib.contenttypes.models import ContentType
     from django.core.management import call_command
     from django.db import connections
 
-    from skeleton.testing.database import reset_schema
+    from skeleton.testing.database import SCHEMA_STATS, reset_schema
 
     reset_schema(pair)
     _configure(_postgres_config(pair.owner))
     call_command("migrate", verbosity=0, interactive=False)
     connections.close_all()
     ContentType.objects.clear_cache()
+    SCHEMA_STATS["migrate"] += 1
+
+
+def _pg_dump() -> str | None:
+    return shutil.which(os.environ.get(PG_DUMP_ENV, "pg_dump"))
 
 
 def _dump(pair: Any) -> str | None:
     """Plain SQL of the migrated schema skeleton, or None when pg_dump is not available."""
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-    executable = shutil.which(os.environ.get(PG_DUMP_ENV, "pg_dump"))
+    executable = _pg_dump()
     if executable is None:
         return None
     params = conninfo_to_dict(pair.owner)
@@ -197,17 +198,16 @@ def _dump(pair: Any) -> str | None:
     return "\n".join(lines) + "\n"
 
 
-def _restore(pair: Any, template: str) -> None:
-    with _owner_connection(pair) as connection, connection.transaction():
-        connection.execute("SET LOCAL synchronous_commit = off")
-        connection.execute("DROP SCHEMA IF EXISTS skeleton CASCADE")
-        connection.execute("CREATE SCHEMA skeleton AUTHORIZATION skeleton_owner")
-        connection.execute("REVOKE ALL ON SCHEMA skeleton FROM PUBLIC")
-        connection.execute("GRANT USAGE ON SCHEMA skeleton TO skeleton_runtime, skeleton_audit_writer")
-        # Audit functions belong to skeleton_audit_writer: the ownership transfer needs CREATE briefly.
-        connection.execute("GRANT CREATE ON SCHEMA skeleton TO skeleton_audit_writer")
-        connection.execute(template)
-        connection.execute("REVOKE CREATE ON SCHEMA skeleton FROM skeleton_audit_writer")
+def _template(pair: Any) -> Any:
+    """The schema as it is now, as a template of the core's kit, or None when it cannot be dumped."""
+    from skeleton.testing.database import SchemaTemplate, schema_fingerprint
+
+    sql = _dump(pair)
+    return SchemaTemplate(sql=sql, fingerprint=schema_fingerprint(pair)) if sql is not None else None
+
+
+class _NoTemplate(Exception):
+    """pg_dump failed: every test migrates."""
 
 
 def _pair() -> Any:
@@ -219,64 +219,60 @@ def _pair() -> Any:
         raise pytest.UsageError(str(exc)) from exc
 
 
-def _shared_template(pair: Any, directory: Path) -> str | None:
-    """The template of this run: the first worker migrates and dumps, the others read its dump.
-
-    ``directory`` belongs to this run (the parent of the workers' base temp), so no template of
-    another run, or of other code, is ever read. If the first worker keeps none, each migrates.
-    """
-    template = directory / "schema-template.sql"
-    failed = directory / "schema-template.failed"
-    try:
-        os.close(os.open(directory / "schema-template.lock", os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        deadline = time.monotonic() + TEMPLATE_WAIT_SECONDS
-        while not (template.exists() or failed.exists()) and time.monotonic() < deadline:
-            time.sleep(0.2)  # Another worker is migrating.
-        if template.exists():
-            return template.read_text(encoding="utf-8")
-        _migrate(pair)
-        return _dump(pair)
-    try:
-        _migrate(pair)
-        sql = _dump(pair)
-    except BaseException:
-        failed.touch()
-        raise
-    if sql is None:
-        failed.touch()
-        return None
-    partial = directory / f"schema-template.{os.getpid()}.partial"
-    partial.write_text(sql, encoding="utf-8")
-    os.replace(partial, template)
-    return sql
-
-
 @pytest.fixture(scope="session")
-def _schema_template(django_db_blocker: Any, tmp_path_factory: pytest.TempPathFactory) -> str | None:
-    if os.environ.get(TEMPLATE_ENV, "1") == "0":
+def _schema_template(django_db_blocker: Any) -> Any:
+    """The template of the migrated schema: from the cache of a previous run, or migrated and dumped.
+
+    One worker builds it while the others wait and read it (the core's kit, #369). None (every
+    test migrates) without ``pg_dump``, when it fails or with ``MED_TEST_SCHEMA_TEMPLATE=0``.
+    """
+    from skeleton.testing.database import SCHEMA_STATS, template_enabled
+    from skeleton.testing.schema import cached_schema_template, template_cache_dir
+
+    if os.environ.get(TEMPLATE_ENV, "1") == "0" or not template_enabled() or _pg_dump() is None:
         return None
+
+    def build() -> Any:
+        _migrate(pair)
+        template = _template(pair)
+        if template is None:
+            raise _NoTemplate
+        return template
+
     with django_db_blocker.unblock():
         pair = _pair()
-        if os.environ.get("PYTEST_XDIST_WORKER"):
-            return _shared_template(pair, tmp_path_factory.getbasetemp().parent)
-        _migrate(pair)
-        return _dump(pair)
+        try:
+            template, cached = cached_schema_template(
+                pair,
+                template_cache_dir(ROOT / "var" / "test-template-cache"),
+                build=build,
+                sources=[ROOT / source for source in CACHE_SOURCES],
+                root=ROOT,
+            )
+        except _NoTemplate:
+            return None
+    if cached:
+        SCHEMA_STATS["cached"] += 1
+    return template
 
 
 @pytest.fixture
 def skeleton_db(
-    _schema_template: str | None, tmp_path: Path, django_db_blocker: Any, request: pytest.FixtureRequest
+    _schema_template: Any, tmp_path: Path, django_db_blocker: Any, request: pytest.FixtureRequest
 ) -> Iterator[None]:
     """Per-test database: schema skeleton as freshly migrated, assertions as skeleton_runtime.
 
-    With a template, the schema is restored from the deepest snapshot of the test's ``clinic``
-    chain already kept by this worker (``tests/snapshots.py``), or from the migrated schema.
+    With a template, the schema starts from the deepest snapshot of the test's ``clinic`` chain
+    already kept by this worker (``tests/snapshots.py``), or from the migrated schema: the core's
+    kit deletes the rows the previous test wrote when it started from the same one, and recreates
+    the schema otherwise (``template_schema``).
     """
     from django.contrib.contenttypes.models import ContentType
     from django.db import connections
     from django.test import override_settings
 
+    from skeleton.testing.database import SCHEMA_STATS
+    from skeleton.testing.schema import template_schema
     from tests import snapshots
 
     original = connections["default"].settings_dict.copy()
@@ -285,9 +281,9 @@ def skeleton_db(
         if _schema_template is None:
             _migrate(pair)
         else:
-            plan = snapshots.plan(request.node, lambda: _dump(pair))
+            plan = snapshots.plan(request.node, lambda: _template(pair))
             connections.close_all()
-            _restore(pair, (plan and plan.restore_sql) or _schema_template)
+            SCHEMA_STATS[template_schema(pair, (plan and plan.restore_template) or _schema_template)] += 1
             ContentType.objects.clear_cache()
         _configure(_postgres_config(pair.runtime))
         try:
