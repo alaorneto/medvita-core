@@ -176,9 +176,13 @@ def test_each_row_is_added_in_its_own_page(ready, tab):
     page = url(ready, route, patient.sysid)
     html = assert_safe(reception.get(listing))
     assert f'class="btn btn-primary" href="{page}"' in html  # In the header of the tab.
-    assert 'method="post"' not in html.split('class="link-tabs patient-subtabs"', 1)[1].split("<table", 1)[0]
+    assert 'method="post"' not in html.split('class="segmented patient-subtabs"', 1)[1].split("<table", 1)[0]
     form = assert_safe(reception.get(page))
-    assert form.count('<form method="post"') == 1 and f'href="{listing}"' in form and ">Cancelar</a>" in form
+    assert (
+        (form.count('<form method="post"') - form.count('class="palette-form"')) == 1
+        and f'href="{listing}"' in form
+        and ">Cancelar</a>" in form
+    )
     refused = reception.post(page, {**refused_data, "idempotency_key": f"refused-{tab}"})
     assert refused.status_code == 400 and f'href="#{field}"' in refused.content.decode()
     saved = reception.post(page, {**valid, "idempotency_key": f"valid-{tab}"}, follow=True)

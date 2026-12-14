@@ -316,7 +316,8 @@ def test_day_page_query_count_does_not_grow(ready):
     assert count() == one
 
 
-def test_the_appointment_takes_the_color_of_its_type(ready, subtests, monkeypatch):
+def test_the_type_is_written_in_a_neutral_marker_never_a_colour(ready, subtests, monkeypatch):
+    """#317: on the agenda colour is the state; the type is its name in a neutral marker, a fit-in an icon and a word."""
     from datetime import time
 
     from django.utils import timezone
@@ -325,10 +326,10 @@ def test_the_appointment_takes_the_color_of_its_type(ready, subtests, monkeypatc
 
     service = SchedulingService()
     with ready.as_user(ready.a.admin) as admin:
-        green = service.add_appointment_type(
-            actor=admin, code="retorno", name="Retorno", duration_minutes=30, color="green", idempotency_key="green"
+        kind = service.add_appointment_type(
+            actor=admin, code="retorno", name="Retorno", duration_minutes=30, color="red", idempotency_key="retorno"
         )
-    blue = book(ready, 9)
+    plain = book(ready, 9)
     noon_today = datetime.combine(timezone.localdate(timezone=SP), time(12), tzinfo=SP)  # the practice's day
     booked = {}
     with ready.as_user(ready.a.reception) as actor:
@@ -337,21 +338,34 @@ def test_the_appointment_takes_the_color_of_its_type(ready, subtests, monkeypatc
                 actor=actor,
                 schedule_id=ready.schedule.sysid,
                 patient_id=ready.patient.sysid,
-                appointment_type_id=green.sysid,
+                appointment_type_id=kind.sysid,
                 starts_at=starts_at,
                 fit_in=fit_in,
-                idempotency_key=f"green-{key}",
+                idempotency_key=f"retorno-{key}",
             )
     with ready.as_user(ready.a.admin) as admin:
-        # A kind that left the list keeps colouring the appointments already booked with it.
+        # A kind that left the list keeps naming the appointments already booked with it.
         service.update_appointment_type(
-            actor=admin, type_id=green.sysid, changes=(("is_active", False),), expected_revision=green.revision
+            actor=admin, type_id=kind.sysid, changes=(("is_active", False),), expected_revision=kind.revision
         )
     client = client_for(ready.a.reception)
 
-    def colors(address):
+    def kinds_on(address):
+        """The kind block that follows each appointment's first link on the page."""
         html = assert_safe(client.get(address))
-        return {link: color for color, link in re.findall(r'appt-color-([a-z]+)"><a href="([^"]+)"', html)}
+        assert "category-dot" not in html and "appt-color" not in html
+        found = {}
+        for match in re.finditer(r'href="([^"]+/appointments/[^"/]+/)"', html):
+            if match.group(1) in found:
+                continue
+            rest = html[match.end() :]
+            block = re.search(r'<span class="appt-kind">(.*?)</span>(?:</p>|</td>|</div>)', rest, re.S)
+            following = re.search(r'href="[^"]+/appointments/[^"/]+/"', rest)
+            if block and (
+                following is None or block.start() < following.start() or following.group(0) == match.group(0)
+            ):
+                found[match.group(1)] = block.group(1)
+        return found
 
     def link(appointment):
         return url(ready, "appointment", appointment.sysid)
@@ -360,17 +374,19 @@ def test_the_appointment_takes_the_color_of_its_type(ready, subtests, monkeypatc
     week = url(ready, "week", ready.schedule.sysid) + f"?start={ready.monday:%Y-%m-%d}"
     for name, address in (("day", day), ("week", week)):
         with subtests.test(page=name):
-            found = colors(address)
-            assert (found[link(blue)], found[link(booked["monday"])]) == ("blue", "green")
+            found = kinds_on(address)
+            assert "Retorno" in found[link(booked["monday"])] and "Retorno" not in found[link(plain)]
+            assert "Encaixe" not in found[link(booked["monday"])]
     with subtests.test(page="reception"):
-        assert colors(url(ready, "reception"))[link(booked["today"])] == "green"
-    with subtests.test("kinds the actor cannot read fall back to gray"):
+        block = kinds_on(url(ready, "reception"))[link(booked["today"])]
+        assert "Retorno" in block and "Encaixe" in block and "<svg" in block
+    with subtests.test("kinds the actor cannot read are left out; the page still opens"):
 
         def unreadable(self, **_arguments):
             raise NotFound()
 
         monkeypatch.setattr(SchedulingService, "appointment_types", unreadable)
-        assert set(colors(day).values()) == {"gray"}
+        assert all("Retorno" not in block for block in kinds_on(day).values())
 
 
 def test_start_and_complete_through_the_pages(ready, monkeypatch):
@@ -549,11 +565,12 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
         response = client.post(edit, {**values, "revision": kind.revision})
         assert (response.status_code, response["Location"]) == (302, types)
         saved = kinds(ready)["unimed"]
+        # The form has no colour (#317): a colour sent along is ignored and the stored one stays.
         assert (saved.name, saved.duration_minutes, saved.payment_kind, saved.color, saved.billing_code) == (
             "Unimed Retorno",
             15,
             "courtesy",
-            "teal",
+            kind.color,
             "U1",
         )
         assert saved.is_active and saved.code == "unimed"

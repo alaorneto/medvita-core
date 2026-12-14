@@ -100,7 +100,11 @@ def test_desk_flow_through_the_pages(ready):
     for name, field in (("session_movement", 'name="kind"'), ("session_close", 'name="counted_amount"')):
         html = assert_safe(client.get(url(ready, name, session.sysid)))
         main = html.split('id="conteudo"', 1)[1]
-        assert main.count('<form method="post"') == 1 and field in main and url(ready, "desk") in main, name
+        assert (
+            (main.count('<form method="post"') - main.count('class="palette-form"')) == 1
+            and field in main
+            and url(ready, "desk") in main
+        ), name
     assert (
         client.post(
             url(ready, "session_movement", session.sysid),

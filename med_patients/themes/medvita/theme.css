@@ -6,10 +6,11 @@
  * os tokens brand, fg-brand e focus saem de tokens.brand_color (#1273c4, o azul do logo) e a
  * clínica com marca própria os troca.
  *
- * Direção (DESIGN.md, #127, #128): o padrão da categoria feito com capricho. Neutros em ardósia,
- * o azul do logo só no que se clica, estados em pílulas de fundo suave com texto escuro, uma
- * família só (IBM Plex Sans do núcleo, títulos 600), bordas no lugar de sombras e o escuro em
- * ardósia noturna. Régua de acabamento: Linear, Stripe Dashboard, Nubank.
+ * Direção (DESIGN.md, design/medvita.figcraft): o tema troca só os 12 tokens de cor (7 da marca,
+ * que o núcleo gera a partir de tokens.brand_color, e os 5 de identidade em --mv-identity*), o
+ * logo, o ícone e o nome. Neutros, os cinco tons de estado, a tipografia e o ritmo são da base;
+ * os valores deles abaixo repetem os da base de design/ até a release do núcleo que os fixa
+ * (alaorneto/skeleton#1275), quando saem daqui.
  *
  * Só usa o contrato estável do núcleo: tokens --color-*, --font-*, --shadow-* e as classes de
  * componente listadas em docs/ui-design.md do Skeleton. Claro e escuro por prefers-color-scheme.
@@ -20,7 +21,7 @@
 /* ------------------------------------------------------------------ */
 :root {
   /* Superfícies: fundo da página, cartão, faixas de tabela e campos. */
-  --color-canvas: #f8fafc;
+  --color-canvas: #fafbfd;
   --color-neutral-primary-soft: #ffffff;
   --color-neutral-primary: #ffffff;
   --color-neutral-primary-medium: #ffffff;
@@ -59,7 +60,7 @@
   --color-success-strong: #166534;
   --color-success-soft: #dcfce7;
   --color-success-medium: #bbf7d0;
-  --color-success-subtle: #86efac;
+  --color-success-subtle: #bbf7d0;
   --color-fg-success: #166534;
   --color-fg-success-strong: #14532d;
 
@@ -68,7 +69,7 @@
   --color-warning-strong: #b45309;
   --color-warning-soft: #fef3c7;
   --color-warning-medium: #fde68a;
-  --color-warning-subtle: #fcd34d;
+  --color-warning-subtle: #fde68a;
   --color-fg-warning: #92400e;
   --color-fg-warning-subtle: #92400e;
 
@@ -77,7 +78,7 @@
   --color-danger-strong: #b91c1c;
   --color-danger-soft: #fee2e2;
   --color-danger-medium: #fecaca;
-  --color-danger-subtle: #fca5a5;
+  --color-danger-subtle: #fecaca;
   --color-fg-danger: #b91c1c;
   --color-fg-danger-strong: #991b1b;
 
@@ -86,15 +87,18 @@
   --shadow-card: 0 1px 2px #0f172a0d;
   --shadow-pop: 0 10px 24px -4px #0f172a1f, 0 2px 6px #0f172a14;
 
-  /* Cores dos tipos de atendimento (o ponto ao lado do tipo na agenda; o tipo sempre vem escrito). */
-  --mv-type-blue: #2563eb;
-  --mv-type-green: #16a34a;
-  --mv-type-amber: #d97706;
-  --mv-type-red: #e11d48;
-  --mv-type-purple: #7c3aed;
-  --mv-type-teal: #0d9488;
-  --mv-type-gray: #64748b;
-  --mv-type-pink: #db2777;
+  /* Identidade (5 tokens do tema, design/medvita.figcraft): avatares, ladrilhos de ícone, bloco
+     concluído da linha do dia, medidores e séries secundárias. Nunca em nada clicável. */
+  --mv-identity: #035258;
+  --mv-identity-mist: #e8f3f2;
+  --mv-identity-line: #c5dedc;
+  --mv-identity-mid: #2f8f88;
+  --mv-identity-soft: #7fc4be;
+
+  /* "Em andamento" é um tom fixo da base: nunca acompanha a cor da marca (alaorneto/skeleton#1275). */
+  --mv-progress-fill: #eff6ff;
+  --mv-progress-border: #bfdbfe;
+  --mv-progress-text: #1e40af;
 }
 
 /* ------------------------------------------------------------------ */
@@ -102,26 +106,26 @@
 /* ------------------------------------------------------------------ */
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-canvas: #0b1120;
-    --color-neutral-primary-soft: #111827;
-    --color-neutral-primary: #0b1120;
-    --color-neutral-primary-medium: #1e293b;
-    --color-neutral-primary-strong: #1e293b;
-    --color-neutral-secondary-soft: #0f172a;
-    --color-neutral-secondary: #0b1120;
-    --color-neutral-secondary-medium: #111827;
-    --color-neutral-secondary-strong: #1e293b;
-    --color-neutral-secondary-strongest: #334155;
-    --color-neutral-tertiary-soft: #1e293b;
-    --color-neutral-tertiary: #1e293b;
-    --color-neutral-tertiary-medium: #334155;
-    --color-neutral-quaternary: #334155;
+    --color-canvas: #0a0c12;
+    --color-neutral-primary-soft: #11141c;
+    --color-neutral-primary: #0a0c12;
+    --color-neutral-primary-medium: #1b2030;
+    --color-neutral-primary-strong: #1b2030;
+    --color-neutral-secondary-soft: #0d1018;
+    --color-neutral-secondary: #0a0c12;
+    --color-neutral-secondary-medium: #11141c;
+    --color-neutral-secondary-strong: #1b2030;
+    --color-neutral-secondary-strongest: #2a3142;
+    --color-neutral-tertiary-soft: #1b2030;
+    --color-neutral-tertiary: #1b2030;
+    --color-neutral-tertiary-medium: #2a3142;
+    --color-neutral-quaternary: #2a3142;
     --color-neutral-quaternary-medium: #475569;
-    --color-muted: #111827;
-    --color-light-subtle: #1e293b;
-    --color-light: #1e293b;
-    --color-light-medium: #334155;
-    --color-disabled: #1e293b;
+    --color-muted: #11141c;
+    --color-light-subtle: #1b2030;
+    --color-light: #1b2030;
+    --color-light-medium: #2a3142;
+    --color-disabled: #1b2030;
     --color-dark-backdrop: #000000;
 
     --color-heading: #f1f5f9;
@@ -130,16 +134,16 @@
     --color-fg-disabled: #64748b;
 
     /* Estrutura visível sobre o cartão (1,69:1); a divisória fica mais quieta que ela. */
-    --color-default-subtle: #1e293b;
-    --color-default: #334155;
+    --color-default-subtle: #1b2030;
+    --color-default: #2a3142;
     --color-default-medium: #64748b;
-    --color-default-strong: #94a3b8;
+    --color-default-strong: #cbd5e1;
 
     --color-success: #16a34a;
     --color-success-strong: #15803d;
     --color-success-soft: #052e16;
     --color-success-medium: #14532d;
-    --color-success-subtle: #166534;
+    --color-success-subtle: #14532d;
     --color-fg-success: #4ade80;
     --color-fg-success-strong: #86efac;
 
@@ -164,14 +168,14 @@
     --shadow-card: 0 0 #0000;
     --shadow-pop: 0 12px 28px -6px #00000099, 0 2px 6px #00000066;
 
-    --mv-type-blue: #60a5fa;
-    --mv-type-green: #4ade80;
-    --mv-type-amber: #fbbf24;
-    --mv-type-red: #fb7185;
-    --mv-type-purple: #a78bfa;
-    --mv-type-teal: #2dd4bf;
-    --mv-type-gray: #94a3b8;
-    --mv-type-pink: #f472b6;
+    --mv-identity: #6cc0b9;
+    --mv-identity-mist: #0c2a2c;
+    --mv-identity-line: #1e4d4a;
+    --mv-identity-mid: #4db0a8;
+    --mv-identity-soft: #2f8f88;
+    --mv-progress-fill: #0f1f3d;
+    --mv-progress-border: #1e3a8a;
+    --mv-progress-text: #93c5fd;
   }
 }
 
@@ -186,16 +190,30 @@
     font-size: 0.8125rem;
     line-height: 1.125rem;
   }
+  /* Cabeçalho de tabela 12/600 e título de seção 17/24, como a página Fundamentos da biblioteca. */
   .table-scroll thead {
-    font-weight: 500;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 600;
+  }
+  .page-description {
+    font-size: 0.9375rem;
+    line-height: 1.375rem;
+    color: var(--color-body-subtle);
+  }
+  /* Em andamento no azul fixo da base, não no da marca (badge-brand é o tom "info" dos estados). */
+  .badge-brand {
+    border-color: var(--mv-progress-border);
+    background-color: var(--mv-progress-fill);
+    color: var(--mv-progress-text);
   }
   /* A section title is one step above a field label: darker, larger and heavier (finish review). */
   .section-heading {
     text-transform: none;
     letter-spacing: 0;
     color: var(--color-heading);
-    font-size: 0.875rem;
-    line-height: 1.25rem;
+    font-size: 1.0625rem;
+    line-height: 1.5rem;
     font-weight: 600;
   }
   /* A table inside a card is part of the card, never a second card. */

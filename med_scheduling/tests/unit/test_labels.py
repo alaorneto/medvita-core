@@ -7,8 +7,8 @@ import pytest
 from django.template import Context, Template
 from django.utils import timezone, translation
 
-from ...forms import COLOR_LABELS, TypeForm
-from ...models import COLORS, Appointment, WaitlistEntry
+from ...forms import TypeForm
+from ...models import Appointment, WaitlistEntry
 from ...templatetags.med_scheduling_labels import (
     STATE_TONE_CODE,
     TONES,
@@ -92,9 +92,6 @@ def test_an_empty_or_not_a_date_value_is_a_dash(empty):
     assert scheduling_long_date(empty) == "—" and scheduling_short_weekday(empty) == "—"
 
 
-def test_the_colour_of_a_kind_is_offered_by_its_name():
-    assert set(COLOR_LABELS) == set(COLORS)
-    with translation.override("pt-br"):
-        choices = {code: str(label) for code, label in TypeForm().fields["color"].choices}
-    assert choices["blue"] == "Azul" and choices["teal"] == "Verde-azulado"
-    assert all(code != label for code, label in choices.items())
+def test_a_kind_has_no_colour_to_choose():
+    """#317: on the screens colour is the state of the appointment; the type is its name, so the form has no colour."""
+    assert "color" not in TypeForm().fields

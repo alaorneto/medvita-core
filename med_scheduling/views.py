@@ -23,6 +23,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone as dj_timezone
+from django.utils.formats import date_format
 from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_noop, ngettext
 from django.views.decorators.cache import never_cache
@@ -32,7 +33,6 @@ from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
 
-from . import board
 from . import forms as scheduling_forms
 from .interface_slots import APPOINTMENT_ACTIONS, contribution_of, page_code
 from .service_api import (
@@ -117,6 +117,8 @@ def confirmation_page(
             ],
             "reason_label": confirmation.reason_label,
             "reason_required": confirmation.reason_required,
+            # What changes and does not come back, in the core's amber box (#1279, Core 07 of #320).
+            "consequences": confirmation.consequences,
             "error": error,
             **confirmation.context,
         },
@@ -240,13 +242,16 @@ def _context(request: HttpRequest, organization_id: UUID, section: str, **values
     return {"organization_id": organization_id, "section": section, **values}
 
 
-def _kind_maps(request: HttpRequest) -> tuple[dict[UUID, str], dict[UUID, str]]:
-    """The name and the colour of each kind of appointment, read once per page (inactive kinds keep theirs)."""
+def _kind_names(request: HttpRequest) -> dict[UUID, str]:
+    """The name of each kind of appointment, read once per page (inactive kinds keep theirs).
+
+    The kind is shown by its name only (#317): colour on the agenda's screens is the state.
+    """
     try:
         kinds = _service().appointment_types(actor=request.user, active_only=False)
     except (Forbidden, NotFound):
-        return {}, {}
-    return {kind.sysid: kind.name for kind in kinds}, {kind.sysid: kind.color for kind in kinds}
+        return {}
+    return {kind.sysid: kind.name for kind in kinds}
 
 
 def _active_kinds(request: HttpRequest) -> tuple[Any, ...]:
@@ -279,25 +284,23 @@ def _with_patients(
     request: HttpRequest,
     rows: Any,
     zone: ZoneInfo,
-    colors: dict[UUID, str] | None = None,
     names: dict[UUID, Any] | None = None,
     kind_names: dict[UUID, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """The items of a list of appointments; a kind without a known colour falls back to the template's gray.
+    """The items of a list of appointments.
 
     ``names`` are the patients already read for the page; without them the ones of the rows are read.
-    ``kind_names`` (from ``_kind_maps``, read once per page) write the kind in text next to its colour.
+    ``kind_names`` (from ``_kind_names``, read once per page) write the kind by its name.
     """
     rows = list(rows)
     if names is None:
         names = _patient_names(request, [row.patient_id for row in rows])
-    colors, kind_names = colors or {}, kind_names or {}
+    kind_names = kind_names or {}
     return [
         {
             "row": row,
             "patient": names.get(row.patient_id),
             "local": row.starts_at.astimezone(zone),
-            "color": colors.get(row.appointment_type_id, ""),
             "kind": kind_names.get(row.appointment_type_id, ""),
         }
         for row in rows
@@ -337,7 +340,6 @@ def _session_cards(
     zone: ZoneInfo,
     names: dict[UUID, Any],
     kind_names: dict[UUID, str],
-    colors: dict[UUID, str],
 ) -> list[dict[str, Any]]:
     """The walk-in sessions of a schedule for a page: hours, occupancy and the groups of the queue.
 
@@ -353,7 +355,6 @@ def _session_cards(
                 "row": entry.appointment,
                 "patient": names.get(entry.appointment.patient_id),
                 "kind": kind_names.get(entry.appointment.appointment_type_id, ""),
-                "color": colors.get(entry.appointment.appointment_type_id, ""),
                 "arrived": entry.arrived_at.astimezone(zone) if entry.arrived_at else None,
             }
             for entry in entries
@@ -508,13 +509,16 @@ def _block_url(organization_id: UUID, schedule: Any, day: date) -> str:
     )
 
 
+DAY_MINUTES = 24 * 60
+
+
 def _local_minute(moment: datetime, day: date, zone: ZoneInfo) -> int:
     """The minute of ``day`` an instant falls on, on the practice's clock: 0 before the day, 1440 after it."""
     local = moment.astimezone(zone)
     if local.date() < day:
         return 0
     if local.date() > day:
-        return board.DAY_MINUTES
+        return DAY_MINUTES
     return local.hour * 60 + local.minute
 
 
@@ -526,7 +530,6 @@ def _day_items(
     zone: ZoneInfo,
     names: dict[UUID, Any],
     kind_names: dict[UUID, str],
-    colors: dict[UUID, str],
 ) -> list[dict[str, Any]]:
     """What a schedule shows on the board of a day, each with its bounds in minutes of the day.
 
@@ -558,7 +561,7 @@ def _day_items(
                     "blocked": period.open_minutes <= 0,
                 }
             )
-    for card in _session_cards(agenda.sessions, schedule, organization_id, zone, names, kind_names, colors):
+    for card in _session_cards(agenda.sessions, schedule, organization_id, zone, names, kind_names):
         session = card["session"]
         open_now = schedule.writable and session.ends_at > now and session.open_minutes > 0
         slot = scheduling_forms.BookForm.walk_in_value(session.starts_at)
@@ -573,7 +576,7 @@ def _day_items(
         )
     for item in _free_items(organization_id, schedule, day, agenda.free, zone):
         items.append({"kind": "free", **bounds(item["starts_at"], item["ends_at"]), "slot": item})
-    timed = _with_patients(request, _timed(agenda.appointments), zone, colors, names, kind_names)
+    timed = _with_patients(request, _timed(agenda.appointments), zone, names, kind_names)
     # A time of the grid an appointment covers without starting on it is taken, not gone (#209): the card of the
     # appointment says it and reaches to its end, so a 45-minute one at 10:00 holds 10:00 and 10:30 on the board.
     covers: dict[UUID, list[Any]] = {}
@@ -614,56 +617,19 @@ def _day_items(
     return items
 
 
-# The order of the items that start on the same row: the band first (it is behind), then what is on it.
-BOARD_ORDER = {"band": 0, "block": 1, "session": 2, "appointment": 3, "free": 4}
-
-
-def _board(columns: list[dict[str, Any]]) -> dict[str, Any]:
-    """The rows of the board shared by the columns, and where each item of each column sits (``board.py``).
-
-    A block does not stretch the axis: it shows over the periods it takes. The items of a column
-    are in the order of their rows, which is the order of the list a phone shows.
-    """
-    axis = board.axis_of(
-        (item["start"], item["end"]) for column in columns for item in column["items"] if item["kind"] != "block"
-    )
-    for column in columns:
-        placed = []
-        for item in column["items"]:
-            spot = axis.place(item["start"], item["end"]) if axis else None
-            if spot is not None:
-                placed.append({**item, "row": spot[0], "span": spot[1], "lane": 0})
-        placed.sort(key=lambda item: (item["row"], BOARD_ORDER[item["kind"]], item["start"]))
-        front = [item for item in placed if item["kind"] != "band"]
-        found, count = board.lanes([(item["row"], item["span"]) for item in front])
-        for item, lane in zip(front, found, strict=True):
-            # Only what crosses another item takes a lane; the rest keeps the width of the column.
-            crosses = any(
-                other is not item
-                and other["row"] < item["row"] + item["span"]
-                and item["row"] < other["row"] + other["span"]
-                for other in front
-            )
-            item["lane"] = lane if crosses and count > 1 else 0
-        column["items"], column["lanes"] = placed, count
-    if axis is None:
-        return {"rows": 0, "span": 1, "step": 0, "hours": []}
-    return {
-        "rows": axis.rows,
-        "span": axis.rows + 1,  # The row of the heads, then the rows of the hours.
-        "step": axis.step,
-        # On the axis the hours sit under the row of the heads.
-        "hours": [{"label": label, "row": row + 1, "span": span} for label, row, span in axis.hours()],
-    }
-
-
 @practice_page
 def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The day as a board (#135): a column per schedule on one axis of hours, the free times leading to booking."""
+    """The day (Core 02 of design/, #320): a card per schedule with its occupation, appointments and free times.
+
+    Each card lists the appointments by time, then the walk-in sessions and the blocks of the day,
+    and the free times as 44 px targets that open the booking (for who writes the schedule). The
+    occupation is the booked appointments against what the day still offers, in a ``<meter>``.
+    """
     practice = _practice_or_none(request)
     if practice is None:
         return redirect("med_scheduling:home", organization_id)
     day = _day_param(request)
+    today = dj_timezone.localdate()
     address = reverse("med_scheduling:day", args=(organization_id,))
     scope = _agenda_scope(request, address, date=day.isoformat())
     try:
@@ -671,17 +637,39 @@ def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except (Forbidden, NotFound):
         agendas = ()
     zone = ZoneInfo(practice.timezone)
-    kind_names, colors = _kind_maps(request)
+    kind_names = _kind_names(request)
+    professionals = _professionals_of(request)
     names = _patient_names(request, [row.patient_id for agenda in agendas for row in agenda.appointments])
-    columns = [
-        {
-            "schedule": agenda.schedule,
-            "items": _day_items(request, organization_id, agenda, day, zone, names, kind_names, colors),
-            "change_url": _day_change_url(organization_id, agenda.schedule, day),
-            "block_url": _block_url(organization_id, agenda.schedule, day),
-        }
-        for agenda in agendas
-    ]
+    columns = []
+    for agenda in agendas:
+        items = sorted(
+            _day_items(request, organization_id, agenda, day, zone, names, kind_names),
+            key=lambda entry: (entry["start"], entry["end"]),
+        )
+        appointments = [entry for entry in items if entry["kind"] == "appointment"]
+        live = [entry for entry in appointments if entry["item"]["row"].status != "cancelled"]
+        free = [entry["slot"] for entry in items if entry["kind"] == "free"]
+        schedule = agenda.schedule
+        professional = professionals.get(schedule.professional_id) if schedule.professional_id else None
+        detail = [professional.specialty if professional else "", _room_name(request, schedule.room_id)]
+        booked = sum(1 for entry in live if entry["item"]["row"].status != "no_show")
+        columns.append(
+            {
+                "schedule": schedule,
+                "detail": " · ".join(part for part in detail if part),
+                "appointments": appointments,
+                "count": len(live),
+                "others": [entry for entry in items if entry["kind"] in ("session", "block")],
+                "free": free,
+                "occupation": {"value": booked, "max": booked + len(free)},
+                "change_url": _day_change_url(organization_id, schedule, day),
+                "block_url": _block_url(organization_id, schedule, day),
+            }
+        )
+
+    def moved(to: date) -> str:
+        return f"?{urlencode({'date': to.isoformat(), **scope['query']})}"
+
     return render(
         request,
         "med_scheduling/day.html",
@@ -690,11 +678,11 @@ def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             organization_id,
             "day",
             day=day,
-            previous=f"?{urlencode({'date': (day - timedelta(days=1)).isoformat(), **scope['query']})}",
-            following=f"?{urlencode({'date': (day + timedelta(days=1)).isoformat(), **scope['query']})}",
+            previous=moved(day - timedelta(days=1)),
+            following=moved(day + timedelta(days=1)),
+            today_url=moved(today) if day != today else "",
             scope=scope,
             columns=columns,
-            board=_board(columns),
             practice=practice,
         ),
     )
@@ -710,7 +698,7 @@ def week_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) ->
     start = _day_param(request, "start")
     start = start - timedelta(days=start.weekday())
     zone = ZoneInfo(practice.timezone)
-    kind_names, colors = _kind_maps(request)
+    kind_names = _kind_names(request)
     changed = {
         item.date
         for item in _service().day_exceptions(
@@ -727,9 +715,9 @@ def week_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID) ->
         rows.append(
             {
                 "day": day,
-                "appointments": _with_patients(request, _timed(found), zone, colors, names, kind_names),
+                "appointments": _with_patients(request, _timed(found), zone, names, kind_names),
                 "sessions": _session_cards(
-                    agenda.sessions if agenda else (), schedule, organization_id, zone, names, kind_names, colors
+                    agenda.sessions if agenda else (), schedule, organization_id, zone, names, kind_names
                 ),
                 # Each free time opens the booking on it, as on the board of the day (#135).
                 "free": _free_items(organization_id, schedule, day, agenda.free if agenda else (), zone),
@@ -1603,7 +1591,7 @@ def appointment_view(
             main["primary"] = True
     walk_in = row.mode == WALK_IN
     schedule = _schedule_or_none(request, row.schedule_id)
-    kind_names, _colors = _kind_maps(request)
+    kind_names = _kind_names(request)
     # Who arrived for a walk-in session keeps the number: the appointment is not moved.
     can_reschedule = detail.writable and row.status in (
         ("scheduled", "confirmed") if walk_in else ("scheduled", "confirmed", "arrived")
@@ -2007,7 +1995,7 @@ def appointment_reschedule(request: HttpRequest, organization_id: UUID, appointm
         "target": target,
         "elsewhere": target != row.schedule_id,
     }
-    kind_names, _colors = _kind_maps(request)
+    kind_names = _kind_names(request)
     return render(
         request,
         "med_scheduling/appointment_reschedule.html",
@@ -2056,16 +2044,43 @@ def appointment_cancel(request: HttpRequest, organization_id: UUID, appointment_
             return redirect("med_scheduling:appointment", organization_id, appointment_id)
     elif request.method not in ("GET", "HEAD", "POST"):
         raise Http404
+    appointment_url = reverse("med_scheduling:appointment", args=(organization_id, appointment_id))
+    patient = _patient_names(request, [row.patient_id]).get(row.patient_id)
+    when = dj_timezone.localtime(row.starts_at)
+    on_day = gettext("%(day)s às %(time)s") % {"day": f"{when:%d/%m/%Y}", "time": f"{when:%H:%M}"}
+    kind = _kind_names(request).get(row.appointment_type_id, "")
+    professional = _professional_name(request, row.professional_id)
+    today = when.date() == dj_timezone.localdate()
+    moment = gettext("hoje às %(time)s") % {"time": f"{when:%H:%M}"} if today else on_day
+    # Core 07 (#320): who and when in the title, what changes in the amber box, the reason below.
     confirmation = Confirmation(
-        title=gettext("Cancelar a consulta"),
-        eyebrow=row.code,
-        subject=subject,
-        message=gettext("O horário volta para a agenda e a consulta fica como cancelada. Isso não se desfaz."),
-        submit_label=gettext("Cancelar a consulta"),
-        cancel_url=reverse("med_scheduling:appointment", args=(organization_id, appointment_id)),
+        title=(
+            gettext("Cancelar a consulta de %(name)s?") % {"name": patient.display_name}
+            if patient
+            else gettext("Cancelar a consulta?")
+        ),
+        subject=(
+            gettext("%(kind)s com %(professional)s, %(moment)s.")
+            % {"kind": kind, "professional": professional, "moment": moment}
+            if kind and professional
+            else subject
+        ),
+        message="",
+        consequences=(
+            gettext("O horário volta a ficar livre e pode ser oferecido à lista de espera."),
+            gettext("O cancelamento fica no histórico do paciente; a consulta não é apagada."),
+        ),
+        submit_label=gettext("Cancelar consulta"),
+        cancel_url=appointment_url,
         hidden={"revision": request.POST.get("revision") or row.revision},
         template="med_scheduling/confirm_cancel.html",
-        context={"form": form},
+        context={
+            "form": form,
+            "breadcrumbs": [
+                {"label": gettext("Agenda médica"), "url": reverse("med_scheduling:home", args=(organization_id,))},
+                {"label": gettext("Consulta de %(when)s") % {"when": on_day}, "url": appointment_url},
+            ],
+        },
     )
     status = 200 if request.method != "POST" else (409 if error else 400)
     return confirmation_page(request, confirmation, error=error, status=status)
@@ -2129,6 +2144,21 @@ def _desk_actions(request: HttpRequest, organization_id: UUID, row: Any) -> list
     return _drawn_actions(request, organization_id, row.sysid, actions)
 
 
+# The board shows what still needs the desk (#319): the finished and the missed are on the "Dia".
+DESK_STATUSES = ("scheduled", "confirmed", "arrived", "in_progress")
+RECEPTION_ORDERS = ("wait", "time")
+# A patient waiting longer than this is flagged on the board and counted apart (#319).
+WAIT_ALERT_MINUTES = 15
+AGENDA_CHIPS = 4  # Up to four agendas as chips; above that the board shows them all (filter-chips, #1258).
+STATE_TIMELINE = {
+    "completed": "done",
+    "arrived": "waiting",
+    "in_progress": "running",
+    "scheduled": "reserved",
+    "confirmed": "reserved",
+}
+
+
 def _shown(item: dict[str, Any], show: str) -> bool:
     status = item["row"].status
     if show == "waiting":
@@ -2139,15 +2169,85 @@ def _shown(item: dict[str, Any], show: str) -> bool:
         return status == "in_progress"
     if show == "upcoming":
         return status in UPCOMING
-    return status != "cancelled"
+    return status in DESK_STATUSES
+
+
+def _desk_order(items: list[dict[str, Any]], order: str) -> list[dict[str, Any]]:
+    """By the time, or (the default) the longest wait first, then who is in, then the time."""
+    if order == "time":
+        return sorted(items, key=lambda item: (item["row"].starts_at, item["row"].code))
+    rank = {"arrived": 0, "in_progress": 1}
+    return sorted(
+        items,
+        key=lambda item: (
+            rank.get(item["row"].status, 2),
+            item["row"].arrived_at or item["row"].starts_at,
+            item["row"].starts_at,
+            item["row"].code,
+        ),
+    )
+
+
+def _joined(names: list[str]) -> str:
+    """ "Sala 1", "Sala 1 e Sala 2", "Sala 1, Sala 2 e Sala 3"."""
+    if len(names) < 2:
+        return "".join(names)
+    return gettext("%(first)s e %(last)s") % {"first": ", ".join(names[:-1]), "last": names[-1]}
+
+
+def _local_time(moment: datetime, zone: ZoneInfo) -> time:
+    local = moment.astimezone(zone)
+    return time(local.hour, local.minute)
+
+
+def _day_timeline(agendas: Any, labels: dict[UUID, str], zone: ZoneInfo, now: datetime) -> dict[str, Any] | None:
+    """The day of each agenda in quarter hours (``day-timeline`` of the core, #1279), from 8h to 18h at least."""
+    from skeleton.web.day_timeline import Block, Resource, day_timeline
+
+    resources, first, last = [], 8, 18
+    for agenda in agendas:
+        blocks = []
+        for row in agenda.appointments:
+            state = STATE_TIMELINE.get(row.status)
+            if state is None or row.mode == WALK_IN:
+                continue
+            start, end = row.starts_at.astimezone(zone), row.ends_at.astimezone(zone)
+            first, last = min(first, start.hour), max(last, end.hour + (1 if end.minute else 0))
+            blocks.append(Block(_local_time(row.starts_at, zone), _local_time(row.ends_at, zone), state))
+        free = len(agenda.free)
+        resources.append(
+            Resource(
+                labels.get(agenda.schedule.sysid, agenda.schedule.name),
+                free_label=ngettext("%(count)d livre", "%(count)d livres", free) % {"count": free},
+                blocks=blocks,
+            )
+        )
+    if not resources:
+        return None
+    return day_timeline(start_hour=first, end_hour=min(last, 24), resources=resources, now=_local_time(now, zone))
+
+
+def _reception_highlight(request: HttpRequest, practice: Any) -> dict[str, Any] | None:
+    """The card another app adds to the counts (#319): the first highlight of the first contribution."""
+    from skeleton.web.slots import resolve_slot
+
+    from .interface_slots import RECEPTION_HIGHLIGHTS
+
+    for item in resolve_slot(request, RECEPTION_HIGHLIGHTS, practice_id=practice.sysid):
+        if item.data:
+            highlight = item.data[0]
+            return {"label": highlight.label, "value": highlight.value, "hint": highlight.detail, "url": item.url}
+    return None
 
 
 @practice_page
 def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The desk of the day: counts that filter the board, each schedule's appointments and the walk-in queues.
+    """The desk of the day (#319): counts that filter, one table of who still needs the desk, the day line.
 
-    The page never reloads itself; "Atualizar" is a link to itself, and the optional script
-    fetches the same address and swaps the board (``data-reception-board``) in place.
+    ``show`` filters by state (a count is the switch), ``agenda`` by one schedule (the chips) and
+    ``order`` sorts by the longest wait (default) or the time; every choice is in the address, so
+    back and a shared link work. The page never reloads itself: the optional script fetches the same
+    address and swaps the board (``data-reception-board``) and the live status in place.
     """
     practice = _practice_or_none(request)
     if practice is None:
@@ -2155,31 +2255,58 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     today, now = dj_timezone.localdate(), dj_timezone.now()
     show = request.GET.get("show", "")
     show = show if show in RECEPTION_FILTERS else ""
+    order = request.GET.get("order", "")
+    order = order if order in RECEPTION_ORDERS else ""
     base = reverse("med_scheduling:reception", args=(organization_id,))
     scope = _agenda_scope(request, base, **({"show": show} if show else {}))
     agendas = _service().day(actor=request.user, date=today, schedule_ids=scope["ids"])
+    picked = _uuid_or_none(request.GET.get("agenda", ""))
+    if picked not in {agenda.schedule.sysid for agenda in agendas}:
+        picked = None
+    state = {"agendas": scope["query"].get("agendas", ""), "agenda": str(picked or ""), "show": show, "order": order}
+
+    def address(fragment: str = "#board", **changes: str) -> str:
+        query = {key: value for key, value in {**state, **changes}.items() if value}
+        return f"{base}?{urlencode(query)}{fragment}" if query else f"{base}{fragment}"
+
     zone = ZoneInfo(practice.timezone)
-    kind_names, colors = _kind_maps(request)
+    kind_names = _kind_names(request)
     professionals = _professionals_of(request)
     people = {key: item.display_name for key, item in professionals.items()}
     rows = [row for agenda in agendas for row in agenda.appointments]
     names = _patient_names(request, [row.patient_id for row in rows])
-    groups, counts = [], dict.fromkeys(("all", "waiting", "late", "in_progress", "upcoming"), 0)
+    rooms: dict[UUID, str] = {}
+    labels = {
+        agenda.schedule.sysid: people.get(agenda.schedule.professional_id, "") or agenda.schedule.name
+        if agenda.schedule.professional_id
+        else agenda.schedule.name
+        for agenda in agendas
+    }
+    counts = dict.fromkeys(("all", "waiting", "late", "in_progress", "upcoming", "long_wait", "telehealth"), 0)
     waiting: set[UUID] = set()
+    items, in_rooms, last_upcoming = [], [], None
     for agenda in agendas:
         professional = people.get(agenda.schedule.professional_id, "") if agenda.schedule.professional_id else ""
-        # The schedule made with the professional bears the name: the header says it once (#205).
-        heading = "" if professional == agenda.schedule.name else professional
-        items = _with_patients(request, _timed(agenda.appointments), zone, colors, names, kind_names)
-        for item in items:
+        for item in _with_patients(request, _timed(agenda.appointments), zone, names, kind_names):
             row = item["row"]
             item["desk"] = desk_state(row, now, writable=agenda.schedule.writable)
             item["arrived"] = row.arrived_at.astimezone(zone) if row.arrived_at else None
             item["professional"] = people.get(row.professional_id, "") if row.professional_id else professional
-            if row.status == "arrived":
+            item["schedule_id"] = agenda.schedule.sysid
+            if row.room_id is not None and row.room_id not in rooms:
+                rooms[row.room_id] = _room_name(request, row.room_id)
+            item["room"] = rooms.get(row.room_id, "") if row.room_id else ""
+            if row.status == "arrived" and row.arrived_at is not None:
+                minutes = int((now - row.arrived_at).total_seconds() // 60)
+                item["wait"] = {"minutes": max(minutes, 0), "long": minutes > WAIT_ALERT_MINUTES}
+                counts["long_wait"] += minutes > WAIT_ALERT_MINUTES
                 # check_in notifies the person linked to the professional of the appointment (#208).
                 linked = professionals.get(row.professional_id) if row.professional_id else None
                 item["notice"] = "sent" if linked is not None and linked.user_id else "none"
+            if row.status == "in_progress" and item["room"] and item["room"] not in in_rooms:
+                in_rooms.append(item["room"])
+            counts["late"] += item["desk"]["late"]
+            items.append(item)
         for row in agenda.appointments:  # The counts take the walk-in appointments too.
             if row.status == "cancelled":
                 continue
@@ -2188,20 +2315,57 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 # A patient arrived for two appointments waits once (#205).
                 waiting.add(row.patient_id)
             counts["in_progress"] += row.status == "in_progress"
-            counts["upcoming"] += row.status in UPCOMING
-        counts["late"] += sum(1 for item in items if item["desk"]["late"])
-        shown = [item for item in items if _shown(item, show)]
-        for item in shown:
-            item["actions"] = _desk_actions(request, organization_id, item["row"])
-        if shown or not show:
-            groups.append({"schedule": agenda.schedule, "professional": heading, "items": shown})
+            if row.status in UPCOMING:
+                counts["upcoming"] += 1
+                counts["telehealth"] += row.modality == "telehealth"
+                last_upcoming = max(last_upcoming or row.starts_at, row.starts_at)
     counts["waiting"] = len(waiting)
+    timed = [item for item in items if item["row"].status != "cancelled"]
+    in_agenda = [item for item in timed if picked is None or item["schedule_id"] == picked]
+    shown = _desk_order([item for item in in_agenda if _shown(item, show)], order)
+    for item in shown:
+        item["actions"] = _desk_actions(request, organization_id, item["row"])
+    hints = {
+        "waiting": gettext("%(count)d há mais de 15 min") % {"count": counts["long_wait"]}
+        if counts["long_wait"]
+        else "",
+        "in_progress": _joined(in_rooms),
+        "upcoming": " · ".join(
+            part
+            for part in (
+                gettext("Até %(time)s") % {"time": f"{last_upcoming.astimezone(zone):%H:%M}"} if last_upcoming else "",
+                ngettext("%(count)d teleconsulta", "%(count)d teleconsultas", counts["telehealth"])
+                % {"count": counts["telehealth"]}
+                if counts["telehealth"]
+                else "",
+            )
+            if part
+        ),
+    }
+    stats = [
+        {"key": name, "label": label, "icon": icon, "value": counts[name], "hint": hints[name], "active": show == name}
+        | {"url": address(show="" if show == name else name)}
+        for name, label, icon in (
+            ("waiting", gettext("Aguardando"), "clock"),
+            ("in_progress", gettext("Em atendimento"), "users"),
+            ("upcoming", gettext("Próximas hoje"), "calendar"),
+        )
+    ]
+    chips = []
+    if 1 < len(agendas) <= AGENDA_CHIPS:
+        chips = [{"label": gettext("Todas"), "url": address(agenda=""), "current": picked is None}] + [
+            {
+                "label": labels[agenda.schedule.sysid],
+                "url": address(agenda=str(agenda.schedule.sysid)),
+                "current": picked == agenda.schedule.sysid,
+            }
+            for agenda in agendas
+        ]
     queues = [
         card
         for agenda in agendas
-        for card in _session_cards(agenda.sessions, agenda.schedule, organization_id, zone, names, kind_names, colors)
+        for card in _session_cards(agenda.sessions, agenda.schedule, organization_id, zone, names, kind_names)
     ]
-    query = scope["query"]
     summary = (
         gettext(
             "%(waiting)s aguardando, %(late)s atrasados e %(in_progress)s em atendimento, de %(all)s consultas hoje."
@@ -2217,14 +2381,26 @@ def reception_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "reception",
             today=today,
             now=now.astimezone(zone),
+            breadcrumbs=[
+                {"label": gettext("Agenda médica"), "url": reverse("med_scheduling:home", args=(organization_id,))},
+                {"label": f"{date_format(today, 'l')}, {date_format(today, 'MONTH_DAY_FORMAT')}".lower()},
+            ],
             show=show,
+            order=order or "wait",
             counts=counts,
+            stats=stats,
+            highlight=_reception_highlight(request, practice),
             summary=summary,
-            filters={name: f"{base}?{urlencode({'show': name, **query})}#board" for name in RECEPTION_FILTERS},
-            all_url=f"{base}?{urlencode(query)}#board" if query else f"{base}#board",
-            refresh_url=f"{base}?{urlencode({'show': show, **query} if show else query)}" if show or query else base,
+            filters={name: address(show=name) for name in RECEPTION_FILTERS},
+            all_url=address(show=""),
+            refresh_url=address(""),
+            order_hidden={key: value for key, value in state.items() if value and key != "order"},
             scope=scope,
-            groups=groups,
+            chips=chips,
+            items=shown,
+            shown_count=len(shown),
+            total_count=len(in_agenda),
+            timeline=_day_timeline(agendas, labels, zone, now),
             queues=queues,
             undo_minutes=CHECK_IN_UNDO_MINUTES,
         ),
@@ -2247,7 +2423,7 @@ def queue_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID, d
     if practice is None:
         raise Http404
     zone = ZoneInfo(practice.timezone)
-    kind_names, colors = _kind_maps(request)
+    kind_names = _kind_names(request)
     names = _patient_names(
         request,
         [
@@ -2268,7 +2444,7 @@ def queue_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID, d
             day=when,
             previous=when - timedelta(days=1),
             following=when + timedelta(days=1),
-            queues=_session_cards(sessions, schedule, organization_id, zone, names, kind_names, colors),
+            queues=_session_cards(sessions, schedule, organization_id, zone, names, kind_names),
         ),
     )
 
@@ -2288,7 +2464,7 @@ def returns_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     except InvalidInput:
         raise Http404 from None
     names = _patient_names(request, [item.patient_id for item in page.items])
-    kinds, _colors = _kind_maps(request)
+    kinds = _kind_names(request)
     schedules = {item.sysid: item.name for item in _service().schedules(actor=request.user, active_only=False)}
     today = dj_timezone.localdate()
     requests = [
@@ -3860,6 +4036,9 @@ def period_edit_view(request: HttpRequest, organization_id: UUID, schedule_id: U
 def _describe_period_remove(request: HttpRequest, organization_id: UUID, schedule_id: UUID, rule_id: UUID) -> Any:
     schedule, rules = _grid_or_404(request, schedule_id)
     rule = next((item for item in rules if item.sysid == rule_id), None)
+    if schedule.writable and rule is None and request.method == "POST":
+        # The core describes the POST again (#1279): a period already gone is the view's to say.
+        return None
     if not schedule.writable or rule is None:
         raise Http404
     weekday = dict(scheduling_forms.WEEKDAYS)[rule.weekday]

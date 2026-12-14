@@ -40,7 +40,7 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 ## Capabilities and Constraints
 
 - Server-rendered Django pages on the Skeleton core; JavaScript optional (every page works without it); no CDN. Every user-facing screen lives in the Medvita apps: core libraries (`calendar`, `ledger`) provide services and settings screens only.
-- Three-layer design system **v6** ([`DESIGN.md`](DESIGN.md)): Base (Skeleton core — fixed neutrals, five fixed state tones, categorical palette, IBM Plex Sans in sentence case, components and shell), Theme (`med_patients/themes/medvita/` — only 12 colour tokens: 7 brand + 5 identity teal, logo, icon and product name) and Medvita Extension (subject-grouped rail and domain components built solely from Base pieces).
+- Three-layer design system ([`DESIGN.md`](DESIGN.md), files in `design/`): Base (Skeleton core — fixed neutrals, five fixed state tones, categorical palette, IBM Plex Sans in sentence case, components and shell), Theme (`med_patients/themes/medvita/` — only 12 colour tokens: 7 brand + 5 identity teal, logo, icon and product name) and Medvita Extension (subject-grouped rail and domain components built solely from Base pieces).
 - pt-BR interface text (gettext msgids in pt-BR); dates and times in the practice's time zone; money in integer centavos.
 - Personal and health data never in URLs, titles, event payloads, logs or error messages. Nothing is physically deleted.
 - Irreversible actions go through a confirmation page; a signed encounter or issued document never changes (addendum or replacement instead).
@@ -50,7 +50,7 @@ The four commitments a neighbouring product (iClinic, Feegow, Amplimed) cannot c
 
 - Name: **Medvita** (the suite: "Medvita Core"). Binding.
 - Logo: the Medvita logo from `medvita-design` (`med_patients/themes/medvita/images/logo.svg`, `logo-dark.svg`, `icon.png`). Binding.
-- Colours and typography: decided in **v6** (`DESIGN.md`): Skeleton Base neutrals and five fixed state tones, IBM Plex Sans Variable (the core's, no second family or font file), Medvita Blue (`#1273C4`) strictly for clickable actions and Identity Teal (`#035258` / `#E8F3F2` / `#C5DEDC` / `#2F8F88` / `#7FC4BE`) strictly for avatars, icon tiles, completed blocks and secondary chart series.
+- Colours and typography: decided in `DESIGN.md` (`design/`): Skeleton Base neutrals and five fixed state tones, IBM Plex Sans Variable (the core's, no second family or font file), Medvita Blue (`#1273C4`) strictly for clickable actions and Identity Teal (`#035258` / `#E8F3F2` / `#C5DEDC` / `#2F8F88` / `#7FC4BE`) strictly for avatars, icon tiles, completed blocks and secondary chart series.
 - Voice: plain, task-first pt-BR; says what happens and what is permanent; never apologises, never vague about errors.
 - Visual direction (chosen 2026-11-24 on the decision page): the category standard, executed at full craft, conventions embraced without irony. Craft bar: Linear (density, alignment, keyboard), Stripe Dashboard (tables, states, money), Nubank (plain Brazilian language and trust). These set the finish level, never a look to copy.
 

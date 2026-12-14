@@ -118,7 +118,9 @@ def test_each_list_leads_to_the_page_of_a_new_item(ready, subtests, concept):
         html = page_of(writer.get(listed))
         assert form in html and label in html and f'name="{field}"' not in html
         html = page_of(writer.get(form))
-        assert html.count('<form method="post"') == 1 and f'name="{field}"' in html
+        assert (
+            html.count('<form method="post"') - html.count('class="palette-form"')
+        ) == 1 and f'name="{field}"' in html
         assert f'href="{listed}"' in html and "Cancelar" in html
     with subtests.test("a refused post comes back with status 400 and the error on the field"):
         response = writer.post(form, {**valid, field: ""})
@@ -149,7 +151,11 @@ def test_a_new_schedule_has_its_own_page_for_who_manages_access(ready, subtests)
         html = page_of(admin.get(listed))
         assert form in html and "Nova agenda" in html and 'name="name"' not in html
         html = page_of(admin.get(form))
-        assert html.count('<form method="post"') == 1 and 'name="name"' in html and f'href="{listed}"' in html
+        assert (
+            (html.count('<form method="post"') - html.count('class="palette-form"')) == 1
+            and 'name="name"' in html
+            and f'href="{listed}"' in html
+        )
     with subtests.test("refused without a name"):
         response = admin.post(form, {"name": "", "slot_minutes": "30", "idempotency_key": "s"})
         assert response.status_code == 400 and response.context["form"].errors["name"]
@@ -280,7 +286,10 @@ def test_the_routine_page_of_a_schedule_shows_its_blocks_and_changed_days(ready)
     assert "Bloqueios" in html and "Nenhum bloqueio." in html and "Dias alterados" in html
     form = re.search(r'<form method="get"[^>]*action="([^"]+)"', html).group(1)
     assert form == url(ready, "day-exception", ready.schedule.sysid) and 'name="date"' in html
-    assert '<form method="post"' not in html and "Nenhum dia alterado daqui para a frente." in html
+    assert (
+        re.search(r'<form method="post"(?![^>]*palette-form)', html) is None
+        and "Nenhum dia alterado daqui para a frente." in html
+    )
     assert url(ready, "week", ready.schedule.sysid) in html and "Grade semanal" not in html
 
 
@@ -300,7 +309,9 @@ def test_the_page_of_a_block(ready, subtests):
             assert re.search(rf'name="block-day"[^>]*value="{today.isoformat()}"', html), asked
     with subtests.test("one form, in the routine of the schedule"):
         html = page_of(client.get(block))
-        assert html.count('<form method="post"') == 1 and f'href="{schedule}"' in html
+        assert (
+            html.count('<form method="post"') - html.count('class="palette-form"')
+        ) == 1 and f'href="{schedule}"' in html
         assert ROUTINE_SIDEBAR in html and "/settings/" not in routine_nav(html)
     with subtests.test("refused without a reason"):
         response = client.post(block, {"block-day": ready.monday.isoformat(), "idempotency_key": "b"})

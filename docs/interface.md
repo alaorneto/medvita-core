@@ -1,10 +1,10 @@
 # Interface: navegação, rotina, configuração e formulários
 
-Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo o **sistema de design v6** ([`DESIGN.md`](../DESIGN.md), epic [#317](https://github.com/alaorneto/medvita-core/issues/317), documentação em [#329](https://github.com/alaorneto/medvita-core/issues/329); base em [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/ui-design.md)). As regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, como os três níveis de navegação se estruturam, **quantos** formulários cada página tem e **quanto tempo** ela pode levar para abrir.
+Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo o **sistema de design de `design/`** ([`DESIGN.md`](../DESIGN.md), epic [#317](https://github.com/alaorneto/medvita-core/issues/317), documentação em [#329](https://github.com/alaorneto/medvita-core/issues/329); base em [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.24.0/docs/ui-design.md)). As regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, como os três níveis de navegação se estruturam, **quantos** formulários cada página tem e **quanto tempo** ela pode levar para abrir.
 
 ## 1. Trilho por assunto, três níveis de navegação e configuração
 
-### Trilho por assunto (v6, nunca por suíte)
+### Trilho por assunto (nunca por suíte)
 
 O menu lateral agrupa os aplicativos por **assunto de trabalho**, nunca por suíte ou plano (`DESIGN.md`, prancha `E0` e tela `C15`; suporte no núcleo em `alaorneto/skeleton#1276`):
 
@@ -18,8 +18,8 @@ Aplicativo não contratado não aparece no menu. Planos, suítes e add-ons ficam
 
 - **Nível 1 — Abas sublinhadas (`link-tabs`):** alternam as páginas de uma área (até 7 abas, excedente em "Mais"):
   - **Agenda médica:** Dia · Recepção · Marcar · Lista de espera · Agendas · Configuração (`C01`, `C02`).
-  - **Financeiro:** Caixa · Contas a receber · Contas a pagar · Recibos · Contabilidade · Relatórios · Configuração (`C06`, `V1`).
-  - **Paciente:** Resumo · Consultas · Prontuário · Financeiro · Cadastro · Linha do tempo · Privacidade (`C04`, `V2`).
+  - **Financeiro:** Caixa · Contas a receber · Contas a pagar · Recibos · Contabilidade · Relatórios · Configuração (`C06`, `Core · Financeiro · Contas a pagar`).
+  - **Paciente:** Resumo · Consultas · Prontuário · Financeiro · Cadastro · Linha do tempo · Privacidade (`C04`, `Core · Paciente · Cadastro`).
 - **Nível 2 — Segmentado (`segmented`):** alterna visões dentro de uma aba (substitui `patient-subtabs` em Paciente › Cadastro: Dados pessoais · Responsáveis · Convênios · Consentimentos; em Contas a pagar: Contas · Fornecedores · Recorrentes; em Prontuário: Linha do prontuário · Documentos · Exames · Anexos).
 - **Nível 3 — Chips de filtro (`filter-chips`, 32 px):** filtram a lista ativa (até 4 opções; acima disso, controles de filtro de 36 px na barra de lista).
 
@@ -35,11 +35,11 @@ Regras de organização das telas:
 
 - Cada app declara **uma** tela de administração no manifesto (`runtime.administration.screens`, `url_name` = `<app>:settings`), acessível também via Configurações da organização; as sub-rotas (`settings/<conceito>/…`) mantêm autorização própria para que quem gere a agenda sem administrar a organização (como a Recepção) possa configurar o que lhe compete.
 - A entrada raiz `runtime.navigation` nunca aponta diretamente para uma rota de configuração (`skeleton.W059`).
-- Ações principais ("Marcar consulta", "Cadastrar paciente", "Lançar conta") ficam no canto direito do cabeçalho (ou à esquerda da barra fixa nos formulários); ações secundárias extras agrupam-se em "Novo" (com atalhos `N`/`D`/`E`, `V3`) ou "…".
+- Ações principais ("Marcar consulta", "Cadastrar paciente", "Lançar conta") ficam no canto direito do cabeçalho (ou à esquerda da barra fixa nos formulários); ações secundárias extras agrupam-se em "Novo" (com atalhos `N`/`D`/`E`, `Core · Prontuário do paciente`) ou "…".
 
 Cada app organiza sua configuração pelos conceitos próprios: Agenda médica tem Consultório · Profissionais · Salas · Tipos de atendimento · Agendas; Financeiro tem Caixas · Tabela de preços; Prontuário tem Arquivos clínicos · Modelos da clínica · Catálogo de exames; Pacientes tem Cadastro · Importação.
 
-## 2. Tabelas, formulários e ações (v6)
+## 2. Tabelas, formulários e ações
 
 - **Tabelas:** a tabela é o próprio cartão (nunca dentro de `.card`), precedida por barra de lista de 36 px (16 px acima). **A linha inteira abre o registro** (altura de 52 a 60 px, seta `›` no fim; sem links "Abrir"). Botão dentro da linha (`btn-soft`, 32 px) existe apenas para a ação que não é abrir e faz a fila avançar ("Chamar", "Registrar chegada", "Receber"). Listas vazias usam `empty-row.html` com ícone do conceito e o próximo passo.
 - **Uma página, um formulário:** uma lista mostra os itens e, no cabeçalho, o botão primário "Novo <conceito>" (ícone `plus`), que abre a página própria de criação; editar abre página própria (ou painel lateral para correção contextual mantendo a lista visível). Formulários usam seções por contexto na grade de 12 colunas (nunca seção de um campo só), coluna lateral de apoio opcional e **barra de ações fixa** com ação primária à esquerda, "Cancelar" secundário ao lado, rascunho salvo à vista e ação destrutiva isolada na outra ponta.
@@ -52,7 +52,7 @@ Cada app organiza sua configuração pelos conceitos próprios: Agenda médica t
 
 ## 3. A rotina não começa sem a configuração
 
-- Tudo que a rotina exige para funcionar faz parte do assistente **"Configuração da clínica"** (`V5`, `V6`, [#324](https://github.com/alaorneto/medvita-core/issues/324)), organizado em **4 etapas verticais com subetapas** (10 passos: equipe e pacientes, agenda, prontuário, financeiro), abrindo apenas a etapa atual, com progresso em duas escalas, tempo estimado por subetapa e barra segmentada compacta no celular.
+- Tudo que a rotina exige para funcionar faz parte do assistente **"Configuração da clínica"** (`Core · Configuração da clínica`, [#324](https://github.com/alaorneto/medvita-core/issues/324)), organizado em **4 etapas verticais com subetapas** (10 passos: equipe e pacientes, agenda, prontuário, financeiro), abrindo apenas a etapa atual, com progresso em duas escalas, tempo estimado por subetapa e barra segmentada compacta no celular.
 - Uma tela de rotina sem o pré-requisito diz o que falta (estado vazio), nunca mostra um campo de escolha sem opção. Para quem configura, o estado vazio leva ao passo do assistente ou à página de configuração; para os demais, diz a quem pedir.
 
 ## 4. Toda tela abre dentro do orçamento de tempo

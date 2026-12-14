@@ -169,7 +169,7 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
     """#149: Responsáveis, Convênios and Consentimentos live under Cadastro, so no tab is pushed off."""
     org, patient = ready.org_a.pk, ready.patient.sysid
     names = {
-        "registration": "Dados do paciente",
+        "registration": "Dados pessoais",
         "guardians": "Responsáveis",
         "coverages": "Convênios",
         "consents": "Consentimentos",
@@ -182,7 +182,8 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
             main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Cadastro"]
             assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 6  # No chart tabs (#218).
-            sub = re.search(r'<nav class="link-tabs patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
+            # The pages under Cadastro are a segmented control (#321), plain labels.
+            sub = re.search(r'<nav class="segmented patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
             assert re.findall(r">([^<>]+)</a>", sub) == list(names.values())
     # The other tabs have no sub-tabs; who does not manage access sees no Privacidade.
@@ -208,7 +209,8 @@ def test_the_four_apps_show_the_same_patient_header(ready, subtests):
             assert "<h1>Paciente do Resumo</h1>" in header and ready.patient.code in header
             assert "10 anos" in header and "Ativo" in header
             assert "Menor sem responsável legal cadastrado" in header  # The LGPD and minor warnings, in every app.
-            headers[app] = re.search(r'<p class="page-eyebrow">.*?</h1>', header, re.S).group(0)
+            # The way back is a breadcrumb above the name (#321); the same in every app.
+            headers[app] = re.search(r'<nav class="breadcrumbs patient-breadcrumbs".*?</h1>', header, re.S).group(0)
     assert len(set(headers.values())) == 1
 
 

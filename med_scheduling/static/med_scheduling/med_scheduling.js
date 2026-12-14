@@ -139,13 +139,26 @@ for (const box of document.querySelectorAll("[data-fit-in-toggle]")) {
 // address again, takes the board of the answer and puts it where the old one was, keeping the
 // scroll and the focused link or button; it waits while someone types in a field and while the
 // tab is hidden, and says what changed in the polite live region. Without this file the page
-// stays as it is until "Atualizar", a plain link to itself.
+// stays as it is until "Atualizar", a plain link to itself. With it, the live status (#319) says
+// "Ao vivo" and the time of the board, or "Sem conexão" with the time of the board it still shows.
 for (const first of document.querySelectorAll("[data-reception-board]")) {
   const seconds = Math.max(15, Number(first.dataset.refreshSeconds) || 60);
   const announce = document.querySelector("[data-reception-announce]");
+  const live = document.querySelector("[data-reception-live]");
   let board = first;
   let summary = board.dataset.summary || "";
   let busy = false;
+
+  const showLive = (fresh, online) => {
+    if (!live) return;
+    if (fresh) live.replaceChildren(...document.importNode(fresh, true).childNodes);
+    const on = live.querySelector("[data-live-on]");
+    const off = live.querySelector("[data-live-off]");
+    const plain = live.querySelector("[data-live-plain]");
+    if (on) on.hidden = !online;
+    if (off) off.hidden = online;
+    if (plain) plain.hidden = true;
+  };
 
   const typing = () => {
     const active = document.activeElement;
@@ -169,7 +182,10 @@ for (const first of document.querySelectorAll("[data-reception-board]")) {
       const address = window.location.pathname + window.location.search;
       const response = await fetch(address, { credentials: "same-origin", cache: "no-store" });
       // A session that ended answers with the login page: the board stays as it was.
-      if (!response.ok || response.redirected) return;
+      if (!response.ok || response.redirected) {
+        showLive(null, false);
+        return;
+      }
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       const fresh = page.querySelector("[data-reception-board]");
       if (!fresh || typing()) return;
@@ -179,6 +195,7 @@ for (const first of document.querySelectorAll("[data-reception-board]")) {
       board.replaceWith(next);
       board = next;
       window.scrollTo(x, y);
+      document.dispatchEvent(new CustomEvent("reception:swapped"));
       if (place) {
         const again = board.querySelectorAll(place.selector)[place.index];
         if (again) again.focus({ preventScroll: true });
@@ -186,27 +203,39 @@ for (const first of document.querySelectorAll("[data-reception-board]")) {
       const text = board.dataset.summary || "";
       if (announce && text && (asked || text !== summary)) announce.textContent = text;
       summary = text;
-      bind();
+      showLive(page.querySelector("[data-reception-live]"), true);
     } catch {
-      // Offline or refused: the link "Atualizar" still reloads the page.
+      // Offline or refused: the board stays, and the live status says since when.
+      showLive(null, false);
     } finally {
       busy = false;
     }
   };
-  const bind = () => {
-    for (const link of board.querySelectorAll("[data-reception-refresh]")) {
-      link.addEventListener("click", event => {
-        event.preventDefault();
-        refresh(true);
-      });
-    }
-  };
-  bind();
+  // "Atualizar" lives in the live status, outside the board: one listener for every copy of it.
+  document.addEventListener("click", event => {
+    const link = event.target.closest("[data-reception-refresh]");
+    if (!link) return;
+    event.preventDefault();
+    refresh(true);
+  });
+  showLive(null, true);
   window.setInterval(() => refresh(false), seconds * 1000);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refresh(false);
   });
 }
+
+// A sort that applies on change (#319): the select of a form marked data-submit-on-change sends the
+// form; its button, there for who has no script, steps aside. Delegated, so a board swapped in place
+// keeps it.
+for (const button of document.querySelectorAll("[data-submit-on-change] [data-submit-fallback]")) button.hidden = true;
+document.addEventListener("change", event => {
+  const form = event.target.closest("form[data-submit-on-change]");
+  if (form && event.target.matches("select")) form.requestSubmit();
+});
+document.addEventListener("reception:swapped", () => {
+  for (const button of document.querySelectorAll("[data-submit-on-change] [data-submit-fallback]")) button.hidden = true;
+});
 
 // Masks (#159): they only format while typing; the server normalizes and validates what arrives,
 // masked or not. A value with other signs (a "+55", a letter) is left as typed.

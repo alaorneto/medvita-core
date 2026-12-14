@@ -142,3 +142,22 @@
     radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) left center / 1rem 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--color-heading) 28%, transparent), transparent) right center / 1rem 100% no-repeat scroll;
 }
+
+/* Core 04 (#322): the clinical alerts in one strip, and the line of the chart as one card per encounter. */
+.records-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 1.25rem; padding: 0.75rem 1rem; }
+.records-alerts-label { color: var(--color-body-subtle); font-size: 0.875rem; }
+.records-alerts-list { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.records-line { display: grid; gap: 0.75rem; margin-top: 0; padding: 0; list-style: none; }
+.records-entry { padding: 1rem 1.25rem; }
+.records-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; }
+.records-entry-icon { color: var(--color-body-subtle); }
+.records-entry-date { color: var(--color-fg-brand); font-weight: 600; }
+.records-entry-meta { color: var(--color-body-subtle); font-size: 0.875rem; }
+.records-entry-state { margin-left: auto; }
+.records-entry-text { margin: 0.5rem 0 0 1.625rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.records-entry-origin { margin: 0.25rem 0 0 1.625rem; color: var(--color-body-subtle); font-size: 0.8125rem; }
+.records-entry-draft { border-color: var(--color-warning-medium); }
+
+/* Core 05 (#322): the title with the state of the draft. */
+.encounter-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.encounter-title .badge { font-size: 0.75rem; }

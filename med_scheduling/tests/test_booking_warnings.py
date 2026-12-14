@@ -218,11 +218,9 @@ def test_the_arrival_is_of_the_day_and_warns_of_a_patient_already_arrived(ready,
         reception = client.get(url(ready, "reception")).content.decode()
         waiting = re.search(r'data-summary="(\d+) aguardando', reception)
         assert waiting and waiting.group(1) == "1"
-    with subtests.test("the header of a schedule named as its professional says the name once"):
-        assert "Daniela Rocha · Daniela Rocha" not in reception
-        heading = re.search(rf'<h2 id="schedule-{nutri.sysid}"[^>]*>(.*?)</h2>', reception, re.S).group(1)
-        assert heading == "Daniela Rocha"
-        assert re.search(r'Agenda da Dra. Ana <span class="cell-secondary">· Dra. Ana</span>', reception)
+    with subtests.test("a schedule named as its professional says the name once"):
+        # The reception (#319) names each agenda by its professional, in the line of the day and in the table.
+        assert "Daniela Rocha · Daniela Rocha" not in reception and "Daniela Rocha" in reception
 
 
 def test_the_desk_offers_the_arrival_only_on_the_day(ready, monkeypatch):

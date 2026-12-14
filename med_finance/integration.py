@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from django.utils import timezone
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 
 # Fiscal records are kept five years (CTN, art. 173); confirm the term with the accountant.
 RETENTION_YEARS = 5
@@ -38,6 +38,38 @@ def collect_fits(*, actor: Any, appointment_id: UUID) -> bool:
     if detail.appointment.status not in COLLECT_STATUSES:
         return False
     return any(desk.writable for desk in FinanceService().desks(actor=actor))
+
+
+def receivable_today(*, actor: Any, practice_id: UUID, request: Any = None) -> Any:
+    """ "A receber hoje" among the reception's counts (#319): the balance of the charges due today.
+
+    Read by the finance service on the desks the actor reads (a reception without a readable desk
+    has no card: ``visible`` hides it). Only the sum and the number of charges, never a patient.
+    """
+    from decimal import Decimal
+
+    from django.utils.formats import number_format
+
+    from applications.med_patients.service_api import clinic_today
+    from skeleton.common.money import format_amount
+    from skeleton.system.slots import Highlight
+
+    from .service_api import FinanceService
+
+    summary = FinanceService().daily_summary(actor=actor, date=clinic_today(actor=actor))
+    return Highlight(
+        label=gettext("A receber hoje"),
+        value=f"R$ {number_format(Decimal(format_amount(summary.open_due_total, 'BRL')), 2, force_grouping=True)}",
+        detail=ngettext("%(count)d conta em aberto", "%(count)d contas em aberto", summary.open_due)
+        % {"count": summary.open_due},
+        href_name="med_finance:desk",
+    )
+
+
+def reads_any_desk(*, actor: Any, practice_id: UUID) -> bool:
+    from .service_api import FinanceService
+
+    return bool(FinanceService().desks(actor=actor))
 
 
 def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
@@ -183,6 +215,18 @@ def register() -> None:
             visible=reads_a_desk,
             context=summary_context,
             template="med_finance/_summary_panel.html",
+        )
+    )
+    # "A receber hoje" among the reception's counts (slot of med_scheduling, #319).
+    contribute(
+        SlotContribution(
+            slot="med_scheduling.reception_highlights",
+            name="med_finance.receivable_today",
+            owner_app="med_finance",
+            label=gettext_lazy("A receber hoje"),
+            order=10,
+            visible=reads_any_desk,
+            context=receivable_today,
         )
     )
     register_timeline_provider("med_finance.finance", timeline_provider)

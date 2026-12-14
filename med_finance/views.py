@@ -15,7 +15,8 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.formats import date_format
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
@@ -251,6 +252,7 @@ def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = N
     Closed, the desk has one form, "Abrir o caixa"; open, the summary leads to "Suprimento ou sangria" and
     "Fechar o caixa", each on its own page (#239).
     """
+    from django.urls import reverse
     from django.utils import timezone
 
     desks = _service().desks(actor=request.user)
@@ -267,6 +269,48 @@ def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = N
     page = _service().charges(actor=request.user, desk_id=desk.sysid, outstanding=True, end=today, page_size=30)
     charges = page.items
     names = _patients(request, [item.patient_id for item in charges])
+    from .templatetags.med_finance_format import brl
+
+    summary = _service().daily_summary(actor=request.user, date=today, desk_id=desk.sysid)
+    payments = sum(item.count for item in summary.by_method)
+    # Core 06 (#323): the day at a glance, each count with what it is.
+    stats = [
+        {
+            "key": "received",
+            "label": gettext("Recebido hoje"),
+            "value": brl(summary.received),
+            "icon": "credit-card",
+            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", payments) % {"count": payments},
+        },
+        {
+            "key": "open",
+            "label": gettext("Em aberto hoje"),
+            "value": brl(summary.open_due_total),
+            "icon": "clock",
+            "hint": ngettext("%(count)d conta", "%(count)d contas", summary.open_due) % {"count": summary.open_due},
+        },
+        {
+            "key": "session",
+            "label": gettext("Sessão do caixa"),
+            "value": gettext("Aberta") if session else gettext("Fechada"),
+            "icon": "lock",
+            "hint": (
+                gettext("Desde %(time)s") % {"time": f"{timezone.localtime(session.opened_at):%H:%M}"}
+                if session
+                else gettext("Abra para receber em dinheiro")
+            ),
+        },
+    ]
+    weekday = date_format(today, "l").lower()
+    breadcrumbs = [
+        {"label": gettext("Financeiro"), "url": reverse("med_finance:desk", args=(organization_id,))},
+        {"label": f"{weekday}, {date_format(today, 'SHORT_DATE_FORMAT')}"},
+    ]
+    total_by_method = sum(item.amount for item in report.by_method) if report else 0
+    methods = [
+        {"item": item, "share": round(item.amount * 100 / total_by_method) if total_by_method else 0}
+        for item in (report.by_method if report else ())
+    ]
     return render(
         request,
         "med_finance/desk.html",
@@ -275,6 +319,9 @@ def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = N
             desk=desk,
             session=session,
             report=report,
+            stats=stats,
+            breadcrumbs=breadcrumbs,
+            methods=methods,
             charges=[{"charge": item, "patient": names.get(item.patient_id)} for item in charges],
             more_charges=bool(page.next_cursor),
             outstanding_query=_charges_query(status=OUTSTANDING, due_to=today),

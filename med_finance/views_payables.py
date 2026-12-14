@@ -21,7 +21,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import clinic_page
@@ -243,6 +243,9 @@ def bills_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_finance/bills.html",
         _context(
             organization_id,
+            rows=[_bill_row(bill, today) for bill in page.items],
+            stats=_bills_stats(request, today),
+            chips=_bills_chips(filters, today),
             page=page,
             filter_form=form,
             filtered=bool(filters) or bool(query) or not valid,
@@ -255,6 +258,73 @@ def bills_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         ),
         status=200 if valid else 400,
     )
+
+
+def _bill_row(bill: Any, today: Any) -> dict[str, Any]:
+    """A bill of the list with how far its due date is (Core 06b, #323): "Hoje", "Em 3 dias", "Há 2 dias"."""
+    days = (bill.due_date - today).days
+    if bill.status not in ("open", "partially_paid"):
+        when = ""
+    elif days == 0:
+        when = gettext("Hoje")
+    elif days > 0:
+        when = ngettext("Em %(count)d dia", "Em %(count)d dias", days) % {"count": days}
+    else:
+        when = ngettext("Há %(count)d dia", "Há %(count)d dias", -days) % {"count": -days}
+    outstanding = bill.status in ("open", "partially_paid")
+    return {"bill": bill, "when": when, "due_today": days == 0 and outstanding, "overdue": days < 0 and outstanding}
+
+
+def _bills_stats(request: HttpRequest, today: Any) -> list[dict[str, Any]]:
+    """The three counts over the list (Core 06b, #323): overdue, due in 7 days and paid this month, each a filter."""
+    from django.urls import reverse
+
+    from .templatetags.med_finance_format import brl
+
+    report = _service().payables(actor=request.user, as_of=today)
+    overdue = [item for item in report.buckets if item.name in ("1-30", "31-60", "61-90", "90+")]
+    week = next(item for item in report.buckets if item.name == "next_7")
+    month = _service().bill_payments_report(actor=request.user, start=today.replace(day=1), end=today)
+    base = reverse("med_finance:bills", args=(request.resolver_match.kwargs["organization_id"],))
+    overdue_count = sum(item.count for item in overdue)
+    paid_count = len(month.lines)
+    return [
+        {
+            "label": gettext("Vencidas"),
+            "value": brl(sum(item.amount for item in overdue)),
+            "hint": ngettext("%(count)d conta", "%(count)d contas", overdue_count) % {"count": overdue_count},
+            "href": f"{base}?{_bills_query(status=OUTSTANDING, due_to=today - timedelta(days=1))}",
+            "key": "overdue",
+        },
+        {
+            "label": gettext("Vencem em 7 dias"),
+            "value": brl(week.amount),
+            "hint": ngettext("%(count)d conta", "%(count)d contas", week.count) % {"count": week.count},
+            "href": f"{base}?{_bills_query(status=OUTSTANDING, due_from=today, due_to=today + timedelta(days=7))}",
+            "key": "week",
+        },
+        {
+            "label": gettext("Pagas no mês"),
+            "value": brl(month.net),
+            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", paid_count) % {"count": paid_count},
+            "href": "",
+            "key": "paid",
+        },
+    ]
+
+
+def _bills_chips(filters: str, today: Any) -> list[dict[str, Any]]:
+    """The quick filters of the list (Core 06b, #323), each a link that turns itself on or off."""
+    options = (
+        (gettext("A vencer"), _bills_query(status=OUTSTANDING, due_from=today)),
+        (gettext("Vencidas"), _bills_query(status=OUTSTANDING, due_to=today - timedelta(days=1))),
+        (gettext("Esta semana"), _bills_query(status=OUTSTANDING, due_from=today, due_to=today + timedelta(days=7))),
+        (gettext("Pagas"), _bills_query(status=Bill.Status.PAID)),
+    )
+    return [
+        {"label": label, "url": "?" if filters == query else f"?{query}", "current": filters == query}
+        for label, query in options
+    ]
 
 
 @require_POST

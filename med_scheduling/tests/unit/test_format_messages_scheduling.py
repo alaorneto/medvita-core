@@ -28,7 +28,7 @@ def test_the_tax_id_of_the_practice_says_what_is_wrong():
 
 
 def test_a_wrong_code_of_a_kind_says_how_to_write_it():
-    form = TypeForm({"code": "Retorno 30", "name": "Retorno", "duration_minutes": 30, "color": "blue"})
+    form = TypeForm({"code": "Retorno 30", "name": "Retorno", "duration_minutes": 30})
     assert not form.is_valid()
     assert form.errors["code"] == ["Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços."]
     assert "slug" not in str(form.errors).lower() and 'placeholder="retorno-30"' in str(form["code"])

@@ -68,6 +68,7 @@ Todos são `audience="member"` (telas da organização). O sujeito é só `sysid
 | `med_records.document_panels` | `panel` | `document_id` | 12 | Página do documento emitido, por `order` | `<app>.<nome>` | — |
 | `med_scheduling.appointment_panels` | `panel` | `appointment_id` | 4 | Página da consulta, depois dos dados da marcação (#302) | `<app>.<nome>` | — |
 | `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra da página da consulta (a primeira habilitada é a principal) e linha da consulta no quadro da Recepção, da chegada até realizada | `<app>.<nome>` | Atender (`med_records.attend`, 10: chegou e em atendimento, sem rascunho do ator), Continuar atendimento (`med_records.resume`, 10: o mesmo, com o rascunho do ator, #199), Receber (`med_finance.collect`, 20: da chegada até realizada) |
+| `med_scheduling.reception_highlights` | `highlight` | `practice_id` | 1 | Recepção do dia, um cartão depois das contagens da agenda (#319) | `<app>.<nome>` | A receber hoje (`med_finance.receivable_today`, 10: o saldo das contas do dia nos caixas que o ator lê) |
 | `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Fim da página da conta | `<app>.<nome>` | — |
 | `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Fim da página do recibo; nunca na impressão | `<app>.<nome>` | — |
 

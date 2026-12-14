@@ -1157,7 +1157,8 @@ class DailySummary:
     that day and ``reversed`` those of them reversed since (#216): gross − reversed = received.
 
     ``charges_created`` and ``charged`` leave the cancelled charges out; ``cancelled`` and
-    ``cancelled_total`` are the charges issued that day and cancelled (#216).
+    ``cancelled_total`` are the charges issued that day and cancelled (#216). ``open_due_total`` is
+    the balance still to receive of the ``open_due`` charges (#319).
     """
 
     date: date
@@ -1170,6 +1171,8 @@ class DailySummary:
     gross: int = 0
     cancelled: int = 0
     cancelled_total: int = 0
+    # What is still to receive of the charges due that day (#319): the balance of ``open_due``.
+    open_due_total: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -2985,7 +2988,7 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         from datetime import datetime as moment
         from datetime import time, timedelta
 
-        from django.db.models import Count, Sum
+        from django.db.models import Count, F, Sum
 
         from skeleton.access.policies import authorized_queryset
 
@@ -3027,6 +3030,7 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
             net + int(reversed_total),
             cancelled.count(),
             int(cancelled.aggregate(total=Sum("total"))["total"] or 0),
+            int(open_rows.aggregate(total=Sum(F("total") - F("paid_total")))["total"] or 0),
         )
 
     @service_method(read_only=True, since="0.5.0")

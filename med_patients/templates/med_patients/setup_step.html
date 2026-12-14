@@ -1,11 +1,24 @@
-{% extends "med_patients/settings_base.html" %}{% load i18n %}{% comment %}
-A step of the clinic setup assistant (#242, docs/interface.md): the settings menu on the side, the
-trail of the steps (``setup_flow``, from ``PatientService.setup_flow``) and one form. Each app's step
-extends this template and fills ``heading``, ``description`` and ``body``; ``_setup_actions.html``
-draws "Voltar" and "Continuar".
+{% extends "med_patients/settings_base.html" %}{% load i18n static med_setup %}{% comment %}
+A step of the clinic setup assistant (#242, docs/interface.md; Core 08, #324): the settings menu on
+the side, the steps of ``setup_flow`` (from ``PatientService.setup_flow``) grouped by app in a panel
+with the progress, and the step's own form in a card. Each app's step extends this template and
+fills ``heading``, ``description`` and ``body``; ``_setup_actions.html`` draws "Voltar" and
+"Continuar" at the foot of the card.
 {% endcomment %}
-{% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configuração da clínica" %}{% if setup_flow.current %} · {% blocktranslate with number=setup_flow.current.number total=setup_flow.steps|length %}Passo {{ number }} de {{ total }}{% endblocktranslate %}{% endif %}</p><h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div></div>
-{% include "skeleton/web/components/flow-steps.html" with steps=setup_flow.steps %}
+{% block content %}{% with plan=setup_flow|setup_stages %}
+<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'web:organization-admin' organization_id %}">{% translate "Configurações" %}</a></li><li><span aria-current="page">{% translate "Configuração da clínica" %}</span></li></ol></nav>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Configuração da clínica" %}</h1><p class="page-description">{% translate "Os passos para a clínica marcar, atender e receber. Dá para parar e voltar quando quiser." %}</p></div></div>
+<div class="setup-layout">
+{% if plan.stages %}<details class="card setup-panel-phone"><summary><span>{% translate "Ver todos os passos" %}</span><span class="setup-stage-count">{% blocktranslate with done=plan.done total=plan.total %}{{ done }} de {{ total }}{% endblocktranslate %}</span></summary><nav aria-label="{% translate "Passos da configuração" %}">{% include "med_patients/_setup_stages.html" %}</nav></details>
+<nav class="card setup-panel" aria-label="{% translate "Passos da configuração" %}">
+<p class="setup-progress"><span>{% blocktranslate with done=plan.done total=plan.total %}{{ done }} de {{ total }} passos{% endblocktranslate %}</span><span>{{ plan.percent }}%</span></p><meter class="setup-progress-meter" min="0" max="{{ plan.total }}" value="{{ plan.done }}" aria-hidden="true"></meter>
+{% include "med_patients/_setup_stages.html" %}
+</nav>{% endif %}
+<section class="card setup-card" aria-labelledby="setup-step-heading">
+{% if setup_flow.current %}<p class="page-eyebrow">{% blocktranslate with number=setup_flow.current.number total=setup_flow.steps|length %}Passo {{ number }} de {{ total }}{% endblocktranslate %}{% if plan.current %} · {% blocktranslate with number=plan.current.stage.number stage=plan.current.stage.label %}Etapa {{ number }} · {{ stage }}{% endblocktranslate %}{% endif %}</p>{% endif %}
+<h2 id="setup-step-heading" class="setup-card-title">{% block heading %}{% endblock %}</h2>{% block description %}{% endblock %}
 {% block body %}{% endblock %}
-{% endblock %}
+</section>
+</div>
+{% endwith %}{% endblock %}
