@@ -46,17 +46,20 @@ class Command(BaseCommand):
         # The core accepts writes to a global app table only in a system context without organization.
         with command_context(reason="med_records:load_icd10"), transaction.atomic():
             existing = {row.code: row for row in Icd10Code.objects.filter(code__in=[code for code, _ in rows])}
+            new = []
             for code, description in rows:
                 search = fold(f"{code} {description}")[:320]
                 row = existing.get(code)
                 if row is None:
-                    Icd10Code(
-                        code=code, description=description, is_category="." not in code, search_text=search
-                    ).save()
-                    created += 1
+                    new.append(
+                        Icd10Code(code=code, description=description, is_category="." not in code, search_text=search)
+                    )
                 elif row.description != description:
                     row.description = description
                     row.search_text = search
                     row.save(update_fields={"description", "search_text"})
                     updated += 1
+            # The whole DATASUS table is some 14 thousand codes: new ones go in batches, through the core's
+            # bulk_create, which prepares and validates each record as save() does.
+            created = len(Icd10Code.objects.bulk_create(new, batch_size=1000))
         self.stdout.write(f"{created} created, {updated} updated, {len(rows) - created - updated} unchanged.")

@@ -6,6 +6,7 @@ As três tabelas desta pasta vêm com a instalação (#353): depois de cada `mig
 
 - **Origem:** Ministério da Saúde, DATASUS, "CID-10 — Classificação Estatística Internacional de Doenças e Problemas Relacionados à Saúde", versão 2008, arquivo `CID10CSV.zip` (`http://www2.datasus.gov.br/cid10/V2008/downloads/CID10CSV.zip`), tabelas `CID-10-CATEGORIAS.CSV` e `CID-10-SUBCATEGORIAS.CSV`.
 - **Conversão:** `py -3 -I tools/refdata_icd10.py <CID10CSV.zip>` guarda o código (subcategorias com ponto, `A00.0`) e a descrição completa, ordenados por código, em `code;description` (UTF-8).
+- **Arquivo desta pasta:** gerado em 2026-12-14 do `CID10CSV.zip` baixado nesse dia (306.066 bytes, SHA-256 `84f23809275575f751255048064bbb244b0de33fd5987ab98df0f98e5f5d2c95`): 14.233 códigos, entre categorias e subcategorias.
 - **Licença:** a tradução brasileira é distribuída pelo DATASUS para uso no SUS e na saúde suplementar, sem cobrança; a classificação é da Organização Mundial da Saúde.
 
 ## `tuss_22_laboratorio.csv`: exames laboratoriais da TUSS, versão `202611`
