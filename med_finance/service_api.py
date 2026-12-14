@@ -1970,7 +1970,8 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         Conflict("session_closed"); Conflict("insufficient_cash") para sangria maior que o dinheiro
         esperado; Conflict("ledger_rejected") quando o livro recusa (período travado, chave sem conta).
         Efeitos: grava o movimento e o lançamento no livro (regra ``med_finance.cash_supply`` ou
-        ``cash_withdrawal``). A mesma chave devolve o já gravado.
+        ``cash_withdrawal``), com a data do dia do movimento no relógio da clínica (#341). A mesma
+        chave devolve o já gravado.
         """
         from skeleton.access.policies import require_parent_action
 
@@ -2004,7 +2005,12 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         row.save()
         with _ledger_errors():
             row.ledger_entry = ledger_bridge.post_movement(
-                actor, movement=row, desk=session.desk, idempotency_key=f"med_finance:movement:{row.pk}"
+                actor,
+                movement=row,
+                desk=session.desk,
+                # The clinic's day of the movement (#341): in UTC a late movement falls on the next day.
+                on=timezone.localtime(row.at, _zone(actor)).date(),
+                idempotency_key=f"med_finance:movement:{row.pk}",
             )
         row.save(update_fields={"ledger_entry"})
         return movement_info(row)
