@@ -35,7 +35,9 @@
 .queue-list { list-style: none; padding: 0; margin: 0; } /* The arrival number is written in each item. */
 .queue-list li > .appt { display: inline-block; vertical-align: top; }
 .queue-number { font-weight: 600; font-variant-numeric: tabular-nums; }
-.queue-expected { margin-bottom: 0.75rem; }
+/* The arrival of someone expected: both buttons on one line where the table has room, wrapping on a phone. */
+.queue-expected .row-actions { flex-wrap: wrap; }
+@media (min-width: 40rem) { .queue-expected .row-actions { flex-wrap: nowrap; } }
 .queue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0 0.5rem; }
 [data-walk-in-only][hidden], [data-fit-in-only][hidden] { display: none; }
 @media print {
@@ -85,9 +87,6 @@
 .appointment-change > summary h2 { display: inline; margin: 0; }
 .appointment-change[open] > summary { margin-bottom: 0.75rem; }
 .change-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
-/* Nothing to show on the reception board says so in one quiet line, not a tall card. */
-[data-reception-board] .empty-state { padding: 0.5rem 0; text-align: left; }
-[data-reception-board] .empty-state svg { display: none; }
 
 /* The day (Core 02 of design/, #320): a card per schedule side by side while they fit, its occupation in the
    identity teal, the appointments by time with the dot of their kind, and the free times as 44 px targets. */

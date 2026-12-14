@@ -396,6 +396,34 @@ def test_the_queue_page_and_its_routes(ready, subtests, monkeypatch):
         assert client.get(url(ready, "priority", appointment.sysid)).status_code == 405
 
 
+def test_the_empty_lists_of_the_reception_are_tables_with_the_core_empty_row(ready, subtests):
+    """#355: today's board, the queue and the expected keep their header; the empty body is the core's row."""
+    today = timezone.localdate(timezone=SP)
+    set_grid(ready, walk_in(0, 24, capacity=10, weekday=today.weekday()))
+    client = client_for(ready.a.reception)
+
+    def empty_row(html, colspan, message):
+        row = re.search(rf'<td colspan="{colspan}" class="empty-state">(.*?)</td>', html, re.S)
+        assert row, f"no empty row of {colspan} columns"
+        assert '<span class="empty-icon" aria-hidden="true"><svg' in row.group(1) and message in row.group(1)
+        return row.group(1)
+
+    with subtests.test("nobody today: three tables, each with its header and the empty row"):
+        html = assert_safe(client.get(url(ready, "reception")))
+        assert html.count("<thead>") == 3
+        board = empty_row(html, 7, "Nenhuma consulta com hora marcada hoje.")
+        assert url(ready, "schedules") in board and "Ver as agendas" in board
+        empty_row(html, 5, "Ninguém aguardando.")
+        empty_row(html, 4, "Ninguém mais é esperado neste período.")
+    with subtests.test("a filter with no result keeps the table and says so"):
+        html = assert_safe(client.get(url(ready, "reception") + "?show=late"))
+        empty_row(html, 7, "Nenhuma consulta atrasada.")
+    with subtests.test("the same lists on the queue page"):
+        html = assert_safe(client.get(url(ready, "queue", ready.schedule.sysid, today.isoformat())))
+        empty_row(html, 5, "Ninguém aguardando.")
+        empty_row(html, 4, "Ninguém mais é esperado neste período.")
+
+
 def test_the_reception_runs_the_queue_of_today(ready, subtests):
     today = timezone.localdate(timezone=SP)  # the day of the practice, the one the pages call today
     # The whole of today by order of arrival, so the session is open whenever the test runs.
