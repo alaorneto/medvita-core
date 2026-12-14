@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import views, views_reports
 
 app_name = "med_records"
 urlpatterns = [
@@ -19,6 +19,19 @@ urlpatterns = [
         views.settings_template_deactivate,
         name="settings_template_deactivate",
     ),
+    # The clinic's exam report templates (#358): one row per version; saving writes the next one.
+    path("settings/reports/", views_reports.settings_report_templates, name="settings_report_templates"),
+    path("settings/reports/new/", views_reports.settings_report_template_new, name="settings_report_template_new"),
+    path(
+        "settings/reports/<uuid:template_id>/",
+        views_reports.settings_report_template,
+        name="settings_report_template",
+    ),
+    path(
+        "settings/reports/<uuid:template_id>/deactivate/",
+        views_reports.settings_report_template_deactivate,
+        name="settings_report_template_deactivate",
+    ),
     path("settings/labs/ranges/", views.settings_lab_ranges, name="settings_lab_ranges"),
     path("settings/labs/ranges/new/", views.settings_lab_range_new, name="settings_lab_range_new"),
     path("settings/labs/markers/", views.settings_lab_markers, name="settings_lab_markers"),
@@ -28,6 +41,8 @@ urlpatterns = [
     # The routine: "Meus rascunhos" (#313) and "Meus modelos", the professional's personal templates.
     path("drafts/", views.drafts_view, name="drafts"),
     path("templates/", views.templates_view, name="templates"),
+    # The reports queue (#360): the filters carry only a TUSS code, a professional and dates.
+    path("reports/pending/", views_reports.reports_pending, name="reports_pending"),
     path("templates/new/", views.template_new, name="template_new"),
     path("templates/<uuid:template_id>/deactivate/", views.template_deactivate, name="template_deactivate"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
@@ -38,6 +53,7 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/lab-orders/new/", views.lab_order_new, name="lab_order_new"),
     path("charts/<uuid:chart_id>/lab-markers/search/", views.lab_marker_search, name="lab_marker_search"),
     path("charts/<uuid:chart_id>/lab-results/new/", views.lab_results_new, name="lab_results_new"),
+    path("charts/<uuid:chart_id>/reports/new/", views_reports.report_new, name="report_new"),
     path("charts/<uuid:chart_id>/lists/", views.lists_view, name="lists"),
     path("charts/<uuid:chart_id>/lists/<slug:kind>/new/", views.list_add, name="list_add"),
     path("charts/<uuid:chart_id>/lists/<slug:kind>/<uuid:item_id>/end/", views.list_end, name="list_end"),
@@ -80,4 +96,13 @@ urlpatterns = [
     path("lab-results/<uuid:result_set_id>/edit/", views.lab_results_edit, name="lab_results_edit"),
     path("lab-results/<uuid:result_set_id>/confirm/", views.lab_results_confirm, name="lab_results_confirm"),
     path("lab-results/<uuid:result_set_id>/correct/", views.lab_results_supersede, name="lab_results_supersede"),
+    # The exam report (#359, #361, #362).
+    path("reports/<uuid:report_id>/", views_reports.report_view, name="report"),
+    path("reports/<uuid:report_id>/edit/", views_reports.report_edit, name="report_edit"),
+    path("reports/<uuid:report_id>/issue/", views_reports.report_issue, name="report_issue"),
+    path("reports/<uuid:report_id>/discard/", views_reports.report_discard, name="report_discard"),
+    path("reports/<uuid:report_id>/rectify/", views_reports.report_rectify, name="report_rectify"),
+    path("reports/<uuid:report_id>/print/", views_reports.report_print, name="report_print"),
+    path("reports/<uuid:report_id>/pdf/", views_reports.report_pdf, name="report_pdf"),
+    path("reports/<uuid:report_id>/pdf/<uuid:pdf_id>/", views_reports.report_pdf_download, name="report_pdf_download"),
 ]

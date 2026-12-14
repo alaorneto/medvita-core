@@ -64,6 +64,14 @@ Record a medication in use on the chart.
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo.
 - **Efeitos:** grava o medicamento (dado de saúde) e o último registro do prontuário. A mesma chave devolve o já gravado.
 
+#### `add_report_template(*, actor, archive_id, name, sections, exam_codes=(), phrases=(), idempotency_key) -> ReportTemplateInfo`
+
+Add a report template to the archive (#358): technique, findings and conclusion with their default text.
+
+- **Autorização:** alteração no arquivo e ser o dono dele ou gerir o acesso dele (quem administra o prontuário); os outros recebem Forbidden.
+- **Erros:** NotFound; Forbidden; InvalidInput para nome, texto, código TUSS desconhecido ou frase inválida.
+- **Efeitos:** cria a versão 1 do modelo. A mesma chave devolve o mesmo modelo.
+
 #### `allergies(*, actor, chart_id) -> tuple[AllergyInfo, ...]`
 
 The allergies of the chart, active first, severe before the others.
@@ -208,6 +216,14 @@ Create a template of encounter sections or of a document, shared in the archive 
 - **Erros:** NotFound; Forbidden; InvalidInput para nome, tipo, seções ou tipo de documento inválidos.
 - **Efeitos:** grava o modelo; pessoal, só o autor o vê e altera. A mesma chave devolve o já criado.
 
+#### `deactivate_report_template(*, actor, template_id, expected_revision) -> ReportTemplateInfo`
+
+Deactivate a clinic's report template (#358): it leaves the editor; the reports keep it.
+
+- **Autorização:** como ``add_report_template``, no arquivo do modelo.
+- **Erros:** NotFound; Forbidden; Conflict("not_current"); Conflict("stale_revision").
+- **Efeitos:** grava ``is_active`` falso na versão atual.
+
 #### `discard_draft(*, actor, encounter_id, expected_revision) -> None`
 
 Discard the actor's draft encounter with its sections.
@@ -223,6 +239,14 @@ Discard the actor's lab order draft (#201): it leaves the lists and is never del
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para pedido emitido; Conflict("discarded") para pedido já descartado; Conflict("stale_revision").
 - **Efeitos:** grava a situação; nenhum evento.
+
+#### `discard_report(*, actor, report_id, expected_revision) -> ReportHeader`
+
+Give up the actor's draft report (#360): it keeps its code, out of the lists and the queue.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden; Conflict("issued"), Conflict("discarded") ou Conflict("stale_revision").
+- **Efeitos:** grava a situação ``discarded``; o pedido de onde ele saiu volta à fila.
 
 #### `document(*, actor, document_id, printing=False) -> DocumentInfo`
 
@@ -280,6 +304,14 @@ Start a draft of lab results of one collection, written by the actor, loose or f
 - **Erros:** NotFound para prontuário ou paciente ilegíveis; Forbidden sem alteração no arquivo; InvalidInput para data de coleta ausente, futura ou antes do nascimento, laboratório acima de 120 caracteres, gestação fora das opções (ou um trimestre no sexo masculino), pedido desconhecido, de outro prontuário ou em rascunho e anexo que não é do prontuário.
 - **Efeitos:** cria o rascunho com o código da sequência ``med_records.lab_results`` e atualiza o último registro do prontuário. A mesma chave devolve o mesmo rascunho.
 
+#### `draft_report(*, actor, chart_id, template_ref, order_id=None, encounter_id=None, idempotency_key) -> ReportInfo`
+
+Start the actor's draft of an exam report (#359), from a template and an issued order or an encounter.
+
+- **Autorização:** alteração no arquivo do prontuário.
+- **Erros:** NotFound; Forbidden; InvalidInput para modelo desconhecido ou desativado, pedido em rascunho ou de outro prontuário, atendimento de outro prontuário ou modelo que não lauda exame do pedido.
+- **Efeitos:** cria o rascunho com o código da sequência (``L`` e 8 dígitos). A mesma chave devolve o mesmo rascunho.
+
 #### `encounter(*, actor, encounter_id) -> EncounterInfo`
 
 One encounter with its sections and signed addenda; the read is recorded in the trail.
@@ -335,6 +367,22 @@ Issue the actor's lab order: the canonical text becomes an exam request document
 - **Autorização:** alteração no arquivo; só o autor do rascunho; as regras de escopo do pedido.
 - **Erros:** NotFound; Forbidden para quem não é o autor; Forbidden("lab_scope") para item fora do escopo; Conflict("empty") sem exame; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision").
 - **Efeitos:** cria e emite o documento (publica ``document_issued``), grava a emissão no pedido, sela o pedido com os itens e publica ``lab_order_issued`` (sem indicação nem marcadores).
+
+#### `issue_report(*, actor, report_id, expected_revision) -> ReportInfo`
+
+Issue the actor's draft report (#359): photograph the executor, seal it and publish ``report_issued``.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden; Conflict("empty") com seção obrigatória vazia (a conclusão); Conflict("professional_required") sem ficha de profissional com conselho; Conflict("replaced") quando o laudo que ele retifica já foi retificado por outro; Conflict("issued"), Conflict("discarded") ou Conflict("stale_revision").
+- **Efeitos:** grava data de emissão, nome e conselho, sela (o resumo cobre as referências, o modelo, as seções, os valores e as imagens) e publica ``med_records.report_issued`` com código, prontuário, paciente, situação, o laudo substituído e o ``seal_digest``, nunca o texto.
+
+#### `issue_report_pdf(*, actor, report_id, idempotency_key) -> ReportPdfInfo`
+
+Queue the PDF of an issued report for the patient (#362), rendered by the core's job.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound; Conflict("not_issued") para rascunho.
+- **Efeitos:** registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave devolve o mesmo documento.
 
 #### `lab_evolution(*, actor, chart_id, marker_ref) -> LabEvolution`
 
@@ -464,6 +512,22 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
 
+#### `pending_report_count(*, actor) -> int`
+
+How many reports wait for the actor (#360, the dashboard card): the pending orders of the archives the actor writes and the actor's own drafts.
+
+- **Autorização:** nenhuma além de ser membro; sem arquivo que escreve, zero.
+- **Erros:** nenhum.
+- **Efeitos:** nenhum.
+
+#### `pending_reports(*, actor, exam_code='', author_id=None, since=None, until=None) -> tuple[PendingReport, ...]`
+
+The reports queue (#360): issued orders with an exam some active template reports and no live report, and the open drafts, oldest first (up to 200).
+
+- **Autorização:** leitura de algum arquivo clínico; sem ela, a fila é vazia.
+- **Erros:** InvalidInput para código ou período inválidos.
+- **Efeitos:** nenhum.
+
 #### `reading(*, actor) -> RecordsReading`
 
 What the records app is to the actor (#218): whether it reads, may ask to read or manages.
@@ -479,6 +543,14 @@ Record in the chart's read trail a read of clinical content of the calling app (
 - **Autorização:** leitura do arquivo do prontuário; ``target_app`` é a app do código que chama (pela pilha, como os registries), nunca o próprio prontuário, e está ativa na organização.
 - **Erros:** NotFound para prontuário ilegível; Forbidden("foreign_app") para ``target_app`` que não é a app que chama; Unavailable para ``target_app`` inativa; InvalidInput para ``target_table`` que não é tabela da ``target_app`` com TableSpec, ``action`` fora de ``read``, ``print`` e ``export``, ``target_id`` inválido e ``via`` fora do formato de código interno (até 80 caracteres).
 - **Efeitos:** grava a linha da trilha (app, tabela, ``sysid``, ação, ``via``, origem da requisição e hora); a mesma pessoa, ação, alvo e origem em menos de 5 minutos gera uma linha só. O prontuário e as linhas recentes dele são lidos uma vez por requisição (#364): vários registros do mesmo prontuário numa página custam essas duas leituras.
+
+#### `rectify_report(*, actor, report_id, reason, idempotency_key) -> ReportInfo`
+
+Start the draft that corrects an issued report (#361), with the reason and a copy of its content.
+
+- **Autorização:** alteração no arquivo do laudo, e ser o autor dele ou administrar o arquivo.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo ou com motivo longo (500); Conflict("not_issued") para rascunho; Conflict("replaced") para laudo já retificado; Conflict("correction_open") com outra retificação em rascunho.
+- **Efeitos:** cria o rascunho com ``replaces`` e um código novo. A mesma chave devolve o mesmo rascunho.
 
 #### `remove_consumption(*, actor, encounter_id, consumption_id, expected_revision) -> EncounterInfo`
 
@@ -519,6 +591,62 @@ Start a draft that replaces an issued document, with the same kind, title and te
 - **Autorização:** alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
 - **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
 - **Efeitos:** cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
+
+#### `report(*, actor, report_id, printing=False) -> ReportInfo`
+
+One exam report with its content (#359); the read (or the print) is recorded in the trail.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para laudo inexistente, de outra organização, ilegível ou rascunho de outro.
+- **Efeitos:** registra a leitura ou a impressão na trilha do prontuário.
+
+#### `report_panels(*, actor, report_id) -> tuple[PanelInfo, ...]`
+
+The panels other apps add to an issued report (#359), in order; only active apps.
+
+- **Autorização:** leitura do arquivo do prontuário; cada painel lê o que mostra pelo serviço da app dele.
+- **Erros:** NotFound para laudo inexistente, ilegível ou rascunho de outro.
+- **Efeitos:** nenhum (a leitura do laudo fica na trilha pela página que o abre).
+
+#### `report_pdf_url(*, actor, report_id, pdf_id) -> str`
+
+The authorized download address of an available PDF of the report (#362); recorded in the trail.
+
+- **Autorização:** leitura do arquivo do prontuário (o download é reautorizado pelo núcleo a cada pedido).
+- **Erros:** NotFound para PDF de outro laudo, ilegível ou ainda não disponível.
+- **Efeitos:** registra a impressão na trilha do prontuário.
+
+#### `report_pdfs(*, actor, report_id) -> tuple[ReportPdfInfo, ...]`
+
+The PDFs of a report (#362), newest first (up to 20).
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para laudo ilegível ou rascunho de outro.
+- **Efeitos:** nenhum.
+
+#### `report_template(*, actor, template_id) -> ReportTemplateInfo`
+
+One version of a clinic's report template (#358).
+
+- **Autorização:** leitura do arquivo clínico do modelo.
+- **Erros:** NotFound.
+- **Efeitos:** nenhum.
+
+#### `report_templates(*, actor, archive_id, include_inactive=False) -> tuple[ReportTemplateInfo, ...]`
+
+The report templates of an archive (#358): the clinic's (current version) and the active apps'.
+
+- **Autorização:** leitura do arquivo clínico.
+- **Erros:** NotFound para arquivo ilegível.
+- **Efeitos:** nenhum.
+
+#### `reports(*, actor, chart_id) -> tuple[ReportHeader, ...]`
+
+Headers of the chart's reports (#362), newest first, without content: the issued and the actor's drafts.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para prontuário ilegível.
+- **Efeitos:** nenhum.
 
 #### `save_section(*, actor, encounter_id, section_type, data=(), text='', position=0, expected_revision) -> EncounterInfo`
 
@@ -647,6 +775,22 @@ Change a medication (suspend or end it, for example), with CAS.
 - **Autorização:** alteração no arquivo do prontuário.
 - **Erros:** NotFound; Forbidden; InvalidInput com o nome do campo; Conflict("stale_revision").
 - **Efeitos:** grava só os campos que mudaram.
+
+#### `update_report(*, actor, report_id, exam_name, sections, values=None, attachment_ids=(), expected_revision) -> ReportInfo`
+
+Change the actor's draft report (#359), with CAS.
+
+- **Autorização:** alteração no arquivo; só o autor do rascunho.
+- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued"), Conflict("discarded") ou Conflict("stale_revision").
+- **Efeitos:** grava o que mudou.
+
+#### `update_report_template(*, actor, template_id, name, sections, exam_codes=(), phrases=(), expected_revision) -> ReportTemplateInfo`
+
+Write the next version of a clinic's report template (#358); the old one does not change.
+
+- **Autorização:** como ``add_report_template``, no arquivo do modelo.
+- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("not_current") para uma versão antiga; Conflict("stale_revision").
+- **Efeitos:** a versão atual deixa de ser a atual e nasce a seguinte, ativa.
 
 #### `update_template(*, actor, template_id, expected_revision, name=None, specialty=None, sections=None, body=None, active=None) -> TemplateInfo`
 
@@ -1247,6 +1391,23 @@ A panel another app adds to a signed encounter or an issued document, ready to s
 | `order` | `int` |
 | `context` | `tuple[tuple[str, str], ...]` |
 
+### `PendingReport`
+
+An item of the reports queue (#360): an issued order waiting for its report, or an open draft.
+
+| Campo | Tipo |
+|---|---|
+| `kind` | `str` |
+| `sysid` | `UUID` |
+| `code` | `str` |
+| `chart_id` | `UUID` |
+| `patient_id` | `UUID` |
+| `exams` | `tuple[str, ...]` |
+| `exam_codes` | `tuple[str, ...]` |
+| `since` | `datetime` |
+| `author_id` | `UUID` |
+| `author_name` | `str` |
+
 ### `RecordsReading`
 
 What the records app is to a person (#218), for the menu and the entry page only.
@@ -1257,6 +1418,123 @@ What the records app is to a person (#218), for the menu and the entry page only
 | `may_read` | `bool` |
 | `manages` | `bool` |
 | `configured` | `bool` |
+
+### `ReportFieldInfo`
+
+A typed value of an app's report template (#358): the ``SectionField`` with its labels as text.
+
+| Campo | Tipo |
+|---|---|
+| `name` | `str` |
+| `label` | `str` |
+| `kind` | `str` |
+| `required` | `bool` |
+| `unit` | `str` |
+| `min` | `str` |
+| `max` | `str` |
+| `choices` | `tuple[tuple[str, str], ...]` |
+
+### `ReportHeader`
+
+An exam report without its sections nor values (#359): what lists show.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `chart_id` | `UUID` |
+| `patient_id` | `UUID` |
+| `code` | `str` |
+| `status` | `str` |
+| `template_name` | `str` |
+| `exam_name` | `str` |
+| `author_id` | `UUID` |
+| `author_name` | `str` |
+| `created_at` | `datetime` |
+| `issued_at` | `datetime | None` |
+| `order_id` | `UUID | None` |
+| `replaces_id` | `UUID | None` |
+| `replaced_by_code` | `str` |
+| `revision` | `int` |
+| `seal_digest` | `str` |
+
+### `ReportInfo`
+
+One exam report with its content (#359); reading it is recorded in the trail.
+
+| Campo | Tipo |
+|---|---|
+| `header` | `ReportHeader` |
+| `sections` | `tuple[tuple[str, str, str], ...]` |
+| `data` | `tuple[tuple[str, str, str], ...]` |
+| `attachments` | `tuple[AttachmentInfo, ...]` |
+| `author_council` | `str` |
+| `reason` | `str` |
+| `replaces_code` | `str` |
+| `order_code` | `str` |
+| `template_ref` | `str` |
+| `template_version` | `int` |
+| `fields` | `tuple[ReportFieldInfo, ...]` |
+| `values` | `tuple[tuple[str, str], ...]` |
+| `phrases` | `tuple[str, ...]` |
+| `required_sections` | `tuple[str, ...]` |
+| `writable` | `bool` |
+| `can_rectify` | `bool` |
+
+### `ReportPdfInfo`
+
+A PDF of an issued report (#362), rendered by the core's job: ``state`` is the core's (``available`` to download).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `state` | `str` |
+| `page_count` | `int` |
+| `created_at` | `datetime` |
+
+### `ReportSection`
+
+One text section of an exam report template (#358): technique, findings, conclusion and the like.
+
+| Campo | Tipo |
+|---|---|
+| `name` | `str` |
+| `label` | `Any` |
+| `default_text` | `Any` |
+| `required` | `bool` |
+
+### `ReportTemplate`
+
+An exam report template an app ships (#358), versioned like the section types.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `label` | `Any` |
+| `sections` | `tuple[ReportSection, ...]` |
+| `fields` | `tuple[SectionField, ...]` |
+| `exam_codes` | `tuple[str, ...]` |
+| `phrases` | `tuple[Any, ...]` |
+| `version` | `int` |
+
+### `ReportTemplateInfo`
+
+A report template the editor offers (#358): one of the clinic or one an app ships.
+
+| Campo | Tipo |
+|---|---|
+| `ref` | `str` |
+| `name` | `str` |
+| `version` | `int` |
+| `source` | `str` |
+| `sections` | `tuple[tuple[str, str, str], ...]` |
+| `fields` | `tuple[ReportFieldInfo, ...]` |
+| `exam_codes` | `tuple[str, ...]` |
+| `phrases` | `tuple[str, ...]` |
+| `is_active` | `bool` |
+| `sysid` | `UUID | None` |
+| `archive_id` | `UUID | None` |
+| `family` | `UUID | None` |
+| `revision` | `int` |
 
 ### `SealCheck`
 
@@ -1383,6 +1661,7 @@ As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interfa
 | `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | 6 | Barra de ações do editor do atendimento em rascunho, só para o autor |
 | `med_records.encounter_panels` | `panel` | `encounter_id` | 12 | Página do atendimento assinado, por `order` (substitui `register_encounter_panel`) |
 | `med_records.document_panels` | `panel` | `document_id` | 12 | Página do documento emitido, por `order` (substitui `register_document_panel`) |
+| `med_records.report_panels` | `panel` | `report_id` | 12 | Página do laudo emitido, por `order` (#359): o painel lê o laudo pelo `RecordsService().report`, que devolve `NotFound` ao rascunho de outro |
 
 - **Sujeito:** só `sysid` (`UUID`). As telas já exigem a leitura do prontuário (quem não lê recebe 404, a recepção inclusive), mas a contribuição autoriza o que mostra pelo serviço da própria app (default deny) e grava na trilha a leitura de conteúdo clínico dela por `record_read`. Nenhum dado pessoal ou de saúde vai para URL, título ou log; os links levam a organização e o `sysid`.
 - **Destaques** saem com os indicadores do núcleo dentro da faixa clínica ("Paciente e alergias"), depois das alergias, que continuam primeiro e com os tokens de perigo. **Visão do prontuário** e **ações do rascunho** saem com os componentes do núcleo (cartão com o rótulo como título; botão secundário na barra do cabeçalho, link com `method="get"` ou formulário com CSRF com `method="post"`). A rota de uma ação recebe `organization_id`, `patient_id`, `chart_id` e `encounter_id` e reautoriza.
@@ -1415,5 +1694,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Revisão e arestas dos exames (#201): `discard_lab_order` e a situação `discarded` do pedido (fora de `lab_orders`); `set_ids`, `set_codes` e `lab_name` no fim de `LabTableColumn` (coletas do mesmo dia numa coluna) e `panel_code` e `panel_name` no fim de `LabTableRow` (o grupo da linha), com padrão |
 | 0.5.0 | Trilha de leitura (#202): `can_read_access_log` no fim de `ChartInfo`, com padrão, em `chart`, `charts_for_patient` e `open_chart`; `access_log` passa a aceitar também o dono do arquivo (ADR-007) |
 | 0.12.0 | Busca global (#315): `charted_patients`, quais de até 200 pacientes têm prontuário num arquivo que o ator lê clinicamente, sem abrir prontuário nem gravar na trilha; o provedor `med_records.charts` fica em `search.py`, fora do contrato |
-| 0.13.0 | Exames da TUSS (#353): `search_lab_exams` (código ou palavras, `LabExamInfo` com `ref` `t:<código>`) e `exam_codes` em `add_lab_order_items` (o item leva o código TUSS e o termo "(TUSS <código>)"; resultado segue por marcador) |; linha do tempo (#354): `encounter_timeline`, os atendimentos com as seções, 20 por página, numa leitura só e com a trilha de cada um
+| 0.13.0 | Exames da TUSS (#353): `search_lab_exams` (código ou palavras, `LabExamInfo` com `ref` `t:<código>`) e `exam_codes` em `add_lab_order_items` (o item leva o código TUSS e o termo "(TUSS <código>)"; resultado segue por marcador) |; linha do tempo (#354): `encounter_timeline`, os atendimentos com as seções, 20 por página, numa leitura só e com a trilha de cada um; laudos de exame (#356): modelos (`report_templates`, `report_template`, `add_report_template`, `update_report_template` com versão nova, `deactivate_report_template`; registry `register_report_template`), laudo (`draft_report`, `update_report`, `issue_report` com o evento `report_issued`, `discard_report`, `rectify_report`, `report`, `reports`, `report_panels` e o encaixe `med_records.report_panels`), fila (`pending_reports`, `pending_report_count`) e PDF (`issue_report_pdf`, `report_pdfs`, `report_pdf_url`)
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

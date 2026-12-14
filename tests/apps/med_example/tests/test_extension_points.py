@@ -342,6 +342,32 @@ def document_subject(both, organization):
     return {"document_id": issued.header.sysid}
 
 
+def report_subject(both, organization):
+    """An issued exam report of the clinic's basic template (#359)."""
+    subject = chart_subject(both, organization)
+    side = both.clinic.side(organization)
+    records = RecordsService()
+    with both.clinic.as_user(side.doctor, organization) as doctor:
+        (archive,) = records.archives(actor=doctor)
+        basic = next(
+            item for item in records.report_templates(actor=doctor, archive_id=archive.sysid) if item.source == "app"
+        )
+        draft = records.draft_report(
+            actor=doctor, chart_id=subject["chart_id"], template_ref=basic.ref, idempotency_key=_key()
+        )
+        filled = records.update_report(
+            actor=doctor,
+            report_id=draft.header.sysid,
+            exam_name="Exame de exemplo",
+            sections={"conclusion": "Sem alterações."},
+            expected_revision=draft.header.revision,
+        )
+        issued = records.issue_report(
+            actor=doctor, report_id=filled.header.sysid, expected_revision=filled.header.revision
+        )
+    return {"report_id": issued.header.sysid}
+
+
 def appointment_subject(both, organization):
     """An appointment that arrived: "Ver notas" fits it."""
     patient = _patient(both, organization)
@@ -413,6 +439,7 @@ CONTRACTS = {
     "med_example.draft_look": (draft_subject, "reception"),
     "med_example.signature": (encounter_subject, "reception"),
     "med_example.document": (document_subject, "reception"),
+    "med_example.report": (report_subject, "reception"),
     "med_example.look": (appointment_subject, "reception"),
     "med_example.appointment_notes": (appointment_subject, "reception"),
     "med_example.fiscal": (charge_subject, "doctor"),

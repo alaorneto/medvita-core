@@ -142,6 +142,56 @@ class DocumentKind:
 
 
 @dataclass(frozen=True)
+class ReportSection:
+    """One text section of an exam report template (#358): technique, findings, conclusion and the like."""
+
+    name: str
+    label: Any
+    default_text: Any = ""
+    required: bool = False
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", self.name):
+            raise ValueError(f"ReportSection name {self.name!r} must be a short snake_case identifier.")
+
+
+REPORT_FIELD_KINDS = ("text", "integer", "decimal", "boolean", "choice", "date")
+_TUSS = re.compile(r"^[0-9]{8}$")
+
+
+@dataclass(frozen=True)
+class ReportTemplate:
+    """An exam report template an app ships (#358), versioned like the section types.
+
+    ``exam_codes`` are the TUSS codes of the exams it reports: an issued lab order with one of them
+    waits for a report in the queue (#360); a template without codes reports any exam. ``fields``
+    are short structured values (no long text nor diagnoses: the sections carry the text) and
+    ``phrases`` the ready sentences the editor offers.
+    """
+
+    code: str
+    label: Any
+    sections: tuple[ReportSection, ...] = ()
+    fields: tuple[SectionField, ...] = ()
+    exam_codes: tuple[str, ...] = ()
+    phrases: tuple[Any, ...] = ()
+    version: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.sections:
+            raise ValueError(f"ReportTemplate {self.code!r}: a report needs at least one section.")
+        names = [item.name for item in self.sections] + [item.name for item in self.fields]
+        if len(names) != len(set(names)):
+            raise ValueError(f"ReportTemplate {self.code!r}: duplicated section or field names.")
+        if any(item.kind not in REPORT_FIELD_KINDS for item in self.fields):
+            raise ValueError(f"ReportTemplate {self.code!r}: fields are short values, not long text nor diagnoses.")
+        if any(not isinstance(code, str) or not _TUSS.fullmatch(code) for code in self.exam_codes):
+            raise ValueError(f"ReportTemplate {self.code!r}: exam codes are the 8 digits of the TUSS.")
+        if type(self.version) is not int or self.version < 1:
+            raise ValueError(f"ReportTemplate {self.code!r}: version is a positive integer.")
+
+
+@dataclass(frozen=True)
 class _Panel:
     code: str
     label: Any  # Lazy gettext text.
@@ -253,33 +303,34 @@ def intersect_scopes(scopes: Any) -> LabScope:
 
 
 class _VersionedRegistry:
-    """Section types by code and version."""
+    """Section types (or report templates, #358) by code and version."""
 
-    def __init__(self) -> None:
-        self._items: dict[str, dict[int, SectionType]] = {}
+    def __init__(self, kind: str = "register_section_type") -> None:
+        self.kind = kind
+        self._items: dict[str, dict[int, Any]] = {}
 
-    def add(self, item: SectionType, *, caller: str | None) -> SectionType:
-        code = _check_code("register_section_type", item.code, caller)
+    def add(self, item: Any, *, caller: str | None) -> Any:
+        code = _check_code(self.kind, item.code, caller)
         versions = self._items.setdefault(code, {})
         existing = versions.get(item.version)
         if existing is not None and existing != item:
-            raise ValueError(f"register_section_type: {code!r} version {item.version} is already registered.")
+            raise ValueError(f"{self.kind}: {code!r} version {item.version} is already registered.")
         versions[item.version] = item
         return item
 
-    def get(self, code: str, version: int | None = None) -> SectionType | None:
+    def get(self, code: str, version: int | None = None) -> Any:
         versions = self._items.get(code) or {}
         if not versions:
             return None
         return versions.get(max(versions) if version is None else version)
 
-    def latest(self) -> tuple[SectionType, ...]:
+    def latest(self) -> tuple[Any, ...]:
         return tuple(versions[max(versions)] for _code, versions in sorted(self._items.items()) if versions)
 
-    def snapshot(self) -> dict[str, dict[int, SectionType]]:
+    def snapshot(self) -> dict[str, dict[int, Any]]:
         return {code: dict(versions) for code, versions in self._items.items()}
 
-    def restore(self, items: dict[str, dict[int, SectionType]]) -> None:
+    def restore(self, items: dict[str, dict[int, Any]]) -> None:
         self._items = {code: dict(versions) for code, versions in items.items()}
 
 
@@ -314,7 +365,8 @@ DOCUMENT_KINDS = _Registry("register_document_kind")
 CONSUMABLE_PROVIDERS = _Registry("register_consumable_provider")
 LAB_SCOPES = _Registry("register_lab_scope")
 PREGNANCY_PROVIDERS = _Registry("register_pregnancy_status_provider")
-REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS, LAB_SCOPES, PREGNANCY_PROVIDERS)
+REPORT_TEMPLATES = _VersionedRegistry("register_report_template")
+REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS, LAB_SCOPES, PREGNANCY_PROVIDERS, REPORT_TEMPLATES)
 TRIMESTERS = ("t1", "t2", "t3")
 
 
@@ -330,6 +382,17 @@ def register_document_kind(kind: DocumentKind) -> DocumentKind:
     if not isinstance(kind, DocumentKind):
         raise TypeError("register_document_kind takes a DocumentKind.")
     return DOCUMENT_KINDS.add(kind.code, kind, caller=_caller_label())
+
+
+def register_report_template(template: ReportTemplate) -> ReportTemplate:
+    """Declare an exam report template (or a new version of one, #358); call it in ``ready()``.
+
+    The code is ``<app_label>.<name>`` of the calling app; the same code and version with other
+    content raises ``ValueError``. A template shows only where its app is active.
+    """
+    if not isinstance(template, ReportTemplate):
+        raise TypeError("register_report_template takes a ReportTemplate.")
+    return REPORT_TEMPLATES.add(template, caller=_caller_label())
 
 
 def register_consumable_provider(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
@@ -450,6 +513,11 @@ def active_section_types(actor: Any) -> tuple[SectionType, ...]:
 
 def active_document_kinds(actor: Any) -> tuple[DocumentKind, ...]:
     return _active(actor, DOCUMENT_KINDS.all())
+
+
+def active_report_templates(actor: Any) -> tuple[ReportTemplate, ...]:
+    """The latest version of each report template of an active app (#358)."""
+    return _active(actor, REPORT_TEMPLATES.latest())
 
 
 @contextmanager

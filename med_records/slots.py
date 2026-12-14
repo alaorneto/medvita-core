@@ -1,6 +1,6 @@
 """The interface slots of the records screens (#176): what other apps put on them through the core.
 
-``med_records`` declares five slots of the core (``skeleton.system.slots``) in ``ready()``; any app
+``med_records`` declares six slots of the core (``skeleton.system.slots``) in ``ready()``; any app
 fills them with ``contribute(SlotContribution(slot="med_records.<slug>", ...))`` by name only,
 without importing this app. The names, kinds and subjects are the public contract of the app
 (``docs/service-api.md``): renaming one silently switches its contributions off.
@@ -12,14 +12,16 @@ without importing this app. The names, kinds and subjects are the public contrac
 | ``med_records.encounter_draft_actions`` | action | ``patient_id``, ``chart_id``, ``encounter_id`` | Draft editor, author only |
 | ``med_records.encounter_panels`` | panel | ``encounter_id`` | Signed encounter |
 | ``med_records.document_panels`` | panel | ``document_id`` | Issued document |
+| ``med_records.report_panels`` | panel | ``report_id`` | Issued exam report (#359) |
 
 The subject is only ``sysid`` values. Highlights, the chart overview and the draft actions are drawn
-by the core (``{% render_slot %}``); the panels of the signed encounter and of the issued document
-keep the page's own frame (``views._panels``), by ``order``. Nothing is drawn on the printouts.
+by the core (``{% render_slot %}``); the panels of the signed encounter, of the issued document and
+of the issued report keep the page's own frame (``views._panels``), by ``order``. Nothing is drawn
+on the printouts.
 
 ``listed`` is the same filter the core applies (both apps effective, the optional gate, ``visible``)
 through public services and without a request, and ``panel_rows`` runs the ``context`` of what it
-lists: ``RecordsService.encounter_panels`` and ``document_panels`` answer with them.
+lists: ``RecordsService.encounter_panels``, ``document_panels`` and ``report_panels`` answer with them.
 
 The deprecated ``register_encounter_panel`` and ``register_document_panel`` (#178) turn their DTO
 into the equivalent contribution here (``panel_contribution``): ``<code>_encounter`` or
@@ -49,6 +51,7 @@ CHART_OVERVIEW = "med_records.chart_overview"
 ENCOUNTER_DRAFT_ACTIONS = "med_records.encounter_draft_actions"
 ENCOUNTER_PANELS = "med_records.encounter_panels"
 DOCUMENT_PANELS = "med_records.document_panels"
+REPORT_PANELS = "med_records.report_panels"
 
 SLOTS = (
     Slot(
@@ -104,6 +107,18 @@ SLOTS = (
         audience="member",
         limit=12,
     ),
+    Slot(
+        name=REPORT_PANELS,
+        owner_app="med_records",
+        kind="panel",
+        subject=("report_id",),
+        label=gettext_lazy("Painéis do laudo emitido"),
+        description=gettext_lazy(
+            "Painéis na página do laudo emitido, depois do texto: assinatura ICP-Brasil, envio ao paciente."
+        ),
+        audience="member",
+        limit=12,
+    ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
 # The suffix a deprecated panel's contribution takes, by slot (#178).
@@ -113,7 +128,7 @@ LINK_TEMPLATE = "med_records/_panel_link.html"
 
 
 def declare_slots() -> None:
-    """Called in ``ready()``: the five slots of the records screens."""
+    """Called in ``ready()``: the six slots of the records screens."""
     from skeleton.system.slots import declare_slot
 
     for slot in SLOTS:

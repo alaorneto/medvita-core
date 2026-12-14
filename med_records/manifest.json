@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0034_record_infrastructure"
+      "0036_record_infrastructure"
     ]
   },
   "name": "Prontuário",
@@ -86,6 +86,12 @@
     "api_urls": "applications.med_records.api_urls",
     "configuration_fields": [],
     "default_enabled": false,
+    "document_templates": [
+      {
+        "slug": "laudo",
+        "path": "document_templates/laudo"
+      }
+    ],
     "documentation_root": "docs",
     "model_ui": [],
     "navigation": [
