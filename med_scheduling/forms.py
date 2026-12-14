@@ -14,6 +14,7 @@ from django.utils.translation import gettext_lazy as _
 
 from applications.med_patients.service_api import UnitInput
 from skeleton.web.form_widgets import show_when
+from skeleton.web.markdown_widget import MarkdownTextarea
 
 from .models import (
     REGIONAL_COUNCILS,
@@ -27,6 +28,10 @@ from .models import (
     WaitlistEntry,
 )
 from .slots import collide
+
+# The formatting of the reception's note (#375): emphasis and lists, the same list the appointment page renders
+# (`|markdown:"emphasis,lists"`).
+NOTE_FEATURES = ("emphasis", "lists")
 
 # The time zones of Brazil the practice chooses from (#138), as the IANA database names them; the form refuses any
 # other. Each label says where it holds and its offset from UTC.
@@ -237,7 +242,7 @@ class BookForm(forms.Form):
         label=_("Observação da recepção"),
         required=False,
         max_length=2000,
-        widget=forms.Textarea(attrs={"rows": 2}),
+        widget=MarkdownTextarea(attrs={"rows": 2}, features=NOTE_FEATURES),
         help_text=_("Fica visível só para quem lê a agenda e nunca sai em notificação."),
     )
 

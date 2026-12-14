@@ -5,8 +5,20 @@ from __future__ import annotations
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
+from skeleton.web.markdown_widget import MarkdownTextarea
+
 from .models import Consent, Patient, PatientGuardian
 from .validators import STATES
+
+# The formatting of an administrative note (#375): emphasis and lists, nothing else. The pages that show the
+# note render it with the same list (`|markdown:"emphasis,lists"`, `NOTE_MARKDOWN`).
+NOTE_FEATURES = ("emphasis", "lists")
+NOTE_MARKDOWN = ",".join(NOTE_FEATURES)
+
+
+def note_text(rows: int) -> MarkdownTextarea:
+    """The widget of a long administrative note (#375): a textarea the core's Markdown editor enhances."""
+    return MarkdownTextarea(attrs={"rows": rows}, features=NOTE_FEATURES)
 
 
 def _date_input() -> forms.DateInput:
@@ -89,7 +101,7 @@ class PatientForm(forms.Form):
     notes = forms.CharField(
         label=_("Observações administrativas"),
         required=False,
-        widget=forms.Textarea(attrs={"rows": 3}),
+        widget=note_text(3),
         help_text=_("Nunca registre aqui informação clínica: ela pertence ao prontuário."),
     )
 
@@ -158,7 +170,7 @@ class GuardianForm(forms.Form):
     )
     is_legal_representative = forms.BooleanField(label=_("Representante legal"), required=False)
     is_financial_responsible = forms.BooleanField(label=_("Responsável financeiro"), required=False)
-    notes = forms.CharField(label=_("Observações"), required=False, widget=forms.Textarea(attrs={"rows": 2}))
+    notes = forms.CharField(label=_("Observações"), required=False, widget=note_text(2))
 
     # The roles sit with the relationship, not between the e-mail and the notes (#162).
     sections = (
@@ -222,9 +234,7 @@ class ConsentForm(forms.Form):
         error_messages={"required": _("Escolha a forma de coleta.")},
     )
     term_version = forms.CharField(label=_("Versão do termo"), max_length=40, required=False)
-    evidence_note = forms.CharField(
-        label=_("Observação da coleta"), required=False, widget=forms.Textarea(attrs={"rows": 2})
-    )
+    evidence_note = forms.CharField(label=_("Observação da coleta"), required=False, widget=note_text(2))
 
     sections = (
         (
