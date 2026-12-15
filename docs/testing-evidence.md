@@ -432,7 +432,7 @@ Não rodou: o ensaio de publicação, que roda no CI do PR; no navegador, o camp
 
 ## Núcleo v0.30.0 (2026-12-15, #395)
 
-**Local.** Windows 11, CPython 3.14, núcleo v0.30.0 instalado das rodas anexadas à release (`django_skeleton-0.30.0` e `skeleton_protocol-0.20.0`), PostgreSQL local de `tools/dev_postgres.py` do Skeleton com um banco por worker; branch do #395 sobre a `main` em `6bf370d`.
+**Local.** Windows 11, CPython 3.14, núcleo v0.30.0 instalado das rodas anexadas à release (`django_skeleton-0.30.0` e `skeleton_protocol-0.20.0`), PostgreSQL local descartável, do script `dev_postgres.py` de um clone do Skeleton, com um banco por worker; branch do #395 sobre a `main` em `6bf370d`.
 
 - `python tools/system_checks.py` → 0 mensagens.
 - `python -m django makemigrations --check --dry-run` → sem mudanças.
