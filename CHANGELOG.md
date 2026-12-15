@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.14.1](https://github.com/alaorneto/medvita-core/compare/v0.14.0...v0.14.1) — 2026-12-15
+
+### Correções
+
+- Contar o vencimento do convênio no painel do Resumo pelo dia da clínica ([#386](https://github.com/alaorneto/medvita-core/issues/386)) — PR [#387](https://github.com/alaorneto/medvita-core/pull/387)
+
 ## [0.14.0](https://github.com/alaorneto/medvita-core/compare/v0.13.0...v0.14.0) — 2026-12-14
 
 ### ⚠ Mudanças incompatíveis
