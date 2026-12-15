@@ -2,6 +2,21 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.15.0](https://github.com/alaorneto/medvita-core/compare/v0.14.1...v0.15.0) — 2026-12-15
+
+### Funcionalidades
+
+- Carregar o LOINC de laboratório com o aviso da licença e mostrar as bases de referência ([#377](https://github.com/alaorneto/medvita-core/issues/377)) — PR [#388](https://github.com/alaorneto/medvita-core/pull/388)
+
+### Melhorias
+
+- Desenhar a linha do tempo do prontuário com trilho vertical e um cartão por registro ([#376](https://github.com/alaorneto/medvita-core/issues/376)) — PR [#389](https://github.com/alaorneto/medvita-core/pull/389)
+- Trocar as buscas próprias pela busca no servidor e pelo filtro de lista do núcleo ([#378](https://github.com/alaorneto/medvita-core/issues/378)) — PR [#389](https://github.com/alaorneto/medvita-core/pull/389)
+
+### Manutenção
+
+- Usar o cache do template e o reaproveitamento do schema do kit de testes do núcleo ([#369](https://github.com/alaorneto/medvita-core/issues/369)) — PR [#380](https://github.com/alaorneto/medvita-core/pull/380)
+
 ## [0.14.1](https://github.com/alaorneto/medvita-core/compare/v0.14.0...v0.14.1) — 2026-12-15
 
 ### Correções
