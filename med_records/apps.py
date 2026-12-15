@@ -24,6 +24,7 @@ class MedRecordsConfig(AppConfig):
         registration.register_icd10()
         registration.register_lab_catalog()
         registration.register_lab_exams()
+        registration.register_loinc_terms()
         registration.register_documents()
         registration.register_lab_orders()
         registration.register_lab_results()

@@ -271,6 +271,26 @@ def register_lab_exams() -> None:
     )
 
 
+def register_loinc_terms() -> None:
+    """The LOINC laboratory terms (#377): global, read by the catalog pages, written only by ``load_loinc``."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import LoincTerm
+
+    register(
+        TableSpec(
+            model=LoincTerm,
+            description=_("Termos de laboratório do LOINC (Regenstrief), globais, carregados na instalação."),
+            label=_("Termos LOINC"),
+            scope="global",
+            read_fields=("code", "long_common_name", "short_name", "loinc_class", *LoincTerm.PARTS, "version"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+        )
+    )
+
+
 def register_lab_catalog() -> None:
     """The reference lab catalog (global, loaded by ``load_lab_catalog``) and the archive's own catalog (#186)."""
     from skeleton.system.registry import TableSpec, register

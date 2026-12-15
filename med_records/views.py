@@ -18,6 +18,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.utils.formats import number_format
 from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -523,7 +524,13 @@ def _settings_context(request: HttpRequest, organization_id: UUID, section: str,
     return _context(
         organization_id,
         settings_section=section,
-        settings_tabs={"archives": manages, "templates": reads, "reports": reads, "labs": reads or manages},
+        settings_tabs={
+            "archives": manages,
+            "templates": reads,
+            "reports": reads,
+            "labs": reads or manages,
+            "references": reads or manages,
+        },
         **values,
     )
 
@@ -750,6 +757,41 @@ def _lab_list(
     )
 
 
+# The reference tables of the page "Bases de referência" (#377), in this order: key of
+# ``reference_tables``, the table's name (a proper name, not translated), what it holds and who publishes it.
+_REFERENCE_TABLES = (
+    ("icd10", "CID-10", gettext_lazy("Diagnósticos"), "DATASUS"),
+    ("tuss", "TUSS", gettext_lazy("Exames laboratoriais do catálogo de referência"), "ANS"),
+    ("loinc", "LOINC", gettext_lazy("Termos de laboratório"), "Regenstrief Institute"),
+)
+
+
+@never_cache
+@clinic_page()
+def settings_references(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Configurações › Prontuário › Bases de referência (#377): the public tables that come with the installation.
+
+    CID-10, TUSS and LOINC with release and size, and the notice the LOINC license asks for wherever
+    its content is shown. Who configures the archive sees it, as the laboratory catalog.
+    """
+    context = _settings_context(request, organization_id, "references")
+    if not context["settings_tabs"]["references"]:
+        raise Http404
+    tables = {item.key: item for item in _service().reference_tables(actor=request.user)}
+    context["rows"] = [
+        {
+            "name": name,
+            "detail": detail,
+            "source": source,
+            "version": tables[key].version,
+            "size": number_format(tables[key].size, force_grouping=True),
+            "loaded": bool(tables[key].size),
+        }
+        for key, name, detail, source in _REFERENCE_TABLES
+    ]
+    return render(request, "med_records/settings_references.html", context)
+
+
 @never_cache
 @clinic_page()
 def settings_lab_ranges(request: HttpRequest, organization_id: UUID) -> HttpResponse:
@@ -773,7 +815,13 @@ def settings_lab_markers(request: HttpRequest, organization_id: UUID) -> HttpRes
     own_markers = _service().lab_markers(
         actor=request.user, archive_id=archive.sysid, own_only=True, include_inactive=True
     )
-    return _lab_list(request, organization_id, "marker", archives, archive, own_markers=own_markers)
+    # A LOINC code is shown only with the official name of its term (#377), read once for the whole list.
+    terms = {
+        term.code: term
+        for term in _service().loinc_terms(actor=request.user, codes=sorted({m.loinc for m in own_markers if m.loinc}))
+    }
+    rows = [{"item": item, "loinc": terms.get(item.loinc)} for item in own_markers]
+    return _lab_list(request, organization_id, "marker", archives, archive, own_markers=rows)
 
 
 @never_cache

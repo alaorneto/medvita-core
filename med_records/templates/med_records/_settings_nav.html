@@ -3,4 +3,5 @@
 {% if settings_tabs.templates %}<a href="{% url 'med_records:settings_templates' organization_id %}"{% if settings_section == "templates" %} aria-current="page"{% endif %}>{% med_icon "record_template" "size-4" %}{% translate "Modelos da clínica" %}</a>{% endif %}
 {% if settings_tabs.reports %}<a href="{% url 'med_records:settings_report_templates' organization_id %}"{% if settings_section == "reports" %} aria-current="page"{% endif %}>{% med_icon "diagnosis" "size-4" %}{% translate "Modelos de laudo" %}</a>{% endif %}
 {% if settings_tabs.labs %}<a href="{% url 'med_records:settings_lab_ranges' organization_id %}"{% if settings_section == "labs" %} aria-current="page"{% endif %}>{% med_icon "diagnosis" "size-4" %}{% translate "Catálogo de exames" %}</a>{% endif %}
+{% if settings_tabs.references %}<a href="{% url 'med_records:settings_references' organization_id %}"{% if settings_section == "references" %} aria-current="page"{% endif %}>{% med_icon "tables" "size-4" %}{% translate "Bases de referência" %}</a>{% endif %}
 </nav>

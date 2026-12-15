@@ -480,6 +480,14 @@ The chart's results as markers by collection, for the "Exames" tab (#189).
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para ``columns`` fora de 1 a 24.
 - **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
+#### `loinc_terms(*, actor, codes) -> tuple[LoincTermInfo, ...]`
+
+The LOINC terms of the given codes, in code order; a code the loaded table lacks is left out.
+
+- **Autorização:** qualquer ator da organização com a app ativa (a tabela é pública e global).
+- **Erros:** InvalidInput para mais de 200 códigos ou código que não é texto.
+- **Efeitos:** nenhum.
+
 #### `managed_archives(*, actor) -> tuple[ArchiveInfo, ...]`
 
 Every clinical archive of the organization, for whom manages who reads them (#218, #219).
@@ -551,6 +559,14 @@ Start the draft that corrects an issued report (#361), with the reason and a cop
 - **Autorização:** alteração no arquivo do laudo, e ser o autor dele ou administrar o arquivo.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo ou com motivo longo (500); Conflict("not_issued") para rascunho; Conflict("replaced") para laudo já retificado; Conflict("correction_open") com outra retificação em rascunho.
 - **Efeitos:** cria o rascunho com ``replaces`` e um código novo. A mesma chave devolve o mesmo rascunho.
+
+#### `reference_tables(*, actor) -> tuple[ReferenceTableInfo, ...]`
+
+The reference tables that come with the installation: ICD-10, TUSS and LOINC, with release and size.
+
+- **Autorização:** qualquer ator da organização com a app ativa (as tabelas são públicas e globais).
+- **Erros:** nenhum.
+- **Efeitos:** nenhum.
 
 #### `remove_consumption(*, actor, encounter_id, consumption_id, expected_revision) -> EncounterInfo`
 
@@ -1362,6 +1378,17 @@ One marker of the table: a cell per column (``None`` without a result in that se
 | `panel_code` | `str` |
 | `panel_name` | `str` |
 
+### `LoincTermInfo`
+
+A LOINC laboratory term (#377): ``name`` is the official name shown next to the code.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `name` | `str` |
+| `long_common_name` | `str` |
+| `version` | `str` |
+
 ### `MedicationInfo`
 
 | Campo | Tipo |
@@ -1418,6 +1445,16 @@ What the records app is to a person (#218), for the menu and the entry page only
 | `may_read` | `bool` |
 | `manages` | `bool` |
 | `configured` | `bool` |
+
+### `ReferenceTableInfo`
+
+A reference table that comes with the installation (#377): ``key`` is ``icd10``, ``tuss`` or ``loinc``.
+
+| Campo | Tipo |
+|---|---|
+| `key` | `str` |
+| `version` | `str` |
+| `size` | `int` |
 
 ### `ReportFieldInfo`
 

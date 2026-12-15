@@ -11,6 +11,7 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 
    - a **CID-10** do DATASUS (`cid10_datasus.csv`, categorias e subcategorias);
    - os **exames laboratoriais da TUSS** (ANS, tabela 22, grupo 4.03, `tuss_22_laboratorio.csv`), que o pedido de exames oferece ao lado dos marcadores e imprime com o código TUSS;
+   - os **termos de laboratório do LOINC** (Regenstrief, versão 2.83, `loinc_laboratorio.csv`, #377), com o nome completo da variante pt-BR, que aparecem ao lado de todo código LOINC e validam o código do marcador próprio;
    - o **catálogo de marcadores** de referência `v1` (`lab_catalog_v1.csv`, #186), com faixas genéricas de adultos, cada uma com a fonte; o laboratório da clínica pode sobrepô-las na página "Catálogo de exames".
 
    Uma tabela já carregada fica como está: migrar de novo não muda nada. Quem mantém tabelas próprias desliga a carga com `MED_RECORDS_REFERENCE_DATA=off` no ambiente e usa os comandos, que validam o arquivo inteiro antes de gravar, numa transação, e dizem o número da linha de um erro:
@@ -18,10 +19,11 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
    ```bash
    python -m django load_icd10 cid10.csv --confirm                                     # repetir só atualiza descrições
    python -m django load_tuss tuss.csv --version 202611 --confirm                      # repetir só atualiza termos
+   python -m django load_loinc loinc.csv --version 2.83 --confirm                      # versão nova cria e atualiza, nunca apaga
    python -m django load_lab_catalog med_records/refdata/lab_catalog_v1.csv --version v1 --confirm
    ```
 
-   Sem `--confirm`, os comandos só validam. Uma TUSS mais nova se carrega por cima (os pedidos já feitos guardam o código e o termo com que foram escritos); uma correção do catálogo de marcadores é uma versão nova (`--version v2`), que cria linhas novas sem alterar as da anterior. Os arquivos são gerados a partir dos oficiais por `tools/refdata_icd10.py` e `tools/refdata_tuss.py`.
+   Sem `--confirm`, os comandos só validam. Uma TUSS mais nova se carrega por cima (os pedidos já feitos guardam o código e o termo com que foram escritos); uma correção do catálogo de marcadores é uma versão nova (`--version v2`), que cria linhas novas sem alterar as da anterior. Os arquivos são gerados a partir dos oficiais por `tools/refdata_icd10.py`, `tools/refdata_tuss.py` e `tools/refdata_loinc.py` (este com o `Loinc_<versão>.zip` oficial, baixado com a conta gratuita do loinc.org). A página **Configurações › Prontuário › Bases de referência** mostra a versão e o número de registros de cada tabela carregada, e o aviso da licença do LOINC.
 
    A busca de CID-10 usa texto completo em português e partes de palavras. Para usar o índice trigram nos trechos e tolerar erro de digitação, a extensão `pg_trgm` (o `bootstrap.sql` do núcleo a cria quando o servidor a tem) precisa existir **antes** da migração 0031 do `med_records`, que só cria o índice trigram se a encontrar. Sem ela, a busca continua funcionando, sem tolerância a erro de digitação, e o trecho no meio de uma palavra só é procurado quando a busca indexada não acha nada.
 
