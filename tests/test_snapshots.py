@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from . import snapshots
 
 
@@ -134,6 +136,23 @@ def test_a_value_that_cannot_be_copied_turns_the_snapshot_off(monkeypatch):
     assert snapshots._SNAPSHOTS[("clinic",)].values[0] is not clinic
     assert snapshots._SNAPSHOTS[("clinic", "ready")] is None
     assert dumps == [1]
+
+
+def test_the_tests_of_a_snapshot_ask_for_the_same_template(monkeypatch):
+    """The core's kit reuses the schema only for the template object it holds (#369): a snapshot is kept, never dumped again."""
+    monkeypatch.setattr(snapshots, "_SNAPSHOTS", {})
+    template = object()
+    keys = (("clinic",),)
+    first = snapshots.Plan(definitions=(object(),), keys=keys, dump=lambda: template)
+    assert first.restore_template is None, "The first test starts from the migrated schema."
+    first.record(0, SimpleNamespace(name="A"))
+
+    for _ in range(2):
+        seeded = snapshots._SNAPSHOTS[keys[0]].values
+        later = snapshots.Plan(
+            definitions=(object(),), keys=keys, dump=lambda: pytest.fail("dumped again"), seeded=seeded
+        )
+        assert later.restore_template is template
 
 
 def test_turned_off_by_the_environment(monkeypatch):
