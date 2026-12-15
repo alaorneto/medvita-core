@@ -29,7 +29,7 @@ from skeleton.web.live_search import live_search_response
 
 from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
-from .pickers import LIVE_LIMIT, ExamsField, IcdChoice, search_icd_options
+from .pickers import LIVE_LIMIT, ExamsField, IcdChoice, loinc_field, search_icd_options, search_loinc_options
 from .pickers import live_exams as live_exams_search
 from .sections import derived_rows, shown_decimal
 from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput
@@ -848,9 +848,11 @@ def _lab_new(request: HttpRequest, organization_id: UUID, kind: str) -> HttpResp
     archives, archive = _lab_archive(request)
     if not archive.writable:
         raise Http404
-    extra = (
-        {"markers": _service().lab_markers(actor=request.user, archive_id=archive.sysid)} if kind != "marker" else {}
-    )
+    if kind == "marker":
+        source = reverse("med_records:live_loinc", args=(organization_id,))
+        extra = {"loinc": loinc_field(source=source, actor=request.user)}
+    else:
+        extra = {"markers": _service().lab_markers(actor=request.user, archive_id=archive.sysid)}
     form = LAB_FORMS[kind](_posted(request), **extra)
     status = 200
     if request.method == "POST":
@@ -1843,6 +1845,12 @@ def live_exams(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> H
 def live_icd10(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The ICD-10 codes found as the person types (#378); the catalog is public, as ``search_icd10`` says."""
     return live_search_response(request, lambda term: search_icd_options(request.user, term), limit=LIVE_LIMIT)
+
+
+@clinic_page()
+def live_loinc(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The LOINC terms found as the person types the code of a marker (#377); the table is public and global."""
+    return live_search_response(request, lambda term: search_loinc_options(request.user, term), limit=LIVE_LIMIT)
 
 
 def _save_cards(request: HttpRequest, encounter_id: UUID, cards: list[dict[str, Any]], revision: int) -> int:

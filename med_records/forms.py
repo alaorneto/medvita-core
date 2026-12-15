@@ -682,9 +682,14 @@ class LabMarkerForm(PrivateForm):
     sections = (
         (
             _("Marcador"),
-            (("code", 4), ("name", 8), ("unit", 3), ("decimals", 3), ("category", 6), ("loinc", 4)),
+            (("code", 4), ("name", 8), ("unit", 3), ("decimals", 3), ("category", 6), ("loinc", 6)),
         ),
     )
+
+    def __init__(self, *args: Any, loinc: forms.Field | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if loinc is not None:  # The page's live field over the loaded LOINC table (#377, #378).
+            self.fields["loinc"] = loinc
 
 
 class LabPanelForm(PrivateForm):

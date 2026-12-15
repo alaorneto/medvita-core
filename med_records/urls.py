@@ -68,6 +68,7 @@ urlpatterns = [
     path("encounters/<uuid:encounter_id>/", views.encounter_view, name="encounter"),
     path("encounters/<uuid:encounter_id>/edit/", views.encounter_edit, name="encounter_edit"),
     path("icd10/live/", views.live_icd10, name="live_icd10"),
+    path("loinc/live/", views.live_loinc, name="live_loinc"),
     path("encounters/<uuid:encounter_id>/sign/", views.encounter_sign, name="encounter_sign"),
     path("encounters/<uuid:encounter_id>/attach/", views.encounter_attach, name="encounter_attach"),
     path("encounters/<uuid:encounter_id>/discard/", views.encounter_discard, name="encounter_discard"),

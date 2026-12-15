@@ -704,6 +704,14 @@ TUSS laboratory exams by code prefix (``40304``) or by words of the term, withou
 - **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
 - **Efeitos:** nenhum.
 
+#### `search_loinc(*, actor, query, limit=20) -> tuple[LoincTermInfo, ...]`
+
+LOINC terms by code prefix (``2345``, ``2345-7``) or by every word typed, in the code or the names.
+
+- **Autorização:** qualquer ator da organização com a app ativa (a tabela é pública e global).
+- **Erros:** InvalidInput para busca vazia ou acima de 100 caracteres, ou limite fora de 1 a 50.
+- **Efeitos:** nenhum.
+
 #### `set_lab_result(*, actor, result_set_id, marker_ref, value=None, value_text='', range_choice=None, expected_revision) -> LabResultSetInfo`
 
 Write (or rewrite) the result of one marker in the actor's draft, photographing the reference range.

@@ -4467,6 +4467,38 @@ class RecordsService(ServiceAPI):
         return tuple(LoincTermInfo(row.code, row.display_name, row.long_common_name, row.version) for row in rows)
 
     @service_method(read_only=True, since="0.15.0")
+    def search_loinc(self, *, actor: Any, query: str, limit: int = 20) -> tuple[LoincTermInfo, ...]:
+        """LOINC terms by code prefix (``2345``, ``2345-7``) or by every word typed, in the code or the names.
+
+        A word matches the official pt-BR name or the ``LONG_COMMON_NAME`` without accents nor case
+        (``glicose soro``, ``glucose``); the shorter names come first. Without the table loaded, it is empty:
+        the LOINC code of a marker is left blank.
+        Autorização: qualquer ator da organização com a app ativa (a tabela é pública e global).
+        Erros: InvalidInput para busca vazia ou acima de 100 caracteres, ou limite fora de 1 a 50.
+        Efeitos: nenhum.
+        """
+        from django.db.models.functions import Length
+
+        from .services import search_words
+
+        if not isinstance(query, str) or not query.strip() or len(query) > 100:
+            raise InvalidInput({"query": [gettext("Informe de 1 a 100 caracteres.")]})
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
+        text = query.strip()
+        rows = LoincTerm.objects.all()
+        if re.fullmatch(r"[0-9]{1,7}(-[0-9]?)?", text):
+            rows = rows.filter(code__startswith=text)
+        else:
+            words = search_words(text)
+            if not words:
+                return ()
+            for word in words:
+                rows = rows.filter(search_text__contains=word)
+        rows = rows.annotate(size=Length("search_text")).order_by("size", "code")[:limit]
+        return tuple(LoincTermInfo(row.code, row.display_name, row.long_common_name, row.version) for row in rows)
+
+    @service_method(read_only=True, since="0.15.0")
     def reference_tables(self, *, actor: Any) -> tuple[ReferenceTableInfo, ...]:
         """The reference tables that come with the installation: ICD-10, TUSS and LOINC, with release and size.
 

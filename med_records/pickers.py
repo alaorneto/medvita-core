@@ -1,18 +1,21 @@
-"""The ICD-10 and the exams searched on the server (#378): the core's live fields, checked by the records services.
+"""The ICD-10, the exams and the LOINC code searched on the server (#378): the core's live fields, checked by the
+records services.
 
-Each field is the core's ``LiveMultipleChoiceField``: the chosen ones stay inside the field, the term goes by
-``POST`` with the CSRF token to a route of this app (``live_search_response``), never in the URL nor in a log,
-and ``resolve`` asks the same service for the values sent, so a code or an exam typed by hand outside the list
+Each field is a live field of the core (``LiveMultipleChoiceField``, or ``LiveChoiceField`` for the LOINC code):
+the chosen ones stay inside the field, the term goes by ``POST`` with the CSRF token to a route of this app
+(``live_search_response``), never in the URL nor in a log, and ``resolve`` asks the same service for the values sent, so a code or an exam typed by hand outside the list
 is refused ("Escolha uma opção da lista.").
 
 - **Diagnoses** (``DiagnosesField``): the value is what the section always stored, a line per diagnosis
-  ("J45.0 Asma"), the principal first. The principal is the first chosen, or the one marked in the select
-  ``<name>_primary``, radios under the field. A diagnosis already saved keeps its line even if the catalog does not
+  ("J45.0 Asma"), the principal first. The principal is the first chosen, or the one marked in the radios
+  ``<name>_primary`` under the field. A diagnosis already saved keeps its line even if the catalog does not
   have its code (typed while it was not loaded): nothing saved is lost. Without the catalog loaded the field
   is the text of the lines, typed (``diagnoses_text_field``).
 - **Exams** (``ExamsField``): the references of the order's items, a marker of the archive's catalog
   (``<sysid>`` or ``catalog:<code>``) or a TUSS exam (``t:<code>``), offered only inside the scope of the
   clinic's rules and when not in the order yet.
+- **LOINC** (``loinc_field``, #377): the code of an archive's own marker, a term of the loaded table shown with its
+  official name, or empty.
 """
 
 from __future__ import annotations
@@ -250,3 +253,51 @@ def live_exams(find: Callable[[str], Iterable[Any]]) -> Callable[[str], Iterable
             return []
 
     return search
+
+
+# ---------------------------------------------------------------------------------------------- LOINC
+
+
+def loinc_option(term: Any) -> LiveOption:
+    """A LOINC term as an option: the official name (#377), with the code as its detail."""
+    return LiveOption(term.code, term.name, term.code)
+
+
+def search_loinc_options(actor: Any, term: str) -> Iterable[LiveOption]:
+    from .service_api import RecordsService
+
+    try:
+        found = RecordsService().search_loinc(actor=actor, query=term, limit=LIVE_LIMIT + 1)
+    except InvalidInput:
+        return ()
+    return (loinc_option(row) for row in found)
+
+
+def loinc_field(*, source: str, actor: Any) -> forms.Field:
+    """The LOINC code of an archive's own marker (#377, #378): one term of the loaded table, or empty.
+
+    The code is never shown without the official name of its term, so the field offers only terms of the
+    table, found on the server, and ``resolve`` reads the code sent back through ``loinc_terms``: a code
+    typed by hand outside the table is refused before the service refuses it again.
+    """
+    from skeleton.web.form_widgets import LiveChoiceField
+
+    from .service_api import RecordsService
+
+    def resolve(values: Sequence[str]) -> list[LiveOption]:
+        try:
+            return [loinc_option(row) for row in RecordsService().loinc_terms(actor=actor, codes=list(values))]
+        except InvalidInput:
+            return []
+
+    return LiveChoiceField(
+        source=source,
+        resolve=resolve,
+        required=False,
+        label=gettext_lazy("Código LOINC"),
+        placeholder=gettext("Nenhum"),
+        help_text=gettext_lazy(
+            "Busque pelo código ou pelo nome do termo na tabela LOINC carregada (Bases de referência). "
+            "Deixe vazio se não tiver certeza."
+        ),
+    )
