@@ -1,6 +1,6 @@
 # Dados de referência do prontuário
 
-As três tabelas desta pasta vêm com a instalação (#353): depois de cada `migrate`, o `med_records` carrega a que ainda não está no banco, pelos mesmos comandos que um operador usaria (`load_icd10`, `load_tuss`, `load_lab_catalog`). Uma tabela já carregada fica como está. Para manter tabelas próprias, defina `MED_RECORDS_REFERENCE_DATA=off` no ambiente ([guia de implantação](../../docs/deployment-guide.md)).
+As tabelas desta pasta vêm com a instalação (#353, #377): depois de cada `migrate`, o `med_records` carrega a que ainda não está no banco, pelos mesmos comandos que um operador usaria (`load_icd10`, `load_tuss`, `load_loinc`, `load_lab_catalog`). Uma tabela já carregada fica como está. Para manter tabelas próprias, defina `MED_RECORDS_REFERENCE_DATA=off` no ambiente ([guia de implantação](../../docs/deployment-guide.md)).
 
 ## `cid10_datasus.csv`: CID-10 do DATASUS
 
@@ -16,6 +16,16 @@ As três tabelas desta pasta vêm com a instalação (#353): depois de cada `mig
 - **Licença:** terminologia pública da ANS, de uso obrigatório na troca de informações da saúde suplementar (Resolução Normativa do Padrão TISS).
 - **Uso:** o pedido de exames oferece estes exames ao lado dos marcadores do catálogo; o item leva o código e o termo ("… (TUSS 40304361)"). O resultado continua lançado por marcador.
 
+
+## `loinc_laboratorio.csv`: termos de laboratório do LOINC, versão `2.83` (#377)
+
+This material contains content from LOINC (http://loinc.org). LOINC is copyright © Regenstrief Institute, Inc. and the Logical Observation Identifiers Names and Codes (LOINC) Committee and is available at no cost under the license at http://loinc.org/license. LOINC® is a registered United States trademark of Regenstrief Institute, Inc.
+
+- **Origem:** Regenstrief Institute, pacote completo `Loinc_2.83.zip` (download com login em loinc.org), tabela `LoincTable/Loinc.csv` e variante linguística do português do Brasil `AccessoryFiles/LinguisticVariants/ptBR11LinguisticVariant.csv`, produzida pelo HL7 Brazil Institute. Arquivo recebido em 2026-12-15: 92.815.327 bytes, SHA-256 `077a0718e87d8309ffe3a673f75b836a8e783dc36a646413ef97c71c12eab27e`.
+- **Conversão:** `py -3 -I tools/refdata_loinc.py <Loinc_2.83.zip>` guarda os termos de laboratório (`CLASSTYPE=1`) ativos (`STATUS=ACTIVE`) cujas cinco partes obrigatórias existem em pt-BR, mais todo código citado em `lab_catalog_v1.csv`: 38.898 termos. Para cada um, da tabela: código, `LONG_COMMON_NAME`, `SHORTNAME` e `CLASS`; da variante: as seis partes (`COMPONENT`, `PROPERTY`, `TIME_ASPCT`, `SYSTEM`, `SCALE_TYP`, `METHOD_TYP`). Os campos são copiados sem alteração (o CSV põe entre aspas o que tem `;` ou quebra de linha). Ficam de fora os termos com aviso de terceiros (`EXTERNAL_COPYRIGHT_NOTICE`, 10 na 2.83), para que só o aviso do LOINC valha.
+- **Nome exibido:** o nome completamente especificado da variante pt-BR, as partes separadas por `:` (`Glicose:MCnc:Pt:Sor/Plas:Qn`), um dos nomes oficiais que a licença aceita "from the LOINC Table, LOINC Table Core, or the LOINC Linguistic Variants File". A variante 2.83 não traz nome longo em português, e nenhum nome é traduzido aqui: a seção 12 da licença exige aviso prévio à Regenstrief para traduzir. Sem as partes em pt-BR, o nome exibido é o `LONG_COMMON_NAME`. Um código LOINC só aparece na interface junto do nome.
+- **Licença:** [LOINC License](https://loinc.org/license), versão 5.8 (`LoincLicense_5.8.txt` do pacote): uso, cópia e distribuição gratuitos, inclusive comerciais, com o aviso acima, que também está em [`LOINC_short_license.txt`](LOINC_short_license.txt) e na página **Configurações › Prontuário › Bases de referência**.
+- **Carga:** `load_loinc` com `--version 2.83`; uma versão nova acrescenta os termos novos e atualiza os que mudaram, e nunca apaga um termo.
 
 ## `lab_catalog_v1.csv`: catálogo de exames de referência, versão `v1` (#186)
 

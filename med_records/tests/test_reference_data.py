@@ -16,6 +16,12 @@ from .test_lab_orders import client_for, current, draft, issue, url
 HEMOGRAMA = "40304361"
 
 
+@pytest.fixture(autouse=True)
+def without_loinc(tmp_path, monkeypatch):
+    """LOINC has its own tests (test_loinc.py): its full load takes some 20 s, so these leave it out."""
+    monkeypatch.setattr(reference_data, "LOINC_FILE", tmp_path / "absent.csv")
+
+
 def test_the_shipped_tuss_file_is_valid_and_only_laboratory():
     rows = reference_data.read_tuss(reference_data.TUSS_FILE)
     codes = [code for code, _term in rows]

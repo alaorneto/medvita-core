@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -78,6 +79,7 @@ from .models import (
     LabResult,
     LabResultSet,
     LabSex,
+    LoincTerm,
     Medication,
     PatientChart,
 )
@@ -128,6 +130,8 @@ __all__ = [
     "DraftInfo",
     "EncounterLine",
     "LabExamInfo",
+    "LoincTermInfo",
+    "ReferenceTableInfo",
     "LabMarkerInfo",
     "LabRangeInfo",
     "LabPanelInfo",
@@ -548,6 +552,33 @@ class Icd10Info:
     code: str
     description: str
     is_category: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LoincTermInfo:
+    """A LOINC laboratory term (#377): ``name`` is the official name shown next to the code.
+
+    ``name`` is the Brazilian Portuguese fully-specified name of the linguistic variant (its parts joined by
+    ``:``), or ``long_common_name`` when the variant lacks the term; ``version`` is the LOINC release.
+    """
+
+    code: str
+    name: str
+    long_common_name: str
+    version: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceTableInfo:
+    """A reference table that comes with the installation (#377): ``key`` is ``icd10``, ``tuss`` or ``loinc``.
+
+    ``size`` is how many rows are loaded (0 when the table was not loaded) and ``version`` the release of
+    the loaded rows, ``""`` when empty.
+    """
+
+    key: str
+    version: str
+    size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -1996,6 +2027,11 @@ def _clean_lab_marker(values: dict[str, Any]) -> dict[str, Any]:
     _lab_text(errors, values, "loinc", 10, required=False)
     if "loinc" not in errors and values.get("loinc") and not LOINC.fullmatch(values["loinc"]):
         errors["loinc"] = [gettext("Código LOINC inválido; deixe vazio se não tiver certeza.")]
+    elif "loinc" not in errors and values.get("loinc") and not LoincTerm.objects.filter(code=values["loinc"]).exists():
+        # A code is only shown with its official name (#377): one the loaded table does not have is refused.
+        errors["loinc"] = [
+            gettext("Código LOINC que não está na tabela LOINC carregada; deixe vazio se não tiver certeza.")
+        ]
     if "category" in values and values["category"] not in LabCategory.values:
         errors["category"] = [gettext("Escolha uma das opções.")]
     if "decimals" in values and (type(values["decimals"]) is not int or not 0 <= values["decimals"] <= MAX_DECIMALS):
@@ -4375,6 +4411,48 @@ class RecordsService(ServiceAPI):
                 rows = rows.filter(search_text__contains=word)
         rows = rows.annotate(size=Length("term")).order_by("size", "code")[:limit]
         return tuple(_lab_exam_info(row) for row in rows)
+
+    # ------------------------------------------------------------------ LOINC and the reference tables (#377)
+
+    @service_method(read_only=True, since="0.15.0")
+    def loinc_terms(self, *, actor: Any, codes: Iterable[str]) -> tuple[LoincTermInfo, ...]:
+        """The LOINC terms of the given codes, in code order; a code the loaded table lacks is left out.
+
+        A LOINC code is shown only with the official name of its term (``LoincTermInfo.name``): a page asks
+        for the names of the codes it shows, in one read, and leaves out a code without a term.
+        Autorização: qualquer ator da organização com a app ativa (a tabela é pública e global).
+        Erros: InvalidInput para mais de 200 códigos ou código que não é texto.
+        Efeitos: nenhum.
+        """
+        wanted = list(codes)
+        if len(wanted) > 200 or not all(isinstance(code, str) for code in wanted):
+            raise InvalidInput({"codes": [gettext("Informe até 200 códigos.")]})
+        rows = LoincTerm.objects.filter(code__in=set(wanted)).order_by("code")
+        return tuple(LoincTermInfo(row.code, row.display_name, row.long_common_name, row.version) for row in rows)
+
+    @service_method(read_only=True, since="0.15.0")
+    def reference_tables(self, *, actor: Any) -> tuple[ReferenceTableInfo, ...]:
+        """The reference tables that come with the installation: ICD-10, TUSS and LOINC, with release and size.
+
+        The release is the newest of the loaded rows (ICD-10 has one, the DATASUS 2008 edition); size 0 means
+        the table was not loaded (``MED_RECORDS_REFERENCE_DATA=off`` and no load by hand).
+        Autorização: qualquer ator da organização com a app ativa (as tabelas são públicas e globais).
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        from .models import Icd10Code
+        from .reference_data import ICD10_VERSION
+
+        def newest(model: Any) -> str:
+            releases = model.objects.values_list("version", flat=True).distinct()
+            return max(releases, key=lambda text: tuple(int(piece) for piece in text.split(".")), default="")
+
+        icd10 = Icd10Code.objects.count()
+        return (
+            ReferenceTableInfo("icd10", ICD10_VERSION if icd10 else "", icd10),
+            ReferenceTableInfo("tuss", newest(LabExam), LabExam.objects.count()),
+            ReferenceTableInfo("loinc", newest(LoincTerm), LoincTerm.objects.count()),
+        )
 
     # ------------------------------------------------------------------ lab catalog (#186)
 
