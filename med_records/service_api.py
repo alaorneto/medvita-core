@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -4378,6 +4378,42 @@ class RecordsService(ServiceAPI):
             raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
         rows = search_icd10_codes(query, limit)
         return tuple(Icd10Info(row.code, row.description, row.is_category) for row in rows)
+
+    @service_method(read_only=True, since="0.15.0")
+    def icd10_codes(self, *, actor: Any, codes: Sequence[str]) -> tuple[Icd10Info, ...]:
+        """The ICD-10 rows of exactly these codes, in the order asked; a code not in the catalog is left out.
+
+        O que confere uma escolha feita na busca (#378): o código enviado precisa existir no catálogo.
+        Caixa e espaços não contam; códigos repetidos vêm uma vez.
+        Autorização: qualquer ator da organização com a app ativa (o catálogo é público e global).
+        Erros: InvalidInput para mais de 50 códigos.
+        Efeitos: nenhum.
+        """
+        from .models import Icd10Code
+
+        if isinstance(codes, str) or len(codes) > 50:
+            raise InvalidInput({"codes": [gettext("Envie até 50 códigos.")]})
+        wanted = list(dict.fromkeys(str(code).strip().upper() for code in codes if str(code).strip()))
+        if not wanted:
+            return ()
+        rows = {row.code: row for row in Icd10Code.objects.filter(code__in=wanted)}
+        return tuple(
+            Icd10Info(rows[code].code, rows[code].description, rows[code].is_category)
+            for code in wanted
+            if code in rows
+        )
+
+    @service_method(read_only=True, since="0.15.0")
+    def icd10_loaded(self, *, actor: Any) -> bool:
+        """Whether the ICD-10 catalog is loaded: without it, a diagnosis is typed as code and description (#378).
+
+        Autorização: qualquer ator da organização com a app ativa (o catálogo é público e global).
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        from .models import Icd10Code
+
+        return Icd10Code.objects.exists()
 
     # ------------------------------------------------------------------ TUSS laboratory exams (#353)
 

@@ -315,19 +315,19 @@ def test_a_refused_payment_keeps_what_was_typed(ready):
     assert "error-summary" in html
 
 
-def test_the_patient_search_goes_by_post_and_never_into_the_address(ready):
-    """#147: a name or a CPF is never in the URL; a ``q`` in the address searches nothing."""
+def test_the_patient_is_searched_on_the_patients_route_and_never_in_the_address(ready):
+    """#147, #378: the term goes by POST to the patients app's route; the page carries only the sysid."""
     new_patient(ready, full_name="Maria Caixa Busca")
     client = client_for(ready.a.finance)
-    found = assert_safe(client.post(url(ready, "charge_new"), {"form": "search", "q": "Caixa Busca"}))
-    assert "Maria Caixa Busca" in found and not re.search(r'href="[^"]*q=', found)
-    assert "Maria Caixa Busca" not in assert_safe(client.get(url(ready, "charge_new"), {"q": "Caixa Busca"}))
-    # The search creates no charge.
+    html = assert_safe(client.get(url(ready, "charge_new"), {"q": "Caixa Busca"}))
+    live = reverse("med_patients:live-patients", args=(ready.org_a.pk,))
+    assert f'data-combobox-source="{live}"' in html and 'name="patient"' in html
+    assert "Maria Caixa Busca" not in html and 'value="Caixa Busca"' not in html
+    # The route answers whoever opens the new charge.
+    found = client.post(live, {"q": "Caixa Busca"})
+    assert found.status_code == 200 and "Maria Caixa Busca" in found.content.decode()
     with ready.as_user(ready.a.finance) as actor:
         assert FinanceService().charges(actor=actor, page_size=5).items == ()
-    strict = Client(enforce_csrf_checks=True)
-    strict.force_login(ready.a.finance)
-    assert strict.post(url(ready, "charge_new"), {"form": "search", "q": "Maria"}).status_code == 403
 
 
 def test_a_charge_with_the_desk_closed_offers_to_open_it_and_comes_back(ready):

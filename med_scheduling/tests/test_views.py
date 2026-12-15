@@ -404,18 +404,20 @@ def test_start_and_complete_through_the_pages(ready, monkeypatch):
 
 def test_waitlist_add_and_book_from_it_through_the_pages(ready):
     client = client_for(ready.a.reception)
-    # #130, #238: the inclusion has its own page; the patient is found by the search and chosen.
+    # #130, #238, #378: the inclusion has its own page; the patient is its first field, searched on the
+    # patients app's route as the person types.
     assert url(ready, "waitlist-new") in assert_safe(client.get(url(ready, "waitlist")))
-    found = assert_safe(client.post(url(ready, "waitlist-new"), {"form": "search", "q": "Maria"}))
-    assert f'href="?patient={ready.patient.sysid}"' in found and 'name="patient_code"' not in found
+    empty = assert_safe(client.get(url(ready, "waitlist-new")))
+    live = reverse("med_patients:live-patients", args=(ready.org_a.pk,))
+    assert f'data-combobox-source="{live}"' in empty and "Maria Paciente Secreta" not in empty
     chosen = assert_safe(client.get(url(ready, "waitlist-new"), {"patient": ready.patient.sysid}))
-    assert f'name="patient" value="{ready.patient.sysid}"' in chosen and "Maria Paciente Secreta" in chosen
+    assert re.search(rf'<option value="{ready.patient.sysid}" selected[^>]*>Maria Paciente Secreta', chosen)
     nobody = client.post(
         url(ready, "waitlist-new"),
         {"appointment_type": ready.kind.sysid, "preferred_period": "any", "earliest_date": ready.monday.isoformat()}
         | {"priority": "high", "idempotency_key": "page-nobody"},
     )
-    assert nobody.status_code == 400 and "Busque e escolha o paciente." in nobody.content.decode()
+    assert nobody.status_code == 400 and "Este campo é obrigatório." in nobody.content.decode()
     response = client.post(
         url(ready, "waitlist-new"),
         {

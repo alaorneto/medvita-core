@@ -1,6 +1,8 @@
 """The reference tables that come with the installation (#353): TUSS laboratory exams, ICD-10, marker catalog."""
 
+import json
 from pathlib import Path
+from unittest.mock import ANY
 
 import pytest
 from django.core.management import CommandError, call_command
@@ -114,8 +116,10 @@ def test_a_tuss_exam_is_ordered_and_printed_with_its_code(loaded):
 
 def test_the_exam_search_of_the_editor_offers_tuss(loaded):
     chart = open_chart(loaded, new_patient(loaded))
-    found = client_for(loaded.a.doctor).post(url(loaded, "lab_marker_search", chart.sysid), {"q": "hemograma"})
-    assert f'value="t:{HEMOGRAMA}"' in found.content.decode()
+    found = client_for(loaded.a.doctor).post(url(loaded, "live_exams", chart.sysid), {"q": "hemograma"})
+    assert {"value": f"t:{HEMOGRAMA}", "label": ANY, "detail": f"TUSS {HEMOGRAMA}"} in json.loads(found.content)[
+        "results"
+    ]
 
 
 def test_the_refdata_readme_names_origin_and_version():

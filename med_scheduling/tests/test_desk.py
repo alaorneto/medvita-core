@@ -1,7 +1,7 @@
 """The desk flows (#129, #130, #131): the reception board, booking and rescheduling, and the appointment page."""
 
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -315,49 +315,31 @@ def test_the_desk_says_whether_the_professional_was_told_of_the_arrival(ready, a
 # ------------------------------------------------------------------------ booking (#130)
 
 
-def test_the_booking_search_goes_by_post_books_nobody_and_ignores_q_in_the_address(ready):
-    """#147: the term never lands in the URL; a search with every booking field binds no booking."""
-    client = client_for(ready.a.reception)
-    fields = {
-        "schedule": ready.schedule.sysid,
-        "day": ready.monday.isoformat(),
-        "slot": at(ready, 10).isoformat(),
-        "patient": ready.patient.sysid,
-        "appointment_type": ready.kind.sysid,
-        "idempotency_key": "search-is-not-booking",
-    }
-    response = client.post(url(ready, "book"), {**fields, "form": "search", "q": "Maria"})
-    assert response.status_code == 200
-    html = without_icons(response.content.decode())
-    assert not re.search(r'href="[^"]*q=', html)
-    with ready.as_user(ready.a.reception) as actor:
-        assert SchedulingService().appointments(actor=actor, patient_id=ready.patient.sysid).items == ()
-    ignored = page(client, url(ready, "book"), q="Maria")
-    assert 'value="Maria"' not in ignored and "Pacientes encontrados" not in ignored
-    strict = Client(enforce_csrf_checks=True)
-    strict.force_login(ready.a.reception)
-    assert strict.post(url(ready, "book"), {"form": "search", "q": "Maria"}).status_code == 403
-
-
-def test_the_search_tells_namesakes_apart_and_offers_to_register(ready):
-    from .helpers import new_patient
-
-    new_patient(ready, full_name="Maria Paciente Secreta", birth_date=date(1980, 5, 17))
+def test_the_booking_patient_is_searched_on_the_patients_route_and_chosen_by_sysid(ready):
+    """#147, #378: the term goes by POST to the patients app's route; the page only carries the sysid."""
     client = client_for(ready.a.reception)
     query = {"schedule": ready.schedule.sysid, "day": ready.monday.isoformat(), "slot": at(ready, 10).isoformat()}
-    # The search goes by POST with what the page carried (#147).
-    response = client.post(url(ready, "book"), {**query, "form": "search", "q": "Maria"})
-    assert response.status_code == 200
-    html = without_icons(response.content.decode())
-    rows = re.findall(r"<tr><td data-label=\"Paciente\">.*?</tr>", html, re.S)
-    assert len(rows) == 2 and any('datetime="1980-05-17"' in row for row in rows)
-    # Birth date and code tell namesakes apart; the summary carries no contact, so no phone column (#130).
-    assert all('data-label="Nascimento"' in row and 'data-label="Telefone"' not in row for row in rows)
+    html = without_icons(page(client, url(ready, "book"), **query, q="Maria"))
+    live = reverse("med_patients:live-patients", args=(ready.org_a.pk,))
+    pick = re.search(r'<form method="get"[^>]*aria-label="Escolher paciente">(.*?)</form>', html, re.S).group(1)
+    assert f'data-combobox-source="{live}"' in pick and 'name="patient"' in pick
+    # What the page carried goes back with the choice; a ``q`` in the address is ignored.
+    for name, value in query.items():
+        assert f'name="{name}" value="{value}"' in pick
+    assert "Maria" not in html and 'value="Maria"' not in html
+    with ready.as_user(ready.a.reception) as actor:
+        assert SchedulingService().appointments(actor=actor, patient_id=ready.patient.sysid).items == ()
+
+
+def test_the_booking_without_a_patient_offers_to_register(ready):
+    client = client_for(ready.a.reception)
+    query = {"schedule": ready.schedule.sysid, "day": ready.monday.isoformat(), "slot": at(ready, 10).isoformat()}
+    html = without_icons(page(client, url(ready, "book"), **query))
     link = re.search(r'href="([^"]*/apps/med_patients/new/\?next=[^"]+)"', html).group(1).replace("&amp;", "&")
     (back,) = parse_qs(urlsplit(link).query)["next"]
     assert back.startswith(url(ready, "book") + "?")
     assert parse_qs(urlsplit(back).query) == {key: [str(value)] for key, value in query.items()}
-    assert "Maria" not in link  # Nothing of the search, nor of the patient, goes in the address.
+    assert "Maria" not in link  # Nothing of the patient goes in the address.
     # The patients app sends the person back with the patient created: the booking opens on it.
     back_page = page(client, back + f"&patient={ready.patient.sysid}")
     assert re.search(r'name="slot" value="[^"]+" checked', back_page)

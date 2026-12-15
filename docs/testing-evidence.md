@@ -416,3 +416,15 @@ Não rodou: a medição na máquina Windows do Nutri e o teste de orçamento do 
 - `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o índice reassinado sem a suíte no formato 2 (roda no CI do PR); as telas no navegador.
+
+## Buscas do núcleo (2026-12-15, #378)
+
+**Local.** Linux (contêiner da sessão), CPython 3.13, núcleo v0.29.0 instalado das rodas anexadas à release (`django_skeleton-0.29.0` e `skeleton_protocol-0.20.0`), PostgreSQL 16 local, variáveis do `tools/devenv.py`; branch do epic #379 sobre `39a13e8`.
+
+- `python tools/system_checks.py` → 0 mensagens.
+- `python -m pytest -q -n 6 --dist loadfile --deselect tests/test_page_budget.py` → 2380 passed, 1306 subtests, uma falha (15 min): `tests/test_patient_summary.py::test_the_patient_opens_on_the_summary_with_the_panels_of_each_role` espera "Vence em 10 dias" e a página mostra 9. O filtro `patient_days_left` conta a partir de `timezone.localdate()` (o fuso ativo na renderização, UTC) e o teste a partir do dia da clínica (São Paulo); entre 21h e meia-noite de São Paulo os dois dias diferem. A falha depende da hora da execução, não desta mudança, e fica para issue própria.
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 passed, 233 páginas; nenhuma mediana acima de 240 ms.
+- `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos. `python tools/service_reference.py --check` → em dia.
+- Navegador (Chromium pelo Playwright, claro e escuro), sem erro no console: no editor do atendimento, a busca do CID-10 lista códigos do catálogo, escolhe J45.0 e J45.1 pelo teclado, o principal marcado (J45.1) é salvo primeiro e continua marcado quando outro é removido; a busca de exames acha o TSH e o exame entra no pedido ao salvar; na marcação, "mari" acha a paciente pelo nome e "Continuar" abre a marcação com ela escolhida.
+
+Não rodou: o `suite-doctor` e o ensaio de publicação, que rodam no CI do PR.

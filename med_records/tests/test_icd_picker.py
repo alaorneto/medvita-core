@@ -1,6 +1,7 @@
-"""The ICD-10 inside the diagnoses card (#352): several codes at once, the principal marked, the term never in a URL."""
+"""The ICD-10 of the diagnoses (#352, #378): the core's live field, the principal marked, codes only from the catalog."""
 
 import json
+import logging
 import re
 
 import pytest
@@ -8,7 +9,7 @@ from django.core.management import call_command
 from django.test import Client
 from django.urls import reverse
 
-from ..forms import DiagnosesInput, diagnosis_lines
+from ..pickers import DiagnosesSelect, diagnosis_lines
 from ..service_api import RecordsService
 from .helpers import new_patient, open_chart, prepare, save, start
 
@@ -17,19 +18,28 @@ ASSESSMENT = "med_records.assessment"
 
 
 @pytest.fixture
-def ready(clinic, tmp_path):
-    sample = tmp_path / "cid10.csv"
-    sample.write_text(ICD_SAMPLE, encoding="utf-8")
-    call_command("load_icd10", str(sample), "--confirm")
+def bare(clinic):
     return prepare(clinic)
 
 
 @pytest.fixture
-def draft(ready):
-    chart = open_chart(ready, new_patient(ready))
-    encounter = start(ready, chart)
-    save(ready, encounter, "med_records.free_text", text="queixa inicial")
+def ready(bare, tmp_path):
+    sample = tmp_path / "cid10.csv"
+    sample.write_text(ICD_SAMPLE, encoding="utf-8")
+    call_command("load_icd10", str(sample), "--confirm")
+    return bare
+
+
+def new_draft(clinic):
+    chart = open_chart(clinic, new_patient(clinic))
+    encounter = start(clinic, chart)
+    save(clinic, encounter, "med_records.free_text", text="queixa inicial")
     return encounter.header.sysid
+
+
+@pytest.fixture
+def draft(ready):
+    return new_draft(ready)
 
 
 def client_for(user):
@@ -42,15 +52,20 @@ def edit_url(ready, encounter_id):
     return reverse("med_records:encounter_edit", args=(ready.org_a.pk, encounter_id))
 
 
+def live(ready, organization=None):
+    return reverse("med_records:live_icd10", args=((organization or ready.org_a).pk,))
+
+
 def current(ready, encounter_id):
     with ready.as_user(ready.a.doctor) as actor:
         return RecordsService().encounter(actor=actor, encounter_id=encounter_id)
 
 
 def posted(ready, encounter_id, action, **fields):
-    """The stored free text (card 0) and a new assessment (card 1), as the editor posts them."""
+    """The stored free text (card 0) and the assessment (card 1), as the editor posts them."""
     info = current(ready, encounter_id)
-    (stored, *rest) = info.sections
+    stored = next(section for section in info.sections if section.section_type == "med_records.free_text")
+    rest = [section for section in info.sections if section is not stored]
     data = {
         "action": action,
         "revision": info.header.revision,
@@ -72,108 +87,109 @@ def stored_diagnoses(ready, encounter_id):
     return json.loads(section.data_json)["diagnoses"]
 
 
-def test_the_widget_sends_a_line_per_row_with_the_principal_first():
-    widget = DiagnosesInput()
-    data = {"d": ["J45.0 Asma alérgica", "J45.1 Asma não-alérgica", "J45.0 repetido"], "d_primary": "J45.1"}
+class Post(dict):
+    def getlist(self, key):
+        value = self.get(key, [])
+        return value if isinstance(value, list) else [value]
 
-    class Post(dict):
-        def getlist(self, key):
-            value = self.get(key, [])
-            return value if isinstance(value, list) else [value]
 
-    assert widget.value_from_datadict(Post(data), None, "d") == "J45.1 Asma não-alérgica\nJ45.0 Asma alérgica"
-    typed = Post({"d": [], "d_typed": "a00 Cólera"})
-    assert widget.value_from_datadict(typed, None, "d") == "A00 Cólera"
+def test_the_widget_sends_the_codes_in_order_with_the_principal_first():
+    widget = DiagnosesSelect()
+    data = Post({"d": ["J45.0", "j45.1", "J45.0"], "d_primary": "J45.1"})
+    assert widget.value_from_datadict(data, None, "d") == ["J45.1", "J45.0"]
+    assert widget.value_from_datadict(Post({"d": ["J45.0", "J45.1"], "d_primary": "X99"}), None, "d") == [
+        "J45.0",
+        "J45.1",
+    ]
     assert diagnosis_lines("J45 Asma\n\n j45 outra") == [("J45", "Asma")]
 
 
-def test_the_search_button_answers_on_the_card_and_saves_first(ready, draft):
+def test_the_route_answers_only_post_and_never_logs_the_term(ready, caplog):
     client = client_for(ready.a.doctor)
-    response = client.post(
-        edit_url(ready, draft),
-        posted(ready, draft, "icd_search:s1-diagnoses", **{"s1-diagnoses_search": "asma", "s1-diagnoses_typed": ""}),
-    )
-    assert response.status_code == 200
-    html = response.content.decode()
-    assert 'name="s1-diagnoses_pick" value="J45.0"' in html and 'name="s1-diagnoses_pick" value="J45.1"' in html
-    assert 'value="asma"' in html  # The term stays in its field, sent by POST.
+    assert client.get(live(ready), {"q": "asma"}).status_code == 405
+    with caplog.at_level(logging.DEBUG):
+        response = client.post(live(ready), {"q": "alérgica"})
+    assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+    results = json.loads(response.content)["results"]
+    assert {"value": "J45.0", "label": "Asma predominantemente alérgica", "detail": "J45.0"} in results
+    assert "alérgica" not in caplog.text and "al%C3%A9rgica" not in caplog.text
+    strict = Client(enforce_csrf_checks=True)
+    strict.force_login(ready.a.doctor)
+    assert strict.post(live(ready), {"q": "asma"}).status_code == 403
+    assert client_for(ready.b.doctor).post(live(ready), {"q": "asma"}).status_code in (403, 404)
 
 
-def test_several_ticked_codes_are_added_at_once_with_the_catalog_description(ready, draft):
-    client = client_for(ready.a.doctor)
-    response = client.post(
-        edit_url(ready, draft),
-        posted(
-            ready,
-            draft,
-            "icd_add:s1-diagnoses",
-            **{"s1-diagnoses_search": "asma", "s1-diagnoses_pick": ["J45.0", "J45.1"]},
-        ),
+def test_the_editor_draws_the_live_field_and_the_principal(ready, draft):
+    html = client_for(ready.a.doctor).get(edit_url(ready, draft) + f"?add={ASSESSMENT}").content.decode()
+    assert re.search(rf'<select name="s1-diagnoses"[^>]*multiple[^>]*data-combobox-source="{live(ready)}"', html) or (
+        f'data-combobox-source="{live(ready)}"' in html and 'name="s1-diagnoses"' in html
     )
-    assert response.status_code == 200
+    assert re.search(r'<fieldset class="[^"]*diagnoses-primary" id="id_s1-diagnoses_primary" hidden>', html)
+    assert "Diagnóstico principal" in html
+    assert "data-picker" not in html and "_search" not in re.sub(r"<script.*?</script>", "", html, flags=re.S)
+
+
+def test_several_codes_are_saved_with_the_catalog_description_and_the_principal(ready, draft):
+    client = client_for(ready.a.doctor)
+    response = client.post(edit_url(ready, draft), posted(ready, draft, "save", **{"s1-diagnoses": ["J45.0", "J45.1"]}))
+    assert response.status_code == 302
     assert stored_diagnoses(ready, draft) == [
         {"code": "J45.0", "description": "Asma predominantemente alérgica", "primary": True},
         {"code": "J45.1", "description": "Asma não-alérgica", "primary": False},
     ]
-    html = response.content.decode()
-    assert 'value="J45.0" checked' in html  # The results again, the chosen ones ticked.
-    # After the save the editor draws the stored sections in their order: the assessment may be another card.
-    assert re.search(r'name="s\d-diagnoses_primary" value="J45\.0" checked', html)
-
-
-def test_the_principal_and_a_removal_are_saved(ready, draft):
-    client = client_for(ready.a.doctor)
-    lines = {"s1-diagnoses": ["J45.0 Asma predominantemente alérgica", "J45.1 Asma não-alérgica"]}
-    client.post(edit_url(ready, draft), posted(ready, draft, "save", **lines, **{"s1-diagnoses_primary": "J45.1"}))
-    assert [row["code"] for row in stored_diagnoses(ready, draft) if row["primary"]] == ["J45.1"]
     client.post(
         edit_url(ready, draft),
-        posted(ready, draft, "icd_remove:s1-diagnoses:J45.1", **lines, **{"s1-diagnoses_primary": "J45.1"}),
+        posted(ready, draft, "save", **{"s1-diagnoses": ["J45.0", "J45.1"], "s1-diagnoses_primary": "J45.1"}),
     )
+    assert [row["code"] for row in stored_diagnoses(ready, draft)] == ["J45.1", "J45.0"]
+    html = client.get(edit_url(ready, draft)).content.decode()
+    assert re.search(r'<option value="J45\.1" selected[^>]*>Asma não-alérgica</option>', html)
+    assert re.search(r'name="s\d-diagnoses_primary" value="J45\.1" id="[^"]+" checked>', html)
+    # Taking one out leaves the other as the principal.
+    client.post(edit_url(ready, draft), posted(ready, draft, "save", **{"s1-diagnoses": ["J45.0"]}))
     assert stored_diagnoses(ready, draft) == [
         {"code": "J45.0", "description": "Asma predominantemente alérgica", "primary": True}
     ]
 
 
-def test_a_typed_diagnosis_is_checked_like_any_other(ready, draft):
+def test_a_code_typed_outside_the_catalog_is_refused(ready, draft):
     response = client_for(ready.a.doctor).post(
-        edit_url(ready, draft), posted(ready, draft, "save", **{"s1-diagnoses_typed": "45 sem letra"})
+        edit_url(ready, draft), posted(ready, draft, "save", **{"s1-diagnoses": ["J45.0", "Z99.9"]})
     )
-    assert response.status_code == 400 and "Confira o código da linha 1" in response.content.decode()
+    assert response.status_code == 400 and "Escolha uma opção da lista." in response.content.decode()
+    assert all(section.section_type != ASSESSMENT for section in current(ready, draft).sections)
 
 
-def test_an_action_on_a_field_that_is_not_there_is_refused(ready, draft):
-    response = client_for(ready.a.doctor).post(edit_url(ready, draft), posted(ready, draft, "icd_add:s9-diagnoses"))
-    assert response.status_code == 404
+def test_a_diagnosis_saved_before_the_catalog_is_kept(bare, tmp_path):
+    draft = new_draft(bare)
+    typed = [{"code": "A00", "description": "Cólera", "primary": True}]
+    save(bare, current(bare, draft), ASSESSMENT, (("diagnoses", typed),))
+    sample = tmp_path / "cid10.csv"
+    sample.write_text(ICD_SAMPLE, encoding="utf-8")
+    call_command("load_icd10", str(sample), "--confirm")
+    client = client_for(bare.a.doctor)
+    html = client.get(edit_url(bare, draft)).content.decode()
+    assert re.search(r'<option value="A00" selected[^>]*>Cólera</option>', html)
+    response = client.post(edit_url(bare, draft), posted(bare, draft, "save", **{"s1-diagnoses": ["A00", "J45"]}))
+    assert response.status_code == 302
+    assert stored_diagnoses(bare, draft) == [
+        {"code": "A00", "description": "Cólera", "primary": True},
+        {"code": "J45", "description": "Asma", "primary": False},
+    ]
 
 
-def test_the_search_route_answers_boxes_by_post_only(ready):
-    url = reverse("med_records:icd_search", args=(ready.org_a.pk,))
-    client = client_for(ready.a.doctor)
-    assert client.get(url, {"q": "asma", "field": "s1-diagnoses"}).status_code == 405
-    response = client.post(url, {"q": "asma", "field": "s1-diagnoses", "chosen": ["J45.1"]})
-    html = response.content.decode()
-    assert response.status_code == 200 and "<html" not in html
+def test_without_the_catalog_the_lines_are_typed_and_checked(bare):
+    draft = new_draft(bare)
+    client = client_for(bare.a.doctor)
+    html = client.get(edit_url(bare, draft) + f"?add={ASSESSMENT}").content.decode()
     assert (
-        'name="s1-diagnoses_pick" value="J45.1"' in html
-        and 'data-code="J45.1" data-description="Asma não-alérgica" checked' in html
+        re.search(r'<textarea name="s1-diagnoses"', html)
+        and "data-combobox-source" not in html.split("s1-diagnoses")[1][:300]
     )
-    assert (
-        'value="J45.0" data-picker-option data-code="J45.0" data-description="Asma predominantemente alérgica">' in html
+    wrong = client.post(edit_url(bare, draft), posted(bare, draft, "save", **{"s1-diagnoses": "45 sem letra"}))
+    assert wrong.status_code == 400 and "Confira o código da linha 1" in wrong.content.decode()
+    right = client.post(
+        edit_url(bare, draft), posted(bare, draft, "save", **{"s1-diagnoses": "a00 Cólera\nI10 Hipertensão"})
     )
-    assert client.post(url, {"q": "asma", "field": "<script>"}).status_code == 404
-    nothing = client.post(url, {"q": "zzzz", "field": "s1-diagnoses"}).content.decode()
-    assert "Nenhum código encontrado" in nothing
-    other_clinic = client_for(ready.b.doctor).post(
-        reverse("med_records:icd_search", args=(ready.org_a.pk,)), {"q": "asma", "field": "s1-diagnoses"}
-    )
-    assert other_clinic.status_code in (403, 404)
-
-
-def test_the_editor_draws_the_picker_with_its_route(ready, draft):
-    html = client_for(ready.a.doctor).get(edit_url(ready, draft) + f"?add={ASSESSMENT}").content.decode()
-    route = reverse("med_records:icd_search", args=(ready.org_a.pk,))
-    assert f'data-picker-url="{route}"' in html
-    assert 'id="id_s1-diagnoses" name="s1-diagnoses_search" type="search"' in html
-    assert 'value="icd_search:s1-diagnoses" class="search-field-submit"' in html
-    assert 'name="cid"' not in html  # The old search beside "Acrescentar seção" is gone.
+    assert right.status_code == 302
+    assert [row["code"] for row in stored_diagnoses(bare, draft)] == ["A00", "I10"]

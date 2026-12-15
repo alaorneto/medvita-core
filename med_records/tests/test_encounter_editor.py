@@ -159,7 +159,7 @@ def test_the_editor_form_holds_no_required_field_of_another_form(ready, draft):
         ] == [("file", True)], name
 
 
-@pytest.mark.parametrize("button", ["Acrescentar", "Buscar", "Salvar rascunho", "Revisar e assinar"])
+@pytest.mark.parametrize("button", ["Acrescentar", "Salvar rascunho", "Revisar e assinar"])
 def test_every_button_of_the_rendered_editor_sends_with_the_file_empty(ready, draft, button):
     from .browser import submit
 

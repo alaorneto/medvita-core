@@ -352,6 +352,22 @@ Headers of the chart's encounters, newest first, without clinical content.
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
+#### `icd10_codes(*, actor, codes) -> tuple[Icd10Info, ...]`
+
+The ICD-10 rows of exactly these codes, in the order asked; a code not in the catalog is left out.
+
+- **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
+- **Erros:** InvalidInput para mais de 50 códigos.
+- **Efeitos:** nenhum.
+
+#### `icd10_loaded(*, actor) -> bool`
+
+Whether the ICD-10 catalog is loaded: without it, a diagnosis is typed as code and description (#378).
+
+- **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
+- **Erros:** nenhum.
+- **Efeitos:** nenhum.
+
 #### `issue_document(*, actor, document_id, expected_revision, confirmed_allergy_ids=()) -> DocumentInfo`
 
 Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.

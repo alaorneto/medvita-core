@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import uuid
 from typing import Any
 from uuid import UUID
@@ -26,9 +25,12 @@ from django.views.decorators.http import require_GET, require_POST
 from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
+from skeleton.web.live_search import live_search_response
 
 from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
+from .pickers import LIVE_LIMIT, ExamsField, IcdChoice, search_icd_options
+from .pickers import live_exams as live_exams_search
 from .sections import derived_rows, shown_decimal
 from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput
 from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
@@ -1644,8 +1646,17 @@ def encounter_print(request: HttpRequest, organization_id: UUID, encounter_id: U
 
 
 ICD_LIST = "icd10_list"
-# The name of a diagnoses field of the editor, as its search route takes it: the card's prefix and the field.
-ICD_FIELD = re.compile(r"s\d{1,2}-[a-z_]{1,40}")
+
+
+def _icd_choice(request: HttpRequest, organization_id: UUID) -> IcdChoice:
+    """The ICD-10 of the editor's diagnoses (#378): the search route, the actor and whether the catalog is loaded."""
+    from django.urls import reverse
+
+    return IcdChoice(
+        source=reverse("med_records:live_icd10", args=[organization_id]),
+        actor=request.user,
+        loaded=_service().icd10_loaded(actor=request.user),
+    )
 
 
 def _card_prefix(index: int) -> str:
@@ -1673,7 +1684,7 @@ def _stored_cards(info: Any) -> list[dict[str, Any]]:
     return cards
 
 
-def _posted_cards(request: HttpRequest, info: Any, types: dict) -> list[dict[str, Any]]:
+def _posted_cards(request: HttpRequest, info: Any, types: dict, icd: IcdChoice) -> list[dict[str, Any]]:
     """The cards the editor sent: a stored section by its id, or a new one by type and position."""
     stored = {str(card["section"].sysid): card for card in _stored_cards(info)}
     try:
@@ -1698,91 +1709,14 @@ def _posted_cards(request: HttpRequest, info: Any, types: dict) -> list[dict[str
             except ValueError:
                 position = 0
             card = {"section": None, "kind": kind, "position": position, "initial": {}}
-        card["form"] = record_forms.section_form(card["kind"], request.POST, prefix=prefix, initial=card["initial"])
+        card["form"] = record_forms.section_form(
+            card["kind"], request.POST, prefix=prefix, initial=card["initial"], icd=icd
+        )
         cards.append(card)
     return cards
 
 
-ICD_ACTIONS = ("icd_search", "icd_add", "icd_remove")
-
-
-def _icd_step(request: HttpRequest, cards: list[dict[str, Any]], action: str) -> dict[str, Any] | None:
-    """The ICD-10 step of a diagnoses field (#352), before the cards are checked and saved.
-
-    ``icd_search:<field>`` keeps the term to answer it on the same card; ``icd_add:<field>`` appends the
-    codes ticked in its results (``<field>_pick``) with the catalog's description; ``icd_remove:<field>:<code>``
-    takes a row out. The card is found by its type and position, which outlive the save; ``None`` when the
-    action names no diagnoses field of the posted cards.
-    """
-    kind, _sep, rest = action.partition(":")
-    name, _sep, code = rest.partition(":")
-    for card in cards:
-        form = card["form"]
-        for field in card["kind"].fields:
-            if field.kind != ICD_LIST or form.add_prefix(field.name) != name:
-                continue
-            query = (request.POST.get(f"{name}_search") or "").strip()[:100]
-            lines = record_forms.diagnosis_lines(
-                form.fields[field.name].widget.value_from_datadict(form.data, None, name)
-            )
-            if kind == "icd_add":
-                have = {row[0] for row in lines}
-                for picked in dict.fromkeys(request.POST.getlist(f"{name}_pick")[:20]):
-                    picked = picked.strip().upper()
-                    if picked and picked not in have:
-                        lines.append((picked, _icd_description(request, picked)))
-                        have.add(picked)
-            elif kind == "icd_remove":
-                lines = [row for row in lines if row[0] != code.strip().upper()]
-            if kind != "icd_search":
-                data = form.data.copy()
-                data.setlist(name, [f"{row[0]} {row[1]}".strip() for row in lines])
-                data.pop(f"{name}_typed", None)  # Already in the lines above.
-                primary = data.get(f"{name}_primary", "")
-                if primary not in {row[0] for row in lines}:
-                    data.pop(f"{name}_primary", None)  # The first row is the principal again.
-                card["form"] = record_forms.section_form(
-                    card["kind"], data, prefix=form.prefix, initial=card["initial"]
-                )
-            return {"kind": card["kind"].code, "position": card["position"], "field": field.name, "query": query}
-    return None
-
-
-def _icd_description(request: HttpRequest, code: str) -> str:
-    """The catalog's description of a code ticked in the results; empty when it is not in the catalog."""
-    try:
-        found = _service().search_icd10(actor=request.user, query=code)
-    except InvalidInput:
-        return ""
-    return next((row.description for row in found if row.code == code), "")
-
-
-def _offer_icd(request: HttpRequest, organization_id: UUID, cards: list[dict[str, Any]], target: Any) -> None:
-    """Give every diagnoses field its search route and, on the card whose search was sent, the codes found."""
-    from django.urls import reverse
-
-    url = reverse("med_records:icd_search", args=[organization_id])
-    for card in cards:
-        for name, bound in card["form"].fields.items():
-            widget = bound.widget
-            if not isinstance(widget, record_forms.DiagnosesInput):
-                continue
-            widget.picker_url = url
-            if target and (card["kind"].code, card["position"], name) == (
-                target["kind"],
-                target["position"],
-                target["field"],
-            ):
-                results: tuple = ()
-                if target["query"]:
-                    try:
-                        results = _service().search_icd10(actor=request.user, query=target["query"])
-                    except InvalidInput:
-                        results = ()
-                widget.search = {"query": target["query"], "results": results}
-
-
-LAB_ACTIONS = ("lab_search", "lab_add", "lab_panel", "lab_remove")
+LAB_ACTIONS = ("lab_panel", "lab_remove")
 
 
 def _encounter_lab(request: HttpRequest, header: Any) -> dict[str, Any]:
@@ -1810,7 +1744,7 @@ def _save_lab(request: HttpRequest, header: Any, form: Any, action: str, lab: di
     Errors carry the form, so the editor tells them on its fields.
     """
     kind, _sep, target = action.partition(":")
-    picks = tuple(dict.fromkeys(ref.strip() for ref in request.POST.getlist("lab-pick")[:100] if ref.strip()))
+    picks = tuple(form.cleaned_data.get("exams") or ())
     indication = form.cleaned_data.get("clinical_indication") or ""
     order = lab.get("order")
     service = _service()
@@ -1860,63 +1794,55 @@ def _save_lab(request: HttpRequest, header: Any, form: Any, action: str, lab: di
             )
     except (InvalidInput, Conflict, Forbidden) as error:
         error.form = form  # type: ignore[attr-defined]
-        error.aliases = {"marker_refs": "search", "panel_code": "search", "exam_codes": "search"}  # type: ignore[attr-defined]
+        error.aliases = {"marker_refs": "exams", "panel_code": "exams", "exam_codes": "exams"}  # type: ignore[attr-defined]
         raise
 
 
-def _lab_page(request: HttpRequest, header: Any, lab: dict[str, Any], form: Any, query: str) -> dict[str, Any]:
-    """What the editor draws of the lab order: its items under their panels, the panels and the exams found."""
+def _lab_page(request: HttpRequest, header: Any, lab: dict[str, Any], form: Any) -> dict[str, Any]:
+    """What the editor draws of the lab order: its items under their panels, the panels and the exam field."""
     order = lab.get("order")
     present = {item.marker_ref for item in order.items} if order is not None else set()
-    options = _lab_options(request, header.chart_id, present, query) if lab else {"panels": [], "found": []}
+    options = _lab_options(request, header.chart_id, present, "") if lab else {"panels": [], "found": []}
     return {
         "lab": lab,
         "lab_form": form,
-        "lab_query": query,
         "lab_groups": _item_groups(order.items) if order is not None else [],
         "lab_panels": options["panels"],
-        "lab_found": options["found"],
     }
 
 
-@require_POST
-@clinic_page()
-def lab_marker_search(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
-    """The exams found, as boxes of the encounter's lab order (#352): what the editor's script asks as one types.
+def _exams_field(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> ExamsField:
+    """The exams to add to the order (#378): searched on the chart's route, checked again when sent."""
+    from django.urls import reverse
 
-    By POST, so the term never lands in a URL; the exams already in the order (``chosen``) are not offered,
-    and only those inside the scope of the clinic's rules are. Needs the reading of the chart.
+    return ExamsField(
+        label=gettext("Exames"),
+        help_text=gettext("Busque pelo nome, pelo código ou pelo LOINC; os escolhidos entram no pedido ao salvar."),
+        source=reverse("med_records:live_exams", args=[organization_id, chart_id]),
+        resolve_items=lambda refs: _lab_refs(request, chart_id, refs),
+    )
+
+
+@clinic_page()
+def live_exams(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """The exams found as the person types (#378): only those inside the scope of the clinic's rules.
+
+    The core's ``live_search_response``: only ``POST`` with the CSRF token, the term never in a URL nor in a
+    log. Needs the reading of the chart; the exams already in the order are left out by ``resolve``.
     """
-    query = (request.POST.get("q") or "").strip()[:100]
-    present = {ref.strip() for ref in request.POST.getlist("chosen")[:100]}
     try:
-        found = _lab_options(request, chart_id, present, query)["found"] if query else []
+        _service().chart(actor=request.user, chart_id=chart_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    return render(request, "med_records/_lab_results.html", {"lab_found": found, "lab_query": query})
+    return live_search_response(
+        request, live_exams_search(lambda term: _lab_options(request, chart_id, set(), term)["found"]), limit=LIVE_LIMIT
+    )
 
 
-@require_POST
 @clinic_page()
-def icd_search(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The ICD-10 codes found, as the boxes of a diagnoses field (#352): what the editor's script asks as one types.
-
-    By POST, so the term never lands in a URL or a log; the codes already chosen (``chosen``) come ticked.
-    The catalog is public: any member of the clinic with the app may search it, as ``search_icd10`` says.
-    """
-    field = request.POST.get("field") or ""
-    if not ICD_FIELD.fullmatch(field):
-        raise Http404
-    query = (request.POST.get("q") or "").strip()[:100]
-    chosen = {code.strip().upper() for code in request.POST.getlist("chosen")[:20]}
-    try:
-        found = _service().search_icd10(actor=request.user, query=query) if query else ()
-    except InvalidInput:
-        found = ()
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    icd = [{"code": row.code, "description": row.description, "chosen": row.code in chosen} for row in found]
-    return render(request, "med_records/_icd_results.html", {"field": field, "icd": icd})
+def live_icd10(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The ICD-10 codes found as the person types (#378); the catalog is public, as ``search_icd10`` says."""
+    return live_search_response(request, lambda term: search_icd_options(request.user, term), limit=LIVE_LIMIT)
 
 
 def _save_cards(request: HttpRequest, encounter_id: UUID, cards: list[dict[str, Any]], revision: int) -> int:
@@ -1995,7 +1921,7 @@ def _encounter_action(
         return redirect("med_records:encounter_sign", organization_id, encounter_id)
     elif kind == "save":
         messages.success(request, gettext("Rascunho salvo."))
-    elif kind in ICD_ACTIONS or kind in LAB_ACTIONS:
+    elif kind in LAB_ACTIONS:
         return None
     else:
         raise Http404
@@ -2011,10 +1937,9 @@ def _editor_page(
     *,
     cards: list[dict[str, Any]] | None = None,
     pending: tuple[dict[str, Any], ...] = (),
-    icd_target: dict[str, Any] | None = None,
+    icd: IcdChoice | None = None,
     lab: dict[str, Any] | None = None,
     lab_form: Any = None,
-    lab_query: str = "",
     side: dict[str, Any] | None = None,
     general: tuple[str, ...] = (),
     status: int = 200,
@@ -2029,13 +1954,15 @@ def _editor_page(
         new = request.GET.get("add", "")
         if new in types:
             cards.append({"section": None, "kind": types[new], "position": used.get(new, -1) + 1, "initial": {}})
+        icd = icd or _icd_choice(request, organization_id)
         for index, card in enumerate(cards):
-            card["form"] = record_forms.section_form(card["kind"], prefix=_card_prefix(index), initial=card["initial"])
+            card["form"] = record_forms.section_form(
+                card["kind"], prefix=_card_prefix(index), initial=card["initial"], icd=icd
+            )
     for index, card in enumerate(cards):
         card["prefix"] = _card_prefix(index)
         # Marks only where a field is required: the basic sections have none (#157).
         card["all_optional"] = not any(field.required for field in card["kind"].fields)
-    _offer_icd(request, organization_id, cards, icd_target)
     try:
         consumables = _service().consumable_items(actor=request.user, encounter_id=encounter_id)
     except (NotFound, Forbidden):
@@ -2058,10 +1985,12 @@ def _editor_page(
         order = lab.get("order")
         indication = order.clinical_indication if order is not None else ""
         lab_form = record_forms.EncounterLabForm(
-            prefix="lab", initial={"clinical_indication": indication, "search": lab_query}
+            prefix="lab",
+            initial={"clinical_indication": indication},
+            exams=_exams_field(request, organization_id, info.header.chart_id),
         )
     groups.append((gettext("Pedido de exames"), lab_form))
-    context.update(**_lab_page(request, info.header, lab, lab_form, lab_query))
+    context.update(**_lab_page(request, info.header, lab, lab_form))
     context.update(
         editor_errors=record_forms.EditorErrors(groups, general),
         consumption_form=side["consumption"],
@@ -2133,24 +2062,22 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
     if request.method != "POST":
         return _editor_page(request, organization_id, encounter_id, context, types)
     action = request.POST.get("action", "save")
-    cards = _posted_cards(request, info, types)
+    icd = _icd_choice(request, organization_id)
+    cards = _posted_cards(request, info, types, icd)
     side = _side_forms(request)
-    icd_target = _icd_step(request, cards, action) if action.partition(":")[0] in ICD_ACTIONS else None
-    if action.partition(":")[0] in ICD_ACTIONS and icd_target is None:
-        raise Http404
     lab = _encounter_lab(request, info.header)
-    lab_form = record_forms.EncounterLabForm(request.POST, prefix="lab") if lab else None
+    lab_form = (
+        record_forms.EncounterLabForm(
+            request.POST,
+            prefix="lab",
+            exams=_exams_field(request, organization_id, info.header.chart_id),
+        )
+        if lab
+        else None
+    )
     if lab_form is None and action.partition(":")[0] in LAB_ACTIONS:
         raise Http404
-    lab_query = (request.POST.get("lab-search") or "").strip()[:100]
-    page = {
-        "cards": cards,
-        "icd_target": icd_target,
-        "side": side,
-        "lab": lab,
-        "lab_form": lab_form,
-        "lab_query": lab_query,
-    }
+    page = {"cards": cards, "icd": icd, "side": side, "lab": lab, "lab_form": lab_form}
     cards_valid = all([card["form"].is_valid() for card in cards] + [lab_form is None or lab_form.is_valid()])
     if not cards_valid:
         general = (gettext("Nada foi salvo. Corrija os campos abaixo."),)
@@ -2193,8 +2120,7 @@ def encounter_edit(request: HttpRequest, organization_id: UUID, encounter_id: UU
             context,
             types,
             pending=pending,
-            icd_target=icd_target,
-            lab_query=lab_query if action.partition(":")[0] in LAB_ACTIONS else "",
+            icd=icd,
         )
     # One transaction: nothing was saved. The page keeps what was typed, with the reason.
     return _editor_page(request, organization_id, encounter_id, context, types, **page, general=general, status=400)
@@ -2994,6 +2920,42 @@ def _tuss_found(request: HttpRequest, query: str, present: set[str], scope: Any)
     ]
 
 
+def _lab_refs(request: HttpRequest, chart_id: UUID, refs: Any) -> list[Any]:
+    """The exams of ``refs`` the actor may order (#378): markers of the archive (``g:``/``a:``) and TUSS exams
+    (``t:``), inside the scope of the active rules; any other reference is left out, so the field refuses it.
+
+    One already in the order is kept: the service does not repeat it.
+    """
+    from .extension import active_lab_scope
+    from .service_api import tuss_item_name
+
+    wanted = list(dict.fromkeys(str(ref).strip() for ref in refs if str(ref).strip()))
+    if not wanted:
+        return []
+    try:
+        archive_id = _service().chart(actor=request.user, chart_id=chart_id).archive_id
+    except (NotFound, Forbidden):
+        return []
+    scope = active_lab_scope(request.user)
+    found: dict[str, Any] = {}
+    if any(not ref.startswith("t:") for ref in wanted):
+        for item in _service().lab_markers(actor=request.user, archive_id=archive_id):
+            if item.ref in wanted and scope.allows(marker_code=item.code):
+                found[item.ref] = item
+    for ref in wanted:
+        code = ref.removeprefix("t:")
+        if not ref.startswith("t:") or not code.isdigit() or len(code) > 10:
+            continue
+        try:
+            exams = _service().search_lab_exams(actor=request.user, query=code, limit=5)
+        except InvalidInput:
+            continue
+        exam = next((item for item in exams if item.code == code), None)
+        if exam is not None and scope.allows(marker_code=exam.code):
+            found[ref] = {"ref": exam.ref, "code": exam.code, "name": tuss_item_name(exam.code, exam.term), "unit": ""}
+    return [found[ref] for ref in wanted if ref in found]
+
+
 def _split_refs(refs: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The refs ticked in a search, as ``(marker_refs, exam_codes)``: a TUSS exam is ``t:<code>`` (#353)."""
     markers = tuple(ref for ref in refs if not ref.startswith("t:"))
@@ -3001,21 +2963,23 @@ def _split_refs(refs: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return markers, exams
 
 
-def _lab_order_step(request: HttpRequest, order_id: UUID, action: str, revision: int) -> None:
-    """Run the action of a button of the draft; the service checks the panel, the markers and the scope."""
+def _lab_order_step(request: HttpRequest, order_id: UUID, action: str, revision: int, chosen: Any = ()) -> None:
+    """Run the action of a button of the draft; the service checks the panel, the markers and the scope.
+
+    The exams chosen in the field (``chosen``, #378) go in the order at any button, before its action.
+    """
     service = _service()
+    if chosen:
+        markers, exams = _split_refs(tuple(chosen))
+        revision = service.add_lab_order_items(
+            actor=request.user, order_id=order_id, marker_refs=markers, exam_codes=exams, expected_revision=revision
+        ).header.revision
     if action.startswith("panel:"):
         service.add_lab_order_items(
             actor=request.user, order_id=order_id, panel_code=action.removeprefix("panel:"), expected_revision=revision
         )
-    elif action == "markers":
-        refs = tuple(dict.fromkeys(request.POST.getlist("markers")))[:100]
-        if not refs:
-            raise InvalidInput({"markers": [gettext("Marque ao menos um marcador da busca.")]})
-        markers, exams = _split_refs(refs)
-        service.add_lab_order_items(
-            actor=request.user, order_id=order_id, marker_refs=markers, exam_codes=exams, expected_revision=revision
-        )
+    elif action == "markers" and not chosen:
+        raise InvalidInput({"markers": [gettext("Escolha ao menos um exame na busca.")]})
     elif action.startswith("remove:"):
         service.remove_lab_order_item(
             actor=request.user,
@@ -3027,7 +2991,7 @@ def _lab_order_step(request: HttpRequest, order_id: UUID, action: str, revision:
 
 LAB_ORDER_DONE = {
     "save": gettext_lazy("Rascunho salvo."),
-    "markers": gettext_lazy("Marcadores acrescentados."),
+    "markers": gettext_lazy("Exames acrescentados."),
 }
 
 
@@ -3036,20 +3000,23 @@ LAB_ORDER_DONE = {
 def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     """The author's lab order draft: one form, every button saves the indication first, then acts (#187).
 
-    Panels and the found markers are buttons and boxes of the same form; the search term goes by
-    POST and the page answers it in place. Works without JavaScript.
+    Panels are buttons of the same form; the exams are the core's live field (#378), searched on the chart's
+    route as the person types, and go in the order at any button.
     """
     context = _lab_order_context(request, organization_id, order_id, strip=True)
     info = context["info"]
     if not info.writable:
         return redirect("med_records:lab_order", organization_id, order_id)
-    form = record_forms.LabOrderForm(request.POST or None, initial={"clinical_indication": info.clinical_indication})
-    status, query = 200, ""
+    form = record_forms.LabOrderForm(
+        request.POST or None,
+        initial={"clinical_indication": info.clinical_indication},
+        exams=_exams_field(request, organization_id, info.header.chart_id),
+    )
+    status = 200
     if request.method == "POST":
         status = 400
         action = request.POST.get("action") or "save"
         if form.is_valid():
-            query = form.cleaned_data["query"].strip()
             try:
                 with transaction.atomic():
                     saved = _service().update_lab_order(
@@ -3058,7 +3025,7 @@ def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) 
                         clinical_indication=form.cleaned_data["clinical_indication"],
                         expected_revision=_revision(request),
                     )
-                    _lab_order_step(request, order_id, action, saved.header.revision)
+                    _lab_order_step(request, order_id, action, saved.header.revision, form.cleaned_data["markers"])
             except NotFound:
                 raise Http404 from None
             except Forbidden as error:
@@ -3072,16 +3039,14 @@ def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) 
             else:
                 if action == "issue":
                     return redirect("med_records:lab_order_issue", organization_id, order_id)
-                if action != "search":
-                    if action in LAB_ORDER_DONE:
-                        messages.success(request, LAB_ORDER_DONE[action])
-                    return redirect("med_records:lab_order_edit", organization_id, order_id)
-                status = 200
-        # The page again, with what was typed, the current items and the answer of the search.
+                if action in LAB_ORDER_DONE:
+                    messages.success(request, LAB_ORDER_DONE[action])
+                return redirect("med_records:lab_order_edit", organization_id, order_id)
+        # The page again, with what was typed and the current items.
         context = _lab_order_context(request, organization_id, order_id, strip=True)
         info = context["info"]
     present = {item.marker_ref for item in info.items}
-    context.update(form=form, query=query, **_lab_options(request, info.header.chart_id, present, query))
+    context.update(form=form, panels=_lab_options(request, info.header.chart_id, present, "")["panels"])
     return render(request, "med_records/lab_order_edit.html", context, status=status)
 
 

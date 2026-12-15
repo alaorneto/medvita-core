@@ -34,15 +34,10 @@ FIELDS = re.compile(
 
 # Templates that draw more than one form with fields, and why.
 SEVERAL_FORMS = {
-    # One flow with several steps on the same page: the search of the patient, then the booking.
-    "med_scheduling/book.html": "a busca do paciente e a marcação são dois passos da mesma tela",
-    "med_scheduling/waitlist_new.html": "a busca do paciente e a inclusão são dois passos da mesma tela",
     # The editors of an encounter and of a document: sections saved apart, signing and attachments.
     "med_records/encounter_edit.html": "o editor do atendimento salva cada seção e assina",
     "med_finance/charge.html": "a conta a receber: itens, pagamento e estorno no mesmo fluxo",
-    "med_finance/charge_new.html": "a busca do paciente e a conta nova são dois passos da mesma tela",
     "med_finance/bill.html": "a conta a pagar: pagamento e anexo de boleto ou nota no mesmo fluxo",
-    "med_finance/suppliers.html": "a busca de fornecedor vai por POST (sem dado pessoal na URL) junto ao cadastro",
 }
 
 

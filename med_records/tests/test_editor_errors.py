@@ -82,4 +82,5 @@ def test_the_editor_loads_the_optional_script_and_says_what_enter_does_without_i
     html = doctor_client(ready).get(edit_url(ready, draft)).content.decode()
     assert re.search(r'<script src="[^"]*med_records/med_records\.js" defer>', html)
     assert "data-unsaved-warning" in html and "data-enter-action" in html
-    assert "Use a lupa para buscar: Enter salva o rascunho." in html
+    # #378: the ICD-10 and the exams are the core's live fields; no search of the app's own is left.
+    assert "data-picker" not in html and "Use a lupa para buscar" not in html

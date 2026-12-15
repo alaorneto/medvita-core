@@ -215,19 +215,5 @@
 .encounter-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .encounter-title .badge { font-size: 0.75rem; }
 
-/* #352: the diagnoses of a section. The chosen ones as rows (principal marked), the ICD-10 search under them. */
-.diagnoses { display: grid; gap: 0.5rem; }
-.diagnoses-list { display: grid; margin: 0; padding: 0; list-style: none; }
-.diagnoses-list:empty { display: none; }
-.diagnosis-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; padding: 0.375rem 0; border-top: 1px solid var(--color-default-subtle); }
-.diagnosis-row:last-child { border-bottom: 1px solid var(--color-default-subtle); }
-.diagnosis-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
-.diagnosis-primary { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 2.75rem; font-size: 0.875rem; }
-.picker .search-field { width: 100%; }
-.picker-results[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms ease-out; }
-@media (prefers-reduced-motion: reduce) { .picker-results[aria-busy="true"] { transition: none; } }
-.picker-options { display: grid; gap: 0; margin: 0.5rem 0 0; padding: 0; list-style: none; max-height: 18rem; overflow-y: auto; border: 1px solid var(--color-default-subtle); border-radius: var(--radius-md, 0.5rem); }
-.picker-options li + li { border-top: 1px solid var(--color-default-subtle); }
-.picker-options label { display: flex; align-items: baseline; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 0.75rem; cursor: pointer; overflow-wrap: anywhere; }
-.picker-options label:has(input:checked) { background: var(--color-primary-subtle, var(--color-default-subtle)); }
-.picker-options input { flex: none; }
+/* #378: the diagnoses are the core's live field; the radios of the principal come right under it. */
+.diagnoses-primary { margin-top: 0.75rem; }

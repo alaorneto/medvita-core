@@ -6,6 +6,7 @@ its width. A new main form enters this list in the same change.
 """
 
 from importlib import import_module
+from uuid import UUID
 
 import pytest
 
@@ -61,9 +62,13 @@ def test_the_vital_signs_take_the_rows_of_the_issue():
     assert _rows(spans) == [[6, 3, 3], [4, 4, 4], [6, 6]]
 
 
+# What a form needs to be built (#378: the patient of the waitlist is searched on the organization's route).
+FORM_KWARGS = {"med_scheduling.forms:WaitlistForm": {"organization_id": UUID(int=1), "actor": None}}
+
+
 def _form(factory):
     module, _sep, cls = factory.partition(":")
-    return getattr(import_module(f"applications.{module}"), cls)()
+    return getattr(import_module(f"applications.{module}"), cls)(**FORM_KWARGS.get(factory, {}))
 
 
 def _rows(spans):

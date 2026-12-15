@@ -13,7 +13,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from applications.med_patients.service_api import UnitInput
+from applications.med_patients.service_api import PatientChoiceField, UnitInput
 
 from .models import BillPayment, CashMovement, Payment
 
@@ -774,3 +774,19 @@ class RecurrenceForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["supplier"].choices = [("", _("Escolha o fornecedor")), *suppliers]
         self.fields["category"].choices = [("", _("Escolha a categoria")), *categories]
+
+
+class PatientPickForm(forms.Form):
+    """The patient of a new charge (#378): searched on the server as the person types, sent by ``GET``.
+
+    Only the patient's ``sysid`` goes in the address, as the links of the list did; the term goes by
+    ``POST`` to the route of the patients app and never into the URL.
+    """
+
+    def __init__(self, *args: Any, organization_id: Any, actor: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["patient"] = PatientChoiceField(
+            organization_id=organization_id,
+            actor=actor,
+            help_text=_("Digite o nome, o CPF, o código ou o telefone e escolha na lista."),
+        )

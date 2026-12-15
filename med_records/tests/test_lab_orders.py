@@ -1,5 +1,7 @@
 """Lab orders (#187): ordering by panel or marker, the issue as an exam request document, the seal and the scope rules."""
 
+import json
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -521,18 +523,20 @@ def test_the_pages_order_issue_and_print_a_panel(ready, chart):
     assert added.status_code == 302
     info = current(ready, order_id)
     assert info.clinical_indication == "<script>x</script> rastreio" and info.header.item_count == 6
-    searched = doctor.post(
+    # #378: the exams come from the chart's live route; one sent outside what it offers is refused.
+    tsh = marker_ref(ready, "tsh")
+    found = json.loads(doctor.post(url(ready, "live_exams", chart.sysid), {"q": "tsh"}).content)["results"]
+    assert tsh in [item["value"] for item in found]
+    outside = doctor.post(
         created["Location"],
         {
             "revision": info.header.revision,
             "clinical_indication": info.clinical_indication,
-            "action": "search",
-            "query": "tsh",
+            "action": "markers",
+            "markers": ["g:00000000-0000-0000-0000-000000000000"],
         },
     )
-    html = searched.content.decode()
-    tsh = marker_ref(ready, "tsh")
-    assert searched.status_code == 200 and f'value="{tsh}"' in html and "tsh" not in searched.request["QUERY_STRING"]
+    assert outside.status_code == 400 and "Escolha uma opção da lista." in outside.content.decode()
     info = current(ready, order_id)
     assert (
         doctor.post(
@@ -615,14 +619,14 @@ def test_the_order_is_written_in_the_encounter_editor_and_issued_with_the_signat
     encounter_id = encounter.header.sysid
     doctor = client_for(ready.a.doctor)
     editor = doctor.get(url(ready, "encounter_edit", encounter_id)).content.decode()
-    assert 'value="lab_panel:lipid_profile"' in editor and 'name="lab-search"' in editor
-    assert url(ready, "lab_marker_search", chart.sysid) in editor
+    assert 'value="lab_panel:lipid_profile"' in editor and 'name="lab-exams"' in editor
+    assert f'data-combobox-source="{url(ready, "live_exams", chart.sysid)}"' in editor
     assert url(ready, "lab_order_new", chart.sysid) not in editor  # No other page to order from the encounter.
 
     tsh = marker_ref(ready, "tsh")
-    searched = editor_post(ready, doctor, encounter_id, "lab_search", **{"lab-search": "tsh"})
-    assert searched.status_code == 200 and f'name="lab-pick" value="{tsh}"' in searched.content.decode()
-    assert encounter_orders(ready, chart, encounter_id) == [], "a search writes no order"
+    refused = editor_post(ready, doctor, encounter_id, "save", **{"lab-exams": ["g:not-a-marker"]})
+    assert refused.status_code == 400 and "Escolha uma opção da lista." in refused.content.decode()
+    assert encounter_orders(ready, chart, encounter_id) == [], "an exam outside the list writes no order"
 
     panel = editor_post(
         ready, doctor, encounter_id, "lab_panel:lipid_profile", **{"lab-clinical_indication": "rastreio **anual**"}
@@ -637,15 +641,15 @@ def test_the_order_is_written_in_the_encounter_editor_and_issued_with_the_signat
         "lab-order": str(order.sysid),
         "lab-revision": info.header.revision,
         "lab-clinical_indication": info.clinical_indication,
-        "lab-pick": [tsh],
+        "lab-exams": [tsh],
     }
     assert editor_post(ready, doctor, encounter_id, "save", **fields).status_code == 302
     info = current(ready, order.sysid)
     assert [item.marker_code for item in info.items][-1] == "tsh" and len(info.items) == 7
     page = doctor.get(url(ready, "encounter_edit", encounter_id)).content.decode()
-    assert f'data-picker-present="{tsh}"' in page and f'value="lab_remove:{info.items[-1].sysid}"' in page
+    assert f'value="lab_remove:{info.items[-1].sysid}"' in page
 
-    fields.update({"lab-revision": info.header.revision, "lab-pick": []})
+    fields.update({"lab-revision": info.header.revision, "lab-exams": []})
     removed = editor_post(ready, doctor, encounter_id, f"lab_remove:{info.items[-1].sysid}", **fields)
     assert removed.status_code == 200 and len(current(ready, order.sysid).items) == 6
 
@@ -690,17 +694,18 @@ def test_a_stale_order_in_the_editor_saves_nothing(ready, chart):
         assert service().encounter(actor=actor, encounter_id=encounter_id).sections[0].text == "queixa"
 
 
-def test_the_exam_search_route_answers_boxes_by_post_only(ready, chart):
-    address = url(ready, "lab_marker_search", chart.sysid)
+def test_the_exam_search_route_answers_options_by_post_only(ready, chart, caplog):
+    address = url(ready, "live_exams", chart.sysid)
     doctor = client_for(ready.a.doctor)
     tsh = marker_ref(ready, "tsh")
     assert doctor.get(address, {"q": "tsh"}).status_code == 405
-    found = doctor.post(address, {"q": "tsh"})
-    html = found.content.decode()
-    assert found.status_code == 200 and "<html" not in html and f'value="{tsh}"' in html
-    assert f'value="{tsh}"' not in doctor.post(address, {"q": "tsh", "chosen": [tsh]}).content.decode()
-    assert "Nenhum exame encontrado" in doctor.post(address, {"q": "zzzz"}).content.decode()
-    for user in (ready.b.doctor,):
+    with caplog.at_level(logging.DEBUG):
+        found = doctor.post(address, {"q": "tireo"})
+    assert found.status_code == 200 and "no-store" in found["Cache-Control"] and "tireo" not in caplog.text
+    by_ref = {item["value"]: item for item in json.loads(doctor.post(address, {"q": "tsh"}).content)["results"]}
+    assert tsh in by_ref and by_ref[tsh]["label"]
+    assert json.loads(doctor.post(address, {"q": "zzzz"}).content)["results"] == []
+    for user in (ready.b.doctor, ready.a.reception):
         assert client_for(user).post(address, {"q": "tsh"}).status_code in (403, 404)
 
 
