@@ -255,6 +255,41 @@ class LabExam(SystemRecord):
         ordering = ("code",)
 
 
+class LoincTerm(SystemRecord):
+    """A laboratory term of LOINC (#377), global and written only by ``load_loinc``.
+
+    The fields are LOINC's as the package has them (the license forbids changing them): ``long_common_name``,
+    ``short_name`` and ``loinc_class`` from the LOINC Table, and the six parts of the fully-specified name from
+    the Brazilian Portuguese linguistic variant (empty when the variant lacks them). ``version`` is the LOINC
+    release the row came from. ``display_name`` is the official name shown next to the code.
+    """
+
+    PARTS = ("component_pt", "property_pt", "time_aspct_pt", "system_pt", "scale_typ_pt", "method_typ_pt")
+
+    code = models.CharField(max_length=10, unique=True)
+    long_common_name = models.CharField(max_length=300)
+    short_name = models.CharField(max_length=120, blank=True)
+    loinc_class = models.CharField(max_length=40)
+    component_pt = models.CharField(max_length=300, blank=True)
+    property_pt = models.CharField(max_length=60, blank=True)
+    time_aspct_pt = models.CharField(max_length=60, blank=True)
+    system_pt = models.CharField(max_length=160, blank=True)
+    scale_typ_pt = models.CharField(max_length=30, blank=True)
+    method_typ_pt = models.CharField(max_length=200, blank=True)
+    version = models.CharField(max_length=10)
+    search_text = models.CharField(max_length=320, db_index=True)
+
+    class Meta(SystemRecord.Meta):
+        ordering = ("code",)
+
+    @property
+    def display_name(self) -> str:
+        """The Portuguese fully-specified name (the parts joined by ``:``), or the long common name without it."""
+        if not self.component_pt:
+            return self.long_common_name
+        return ":".join(value for value in (getattr(self, part) for part in self.PARTS) if value)
+
+
 class LabCategory(models.TextChoices):
     """The group a lab marker is listed under (#186)."""
 

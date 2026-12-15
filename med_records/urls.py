@@ -32,6 +32,7 @@ urlpatterns = [
         views_reports.settings_report_template_deactivate,
         name="settings_report_template_deactivate",
     ),
+    path("settings/references/", views.settings_references, name="settings_references"),
     path("settings/labs/ranges/", views.settings_lab_ranges, name="settings_lab_ranges"),
     path("settings/labs/ranges/new/", views.settings_lab_range_new, name="settings_lab_range_new"),
     path("settings/labs/markers/", views.settings_lab_markers, name="settings_lab_markers"),

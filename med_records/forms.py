@@ -745,7 +745,10 @@ class LabMarkerForm(PrivateForm):
         label=_("Casas decimais"), choices=[(str(value), str(value)) for value in range(5)], coerce=int, initial="0"
     )
     loinc = forms.CharField(
-        label=_("Código LOINC"), max_length=10, required=False, help_text=_("Deixe vazio se não tiver certeza.")
+        label=_("Código LOINC"),
+        max_length=10,
+        required=False,
+        help_text=_("Um código da tabela LOINC carregada (Bases de referência). Deixe vazio se não tiver certeza."),
     )
 
     sections = (
