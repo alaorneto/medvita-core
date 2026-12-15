@@ -41,11 +41,11 @@ def range_message(minimum: Any = None, maximum: Any = None, unit: str = "") -> s
         "unit": f" {unit}" if unit else "",
     }
     if minimum is not None and maximum is not None:
-        return gettext("Use um valor entre %(min)s e %(max)s%(unit)s.") % values
+        return gettext("Entre %(min)s e %(max)s%(unit)s.") % values
     if minimum is not None:
-        return gettext("Use um valor a partir de %(min)s%(unit)s.") % values
+        return gettext("A partir de %(min)s%(unit)s.") % values
     if maximum is not None:
-        return gettext("Use um valor até %(max)s%(unit)s.") % values
+        return gettext("Até %(max)s%(unit)s.") % values
     return ""
 
 

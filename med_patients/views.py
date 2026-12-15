@@ -37,6 +37,7 @@ from . import forms as patient_forms
 from .api_support import SCOPE_READ, SCOPE_WRITE, ScopedAPI, cursor_page, dto_schema
 from .clock import clinic_page
 from .models import Patient
+from .pickers import live_patients_response
 from .service_api import (
     CoverageInfo,
     CoverageInput,
@@ -467,6 +468,16 @@ def _slot_panel_html(
             "med_patients.panel_failed", extra={"contribution": item.contribution.name, "error": type(exc).__name__}
         )
         return None
+
+
+@clinic_page()
+def live_patients(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The patients that match what is typed in a ``PatientChoiceField`` (#378), as the core's live search.
+
+    Only ``POST`` with the CSRF token (405 otherwise); the patients are the ones ``PatientService.search``
+    gives the actor, at most 20, and the term is never echoed nor logged.
+    """
+    return live_patients_response(request)
 
 
 @clinic_page()

@@ -416,3 +416,16 @@ Não rodou: a medição na máquina Windows do Nutri e o teste de orçamento do 
 - `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o índice reassinado sem a suíte no formato 2 (roda no CI do PR); as telas no navegador.
+
+## Epic #379: buscas do núcleo, linha do tempo e LOINC (2026-12-15, #376, #377, #378)
+
+**Local.** Linux (contêiner da sessão), CPython 3.13, núcleo v0.29.0 instalado das rodas anexadas à release (`django_skeleton-0.29.0` e `skeleton_protocol-0.20.0`), PostgreSQL 16 local, variáveis do `tools/devenv.py`; branch do epic com a `main` em `caac8a6` e o LOINC do #377 mesclados.
+
+- `python tools/system_checks.py` → 0 mensagens.
+- `python -m pytest -q -n 6 --dist loadfile --deselect tests/test_page_budget.py` → 2399 passed, 1 skipped, 1311 subtests, nenhuma falha (10 min). O pulado é a comparação do CSV com o pacote oficial do LOINC (`Loinc_2.83.zip`), que não está neste ambiente (`MED_RECORDS_LOINC_PACKAGE`).
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 passed, 235 páginas; nenhuma mediana acima de 240 ms.
+- `python -m django makemigrations --check --dry-run` → sem mudanças. `ruff check .` e `ruff format --check .` → limpos. `python tools/service_reference.py --check` → em dia.
+- `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` → as quatro apps `ok`, nenhum problema.
+- Navegador (Chromium pelo Playwright, claro e escuro), sem erro no console, antes da mescla com a `main`: no editor do atendimento, a busca do CID-10 lista códigos do catálogo, escolhe J45.0 e J45.1 pelo teclado, o principal marcado (J45.1) é salvo primeiro e continua marcado quando outro é removido; a busca de exames acha o TSH e o exame entra no pedido ao salvar; na marcação, "mari" acha a paciente pelo nome e "Continuar" abre a marcação com ela escolhida.
+
+Não rodou: o ensaio de publicação, que roda no CI do PR; no navegador, o campo LOINC do "Novo marcador" (coberto pelo teste da rota e do formulário).

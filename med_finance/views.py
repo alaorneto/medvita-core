@@ -724,9 +724,6 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     desks = _service().desks(actor=request.user)
     if not desks:
         raise Http404
-    # The patient search goes by POST, marked ``form=search``: a name or a CPF never lands in the URL (#147).
-    searching = request.method == "POST" and request.POST.get("form") == "search"
-    query = request.POST.get("q", "").strip()[:200] if searching else ""
     patient = None
     patient_id = request.GET.get("patient") or request.POST.get("patient") or ""
     if patient_id:
@@ -734,7 +731,6 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             patient = PatientService().summary(actor=request.user, patient_id=_uuid(patient_id))
         except NotFound:
             raise Http404 from None
-    patients = PatientService().search(actor=request.user, query=query, page_size=20).items if query else ()
     prices = _service().price_items(actor=request.user) if desks[0].price_list_id else ()
     # "Item da tabela" or "Descrição livre" (#132): the choice travels in the query string and in the form.
     mode = request.POST.get("mode") or request.GET.get("mode") or ""
@@ -743,7 +739,7 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if not prices:
         mode = "free"
     item_form = finance_forms.TableItemForm if mode == "table" else finance_forms.FreeItemForm
-    posted = request.method == "POST" and patient is not None and not searching
+    posted = request.method == "POST" and patient is not None
     try:
         count = int(request.POST.get("rows", "1")) if posted else 1
     except ValueError:
@@ -829,9 +825,11 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "med_finance/charge_new.html",
         _context(
             organization_id,
-            query=query,
-            patients=patients,
             patient=patient,
+            # #378: without a patient, the field of the patients app searches on the server as the person types.
+            pick=None
+            if patient
+            else finance_forms.PatientPickForm(organization_id=organization_id, actor=request.user),
             form=form,
             mode=mode,
             modes=modes,

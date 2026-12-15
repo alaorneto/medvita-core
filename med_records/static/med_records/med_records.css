@@ -147,47 +147,73 @@
 .records-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 1.25rem; padding: 0.75rem 1rem; }
 .records-alerts-label { color: var(--color-body-subtle); font-size: 0.875rem; }
 .records-alerts-list { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
-.records-line { display: grid; gap: 0.75rem; margin-top: 0; padding: 0; list-style: none; }
-.records-entry { padding: 1rem 1.25rem; }
-.records-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; }
+/* #376: the chart's trail. Each record is a row: the "Quando" column (day and hour), the rail with the vertical line and
+   one 14 px marker aligned with the card's title (full on the newest record, hollow on the others), and the card. The
+   line is drawn by each row from its top to its bottom (the space between rows is the row's own padding), so it never
+   breaks between cards or months; it starts at the first marker and ends at the last. The "Quando" is the first thing
+   inside the card (read before the title); on a wide screen it is placed in the left column. Only theme tokens. */
+.records-trail {
+  --records-when: 4.5rem; --records-rail: 1.25rem; --records-gap: 0.75rem; --records-marker: 14px;
+  --records-pad: 1rem; --records-title: 1.5rem;
+  --records-marker-top: calc(var(--records-pad) + (var(--records-title) - var(--records-marker)) / 2);
+  --records-marker-center: calc(var(--records-marker-top) + var(--records-marker) / 2);
+  --records-line-x: calc(var(--records-when) + var(--records-gap) + var(--records-rail) / 2 - 1px);
+  margin-bottom: 1.5rem;
+}
+.records-month { margin: 0; }
+.records-month-label { position: relative; margin: 0; padding: 0 0 0.5rem calc(var(--records-when) + var(--records-rail) + var(--records-gap) * 2); color: var(--color-body-subtle); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.records-month + .records-month .records-month-label { padding-top: 0.5rem; }
+.records-line { margin: 0; padding: 0; list-style: none; }
+.records-row { position: relative; display: grid; grid-template-columns: var(--records-when) var(--records-rail) minmax(0, 1fr); column-gap: var(--records-gap); padding-bottom: 0.75rem; }
+.records-row::before, .records-month + .records-month .records-month-label::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: var(--records-line-x); width: 2px; background: var(--color-default); }
+.records-month:first-child .records-row:first-child::before { top: var(--records-marker-center); }
+.records-month:last-child .records-row:last-child::before { bottom: auto; height: var(--records-marker-center); }
+.records-month:only-child .records-row:only-child::before { display: none; }
+.records-marker { position: relative; z-index: 1; grid-column: 2; grid-row: 1; justify-self: center; box-sizing: border-box; width: var(--records-marker); height: var(--records-marker); margin-top: var(--records-marker-top); border: 2px solid var(--color-fg-brand); border-radius: 9999px; background: var(--color-neutral-primary-soft); }
+.records-row-latest .records-marker { background: var(--color-fg-brand); }
+.records-entry { grid-column: 3; grid-row: 1; padding: var(--records-pad) 1.25rem; }
+.records-when { position: absolute; inset-inline-start: 0; top: calc(var(--records-pad) + 0.125rem); display: flex; flex-direction: column; width: var(--records-when); text-align: end; line-height: 1.25rem; }
+.records-when-day { color: var(--color-heading); font-size: 0.875rem; font-weight: 600; }
+.records-when-time { color: var(--color-body-subtle); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.records-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; min-height: var(--records-title); }
 .records-entry-icon { color: var(--color-body-subtle); }
-.records-entry-date { color: var(--color-fg-brand); font-weight: 600; }
+.records-entry-title, .records-entry-date { color: var(--color-heading); font-weight: 600; }
+.records-entry-title:hover, .records-entry-date:hover { color: var(--color-fg-brand); }
 .records-entry-meta { color: var(--color-body-subtle); font-size: 0.875rem; }
 .records-entry-state { margin-left: auto; }
 .records-entry-text { margin: 0.5rem 0 0 1.625rem; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .records-entry-origin { margin: 0.25rem 0 0 1.625rem; color: var(--color-body-subtle); font-size: 0.8125rem; }
 .records-entry-draft { border-color: var(--color-warning-medium); }
-/* #354: the chart's timeline. A month heads its records; an encounter opens in place (<details>), the rest is one line. */
-.records-month { margin-bottom: 1.5rem; }
-.records-month-label { margin: 0 0 0.5rem; color: var(--color-body-subtle); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
-.records-entry-record { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; }
+.records-entry-record { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.625rem; min-height: calc(var(--records-title) + var(--records-pad) * 2); }
 .records-entry-details > summary { cursor: pointer; list-style: none; }
 .records-entry-details > summary::-webkit-details-marker { display: none; }
 .records-entry-details > summary:focus-visible { outline: 2px solid var(--color-fg-brand); outline-offset: 4px; border-radius: 0.25rem; }
 .records-entry-summary { flex-basis: 100%; margin-top: 0.25rem; -webkit-line-clamp: 1; line-clamp: 1; }
 .records-entry-details[open] .records-entry-summary { display: none; }
 .records-entry-body { margin: 0.75rem 0 0 1.625rem; }
+/* A separator only between two sections; a card never ends with a border or a rule (the link has none above it). */
 .records-entry-section + .records-entry-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-default-subtle); }
 .records-entry-section-label { margin: 0 0 0.5rem; font-size: 0.9375rem; font-weight: 600; }
-.records-entry-link { margin: 0.75rem 0 0; font-size: 0.875rem; }
+.records-entry-link { margin: 0.75rem 0 0; padding: 0; border: 0; font-size: 0.875rem; }
+/* On a phone the "Quando" goes up into the card, above the title, and the rail keeps the line on the left. */
+@media (max-width: 40rem) {
+  .records-trail { --records-when: 0px; --records-gap: 0.625rem; --records-title: 1.25rem; --records-line-x: calc(var(--records-rail) / 2 - 1px); }
+  .records-month-label { padding-inline-start: calc(var(--records-rail) + var(--records-gap)); }
+  .records-row { grid-template-columns: var(--records-rail) minmax(0, 1fr); }
+  .records-marker { grid-column: 1; }
+  .records-entry { grid-column: 2; }
+  .records-when { position: static; flex-direction: row; flex-basis: 100%; gap: 0.375rem; width: auto; margin-bottom: 0.25rem; text-align: start; }
+  .records-entry-head { min-height: 0; }
+}
+@media (forced-colors: active) {
+  .records-row::before, .records-month + .records-month .records-month-label::before { background: CanvasText; }
+  .records-marker { border-color: CanvasText; background: Canvas; }
+  .records-row-latest .records-marker { background: CanvasText; }
+}
 
 /* Core 05 (#322): the title with the state of the draft. */
 .encounter-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .encounter-title .badge { font-size: 0.75rem; }
 
-/* #352: the diagnoses of a section. The chosen ones as rows (principal marked), the ICD-10 search under them. */
-.diagnoses { display: grid; gap: 0.5rem; }
-.diagnoses-list { display: grid; margin: 0; padding: 0; list-style: none; }
-.diagnoses-list:empty { display: none; }
-.diagnosis-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; padding: 0.375rem 0; border-top: 1px solid var(--color-default-subtle); }
-.diagnosis-row:last-child { border-bottom: 1px solid var(--color-default-subtle); }
-.diagnosis-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
-.diagnosis-primary { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 2.75rem; font-size: 0.875rem; }
-.picker .search-field { width: 100%; }
-.picker-results[aria-busy="true"] { opacity: 0.6; transition: opacity 120ms ease-out; }
-@media (prefers-reduced-motion: reduce) { .picker-results[aria-busy="true"] { transition: none; } }
-.picker-options { display: grid; gap: 0; margin: 0.5rem 0 0; padding: 0; list-style: none; max-height: 18rem; overflow-y: auto; border: 1px solid var(--color-default-subtle); border-radius: var(--radius-md, 0.5rem); }
-.picker-options li + li { border-top: 1px solid var(--color-default-subtle); }
-.picker-options label { display: flex; align-items: baseline; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 0.75rem; cursor: pointer; overflow-wrap: anywhere; }
-.picker-options label:has(input:checked) { background: var(--color-primary-subtle, var(--color-default-subtle)); }
-.picker-options input { flex: none; }
+/* #378: the diagnoses are the core's live field; the radios of the principal come right under it. */
+.diagnoses-primary { margin-top: 0.75rem; }

@@ -6,6 +6,8 @@ app_name = "med_patients"
 urlpatterns = [
     path("", views.patient_list, name="list"),
     path("new/", views.patient_create, name="create"),
+    # #378: the search of PatientChoiceField while the person types; only POST, the term never in the URL.
+    path("live/patients/", views.live_patients, name="live-patients"),
     path("setup/", views.registry_setup, name="setup"),
     path("setup/team/", views.team_setup, name="setup-team"),
     path("setup/clinic/", views.clinic_setup, name="clinic_setup"),

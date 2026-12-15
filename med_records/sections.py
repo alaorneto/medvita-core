@@ -56,11 +56,11 @@ def _range(field: SectionField, number: Any) -> None:
         "unit": f" {field.unit}" if field.unit else "",
     }
     if field.min is not None and field.max is not None:
-        text = gettext("Use um valor entre %(min)s e %(max)s%(unit)s.")
+        text = gettext("Entre %(min)s e %(max)s%(unit)s.")
     elif field.min is not None:
-        text = gettext("Use um valor a partir de %(min)s%(unit)s.")
+        text = gettext("A partir de %(min)s%(unit)s.")
     else:
-        text = gettext("Use um valor até %(max)s%(unit)s.")
+        text = gettext("Até %(max)s%(unit)s.")
     raise _error(field.name, text % values)
 
 

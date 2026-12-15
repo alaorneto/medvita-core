@@ -2,7 +2,7 @@
 
 import re
 from datetime import UTC, date, datetime, timedelta
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from django.db import connection
@@ -500,10 +500,10 @@ def test_the_reception_runs_the_queue_of_today(ready, subtests):
             "slot": "walk_in:" + rows["Ana Primeira"].starts_at.isoformat(),
             "arrived": "on",
         }
-        # The search keeps where the page came from, and so does the choice of the patient.
-        found = assert_safe(client.post(link, {**asked, "form": "search", "q": "Maria"}))
-        chosen = re.search(r'href="(\?patient=[^"]+)"', found).group(1).replace("&amp;", "&")
-        assert "arrived=on" in chosen and "slot=walk_in" in chosen
+        # The choice of the patient (#378) keeps where the page came from: it sends it back with the sysid.
+        found = assert_safe(client.get(link))
+        assert all(f'name="{name}" value="{value}"' in found for name, value in asked.items())
+        chosen = "?" + urlencode({**asked, "patient": ready.patient.sysid})
         html = assert_safe(client.get(url(ready, "book") + chosen))
         assert re.search(r'name="slot" value="walk_in:[^"]+" checked', html)
         assert re.search(r'name="arrived"[^>]*checked', html) and "Atendimento prioritário (Lei 10.048)" in html

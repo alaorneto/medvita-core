@@ -8,12 +8,14 @@ code is shown only with that name, an own marker takes only a code of the loaded
 
 import csv
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
 
 import pytest
 from django.core.management import CommandError, call_command
+from django.test import Client
 
 from skeleton.service_api import InvalidInput
 
@@ -184,6 +186,35 @@ def test_an_own_marker_takes_only_a_code_of_the_loaded_table(ready, small_loinc)
     assert create(GLUCOSE, "glicose_propria").loinc == GLUCOSE
     html = client_for(ready.a.doctor).get(page_url(ready, "settings_lab_markers")).content.decode()
     assert f"LOINC {GLUCOSE} · Glicose:MCnc:Pt:Sor/Plas:Qn" in html
+
+
+def test_the_code_of_an_own_marker_is_chosen_in_the_live_search(ready, small_loinc):
+    """#377 with #378: the LOINC field searches the loaded table on the server and keeps only its terms."""
+    live = url(ready, "live_loinc")
+    client = client_for(ready.a.doctor)
+    assert client.get(live, {"q": "glicose"}).status_code == 405
+    assert json.loads(client.post(live, {"q": "glicose"}).content)["results"] == []  # Not loaded yet.
+    load_small(small_loinc)
+    official = {"value": GLUCOSE, "label": "Glicose:MCnc:Pt:Sor/Plas:Qn", "detail": GLUCOSE}
+    for term in ("glicose sor", "Glicose", "glucose serum", GLUCOSE, "2345"):
+        response = client.post(live, {"q": term})
+        assert response.status_code == 200 and "no-store" in response["Cache-Control"], term
+        assert official in json.loads(response.content)["results"], term
+    strict = Client(enforce_csrf_checks=True)
+    strict.force_login(ready.a.doctor)
+    assert strict.post(live, {"q": "glicose"}).status_code == 403
+    archive = archive_of(ready)
+    new = page_url(ready, "settings_lab_marker_new")
+    html = client.get(f"{new}?archive={archive}").content.decode()
+    assert f'data-combobox-source="{live}"' in html and 'name="loinc"' in html
+    marker = {"archive": str(archive), "code": "glicose_propria", "name": "Glicose própria", "unit": "mg/dL"}
+    marker |= {"decimals": "0", "category": "other"}
+    outside = client.post(new, marker | {"loinc": "99999-9", "idempotency_key": "outside"})
+    assert outside.status_code == 400 and "Escolha uma opção da lista." in outside.content.decode()
+    chosen = client.post(new, marker | {"loinc": GLUCOSE, "idempotency_key": "chosen"})
+    assert chosen.status_code == 302
+    listing = client.get(chosen["Location"]).content.decode()
+    assert f"LOINC {GLUCOSE} · Glicose:MCnc:Pt:Sor/Plas:Qn" in listing
 
 
 def test_the_page_of_the_reference_tables(ready, small_loinc):

@@ -875,30 +875,6 @@ def _slot_value(slot: str) -> tuple[datetime | None, str]:
     return starts_at, mode
 
 
-def _searched(request: HttpRequest) -> tuple[bool, str]:
-    """Whether the page got the patient search, and the term (#147).
-
-    The search goes by POST, marked ``form=search``, so a name or a CPF never lands in the URL,
-    the history or a server log; a ``q`` in the query string is ignored.
-    """
-    if request.method == "POST" and request.POST.get("form") == "search":
-        return True, request.POST.get("q", "").strip()[:200]
-    return False, ""
-
-
-def _found_patients(request: HttpRequest, query: str) -> list[dict[str, Any]]:
-    """The patients a search finds, with what tells namesakes apart: the birth date and the code.
-
-    Both come from the summaries of the search (no read per patient). The summary carries no
-    contact by contract, so the phone is not shown here (#130).
-    """
-    try:
-        found = PatientService().search(actor=request.user, query=query, page_size=20).items
-    except (Forbidden, InvalidInput):
-        return []
-    return [{"patient": item} for item in found]
-
-
 def _register_url(organization_id: UUID, carried: dict[str, str]) -> str:
     """ "Cadastrar paciente": the patients app's new patient page, back to this booking with what it carries.
 
@@ -1028,7 +1004,6 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     practice = _practice_or_none(request)
     if practice is None:
         raise Http404
-    searching, query = _searched(request)
     patient_id = request.GET.get("patient") or request.POST.get("patient") or ""
     entry_id = request.GET.get("entry") or request.POST.get("entry") or ""
     # From "Retornos a marcar" (#203): the request, read for who books in its schedule.
@@ -1039,22 +1014,15 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             asked_return = _service().return_request(actor=request.user, request_id=_uuid_or_404(return_id))
         except (NotFound, Forbidden):
             raise Http404 from None
-    patients: tuple[Any, ...] = ()
     patient = None
-    if query:
-        patients = _found_patients(request, query)
     if patient_id:
         try:
             patient = PatientService().summary(actor=request.user, patient_id=UUID(patient_id))
         except (NotFound, InvalidInput, ValueError):
             raise Http404 from None
     schedules = _service().schedules(actor=request.user)
-    if searching:
-        # A search binds no booking: what the page carried comes back in the search form.
-        data, asked = None, request.POST
-    else:
-        data = request.POST or (request.GET if request.GET.get("schedule") else None)
-        asked = data if data is not None else request.GET
+    data = request.POST or (request.GET if request.GET.get("schedule") else None)
+    asked = data if data is not None else request.GET
     # The kinds offered are the ones of the schedule in the form: the one asked for; from the waitlist,
     # the first that takes the kind of the entry (#204); or else the first of the list.
     writable = [item for item in schedules if item.writable]
@@ -1289,7 +1257,7 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 "suggested_duration": "" if suggested is None else suggested,
             },
         )
-    elif request.method == "POST" and not searching:
+    elif request.method == "POST":
         status = 400
     return render(
         request,
@@ -1298,9 +1266,11 @@ def book_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             request,
             organization_id,
             "book",
-            query=query,
-            patients=patients,
             patient=patient,
+            # #378: without a patient, the field of the patients app searches on the server as the person types.
+            pick=None
+            if patient
+            else scheduling_forms.PatientPickForm(organization_id=organization_id, actor=request.user),
             form=form,
             chosen=chosen,
             schedule=schedule,
@@ -2604,57 +2574,48 @@ def waitlist_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 @practice_page
 def waitlist_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Include a patient in the waitlist on its own page (#238): search by POST, then save."""
+    """Include a patient in the waitlist on its own page (#238); the patient is searched as the person types (#378)."""
     practice = _writable_practice(request)
     types = _service().appointment_types(actor=request.user)
-    searching, query = _searched(request)
-    chosen_id = request.POST.get("patient") or request.GET.get("patient") or ""
-    chosen = None
-    if chosen_id:
-        try:
-            chosen = PatientService().summary(actor=request.user, patient_id=UUID(chosen_id))
-        except (NotFound, Forbidden, InvalidInput, ValueError):
-            chosen = None
     schedules = _service().schedules(actor=request.user)
+    # #378: the patient is a field of the form, searched on the server as the person types; one that
+    # comes in the address (from the patient's page) comes chosen, if the person reads it.
     form = scheduling_forms.WaitlistForm(
-        None if searching else (request.POST or None),
+        request.POST or None,
         types=types,
         schedules=schedules,
-        initial={"earliest_date": dj_timezone.localdate(), "patient": chosen.sysid if chosen else ""},
+        organization_id=organization_id,
+        actor=request.user,
+        initial={"earliest_date": dj_timezone.localdate(), "patient": request.GET.get("patient", "")[:40]},
     )
     status = 200
-    if request.method == "POST" and not searching:
+    if request.method == "POST":
         status = 400
         if form.is_valid():
             values = form.cleaned_data
-            if chosen is None:
-                form.add_error(None, gettext("Busque e escolha o paciente."))
+            try:
+                with transaction.atomic():
+                    _service().add_to_waitlist(
+                        actor=request.user,
+                        patient_id=UUID(values["patient"]),
+                        appointment_type_id=UUID(values["appointment_type"]) if values["appointment_type"] else None,
+                        schedule_id=UUID(values["schedule"]) if values["schedule"] else None,
+                        preferred_period=values["preferred_period"],
+                        earliest_date=values["earliest_date"],
+                        latest_date=values["latest_date"],
+                        priority=values["priority"],
+                        note=values["note"],
+                        idempotency_key=_key(request),
+                    )
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            except InvalidInput as error:
+                scheduling_forms.apply_service_errors(form, error)
+            except Conflict as error:
+                form.add_error(None, conflict_text(error))
             else:
-                try:
-                    with transaction.atomic():
-                        _service().add_to_waitlist(
-                            actor=request.user,
-                            patient_id=chosen.sysid,
-                            appointment_type_id=UUID(values["appointment_type"])
-                            if values["appointment_type"]
-                            else None,
-                            schedule_id=UUID(values["schedule"]) if values["schedule"] else None,
-                            preferred_period=values["preferred_period"],
-                            earliest_date=values["earliest_date"],
-                            latest_date=values["latest_date"],
-                            priority=values["priority"],
-                            note=values["note"],
-                            idempotency_key=_key(request),
-                        )
-                except (NotFound, Forbidden):
-                    raise Http404 from None
-                except InvalidInput as error:
-                    scheduling_forms.apply_service_errors(form, error)
-                except Conflict as error:
-                    form.add_error(None, conflict_text(error))
-                else:
-                    messages.success(request, gettext("Paciente incluído na lista de espera."))
-                    return redirect("med_scheduling:waitlist", organization_id)
+                messages.success(request, gettext("Paciente incluído na lista de espera."))
+                return redirect("med_scheduling:waitlist", organization_id)
     return render(
         request,
         "med_scheduling/waitlist_new.html",
@@ -2664,9 +2625,6 @@ def waitlist_new_view(request: HttpRequest, organization_id: UUID) -> HttpRespon
             "waitlist",
             form=form,
             practice=practice,
-            query=query,
-            patients=_found_patients(request, query) if query and chosen is None else [],
-            chosen=chosen,
             idempotency_key=_key(request),
         ),
         status=status,

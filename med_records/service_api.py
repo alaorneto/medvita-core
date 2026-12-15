@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -4379,6 +4379,42 @@ class RecordsService(ServiceAPI):
         rows = search_icd10_codes(query, limit)
         return tuple(Icd10Info(row.code, row.description, row.is_category) for row in rows)
 
+    @service_method(read_only=True, since="0.15.0")
+    def icd10_codes(self, *, actor: Any, codes: Sequence[str]) -> tuple[Icd10Info, ...]:
+        """The ICD-10 rows of exactly these codes, in the order asked; a code not in the catalog is left out.
+
+        O que confere uma escolha feita na busca (#378): o código enviado precisa existir no catálogo.
+        Caixa e espaços não contam; códigos repetidos vêm uma vez.
+        Autorização: qualquer ator da organização com a app ativa (o catálogo é público e global).
+        Erros: InvalidInput para mais de 50 códigos.
+        Efeitos: nenhum.
+        """
+        from .models import Icd10Code
+
+        if isinstance(codes, str) or len(codes) > 50:
+            raise InvalidInput({"codes": [gettext("Envie até 50 códigos.")]})
+        wanted = list(dict.fromkeys(str(code).strip().upper() for code in codes if str(code).strip()))
+        if not wanted:
+            return ()
+        rows = {row.code: row for row in Icd10Code.objects.filter(code__in=wanted)}
+        return tuple(
+            Icd10Info(rows[code].code, rows[code].description, rows[code].is_category)
+            for code in wanted
+            if code in rows
+        )
+
+    @service_method(read_only=True, since="0.15.0")
+    def icd10_loaded(self, *, actor: Any) -> bool:
+        """Whether the ICD-10 catalog is loaded: without it, a diagnosis is typed as code and description (#378).
+
+        Autorização: qualquer ator da organização com a app ativa (o catálogo é público e global).
+        Erros: nenhum.
+        Efeitos: nenhum.
+        """
+        from .models import Icd10Code
+
+        return Icd10Code.objects.exists()
+
     # ------------------------------------------------------------------ TUSS laboratory exams (#353)
 
     @service_method(read_only=True, since="0.13.0")
@@ -4428,6 +4464,38 @@ class RecordsService(ServiceAPI):
         if len(wanted) > 200 or not all(isinstance(code, str) for code in wanted):
             raise InvalidInput({"codes": [gettext("Informe até 200 códigos.")]})
         rows = LoincTerm.objects.filter(code__in=set(wanted)).order_by("code")
+        return tuple(LoincTermInfo(row.code, row.display_name, row.long_common_name, row.version) for row in rows)
+
+    @service_method(read_only=True, since="0.15.0")
+    def search_loinc(self, *, actor: Any, query: str, limit: int = 20) -> tuple[LoincTermInfo, ...]:
+        """LOINC terms by code prefix (``2345``, ``2345-7``) or by every word typed, in the code or the names.
+
+        A word matches the official pt-BR name or the ``LONG_COMMON_NAME`` without accents nor case
+        (``glicose soro``, ``glucose``); the shorter names come first. Without the table loaded, it is empty:
+        the LOINC code of a marker is left blank.
+        Autorização: qualquer ator da organização com a app ativa (a tabela é pública e global).
+        Erros: InvalidInput para busca vazia ou acima de 100 caracteres, ou limite fora de 1 a 50.
+        Efeitos: nenhum.
+        """
+        from django.db.models.functions import Length
+
+        from .services import search_words
+
+        if not isinstance(query, str) or not query.strip() or len(query) > 100:
+            raise InvalidInput({"query": [gettext("Informe de 1 a 100 caracteres.")]})
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise InvalidInput({"limit": [gettext("Use um limite de 1 a 50.")]})
+        text = query.strip()
+        rows = LoincTerm.objects.all()
+        if re.fullmatch(r"[0-9]{1,7}(-[0-9]?)?", text):
+            rows = rows.filter(code__startswith=text)
+        else:
+            words = search_words(text)
+            if not words:
+                return ()
+            for word in words:
+                rows = rows.filter(search_text__contains=word)
+        rows = rows.annotate(size=Length("search_text")).order_by("size", "code")[:limit]
         return tuple(LoincTermInfo(row.code, row.display_name, row.long_common_name, row.version) for row in rows)
 
     @service_method(read_only=True, since="0.15.0")

@@ -193,7 +193,7 @@ def test_history_shows_type_reason_and_pages(ready, patient, chart):
     assert page.status_code == 200 and 'class="records-line' in html and "Retomar rascunho" in html
     prefix = url(ready, "encounter", first.header.sysid).rsplit(str(first.header.sysid), 1)[0]
     # #354: the timeline pages by 20 encounters; the oldest of 51 is on the third page.
-    assert len(re.findall(rf'class="records-entry-date" href="{re.escape(prefix)}[0-9a-f-]{{36}}/"', html)) == 20
+    assert len(re.findall(rf'class="records-entry-title" href="{re.escape(prefix)}[0-9a-f-]{{36}}/"', html)) == 20
     assert 'rel="next"' in html and "cursor=" in html
     assert first.header.code not in html
 

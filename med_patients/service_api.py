@@ -51,6 +51,7 @@ from .extension import (
 )
 from .fields import UnitInput, range_hint
 from .models import Consent, ImportBatch, Patient, PatientCoverage, PatientGuardian, PatientRegistry
+from .pickers import PatientChoiceField
 from .policies import (
     REGISTRY_TABLE,
     ids_allowed,
@@ -100,6 +101,7 @@ __all__ = [
     "SummaryPanelInfo",
     "TimelineEntry",
     "TimelinePage",
+    "PatientChoiceField",
     "UnitInput",
     "clinic_page",
     "clinic_timezone",

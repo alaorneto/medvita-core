@@ -352,6 +352,22 @@ Headers of the chart's encounters, newest first, without clinical content.
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
+#### `icd10_codes(*, actor, codes) -> tuple[Icd10Info, ...]`
+
+The ICD-10 rows of exactly these codes, in the order asked; a code not in the catalog is left out.
+
+- **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
+- **Erros:** InvalidInput para mais de 50 códigos.
+- **Efeitos:** nenhum.
+
+#### `icd10_loaded(*, actor) -> bool`
+
+Whether the ICD-10 catalog is loaded: without it, a diagnosis is typed as code and description (#378).
+
+- **Autorização:** qualquer ator da organização com a app ativa (o catálogo é público e global).
+- **Erros:** nenhum.
+- **Efeitos:** nenhum.
+
 #### `issue_document(*, actor, document_id, expected_revision, confirmed_allergy_ids=()) -> DocumentInfo`
 
 Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.
@@ -686,6 +702,14 @@ TUSS laboratory exams by code prefix (``40304``) or by words of the term, withou
 
 - **Autorização:** qualquer ator da organização com a app ativa (a tabela é pública e global).
 - **Erros:** InvalidInput para busca vazia ou longa demais, ou limite fora de 1 a 50.
+- **Efeitos:** nenhum.
+
+#### `search_loinc(*, actor, query, limit=20) -> tuple[LoincTermInfo, ...]`
+
+LOINC terms by code prefix (``2345``, ``2345-7``) or by every word typed, in the code or the names.
+
+- **Autorização:** qualquer ator da organização com a app ativa (a tabela é pública e global).
+- **Erros:** InvalidInput para busca vazia ou acima de 100 caracteres, ou limite fora de 1 a 50.
 - **Efeitos:** nenhum.
 
 #### `set_lab_result(*, actor, result_set_id, marker_ref, value=None, value_text='', range_choice=None, expected_revision) -> LabResultSetInfo`

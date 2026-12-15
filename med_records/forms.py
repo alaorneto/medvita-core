@@ -21,6 +21,7 @@ from applications.med_patients.service_api import UnitInput, range_hint
 from skeleton.web.markdown_widget import MarkdownTextarea
 
 from .models import Allergy, Archive, Encounter, LabCategory, LabPregnancy, LabSex, Medication
+from .pickers import diagnoses_text_field
 
 
 def _date():
@@ -163,87 +164,7 @@ def number_widget(field: Any) -> UnitInput:
     )
 
 
-def diagnosis_lines(value: Any) -> list[tuple[str, str]]:
-    """The ``(code, description)`` of each line of a diagnoses value ("J45.0 Asma"), in order, one per code."""
-    rows: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for line in str(value or "").splitlines():
-        parts = line.strip().split(None, 1)
-        if not parts:
-            continue
-        code = parts[0].upper()
-        if code in seen:
-            continue
-        seen.add(code)
-        rows.append((code, parts[1] if len(parts) > 1 else ""))
-    return rows
-
-
-class DiagnosesInput(forms.Widget):
-    """The diagnoses of a section (#352): the chosen ones as rows, the search of the ICD-10 inside the card.
-
-    What is sent is what the field always took, a line per diagnosis ("J45.0 Asma"), the principal first: one
-    hidden ``<name>`` per row, the code of the principal in ``<name>_primary`` and, typed by hand, one more line
-    in ``<name>_typed``. The search (``<name>_search``) and its boxes (``<name>_pick``) are read by the view
-    (``icd_search:``/``icd_add:``/``icd_remove:`` actions). Without JavaScript every step is a button of the
-    editor, which saves first; ``med_records.js`` searches as the person types and adds or removes a row as a box
-    is ticked, without sending the page.
-    """
-
-    template_name = "med_records/widgets/diagnoses.html"
-    # Set by the editor: the term and the codes found on the card whose search was sent, and the search route.
-    search: dict[str, Any] | None = None
-    picker_url: str = ""
-
-    def value_from_datadict(self, data: Any, files: Any, name: str) -> str:
-        if hasattr(data, "getlist"):
-            lines = [line for value in data.getlist(name) for line in str(value).splitlines()]
-        else:
-            lines = str(data.get(name) or "").splitlines()
-        typed = str(data.get(f"{name}_typed") or "").strip()
-        if typed:
-            lines.append(typed)
-        rows = diagnosis_lines("\n".join(lines))
-        primary = str(data.get(f"{name}_primary") or "").strip().upper()
-        if primary:
-            rows.sort(key=lambda row: row[0] != primary)  # Stable: the others keep their order.
-        return "\n".join(f"{code} {description}".strip() for code, description in rows)
-
-    def value_omitted_from_data(self, data: Any, files: Any, name: str) -> bool:
-        return name not in data and f"{name}_typed" not in data
-
-    def get_context(self, name: str, value: Any, attrs: dict[str, Any] | None) -> dict[str, Any]:
-        context = super().get_context(name, value, attrs)
-        rows = diagnosis_lines(value)
-        search = self.search or {}
-        chosen = {code for code, _description in rows}
-        context["widget"].update(
-            rows=[
-                {"code": code, "description": description, "primary": index == 0}
-                for index, (code, description) in enumerate(rows)
-            ],
-            query=search.get("query", ""),
-            results=[
-                {"code": item.code, "description": item.description, "chosen": item.code in chosen}
-                for item in search.get("results", ())
-            ],
-            searched=bool(search),
-            picker_url=self.picker_url,
-            # The help or the error of the field describe the search, which the field's label names.
-            described=" ".join(
-                filter(
-                    None,
-                    (
-                        context["widget"]["attrs"].get("aria-describedby"),
-                        f"{attrs.get('id', name) if attrs else name}_search-hint",
-                    ),
-                )
-            ),
-        )
-        return context
-
-
-def _field(field: Any, help_text: Any = "") -> forms.Field:
+def _field(field: Any, help_text: Any = "", *, icd: Any = None, saved: Any = None) -> forms.Field:
     """The form field of a section field. Numbers are text, so the section's own rules tell the mistake (#157).
 
     Since #350 the unit is not in the label: it is inside the number's box (``UnitInput``), read with the field.
@@ -268,8 +189,11 @@ def _field(field: Any, help_text: Any = "") -> forms.Field:
         return forms.ChoiceField(choices=[("", "—"), *field.choices], **options)
     if field.kind == "date":
         return forms.DateField(widget=_date(), **options)
-    # #352: the ICD-10 is searched and chosen inside the card, several at once; the principal is marked.
-    return forms.CharField(widget=DiagnosesInput(), **options)
+    # #352, #378: the ICD-10 is searched on the server and chosen inside the field, several at once, the principal
+    # marked beside it; without the catalog (or without the request's ``icd``) the lines are typed.
+    if icd is None:
+        return diagnoses_text_field(**options)
+    return icd.field(saved=saved or "", **options)
 
 
 # #350: the blood pressure is typed in one control, "120/80", and stored as the two fields it always was.
@@ -357,15 +281,19 @@ FIELD_HELP = {
 }
 
 
-def section_form(section_type: Any, *args: Any, **kwargs: Any) -> forms.Form:
+def section_form(section_type: Any, *args: Any, icd: Any = None, **kwargs: Any) -> forms.Form:
     """A form with one field per structured field of the section type, plus the free text.
 
     A card nobody typed in is not checked (``empty_permitted``): a new section left blank is not a
-    section yet. The browser does not check required fields: every button of the editor saves.
+    section yet. ``icd`` (``pickers.IcdChoice``) gives the diagnoses their search of the ICD-10 (#378). The browser does not check required fields: every button of the editor saves.
     The card is the section's group: a known layout puts its fields on the grid, untitled.
     """
+    initial = kwargs.get("initial") or {}
     fields: dict[str, Any] = {
-        field.name: _field(field, FIELD_HELP.get((section_type.code, field.name), "")) for field in section_type.fields
+        field.name: _field(
+            field, FIELD_HELP.get((section_type.code, field.name), ""), icd=icd, saved=initial.get(field.name)
+        )
+        for field in section_type.fields
     }
     extra: dict[str, Any] = {"section_type": section_type}
     if pressure_pair(section_type):
@@ -754,9 +682,14 @@ class LabMarkerForm(PrivateForm):
     sections = (
         (
             _("Marcador"),
-            (("code", 4), ("name", 8), ("unit", 3), ("decimals", 3), ("category", 6), ("loinc", 4)),
+            (("code", 4), ("name", 8), ("unit", 3), ("decimals", 3), ("category", 6), ("loinc", 6)),
         ),
     )
+
+    def __init__(self, *args: Any, loinc: forms.Field | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if loinc is not None:  # The page's live field over the loaded LOINC table (#377, #378).
+            self.fields["loinc"] = loinc
 
 
 class LabPanelForm(PrivateForm):
@@ -777,9 +710,9 @@ class LabPanelForm(PrivateForm):
 class EncounterLabForm(PrivateForm):
     """The lab order of the encounter, inside its editor (#352): the indication and the search of exams.
 
-    The fields carry the prefix ``lab``; the boxes of the exams found (``lab-pick``), the order's revision
-    (``lab-revision``) and the buttons (``lab_add``, ``lab_panel:``, ``lab_remove:``, ``lab_issue``) are read by
-    the view. The order is created when the first exam or the indication is saved.
+    The fields carry the prefix ``lab``: the indication and the exams to add (``lab-exams``, the core's live
+    field, #378). The order's revision (``lab-revision``) and the buttons (``lab_panel:``, ``lab_remove:``) are
+    read by the view. The order is created when the first exam or the indication is saved.
     """
 
     clinical_indication = forms.CharField(
@@ -789,14 +722,18 @@ class EncounterLabForm(PrivateForm):
         widget=clinical_text(rows=3),
         help_text=_("Sai no pedido impresso, depois dos exames."),
     )
-    search = forms.CharField(label=_("Buscar exame (nome, código ou LOINC)"), max_length=100, required=False)
+
+    def __init__(self, *args: Any, exams: forms.Field | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if exams is not None:
+            self.fields["exams"] = exams  # #378: pickers.ExamsField, searched on the chart's route.
 
 
 class LabOrderForm(PrivateForm):
-    """The lab order draft (#187): the clinical indication and the search of loose markers.
+    """The lab order draft (#187): the clinical indication and the exams to add (``markers``, #378).
 
-    The checked markers of the search and the panel of each button are read by the view from the
-    POST and checked by the service; the search term goes only by POST, never to the URL.
+    The exams are the core's live field, checked by ``resolve`` and by the service; the panel of each
+    button is read by the view from the POST.
     """
 
     clinical_indication = forms.CharField(
@@ -806,12 +743,11 @@ class LabOrderForm(PrivateForm):
         widget=clinical_text(rows=3),
         help_text=_("Sai no pedido impresso, depois dos exames."),
     )
-    query = forms.CharField(
-        label=_("Buscar marcador (nome, código ou LOINC)"),
-        max_length=100,
-        required=False,
-        widget=forms.SearchInput(attrs={"spellcheck": "false", "aria-describedby": "query-hint"}),
-    )
+
+    def __init__(self, *args: Any, exams: forms.Field | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if exams is not None:
+            self.fields["markers"] = exams  # #378: pickers.ExamsField, searched on the chart's route.
 
 
 # The keys of the lab results service whose field has another name on the pages (#188).

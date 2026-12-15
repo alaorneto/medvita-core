@@ -11,17 +11,15 @@
 <section class="card mb-4" aria-labelledby="items-heading"><h2 id="items-heading" class="section-heading">{% translate "Exames do pedido" %}</h2>
 {% for group in groups %}{% if group.panel %}<h3 class="lab-order-group">{{ group.panel }}</h3>{% elif groups|length > 1 %}<h3 class="lab-order-group">{% translate "Outros exames" %}</h3>{% endif %}
 <ul class="item-list mb-2">{% for item in group.items %}<li><span>{{ item.marker_name }}</span><button type="submit" name="action" value="remove:{{ item.sysid }}" class="btn btn-danger-outline btn-sm">{% med_action_icon "trash" "size-4" %}{% translate "Remover" %}<span class="sr-only"> {{ item.marker_name }}</span></button></li>{% endfor %}</ul>
-{% empty %}<p class="helptext">{% translate "Nenhum exame ainda. Acrescente um painel ou busque marcadores abaixo." %}</p>{% endfor %}
+{% empty %}<p class="helptext">{% translate "Nenhum exame ainda. Acrescente um painel ou busque exames abaixo." %}</p>{% endfor %}
 </section>
 <section class="card mb-4" aria-labelledby="panels-heading"><h2 id="panels-heading" class="section-heading">{% translate "Painéis" %}</h2>
 {% if panels %}<ul class="item-list">{% for row in panels %}<li><span><span class="cell-primary">{{ row.panel.name }}</span><span class="cell-secondary">{{ row.markers }}</span></span><button type="submit" name="action" value="panel:{{ row.panel.code }}" class="btn btn-secondary btn-sm">{% med_action_icon "plus" "size-4" %}{% translate "Acrescentar painel" %}<span class="sr-only"> {{ row.panel.name }}</span></button></li>{% endfor %}</ul>
 {% else %}<p class="helptext">{% translate "Nenhum painel disponível. O catálogo de exames pode não estar carregado." %}</p>{% endif %}
 </section>
-<section class="card mb-4" aria-labelledby="markers-heading"><h2 id="markers-heading" class="section-heading">{% translate "Marcadores avulsos" %}</h2>
-{# #351: the magnifier inside the field is the search button; Enter presses it with the script. #}<div class="filter-bar" data-enter-action><div class="field live-search"><label for="{{ form.query.id_for_label }}">{{ form.query.label }}</label><div class="search-field">{{ form.query }}<button type="submit" name="action" value="search" class="search-field-submit">{% med_action_icon "search" "size-4" %}<span class="sr-only">{% translate "Buscar" %}</span></button></div><p class="helptext" id="query-hint" data-script-hides>{% translate "Use a lupa para buscar: Enter salva o rascunho." %}</p>{{ form.query.errors }}</div></div>
-{% if query %}{% if found %}<fieldset class="form-field choice-group mt-3"><legend>{% translate "Marcadores encontrados" %}</legend><div class="choice-list">{% for item in found %}<div class="form-field-check"><input type="checkbox" name="markers" value="{{ item.ref }}" id="marker-{{ forloop.counter }}"><label for="marker-{{ forloop.counter }}">{{ item.name }} <span class="helptext">{{ item.unit }}</span></label></div>{% endfor %}</div></fieldset>
-<div class="form-actions"><button type="submit" name="action" value="markers" class="btn btn-secondary">{% med_action_icon "plus" "size-4" %}{% translate "Acrescentar marcadores" %}</button></div>
-{% else %}<p class="helptext mt-3">{% translate "Nenhum marcador encontrado que você possa acrescentar." %}</p>{% endif %}{% endif %}
+<section class="card mb-4" aria-labelledby="markers-heading"><h2 id="markers-heading" class="section-heading">{% translate "Exames avulsos" %}</h2>
+{% comment %}#378: the core's live field, searched on the chart's route as the person types; the chosen ones go in the order at any button.{% endcomment %}{% include "skeleton/web/components/form-field.html" with field=form.markers %}
+<div class="form-actions"><button type="submit" name="action" value="markers" class="btn btn-secondary">{% med_action_icon "plus" "size-4" %}{% translate "Acrescentar exames" %}</button></div>
 </section>
 <div class="form-actions editor-actions"><button type="submit" name="action" value="issue" class="btn btn-primary">{% med_icon "clinical_document" "size-4" %}{% translate "Revisar e emitir" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% med_action_icon "check" "size-4" %}{% translate "Salvar rascunho" %}</button></div>
 </form>

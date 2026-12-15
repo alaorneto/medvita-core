@@ -12,7 +12,7 @@ from django import forms
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from applications.med_patients.service_api import UnitInput
+from applications.med_patients.service_api import PatientChoiceField, UnitInput
 from skeleton.web.form_widgets import show_when
 from skeleton.web.markdown_widget import MarkdownTextarea
 
@@ -1211,10 +1211,25 @@ class BlockForm(forms.Form):
         return first, datetime.combine(day, end, tzinfo=zone)
 
 
-class WaitlistForm(forms.Form):
-    """The entry of the waitlist; the patient is the one chosen in the search above the form."""
+class PatientPickForm(forms.Form):
+    """The patient of a booking (#378): searched on the server while the person types, sent by ``GET``.
 
-    patient = forms.CharField(required=False, widget=forms.HiddenInput)
+    Only the patient's ``sysid`` goes in the address, as the links of the list did; the term goes by
+    ``POST`` to the route of the patients app and never into the URL.
+    """
+
+    def __init__(self, *args, organization_id, actor, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["patient"] = PatientChoiceField(
+            organization_id=organization_id,
+            actor=actor,
+            help_text=_("Digite o nome, o CPF, o código ou o telefone e escolha na lista."),
+        )
+
+
+class WaitlistForm(forms.Form):
+    """The entry of the waitlist with its patient, searched on the server while the person types (#378)."""
+
     appointment_type = forms.ChoiceField(label=_("Tipo de atendimento"), required=False)
     # The professional asked for (#206): the entry is offered only in the cancellations of that schedule.
     schedule = forms.ChoiceField(
@@ -1239,6 +1254,7 @@ class WaitlistForm(forms.Form):
         (
             _("Pedido"),
             (
+                ("patient", 12),
                 ("appointment_type", 6),
                 ("schedule", 6),
                 ("earliest_date", 6),
@@ -1250,8 +1266,12 @@ class WaitlistForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args, types=(), schedules=(), **kwargs):
+    def __init__(self, *args, types=(), schedules=(), organization_id=None, actor=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields = {
+            "patient": PatientChoiceField(organization_id=organization_id, actor=actor, label=_("Paciente")),
+            **self.fields,
+        }
         self.fields["appointment_type"].choices = [("", "—"), *((str(item.sysid), item.name) for item in types)]
         self.fields["schedule"].choices = [
             ("", gettext("Qualquer agenda")),
