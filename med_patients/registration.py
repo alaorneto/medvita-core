@@ -356,13 +356,21 @@ def register_slots() -> None:
 
 
 def coverage_summary(*, actor, patient_id, request=None) -> dict:
-    """The primary card (or the first one, when none is primary) and how many the patient has (#136)."""
-    from .service_api import PatientService
+    """The primary card (or the first one, when none is primary) and how many the patient has (#136).
+
+    ``today`` is the clinic's day (#217): the panel is drawn outside the clinic's clock (#311, #386).
+    """
+    from .service_api import PatientService, clinic_today
 
     # ``coverages`` reads the patient first (#311): one the actor does not read answers NotFound.
     rows = PatientService().coverages(actor=actor, patient_id=patient_id)
     primary = next((row for row in rows if row.is_primary), rows[0] if rows else None)
-    return {"coverage": primary, "coverage_count": len(rows), "patient_id": patient_id}
+    return {
+        "coverage": primary,
+        "coverage_count": len(rows),
+        "patient_id": patient_id,
+        "today": clinic_today(actor=actor),
+    }
 
 
 def register_quota_metrics() -> None:

@@ -6,7 +6,7 @@ depend on the scheduling one (the practice's provider is covered in ``tests/test
 """
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -24,13 +24,15 @@ from ..extension import (
     register_clinic_timezone,
     register_timeline_provider,
 )
-from ..service_api import ClinicTimezone, PatientService, clinic_timezone
+from ..service_api import ClinicTimezone, CoverageInput, PatientService, clinic_timezone, clinic_today
 from .deferred import loaded
 from .helpers import new_patient, setup_registry
 
 APP_DIR = Path(__file__).resolve().parents[1]
 GRANTED = datetime.now(UTC).replace(hour=10, minute=39, second=0, microsecond=0)
 BOOKED = GRANTED.replace(hour=12, minute=0)
+# 22:30 in São Paulo, already the next day in UTC: the hours in which the instance's date runs ahead (#386).
+LATE = datetime.now(UTC).replace(hour=1, minute=30, second=0, microsecond=0)
 
 
 @pytest.fixture
@@ -169,3 +171,44 @@ def test_the_consent_and_the_timeline_show_the_hour_of_the_clinic(ready, provide
         assert "12:00" not in visible(html)
     with subtests.test("negative: rendering changes no stored value"), ready.as_user(ready.a.reception) as actor:
         assert service.consents(actor=actor, patient_id=patient.sysid) == (before,)
+
+
+def coverage_until(ready, patient, valid_until, name):
+    with ready.as_user(ready.a.reception) as actor:
+        PatientService().add_coverage(
+            actor=actor,
+            patient_id=patient.sysid,
+            data=CoverageInput(insurer_name=name, card_number=name, is_primary=True, valid_until=valid_until),
+        )
+
+
+def summary_coverage(html):
+    """The text of the Convênio panel of the Resumo tab, drawn by its deferred route (#311)."""
+    match = re.search(r"Validade:.*?</p>", html, re.S)
+    assert match, "the coverage panel did not load"
+    return visible(match.group(0))
+
+
+def test_the_coverage_counts_its_days_from_the_clinic_s_day_after_21h(ready, providers, monkeypatch, subtests):
+    """At 22:30 in São Paulo the UTC date is already tomorrow: the deferred panel, drawn outside the
+    clinic's clock, and the table both count from the clinic's day (#386)."""
+    register_clinic_timezone("med_patients.clinic", sao_paulo)
+    monkeypatch.setattr("django.utils.timezone.now", lambda: LATE)
+    with ready.as_user(ready.a.reception) as actor:
+        today = clinic_today(actor=actor)
+    assert today == LATE.date() - timedelta(days=1) != timezone.localdate()
+    soon, due, past = (new_patient(ready, full_name=name) for name in ("Ana Prazo", "Bia Prazo", "Cid Prazo"))
+    coverage_until(ready, soon, today + timedelta(days=10), "Plano Dez")
+    coverage_until(ready, due, today, "Plano Hoje")
+    coverage_until(ready, past, today - timedelta(days=1), "Plano Ontem")
+    with subtests.test("the Resumo panel: ten days, not nine"):
+        assert "Vence em 10 dias" in summary_coverage(page(ready, "detail", soon))
+    with subtests.test("the Resumo panel: today is today, not past"):
+        text = summary_coverage(page(ready, "detail", due))
+        assert "Vence hoje" in text and "Vencido" not in text
+    with subtests.test("negative: yesterday on the clinic's day is past"):
+        text = summary_coverage(page(ready, "detail", past))
+        assert "Vencido" in text and "Vence" not in text.replace("Vencido", "")
+    with subtests.test("the coverages table counts the same"):
+        assert "Vence em 10 dias" in visible(page(ready, "coverages", soon))
+        assert "Vence hoje" in visible(page(ready, "coverages", due))
