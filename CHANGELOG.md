@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.16.0](https://github.com/alaorneto/medvita-core/compare/v0.15.0...v0.16.0) — 2026-12-16
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** bump the Skeleton core to v0.31.0 (PR [#396](https://github.com/alaorneto/medvita-core/pull/396)) — `!` em d0371b5: bump the Skeleton core to v0.30.0; BREAKING CHANGE em d0371b5: the suite no longer installs on the core 0.29; upgrade; `!` em 4d0cb59: move the core bump to v0.31.0; BREAKING CHANGE em 4d0cb59: the suite now requires the core >=0.31.0,<0.32.0.; `!` em título do PR: bump the Skeleton core to v0.31.0; label `breaking-change`; a suíte passa a exigir o núcleo >=0.31.0,<0.32.0 e deixa de instalar no 0.29; nenhuma API, tabela ou tela das apps muda
+
+### Manutenção
+
+- Subir o núcleo para a v0.31.0 ([#395](https://github.com/alaorneto/medvita-core/issues/395)) — PR [#396](https://github.com/alaorneto/medvita-core/pull/396)
+
 ## [0.15.0](https://github.com/alaorneto/medvita-core/compare/v0.14.1...v0.15.0) — 2026-12-15
 
 ### Funcionalidades
