@@ -606,7 +606,9 @@ def _day_items(
                 "kind": "block",
                 **bounds(block.starts_at, block.ends_at),
                 "block": block,
-                "hours": _span(max(block.starts_at, start), min(block.ends_at, start + timedelta(days=1)), zone),
+                "limits": _span(max(block.starts_at, start), min(block.ends_at, start + timedelta(days=1)), zone).split(
+                    "–"
+                ),
             }
         )
     return items
@@ -616,8 +618,7 @@ def _day_items(
 def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The day (Core 02 of design/, #320): a card per schedule with its occupation, appointments and free times.
 
-    Each card lists the appointments by time, then the walk-in sessions and the blocks of the day,
-    and the free times as 44 px targets that open the booking (for who writes the schedule). The
+    Each card merges visits, sessions, blocks and free times in chronological order. The
     occupation is the booked appointments against what the day still offers, in a ``<meter>``.
     """
     practice = _practice_or_none(request)
@@ -652,9 +653,8 @@ def day_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             {
                 "schedule": schedule,
                 "detail": " · ".join(part for part in detail if part),
-                "appointments": appointments,
+                "timeline": [entry for entry in items if entry["kind"] != "band"],
                 "count": len(live),
-                "others": [entry for entry in items if entry["kind"] in ("session", "block")],
                 "free": free,
                 "occupation": {"value": booked, "max": booked + len(free)},
                 "change_url": _day_change_url(organization_id, schedule, day),

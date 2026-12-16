@@ -8,7 +8,7 @@
 {% include "skeleton/web/components/form-errors.html" %}
 <div class="form-stack">{% include "med_scheduling/_field.html" with field=form.professional %}</div>
 {% include "med_scheduling/_boxes.html" with field=form.weekdays %}
-<fieldset class="mb-4" data-period-lines data-add-label="{% translate "Adicionar outro horário" %}"><legend>{% translate "Horários" %}</legend>
+<fieldset class="mb-4" data-period-lines data-add-label="{% translate "Adicionar outro horário" %}"><template data-add-period-icon>{% med_action_icon "plus" "size-4" %}</template><legend>{% translate "Horários" %}</legend>
 {% for line in form.lines %}<div class="period-line" data-period-line{% if line.empty %} data-empty{% endif %}>{% include "med_scheduling/_field.html" with field=line.start hide_marks=True %}{% include "med_scheduling/_field.html" with field=line.end hide_marks=True %}</div>{% endfor %}
 <p class="helptext">{% translate "O primeiro horário é obrigatório; os outros são para o dia que tem mais de um período, como manhã e tarde." %}</p></fieldset>
 <div class="form-stack">{% include "med_scheduling/_field.html" with field=form.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=form.capacity %}</div></div>

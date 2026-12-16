@@ -2220,7 +2220,7 @@ def encounter_return(request: HttpRequest, organization_id: UUID, encounter_id: 
 def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> Confirmation:
     from django.urls import reverse
 
-    context = _encounter_context(request, organization_id, encounter_id)
+    context = _encounter_context(request, organization_id, encounter_id, strip=True)
     header = context["header"]
     labels = ", ".join(str(row["label"]) for row in context["sections"]) or gettext("nenhuma")
     message = gettext(
@@ -2242,6 +2242,13 @@ def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UU
         submit_label=gettext("Assinar o atendimento"),
         cancel_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
         hidden={"revision": header.revision},
+        template="med_records/confirm_review.html",
+        context={
+            "organization_id": organization_id,
+            "header": header,
+            "patient": context["patient"],
+            "strip_allergies": context["strip_allergies"],
+        },
     )
 
 

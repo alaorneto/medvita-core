@@ -9,6 +9,6 @@ core's amber box (consequences, #1279), the reason in a card, the red button and
 {% if consequences %}<div class="consequences" role="note"><p class="consequences-title">{% include "skeleton/web/components/icon.html" with name="warning" %}{% translate "O que muda, e não se desfaz" %}</p><ul>{% for item in consequences %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
 {% if message %}<p class="confirmation mb-4">{{ message }}</p>{% endif %}
 <div class="card">{% include "med_scheduling/_fields.html" with form=form %}</div>
-<div class="form-actions"><button type="submit" class="btn btn-danger">{% med_action_icon "ban" "size-4" %}{{ submit_label }}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar sem cancelar" %}</a></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar sem cancelar" %}</a><button type="submit" class="btn btn-danger">{% med_action_icon "ban" "size-4" %}{{ submit_label }}</button></div>
 </form>
 {% endblock %}
