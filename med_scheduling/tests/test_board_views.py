@@ -158,6 +158,8 @@ def test_a_fit_in_and_a_walk_in_period_show_on_the_day(ready):
     html = day_page(ready)
     listed = items(html)
     assert len(listed) == 2 and "Encaixe" in listed[1][1]
+    assert html.index('class="day-opening"') < html.index('class="day-item') < html.rindex('class="day-opening"')
+    assert html.index('class="day-summary"') < html.index('class="day-list"')
     # The fit-in (09:15–09:45) covers the time 09:30 too (#209).
     assert re.search(r'Ocupa também <span class="board-taken"><time[^>]*>09:30</time></span>', listed[1][1])
     session = html.split('<div class="day-other">', 1)[1]
@@ -176,7 +178,10 @@ def test_a_blocked_day_offers_no_free_time(ready):
     block_monday(ready)
     html = day_page(ready)
     assert free_links(html) == [] and "Marcar neste período" not in html and "Horários livres" not in html
-    assert re.search(r'<p class="day-block">Bloqueio · Férias · <span class="board-hours">', html)
+    block = html.split('<p class="day-block">', 1)[1].split("</p>", 1)[0]
+    times, reason = block.split('<span class="day-reason">')
+    assert "00:00" in times and "24:00" in times and "até" in times
+    assert "Férias" in reason and "Bloqueio" in reason
     week = safe(client_for(ready.a.reception).get(url(ready, "week", ready.schedule.sysid), {"start": ready.monday}))
     monday = week[week.index(f'datetime="{ready.monday.isoformat()}"') :]
     assert url(ready, "book") not in monday[: monday.index("</tr>")]

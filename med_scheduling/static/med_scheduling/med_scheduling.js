@@ -87,6 +87,8 @@ for (const group of document.querySelectorAll("[data-period-lines]")) {
   button.type = "button";
   button.className = "btn btn-secondary";
   button.textContent = group.dataset.addLabel || "+";
+  const icon = group.querySelector("template[data-add-period-icon]");
+  if (icon && group.dataset.addLabel) button.prepend(icon.content.cloneNode(true));
   lines[lines.length - 1].after(button);
   button.addEventListener("click", () => {
     const line = folded.shift();
