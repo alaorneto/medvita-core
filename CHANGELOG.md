@@ -2,6 +2,17 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.17.0](https://github.com/alaorneto/medvita-core/compare/v0.16.0...v0.17.0) — 2026-12-16
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** move to the core v0.32.0 (PR [#401](https://github.com/alaorneto/medvita-core/pull/401)) — `!` em 30b762d: move to the core v0.32.0; BREAKING CHANGE em 30b762d: the suite no longer installs on the core 0.31; upgrade; `!` em título do PR: move to the core v0.32.0; label `breaking-change`; a suíte passa a exigir o núcleo >=0.32.0,<0.33.0 e deixa de instalar no 0.31; nenhuma API, tabela ou tela das apps muda
+
+### Manutenção
+
+- Subir o núcleo para a v0.32.0 ([#398](https://github.com/alaorneto/medvita-core/issues/398)) — PR [#401](https://github.com/alaorneto/medvita-core/pull/401)
+- **deps:** Bump anthropics/claude-code-action from 1.0.296 to 1.0.298 (PR [#397](https://github.com/alaorneto/medvita-core/pull/397))
+
 ## [0.16.0](https://github.com/alaorneto/medvita-core/compare/v0.15.0...v0.16.0) — 2026-12-16
 
 ### ⚠ Mudanças incompatíveis
