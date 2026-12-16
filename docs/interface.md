@@ -1,6 +1,6 @@
 # Interface: navegação, rotina, configuração e formulários
 
-Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo o **sistema de design de `design/`** ([`DESIGN.md`](../DESIGN.md), epic [#317](https://github.com/alaorneto/medvita-core/issues/317), documentação em [#329](https://github.com/alaorneto/medvita-core/issues/329); base em [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.29.0/docs/ui-design.md)). As regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, como os três níveis de navegação se estruturam, **quantos** formulários cada página tem e **quanto tempo** ela pode levar para abrir.
+Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo o **sistema de design de `design/`** ([`DESIGN.md`](../DESIGN.md), epic [#317](https://github.com/alaorneto/medvita-core/issues/317), documentação em [#329](https://github.com/alaorneto/medvita-core/issues/329); base em [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.31.0/docs/ui-design.md)). As regras conferidas nos templates estão em `docs/development.md` (seção Testes). Este guia diz **onde** cada tela mora, como os três níveis de navegação se estruturam, **quantos** formulários cada página tem e **quanto tempo** ela pode levar para abrir.
 
 ## 1. Trilho por assunto, três níveis de navegação e configuração
 
@@ -61,7 +61,7 @@ Cada app organiza sua configuração pelos conceitos próprios: Agenda médica t
 
 ## 4. Toda tela abre dentro do orçamento de tempo
 
-O orçamento de tempo das páginas do núcleo ([skeleton#1170](https://github.com/alaorneto/skeleton/issues/1170), [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.29.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)) vale para as telas das quatro apps, de rotina e de configuração: cada uma responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms). *Tela* é o que a pessoa espera: um `GET` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos (`.ics`, impressão em arquivo) e ações `POST` ficam de fora.
+O orçamento de tempo das páginas do núcleo ([skeleton#1170](https://github.com/alaorneto/skeleton/issues/1170), [interface do núcleo](https://github.com/alaorneto/skeleton/blob/v0.31.0/docs/ui-design.md#orçamento-de-tempo-das-páginas)) vale para as telas das quatro apps, de rotina e de configuração: cada uma responde no servidor dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms). *Tela* é o que a pessoa espera: um `GET` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos (`.ics`, impressão em arquivo) e ações `POST` ficam de fora.
 
 O que pode passar disso nunca roda na requisição que desenha a tela:
 

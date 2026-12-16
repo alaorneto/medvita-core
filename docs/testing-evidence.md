@@ -429,3 +429,16 @@ Não rodou: o índice reassinado sem a suíte no formato 2 (roda no CI do PR); a
 - Navegador (Chromium pelo Playwright, claro e escuro), sem erro no console, antes da mescla com a `main`: no editor do atendimento, a busca do CID-10 lista códigos do catálogo, escolhe J45.0 e J45.1 pelo teclado, o principal marcado (J45.1) é salvo primeiro e continua marcado quando outro é removido; a busca de exames acha o TSH e o exame entra no pedido ao salvar; na marcação, "mari" acha a paciente pelo nome e "Continuar" abre a marcação com ela escolhida.
 
 Não rodou: o ensaio de publicação, que roda no CI do PR; no navegador, o campo LOINC do "Novo marcador" (coberto pelo teste da rota e do formulário).
+
+## Núcleo v0.31.0 (2026-12-16, #395)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.31.0 instalado das rodas anexadas à release (`django_skeleton-0.31.0` e `skeleton_protocol-0.20.0`), PostgreSQL local descartável, do script `dev_postgres.py` de um clone do Skeleton, com um banco por worker; branch do #395 sobre a `main` em `6bf370d`.
+
+- `python tools/system_checks.py` → 0 mensagens.
+- `python -m django makemigrations --check --dry-run` → sem mudanças.
+- `python tools/service_reference.py --check` → em dia.
+- `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` → as quatro apps sem problema.
+- `python -m pytest -q -n 4 --dist loadfile --deselect tests/test_page_budget.py` → 2399 passed, 1 skipped, 1311 subtests, nenhuma falha (15 min). No núcleo v0.30.0, antes de a mudança passar para a v0.31.0, o resultado foi o mesmo. O pulado é a comparação do CSV com o pacote oficial do LOINC, que não está neste ambiente.
+- `ruff check .` e `ruff format --check .` → limpos.
+
+Não rodou: o orçamento das páginas (`tests/test_page_budget.py`), que mede tempo e não deve ser comparado entre máquinas; o empacotamento e o ensaio de publicação, que rodam no CI do PR; as telas no navegador.
