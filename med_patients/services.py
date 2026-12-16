@@ -89,7 +89,8 @@ def clean_patient_values(values: dict[str, Any], *, partial: bool, today: date |
     """Normalize and validate patient fields; errors name the field, never echo its value.
 
     ``partial`` validates only the fields given (an update); otherwise ``full_name`` is required.
-    ``today`` is the clinic's (``clinic_today``, #217); the active zone's when not given (an import).
+    ``today`` is the clinic's (``clinic_today``, #217), which the service and the import jobs pass (#399);
+    the active zone's when not given.
     """
     from skeleton.service_api import InvalidInput
 

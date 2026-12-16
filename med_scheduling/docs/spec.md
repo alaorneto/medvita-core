@@ -146,7 +146,7 @@ Outras apps põem botões na consulta pelo encaixe `med_scheduling.appointment_a
 - `book_from_waitlist` marca a consulta do tipo da entrada (com a duração da agenda para o tipo, ou a informada em `duration_minutes`, e a forma de pagamento do tipo) e muda a entrada para "agendado" na mesma transação; com o horário ocupado, a sessão lotada ou o tipo não atendido pela agenda, a entrada continua aguardando. `mode="walk_in"` põe o paciente na sessão do período de ordem de chegada do horário.
 - Na página, o paciente é incluído depois de encontrado pela busca (nome, CPF, código ou telefone) e escolhido, nunca pelo código digitado; a lista é paginada por cursor, e tirar da lista confirma com uma mensagem.
 - **Oferta da vaga cancelada (#298).** Com a opção da agenda "Oferecer vagas canceladas à lista de espera" (`offer_waitlist`, desligada por padrão, em Configurações › agenda › Marcação online), a recepção decide de antemão que a vaga de uma consulta cancelada pode ser oferecida: `waitlist_offer_candidates` devolve quem cabe nela, na ordem da lista, e `book_from_waitlist_by_patient` marca o primeiro que aceitar pelo link (a consulta diz "marcada pelo paciente, pela mensagem"). A agenda e a entrada ficam travadas: o segundo aceite recebe `Conflict("slot_taken")`; entrada vencida, `expired`; opção desligada, `offer_disabled`. Quem envia a oferta é outra app.
-- O job diário `med_scheduling.expire_waitlist` (uma organização por job) marca como expiradas as entradas com a última data vencida; repetir não muda nada.
+- O job diário `med_scheduling.expire_waitlist` (uma organização por job) marca como expiradas as entradas com a última data vencida no dia do consultório (o fuso dele, não o da instância, #399); repetir não muda nada.
 
 ### Retornos a marcar
 

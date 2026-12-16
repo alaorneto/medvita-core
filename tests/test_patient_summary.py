@@ -2,7 +2,8 @@
 and the one patient header of the four apps."""
 
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
+from unittest import mock
 
 import pytest
 from django.test import Client
@@ -128,6 +129,35 @@ def test_the_patient_opens_on_the_summary_with_the_panels_of_each_role(ready, su
             "med_finance.balance",
             "med_patients.coverage",
         ]
+
+
+def test_the_coverage_counts_on_the_clinic_s_calendar_late_in_the_evening(ready, subtests):
+    """At 22h in São Paulo the instance's date (UTC) is already tomorrow: the Resumo panel, the coverages
+    table and the warning of a past validity all count from the clinic's day, the practice's (#217, #399)."""
+    zone = ready.zone()
+    with ready.as_user(ready.a.reception) as actor:
+        (coverage,) = PatientService().coverages(actor=actor, patient_id=ready.patient.sysid)
+    day = coverage.valid_until - timedelta(days=10)  # The clinic's day the fixture counted from.
+    late = datetime.combine(day, time(22), tzinfo=zone)
+    coverages_url = reverse("med_patients:coverages", args=(ready.org_a.pk, ready.patient.sysid))
+    new_url = reverse("med_patients:coverage-new", args=(ready.org_a.pk, ready.patient.sysid))
+    reception = Client()
+    reception.force_login(ready.a.reception)
+    with mock.patch("django.utils.timezone.now", return_value=late):
+        assert ready.today() == day and late.astimezone(UTC).date() == day + timedelta(days=1)  # The hours of #399.
+        with subtests.test("the Resumo panel: ten days, not nine"):
+            assert "Vence em 10 dias" in without_icons(page(ready.a.reception, summary_url(ready)).content.decode())
+        with subtests.test("the coverages table: ten days, not nine"):
+            assert "Vence em 10 dias" in without_icons(page(ready.a.reception, coverages_url).content.decode())
+        with subtests.test("a validity of today on the clinic's day is not past"):
+            fields = {"insurer_name": "Plano Hoje", "card_number": "1", "valid_until": day.isoformat()}
+            html = reception.post(new_url, fields, follow=True).content.decode()
+            assert "Convênio incluído." in html and "já passou" not in html and "Vence hoje" in html
+        with subtests.test("negative: yesterday on the clinic's day is past"):
+            yesterday = (day - timedelta(days=1)).isoformat()
+            fields = {"insurer_name": "Plano Ontem", "card_number": "2", "valid_until": yesterday}
+            html = reception.post(new_url, fields, follow=True).content.decode()
+            assert "Convênio incluído." in html and "já passou" in html and "Vencido" in html
 
 
 def test_organization_b_sees_nothing_of_a(ready, subtests):

@@ -778,6 +778,8 @@ def patient_coverages(request: HttpRequest, organization_id: UUID, patient_id: U
         patient_id,
         tab="coverages",
         rows=lambda: _service().coverages(actor=request.user, patient_id=patient_id),
+        # The validities count from the clinic's day (#217), read by the service as the Resumo panel does (#399).
+        extra=lambda: {"today": clinic_today(actor=request.user)},
     )
 
 
@@ -801,10 +803,11 @@ def coverage_new(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
 
 
 def _warn_expired(request: HttpRequest, coverage: Any) -> None:
-    """A coverage saved with a validity already past is kept, with a warning (#211): it shows as "Vencido"."""
-    from django.utils import timezone as dj_timezone
+    """A coverage saved with a validity already past is kept, with a warning (#211): it shows as "Vencido".
 
-    if coverage.valid_until is not None and coverage.valid_until < dj_timezone.localdate():
+    Past on the clinic's day (#217, #399), whatever zone is active.
+    """
+    if coverage.valid_until is not None and coverage.valid_until < clinic_today(actor=request.user):
         messages.warning(
             request,
             gettext("A validade da carteirinha já passou: o convênio foi salvo e aparece como vencido."),
