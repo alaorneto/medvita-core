@@ -2,6 +2,24 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.18.0](https://github.com/alaorneto/medvita-core/compare/v0.17.0...v0.18.0) — 2026-12-16
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** move to the core v0.33.0 (PR [#406](https://github.com/alaorneto/medvita-core/pull/406)) — `!` em 0ffd072: move to the core v0.33.0; BREAKING CHANGE em 0ffd072: the suite no longer installs on the core 0.32; upgrade; `!` em título do PR: move to the core v0.33.0; label `breaking-change`; a suíte passa a exigir o núcleo >=0.33.0,<0.34.0 e deixa de instalar no 0.32; nenhuma API, tabela ou tela das apps muda
+
+### Melhorias
+
+- Aplicar o padrão visual aprovado no FigCraft às telas do medvita-core ([#403](https://github.com/alaorneto/medvita-core/issues/403)) — PR [#405](https://github.com/alaorneto/medvita-core/pull/405)
+
+### Correções
+
+- Comparar com o dia da clínica nos jobs, nas recorrências e nos convênios ([#399](https://github.com/alaorneto/medvita-core/issues/399)) — PR [#400](https://github.com/alaorneto/medvita-core/pull/400)
+
+### Manutenção
+
+- Subir o núcleo para a v0.33.0 ([#404](https://github.com/alaorneto/medvita-core/issues/404)) — PR [#406](https://github.com/alaorneto/medvita-core/pull/406)
+
 ## [0.17.0](https://github.com/alaorneto/medvita-core/compare/v0.16.0...v0.17.0) — 2026-12-16
 
 ### ⚠ Mudanças incompatíveis
