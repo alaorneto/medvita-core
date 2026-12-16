@@ -1,6 +1,7 @@
 """Waitlist: entries, candidates for a free time, booking from it and the expiry job."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from unittest import mock
 
 import pytest
 
@@ -91,6 +92,30 @@ def test_expiry_job_is_idempotent(ready):
     with ready.as_user(ready.a.reception) as actor:
         assert [item.sysid for item in service().waitlist(actor=actor, status="expired").items] == [old.sysid]
         assert [item.sysid for item in service().waitlist(actor=actor).items] == [fresh.sysid]
+
+
+def test_expiry_counts_on_the_practice_s_day_late_in_the_evening(ready):
+    """At 22:30 in São Paulo the instance's date (UTC) is already tomorrow: an entry whose last date is
+    today on the practice's calendar keeps waiting, and yesterday's expires (#217, #399)."""
+    zone = ready.zone()  # The practice's, through the clinic's clock.
+    day = datetime.now(zone).date()
+    late = datetime.combine(day, time(22, 30), tzinfo=zone)
+    assert late.astimezone(UTC).date() == day + timedelta(days=1)  # The hours of #399.
+    with mock.patch("django.utils.timezone.now", return_value=late):
+        today = wait(ready, ready.patient, "today", earliest_date=day - timedelta(days=5), latest_date=day)
+        past = wait(
+            ready,
+            new_patient(ready, full_name="Ontem"),
+            "past",
+            earliest_date=day - timedelta(days=5),
+            latest_date=day - timedelta(days=1),
+        )
+        with ready.as_user(ready.a.admin) as admin:
+            JobService().enqueue(actor=admin, job_type="med_scheduling.expire_waitlist", idempotency_key="late")
+        run_pending_jobs()
+    with ready.as_user(ready.a.reception) as actor:
+        assert [item.sysid for item in service().waitlist(actor=actor).items] == [today.sysid]
+        assert [item.sysid for item in service().waitlist(actor=actor, status="expired").items] == [past.sysid]
 
 
 def test_waitlist_follows_the_practice(skeleton_db):

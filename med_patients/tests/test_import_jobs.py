@@ -2,7 +2,9 @@
 
 import io
 import json
+from datetime import UTC, datetime, time, timedelta
 from itertools import count
+from unittest import mock
 
 import pytest
 from django.db import transaction
@@ -94,6 +96,42 @@ def test_import_500_rows_with_invalid_and_repeated_cpfs(ready):
         assert len(page.items) == 100
     serialized = json.dumps([list(item) for item in done.report])
     assert "Inválido" not in serialized and "11111111111" not in serialized
+
+
+def test_the_birth_date_is_checked_on_the_clinic_s_day_late_in_the_evening(ready):
+    """At 22:30 on the clinic's clock the instance's date (UTC) is already tomorrow: the validation
+    refuses a birth tomorrow on the clinic's day, as the creation does, and takes today's (#217, #399)."""
+    from skeleton.service_api.organizations import OrganizationService
+
+    organizations = OrganizationService()
+    with ready.as_user(ready.a.admin) as admin:  # The clinic's clock without a practice: the organization's zone.
+        current = organizations.settings(actor=admin)
+        organizations.update_settings(
+            actor=admin,
+            display_name=current.display_name,
+            default_language=current.default_language,
+            default_timezone="America/Sao_Paulo",
+            brand_color=current.brand_color,
+            expected_revision=current.revision,
+        )
+    zone = ready.zone()
+    day = datetime.now(zone).date()
+    late = datetime.combine(day, time(22, 30), tzinfo=zone)
+    tomorrow = (day + timedelta(days=1)).isoformat()
+    generator = valid_cpfs()
+    rows = [("Nasce amanhã", next(generator), tomorrow), ("Nasceu hoje", next(generator), day.isoformat())]
+    with mock.patch("django.utils.timezone.now", return_value=late):
+        assert ready.today() == day and late.astimezone(UTC).date() == day + timedelta(days=1)  # The hours of #399.
+        batch = start_and_map(ready, csv_bytes(rows))
+        run_pending_jobs()
+        checked = status(ready, batch.sysid)
+        assert (checked.status, checked.valid_rows, checked.error_rows) == ("validated", 1, 1)
+        assert [code for _row, code in checked.report] == ["invalid_birth_date"]
+        with ready.as_user(ready.a.reception) as actor:
+            service().apply_import(actor=actor, batch_id=batch.sysid, expected_revision=checked.revision)
+        run_pending_jobs()
+        done = status(ready, batch.sysid)
+    assert (done.status, done.created_rows, done.error_rows) == ("completed", 1, 1)
 
 
 def test_running_a_chunk_again_does_not_duplicate(ready):

@@ -63,6 +63,7 @@ def enqueue(actor: Any, job_type: str, batch: Any, *, step: int = 0) -> None:
 def validate_batch(*, actor: Any, batch_id: UUID) -> None:
     from skeleton.service_api import InvalidInput
 
+    from .clock import clinic_today
     from .importer import data_rows, error_code, mapped_values
     from .services import clean_patient_values
 
@@ -73,13 +74,15 @@ def validate_batch(*, actor: Any, batch_id: UUID) -> None:
         _fail(batch, "forbidden")
         return
     mapping = dict(batch.mapping)
+    # The clinic's day (#217), the one PatientService.create checks with: a job runs on the instance's zone (#399).
+    today = clinic_today(actor=actor)
     existing = _live_cpfs(actor)
     seen: set[str] = set()
     report: list[list[Any]] = []
     valid = skipped = errors = 0
     for number, cells in data_rows(batch.content, batch.delimiter):
         try:
-            clean = clean_patient_values(mapped_values(cells, mapping), partial=False)
+            clean = clean_patient_values(mapped_values(cells, mapping), partial=False, today=today)
         except InvalidInput as error:
             errors += 1
             report.append([number, error_code(dict(error.errors))])
@@ -101,6 +104,7 @@ def validate_batch(*, actor: Any, batch_id: UUID) -> None:
 def apply_batch(*, actor: Any, batch_id: UUID) -> None:
     from skeleton.service_api import Conflict, InvalidInput
 
+    from .clock import clinic_today
     from .importer import data_rows, mapped_values
     from .service_api import PatientInput, PatientService
     from .services import clean_patient_values
@@ -114,12 +118,13 @@ def apply_batch(*, actor: Any, batch_id: UUID) -> None:
     rows = list(data_rows(batch.content, batch.delimiter))
     start = batch.applied_rows
     mapping = dict(batch.mapping)
+    today = clinic_today(actor=actor)
     existing = _live_cpfs(actor)
     service = PatientService()
     created = skipped = errors = 0
     for number, cells in rows[start : start + CHUNK]:
         try:
-            clean = clean_patient_values(mapped_values(cells, mapping), partial=False)
+            clean = clean_patient_values(mapped_values(cells, mapping), partial=False, today=today)
         except InvalidInput:
             errors += 1
             continue

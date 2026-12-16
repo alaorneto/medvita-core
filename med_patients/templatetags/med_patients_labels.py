@@ -149,9 +149,10 @@ COVERAGE_DUE_DAYS = 30
 def patient_days_left(valid_until: object, today: object = None) -> int | None:
     """Days from ``today`` to a validity: negative when past; None without a date.
 
-    ``today`` is the clinic's day (``clinic_today``, #217). Without it, ``timezone.localdate()``,
+    ``today`` is the clinic's day (``clinic_today``, #217), which every template of the suite passes:
+    the Resumo panel (#386) and the coverages table (#399). Without it, ``timezone.localdate()``,
     which is the clinic's only inside a ``clinic_page``: a deferred panel, drawn by the core in a
-    request of its own (#311), runs on the instance's zone and passes the day itself (#386).
+    request of its own (#311), runs on the instance's zone.
     """
     from datetime import date
 

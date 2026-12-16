@@ -1,6 +1,7 @@
 """Accounts payable (#230-#234): the wallet, suppliers, bills, payments, installments, recurrences and reports."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from unittest import mock
 
 import pytest
 from django.utils import timezone
@@ -295,6 +296,33 @@ def test_events_carry_no_personal_data(ready, monkeypatch):
     types = [item.get("event_type") for item in published]
     assert {"med_finance.bill_created", "med_finance.bill_payment_registered", "med_finance.bill_paid"} <= set(types)
     assert "Secreto" not in repr(published) and CNPJ not in repr(published)
+
+
+def test_recurring_bills_are_issued_on_the_clinic_s_day_late_in_the_evening(ready):
+    """At 22:30 on the clinic's clock the instance's date (UTC) is already tomorrow: a recurring bill due
+    ahead is issued today on the clinic's day, also when the service is called outside a page (#217, #399)."""
+    zone = ready.zone()
+    day = datetime.now(zone).date()
+    late = datetime.combine(day, time(22, 30), tzinfo=zone)
+    first = day + timedelta(days=1)
+    supplier = new_supplier(ready)
+    with mock.patch("django.utils.timezone.now", return_value=late):
+        assert ready.today() == day and late.astimezone(UTC).date() == first  # The hours of #399.
+        with ready.as_user(ready.a.finance) as actor:
+            recurrence = service().create_recurrence(
+                actor=actor,
+                supplier_id=supplier.sysid,
+                description="Internet",
+                category="med_finance.expense_utilities",
+                amount=12990,
+                day_of_month=first.day,
+                start_date=first,
+                idempotency_key="internet",
+            )
+            created = service().generate_recurring_bills(actor=actor, until=day + timedelta(days=70))
+            bills = service().bills(actor=actor, recurrence_id=recurrence.sysid).items
+    assert created and bills and min(bill.due_date for bill in bills) == first
+    assert {bill.issue_date for bill in bills} == {day}
 
 
 def test_recurrences_generate_once_and_pause(ready):

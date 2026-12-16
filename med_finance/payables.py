@@ -1258,7 +1258,8 @@ class PayablesService:
             **values,
         )
         row.save()
-        _generate(actor, row, _today(actor) + timedelta(days=RECURRENCE_HORIZON_DAYS))
+        today = _today(actor)
+        _generate(actor, row, today + timedelta(days=RECURRENCE_HORIZON_DAYS), today)
         return _recurrence_info(row)
 
     @service_method(read_only=True, since="0.6.0")
@@ -1374,7 +1375,7 @@ class PayablesService:
         created: list[Bill] = []
         rows = authorized_queryset(BillRecurrence, user=actor, action="update").filter(status="active")
         for row in rows.select_for_update().select_related("supplier", "wallet")[:500]:
-            created.extend(_generate(actor, row, limit))
+            created.extend(_generate(actor, row, limit, today))
         return tuple(bill_info(row) for row in created)
 
     # ------------------------------------------------------------------ reports
@@ -1532,8 +1533,12 @@ def _change_recurrence(
     return _recurrence_info(BillRecurrence.objects.select_related("supplier").get(pk=row.pk))
 
 
-def _generate(actor: Any, recurrence: BillRecurrence, until: date) -> list[Bill]:
-    """The bills of one recurrence due up to ``until`` that do not exist yet."""
+def _generate(actor: Any, recurrence: BillRecurrence, until: date, today: date) -> list[Bill]:
+    """The bills of one recurrence due up to ``until`` that do not exist yet.
+
+    ``today`` is the clinic's day (``_today``, #217): a bill due before it is issued on its due date,
+    any other on ``today``, inside a page or outside one (#399).
+    """
     import uuid
 
     created = []
@@ -1547,7 +1552,7 @@ def _generate(actor: Any, recurrence: BillRecurrence, until: date) -> list[Bill]
                 description=recurrence.description,
                 category=recurrence.category,
                 amount=recurrence.amount,
-                issue_date=min(due, timezone.localdate()),
+                issue_date=min(due, today),
                 due_date=due,
                 recurrence=recurrence,
             )
