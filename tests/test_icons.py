@@ -145,7 +145,7 @@ def without_icon(html: str) -> list[str]:
     for match in BUTTON.finditer(html):
         classes = re.search(r'class="([^"]*)"', match.group(2))
         names = classes.group(1).split() if classes else []
-        if "sr-only" in names or not any(name == "btn" or name.startswith("btn-") for name in names):
+        if "sr-only" in names or not any(name in {"btn", "nav-link"} or name.startswith("btn-") for name in names):
             continue
         if not DRAWS_ICON.search(match.group(3)):
             missing.append(re.sub(r"\s+", " ", match.group(3)).strip()[:60])

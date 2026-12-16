@@ -22,7 +22,7 @@
 <li>{% translate "Vale por 1 ano e acompanha o seu acesso: se você deixar de ler a agenda, o aplicativo para de receber os eventos na próxima atualização." %}</li>
 <li>{% translate "Você pode revogar o link a qualquer momento em Tokens de API na sua conta." %}</li>
 </ul>
-<form method="post" action="{% url 'med_scheduling:calendar-subscribe' organization_id entry.calendar_id %}">{% csrf_token %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Gerar link de assinatura" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar" %}</a></div></form>
+<form method="post" action="{% url 'med_scheduling:calendar-subscribe' organization_id entry.calendar_id %}">{% csrf_token %}<div class="form-actions"><a class="btn btn-secondary" href="{{ back_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar" %}</a><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Gerar link de assinatura" %}</button></div></form>
 </section>
 {% endif %}
 {% endblock %}

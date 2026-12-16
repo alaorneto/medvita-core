@@ -91,34 +91,49 @@
 /* The day (Core 02 of design/, #320): a card per schedule side by side while they fit, its occupation in the
    identity teal, the appointments by time with the dot of their kind, and the free times as 44 px targets. */
 .day-cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); align-items: start; }
-.day-card { padding: 1.25rem 1.5rem; min-width: 0; }
-.day-card-head { display: flex; align-items: flex-start; gap: 0.5rem; }
+.day-card { padding: 0; min-width: 0; }
+.day-summary {
+  min-height: 7.625rem;
+  padding: 1rem;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  border-bottom: 1px solid var(--color-default);
+  background: color-mix(in srgb, var(--color-brand) 8%, var(--color-neutral-primary-soft));
+  color: var(--color-heading);
+}
+.day-summary :is(.day-card-detail, .day-card-count) { color: inherit; }
+.day-capacity { margin: 0.5rem 0 0; font-size: 0.8125rem; font-weight: 500; }
+.day-card > .helptext { padding: 1rem; }
+.day-card-head { min-height: 2.875rem; display: flex; align-items: flex-start; gap: 0.5rem; }
 .day-card-head > .min-w-0 { flex: 1; }
 .day-card-head h2 { margin: 0; font-size: 1.0625rem; line-height: 1.5rem; font-weight: 600; overflow-wrap: anywhere; }
 .day-card-head h2 a { color: var(--color-heading); text-decoration: none; }
 .day-card-head h2 a:hover { text-decoration: underline; }
 .day-card-detail { margin: 0.125rem 0 0; font-size: 0.875rem; line-height: 1.25rem; color: var(--color-body-subtle); }
 .day-card-count { margin: 0.125rem 0 0; font-size: 0.875rem; line-height: 1.25rem; color: var(--color-body-subtle); white-space: nowrap; }
-.day-occupation { display: block; width: 100%; height: 0.375rem; margin: 0.875rem 0 1rem; border: 0; border-radius: 999px; background: var(--color-neutral-secondary-medium, var(--color-default)); appearance: none; }
+.day-occupation { display: block; width: 100%; height: 0.375rem; margin: 0.625rem 0 0; border: 0; border-radius: 999px; background: var(--color-neutral-secondary-medium, var(--color-default)); appearance: none; }
 .day-occupation::-webkit-meter-bar { height: 0.375rem; border: 0; border-radius: 999px; background: var(--color-neutral-secondary-medium, var(--color-default)); }
 .day-occupation::-webkit-meter-optimum-value, .day-occupation::-webkit-meter-suboptimum-value, .day-occupation::-webkit-meter-even-less-good-value { border-radius: 999px; background: var(--mv-identity-mid, var(--color-brand)); }
 .day-occupation::-moz-meter-bar { border-radius: 999px; background: var(--mv-identity-mid, var(--color-brand)); }
-.day-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.875rem; }
-.day-item { display: flex; align-items: flex-start; gap: 0.625rem; }
-.day-item-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.day-list { list-style: none; margin: 0; padding: 0 0.75rem; }
+.day-list > li + li { border-top: 1px solid var(--color-default); }
+.day-item, .day-opening { min-height: 4rem; display: flex; align-items: center; padding: 0.375rem 0; }
+.day-item > div { width: 100%; }
+.day-item-title, .day-list .day-opening .slot {
+  display: flex; align-items: center; gap: 0.5rem; width: 100%; justify-content: flex-start;
+  border: 0; padding: 0; font-size: 0.875rem; font-weight: 600; text-decoration: none; overflow-wrap: anywhere;
+}
+.day-list time, .day-range { flex: 0 0 3rem; font-variant-numeric: tabular-nums; color: var(--color-body); font-weight: 500; }
+.day-list :is(.day-item-meta, .day-item-covers) { margin-left: 3.5rem; }
 .day-item-title:hover { text-decoration: underline; }
 .day-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0.25rem 0 0; font-size: 0.875rem; line-height: 1.25rem; color: var(--color-body-subtle); }
 .day-item-covers { margin: 0.25rem 0 0; font-size: 0.8125rem; line-height: 1.25rem; color: var(--color-body-subtle); }
 .day-item-cancelled .day-item-title { text-decoration: line-through; color: var(--color-body-subtle); }
 .day-other { margin-top: 0.875rem; }
 .day-other .session-card { margin: 0; }
-.day-block { display: flex; align-items: center; gap: 0.375rem; margin: 0; padding: 0.5rem 0.75rem; border: 1px solid var(--color-danger-subtle); border-radius: var(--radius-base, 0.5rem); background: var(--color-danger-soft); color: var(--color-fg-danger-strong, var(--color-fg-danger)); font-size: 0.875rem; }
-.day-free { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-default); }
-.day-free-title { margin: 0 0 0.625rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; color: var(--color-body-subtle); }
-.day-free .slot-grid { list-style: none; margin: 0; padding: 0; }
-.day-free .slot { width: 100%; text-decoration: none; }
-.day-free .slot:hover { border-color: var(--color-brand); color: var(--color-fg-brand); }
-.day-free .slot:focus-visible { outline: 2px solid var(--color-focus, var(--color-brand)); outline-offset: 2px; }
+.day-block { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.625rem 0; background: var(--color-neutral-secondary-soft); font-size: 0.875rem; }
+.day-range { display: grid; justify-items: center; line-height: 1.125rem; }
+.day-range::after { content: ""; grid-row: 2; height: 0.875rem; border-left: 2px dotted currentColor; margin: 0.125rem 0; }
+.day-reason { display: flex; gap: 0.5rem; align-items: center; color: var(--color-heading); }
 .day-slot-static { cursor: default; color: var(--color-body-subtle); }
 /* The times of the grid an appointment covers past its start (#209) and the hours of a block. */
 .board-taken, .board-hours { font-variant-numeric: tabular-nums; }

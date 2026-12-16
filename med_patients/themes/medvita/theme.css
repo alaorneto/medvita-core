@@ -184,6 +184,15 @@
 /* maiúscula. No layer components do núcleo, depois das regras dele.   */
 /* ------------------------------------------------------------------ */
 @layer components {
+  /* Compatibilidade com o núcleo 0.32 até a entrega de skeleton#1406. */
+  .form-actions, .page-header > .toolbar { justify-content: flex-end; }
+  .form-actions > .form-actions-end { margin-inline-start: 0; order: -1; }
+  :is(.form-actions, .toolbar) > :is(.btn-primary, form:has(> .btn-primary)),
+  .form-actions > .btn-danger { order: 1; }
+  .link-tabs { gap: 0.5rem; }
+  .link-tabs > a, .link-tabs-more > summary { min-height: 2.75rem; font-size: 0.9375rem; }
+  .link-tabs > a svg, .link-tabs-more > summary svg { width: 1.25rem; height: 1.25rem; }
+
   :is(.sidebar-heading, .page-eyebrow, .table-scroll thead, .meta-list dt, .stat-label, .field dt, .dropdown-heading) {
     text-transform: none;
     letter-spacing: 0;

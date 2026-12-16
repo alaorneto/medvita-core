@@ -6,11 +6,11 @@
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ schedule.revision }}">
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "med_scheduling/_boxes.html" with field=form.weekdays %}
-<fieldset class="mb-4" data-period-lines data-add-label="{% translate "Adicionar outro horário" %}"><legend>{% translate "Horários" %}</legend>
+<fieldset class="mb-4" data-period-lines data-add-label="{% translate "Adicionar outro horário" %}"><template data-add-period-icon>{% med_action_icon "plus" "size-4" %}</template><legend>{% translate "Horários" %}</legend>
 {% for line in form.lines %}<div class="period-line" data-period-line{% if line.empty %} data-empty{% endif %}>{% include "med_scheduling/_field.html" with field=line.start hide_marks=True %}{% include "med_scheduling/_field.html" with field=line.end hide_marks=True %}</div>{% endfor %}
 <p class="helptext">{% translate "O primeiro horário é obrigatório; os outros são para o dia que tem mais de um período, como manhã e tarde. Fim às 00:00 vale o fim do dia." %}</p></fieldset>
 <div class="form-stack">{% include "med_scheduling/_field.html" with field=form.mode hide_marks=True %}<div data-walk-in-only>{% include "med_scheduling/_field.html" with field=form.capacity %}</div></div>
 {% if form.kinds.field.choices %}{% include "med_scheduling/_boxes.html" with field=form.kinds %}{% endif %}
 <div class="form-stack">{% include "med_scheduling/_field.html" with field=form.valid_from %}{% include "med_scheduling/_field.html" with field=form.valid_until %}</div>
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Adicionar à grade" %}</button><a class="btn btn-secondary" href="{{ back }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a></div></form></section>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ back }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% med_action_icon "plus" "size-4" %}{% translate "Adicionar à grade" %}</button></div></form></section>
 {% endblock %}

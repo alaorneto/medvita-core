@@ -45,6 +45,11 @@ def test_the_new_patient_page_has_four_groups_and_optional_masks(ready):
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "create")))
     legends = re.findall(r'<fieldset class="form-section"><legend>(.*?)</legend>', html)
     assert legends == ["Identificação", "Contato", "Endereço", "Observações"]
+    assert "data-patient-steps hidden" in html and "data-patient-review hidden" in html
+    assert html.index("data-patient-back") < html.index("data-patient-next") < html.index("Cadastrar paciente</button>")
+    assert re.search(
+        r'<button type="submit" class="btn btn-primary"><svg[^>]*>.*?</svg>\s*Cadastrar paciente</button>', html, re.S
+    )
     assert 'data-mask="cpf"' in html and 'data-mask="phone"' in html and 'data-mask="cep"' in html
     assert re.search(r'<script src="[^"]*med_patients/med_patients\.js" defer>', html)
     assert 'http-equiv="refresh"' not in html
