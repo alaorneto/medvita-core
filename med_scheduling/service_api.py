@@ -4559,6 +4559,7 @@ class SchedulingService(ServiceAPI):
         from zoneinfo import ZoneInfo
 
         from django.core.exceptions import PermissionDenied
+        from django.db.models import DateTimeField, UUIDField, Value
         from django.utils import timezone as dj_timezone
 
         from applications.med_patients.service_api import clinic_timezone, clinic_today
@@ -4595,8 +4596,34 @@ class SchedulingService(ServiceAPI):
                     "schedule__professional__user_id",
                 )
             )
+            # The two sources have different access parents. Authorize each independently,
+            # then read them together, including patients with only a waitlist entry.
+            try:
+                waiting = authorized_queryset(WaitlistEntry, user=actor, action="read")
+            except PermissionDenied:
+                pass  # No practice access: readable appointments still contribute.
+            else:
+                no_time = Value(None, output_field=DateTimeField())
+                rows = rows.union(
+                    waiting.filter(patient_id__in=wanted, status=WaitlistEntry.Status.WAITING).values_list(
+                        "pk",
+                        "patient_id",
+                        "status",
+                        no_time,
+                        no_time,
+                        no_time,
+                        no_time,
+                        Value(None, output_field=UUIDField()),
+                    ),
+                    all=True,
+                )
             best: dict[UUID, tuple[tuple[int, float, datetime, str], PatientDayInfo]] = {}
             for pk, patient_id, status, starts_at, arrived_at, started_at, completed_at, prof_user_id in rows:
+                if starts_at is None:  # Only waitlist entries lack a start time. Any appointment outranks them.
+                    best.setdefault(
+                        patient_id, ((6, 0.0, day_start, str(pk)), PatientDayInfo(patient_id, "waitlist", None))
+                    )
+                    continue
                 if starts_at < day_end:
                     if status == Appointment.Status.IN_PROGRESS:
                         rank, situation, at = 0, "in_progress", started_at or starts_at
@@ -4626,22 +4653,11 @@ class SchedulingService(ServiceAPI):
                             own_schedule=actor_pk is not None and prof_user_id == actor_pk,
                         ),
                     )
-            remaining = [pk for pk in wanted if pk not in best]
-            if remaining:
-                try:
-                    waiting_ids = set(
-                        authorized_queryset(WaitlistEntry, user=actor, action="read")
-                        .filter(patient_id__in=remaining, status=WaitlistEntry.Status.WAITING)
-                        .values_list("patient_id", flat=True)
-                    )
-                except PermissionDenied:
-                    waiting_ids = set()
-                for pk in remaining:
-                    if pk in waiting_ids:
-                        best[pk] = ((6, 0.0, day_start, str(pk)), PatientDayInfo(pk, "waitlist", None, False))
-            return tuple(best[pk][1] for pk in wanted if pk in best)
+            return tuple(info for _, info in best.values())
 
-        return request_memo("med_scheduling.patients_day", (tuple(sorted(wanted)), day, actor_pk), load)
+        batch = request_memo("med_scheduling.patients_day", (frozenset(wanted), day, actor_pk), load)
+        by_patient = {info.patient_id: info for info in batch}
+        return tuple(by_patient[pk] for pk in wanted if pk in by_patient)
 
     @service_method(read_only=True, since="0.20.0")
     def schedules_day(
@@ -4656,7 +4672,7 @@ class SchedulingService(ServiceAPI):
         from datetime import time, timedelta
         from zoneinfo import ZoneInfo
 
-        from django.db.models import Count
+        from django.db.models import Count, OuterRef, Subquery
 
         from applications.med_patients.service_api import clinic_timezone, clinic_today
         from skeleton.access.policies import authorized_queryset
@@ -4675,36 +4691,36 @@ class SchedulingService(ServiceAPI):
         actor_pk = getattr(actor, "pk", None)
 
         def load() -> tuple[ScheduleDayInfo, ...]:
-            readable = dict(
-                authorized_queryset(Schedule, user=actor, action="read")
-                .filter(pk__in=wanted)
-                .values_list("pk", "professional__user_id")
-            )
-            if not readable:
-                return ()
-            counts = {
-                row["schedule_id"]: row["total"]
-                for row in authorized_queryset(Appointment, user=actor, action="read")
+            arrivals = (
+                authorized_queryset(Appointment, user=actor, action="read")
                 .filter(
-                    schedule_id__in=tuple(readable),
+                    schedule_id=OuterRef("pk"),
                     starts_at__gte=day_start,
                     starts_at__lt=day_end,
                     status=Appointment.Status.ARRIVED,
                 )
+                .order_by()
                 .values("schedule_id")
                 .annotate(total=Count("pk"))
-            }
+                .values("total")
+            )
+            readable = (
+                authorized_queryset(Schedule, user=actor, action="read")
+                .filter(pk__in=wanted)
+                .values_list("pk", "professional__user_id", Subquery(arrivals))
+            )
             return tuple(
                 ScheduleDayInfo(
                     schedule_id=pk,
-                    waiting_count=counts.get(pk, 0),
-                    own_schedule=actor_pk is not None and readable[pk] == actor_pk,
+                    waiting_count=count or 0,
+                    own_schedule=actor_pk is not None and user_id == actor_pk,
                 )
-                for pk in wanted
-                if pk in readable
+                for pk, user_id, count in readable
             )
 
-        return request_memo("med_scheduling.schedules_day", (tuple(sorted(wanted)), day, actor_pk), load)
+        batch = request_memo("med_scheduling.schedules_day", (frozenset(wanted), day, actor_pk), load)
+        by_schedule = {info.schedule_id: info for info in batch}
+        return tuple(by_schedule[pk] for pk in wanted if pk in by_schedule)
 
     @service_method(read_only=True, since="0.1.0")
     def appointments(

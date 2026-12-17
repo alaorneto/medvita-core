@@ -485,4 +485,13 @@ Não rodou: o orçamento das páginas (`tests/test_page_budget.py`), que mede te
 - `python -m pytest tests/test_page_budget.py -q -s` → `1 passed` (64 s), `235 pages (route x person)`, nenhuma mediana acima de 80% de 300 ms (240 ms).
 - `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` → executado sobre os commits finais antes do push.
 
-Não rodou localmente: a suíte inteira de ~2.400 testes (fica para o CI em 8 fatias × Python 3.12 e 3.14); empacotamento e ensaio de publicação (job `packages` do CI); smoke manual no navegador.
+### Revisão do PR #408 em 17/12/2026 (#393 e #394)
+
+Antes da correção, o teste de contagem mediu duas consultas SQL para os sinais da agenda. Os cinco métodos em lote devolveram a ordem da primeira chamada quando os mesmos IDs foram pedidos na ordem inversa na mesma requisição.
+
+Depois da correção, o teste em `tests/test_global_search.py` exige uma consulta de dados para o sinal de pacientes com 1 e 20 IDs, incluindo a lista de espera, e uma consulta compartilhada pelos dois sinais de agenda. Os testes de cada app em `test_search_signals.py` verificam a ordem a cada chamada.
+
+- `python -m pytest -q --tb=short -n 12 --dist loadfile --durations=8` → 2.445 testes e 1.341 subtestes passaram em 9 min 35 s. Dois testes foram pulados. O orçamento de tempo foi medido separadamente. A comparação com o pacote oficial LOINC exige `var/loinc/Loinc_2.83.zip`, ausente no ambiente local.
+- `python -m pytest tests/test_page_budget.py -q -s` → 1 teste passou. Foram 243 combinações de rota e perfil, todas abaixo de 240 ms de mediana para um orçamento de 300 ms. Nos quatro perfis, as medianas ficaram entre 55,4 e 96,6 ms na busca e entre 54,9 e 89,7 ms na paleta.
+- Chromium com Playwright, PostgreSQL de teste e dados fictícios. Abrir paciente, agenda e consulta mostrou os três recentes em ordem decrescente no `Ctrl K`. Remover um item, limpar e desfazer funcionaram com `Ctrl Z` na paleta e com o botão Desfazer na página sem JavaScript. A busca mostrou a consulta do dia, a chegada, a contagem de quem aguardava, o início do atendimento, o rascunho do médico e o vencimento da conta.
+- `ruff check .`, `ruff format --check .`, `python tools/system_checks.py`, `python tools/service_reference.py --check` e `python -m django makemigrations --check --dry-run` passaram. O empacotamento e o ensaio de publicação ficam no job `packages` do CI.

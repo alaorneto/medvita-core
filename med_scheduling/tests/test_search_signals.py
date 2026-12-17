@@ -21,7 +21,7 @@ from ..search import (
     resolve_schedules,
 )
 from ..service_api import AvailabilityRuleInput, PatientDayInfo, SchedulingService
-from .booking import book, prepare
+from .booking import book, prepare, second_schedule
 
 
 @pytest.fixture
@@ -101,13 +101,21 @@ def test_patients_day_and_schedules_day_contracts(ready, subtests, monkeypatch):
 
     with subtests.test("patients_day picks closest appointment of same rank and falls back to waitlist"):
         with ready.as_user(ready.a.reception) as actor:
-            rows = service().patients_day(
-                actor=actor, patient_ids=(ready.patient.sysid, wait_patient.sysid, uuid4()), on=day
-            )
+            ids = (ready.patient.sysid, wait_patient.sysid, uuid4())
+            rows = service().patients_day(actor=actor, patient_ids=ids, on=day)
+            assert service().patients_day(actor=actor, patient_ids=ids[::-1], on=day) == rows[::-1]
         assert [row.patient_id for row in rows] == [ready.patient.sysid, wait_patient.sysid]
         assert rows[0].situation == "today"
         assert rows[0].at == appt_early.starts_at  # 09:00 and 11:00 equidistant from 10:00 -> earlier starts_at wins
         assert rows[1].situation == "waitlist"
+
+    with subtests.test("memoized schedules follow the requested order"):
+        other = second_schedule(ready)
+        with ready.as_user(ready.a.doctor) as actor:
+            ids = (ready.schedule.sysid, other.sysid)
+            rows = service().schedules_day(actor=actor, schedule_ids=ids, on=day)
+            assert tuple(row.schedule_id for row in rows) == ids
+            assert service().schedules_day(actor=actor, schedule_ids=ids[::-1], on=day) == rows[::-1]
 
     with subtests.test("doctor sees own_schedule=True; finance (no schedule read) gets nothing"):
         with ready.as_user(ready.a.doctor) as actor:

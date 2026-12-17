@@ -150,9 +150,9 @@ def test_finance_batch_methods_and_resolvers_contracts(ready, subtests):
     with subtests.test("charges_by_id and patients_due"):
         with ready.as_user(ready.a.finance) as actor:
             got = service().charges_by_id(actor=actor, charge_ids=(c_today.sysid, uuid4(), c_overdue.sysid))
-            due = service().patients_due(
-                actor=actor, patient_ids=(p_overdue.sysid, p_today.sysid, p_future.sysid, uuid4()), on=today
-            )
+            ids = (p_overdue.sysid, p_today.sysid, p_future.sysid, uuid4())
+            due = service().patients_due(actor=actor, patient_ids=ids, on=today)
+            assert service().patients_due(actor=actor, patient_ids=ids[::-1], on=today) == due[::-1]
             resolved = resolve_charges(actor=actor, refs=(c_overdue.sysid, uuid4()))
         assert [c.sysid for c in got] == [c_today.sysid, c_overdue.sysid]
         assert [(d.patient_id, d.state) for d in due] == [
@@ -166,9 +166,9 @@ def test_finance_batch_methods_and_resolvers_contracts(ready, subtests):
     with subtests.test("suppliers_by_id and suppliers_due"):
         with ready.as_user(ready.a.finance) as actor:
             got = service().suppliers_by_id(actor=actor, supplier_ids=(s_today.sysid, uuid4(), s_overdue.sysid))
-            due = service().suppliers_due(
-                actor=actor, supplier_ids=(s_overdue.sysid, s_today.sysid, s_future.sysid, uuid4()), on=today
-            )
+            ids = (s_overdue.sysid, s_today.sysid, s_future.sysid, uuid4())
+            due = service().suppliers_due(actor=actor, supplier_ids=ids, on=today)
+            assert service().suppliers_due(actor=actor, supplier_ids=ids[::-1], on=today) == due[::-1]
             resolved = resolve_suppliers(actor=actor, refs=(s_overdue.sysid, uuid4()))
         assert [s.sysid for s in got] == [s_today.sysid, s_overdue.sysid]
         assert [(d.supplier_id, d.state) for d in due] == [

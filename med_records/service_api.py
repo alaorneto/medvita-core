@@ -3719,9 +3719,11 @@ class RecordsService(ServiceAPI):
                     states[patient_id] = "ready_to_sign"
                 else:
                     states.setdefault(patient_id, "draft")
-            return tuple(OpenEncounterInfo(pk, states[pk]) for pk in wanted if pk in states)
+            return tuple(OpenEncounterInfo(pk, state) for pk, state in states.items())
 
-        return request_memo("med_records.own_open_encounters", (tuple(sorted(wanted)), actor_pk), load)
+        batch = request_memo("med_records.own_open_encounters", (frozenset(wanted), actor_pk), load)
+        by_patient = {info.patient_id: info for info in batch}
+        return tuple(by_patient[pk] for pk in wanted if pk in by_patient)
 
     # ------------------------------------------------------------------ encounters
 

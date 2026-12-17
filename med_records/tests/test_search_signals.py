@@ -62,6 +62,17 @@ def test_own_open_encounters_and_resolve_charts_contracts(ready, subtests):
                 OpenEncounterInfo(patient.sysid, "ready_to_sign"),
             )
 
+    with subtests.test("memoized encounters follow the requested patient order"):
+        other = new_patient(ready, ready.a, full_name="Outro Paciente")
+        other_chart = open_chart(ready, other, ready.a)
+        with ready.as_user(ready.a.doctor) as doctor:
+            service().start_encounter(actor=doctor, chart_id=other_chart.sysid, idempotency_key="draft-2")
+        with ready.as_user(ready.a.doctor) as doctor:
+            ids = (patient.sysid, other.sysid)
+            rows = service().own_open_encounters(actor=doctor, patient_ids=ids)
+            assert tuple(row.patient_id for row in rows) == ids
+            assert service().own_open_encounters(actor=doctor, patient_ids=ids[::-1]) == rows[::-1]
+
     with subtests.test("other users (even with clinical archive grant) never see another doctor's draft"):
         for user in (ready.a.admin, ready.a.reception, ready.a.finance):
             with ready.as_user(user) as actor:

@@ -2463,14 +2463,16 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
                 .values("patient_id")
                 .annotate(earliest_due=Min("due_date"))
             )
-            found: dict[UUID, PatientDueInfo] = {}
+            found = []
             for row in rows:
                 due = row["earliest_due"]
                 state = "overdue" if due < day else ("due_today" if due == day else "open")
-                found[row["patient_id"]] = PatientDueInfo(row["patient_id"], state, due)
-            return tuple(found[pk] for pk in wanted if pk in found)
+                found.append(PatientDueInfo(row["patient_id"], state, due))
+            return tuple(found)
 
-        return request_memo("med_finance.patients_due", (tuple(sorted(wanted)), day, actor_pk), load)
+        batch = request_memo("med_finance.patients_due", (frozenset(wanted), day, actor_pk), load)
+        by_patient = {info.patient_id: info for info in batch}
+        return tuple(by_patient[pk] for pk in wanted if pk in by_patient)
 
     @service_method(read_only=True, since="0.1.0")
     def charges(

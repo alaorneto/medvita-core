@@ -787,14 +787,16 @@ class PayablesService:
                 .values("supplier_id")
                 .annotate(earliest_due=Min("due_date"))
             )
-            found: dict[UUID, SupplierDueInfo] = {}
+            found = []
             for row in rows:
                 due = row["earliest_due"]
                 state = "overdue" if due < day else "due_today"
-                found[row["supplier_id"]] = SupplierDueInfo(row["supplier_id"], state, due)
-            return tuple(found[pk] for pk in wanted if pk in found)
+                found.append(SupplierDueInfo(row["supplier_id"], state, due))
+            return tuple(found)
 
-        return request_memo("med_finance.suppliers_due", (tuple(sorted(wanted)), day, actor_pk), load)
+        batch = request_memo("med_finance.suppliers_due", (frozenset(wanted), day, actor_pk), load)
+        by_supplier = {info.supplier_id: info for info in batch}
+        return tuple(by_supplier[pk] for pk in wanted if pk in by_supplier)
 
     @service_method(read_only=False, since="0.6.0")
     def add_supplier(

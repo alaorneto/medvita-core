@@ -591,23 +591,38 @@ def test_signal_failure_never_breaks_the_search_group(ready):
         assert len(groups["med_patients.patients"]) == 1
 
 
-def test_patients_day_signal_query_count_is_bounded(ready):
-    from applications.med_scheduling.search import annotate_patient_day
+def test_scheduling_signals_read_each_batch_in_one_query(ready, subtests):
+    from uuid import uuid4
 
-    patients = [new_patient(ready, ready.a, full_name=f"Lote Paciente {i:02d}") for i in range(10)]
-    ids_one = (patients[0].sysid,)
-    ids_ten = tuple(p.sysid for p in patients)
+    from applications.med_scheduling.search import annotate_patient_day, annotate_schedule_day, annotate_schedule_owner
 
+    # Count domain reads separately from the core's authorization and transaction statements.
+    def reads(queries):
+        return sum('FROM "med_scheduling_' in q["sql"] for q in queries)
+
+    patient = new_patient(ready, ready.a, full_name="Paciente na Espera")
     with ready.as_user(ready.a.reception) as actor:
-        # Warm clinic_timezone memo.
-        clinic_today(actor=actor)
-        with CaptureQueriesContext(connection) as one:
-            annotate_patient_day(actor=actor, refs=ids_one)
+        SchedulingService().add_to_waitlist(
+            actor=actor, patient_id=patient.sysid, earliest_date=clinic_today(actor=actor), idempotency_key="waiting"
+        )
     with ready.as_user(ready.a.reception) as actor:
         clinic_today(actor=actor)
-        with CaptureQueriesContext(connection) as ten:
-            annotate_patient_day(actor=actor, refs=ids_ten)
-    assert len(ten) == len(one)
+        for size in (1, 20):
+            with subtests.test(size=size):
+                refs = (patient.sysid, *(uuid4() for _ in range(size - 1)))
+                with CaptureQueriesContext(connection) as captured:
+                    signals = annotate_patient_day(actor=actor, refs=refs)
+                    assert signals[patient.sysid].badge == HitBadge("Na lista de espera", "warning")
+                    assert annotate_patient_day(actor=actor, refs=refs[::-1]) == signals
+                assert reads(captured) == 1
+
+    with ready.as_user(ready.a.doctor) as actor:
+        clinic_today(actor=actor)
+        refs = (ready.records["schedule"].sysid,)
+        with CaptureQueriesContext(connection) as captured:
+            assert refs[0] in annotate_schedule_owner(actor=actor, refs=refs)
+            annotate_schedule_day(actor=actor, refs=refs)
+        assert reads(captured) == 1
 
 
 def test_med_example_addon_signal_annotates_patient_when_enabled(ready):
