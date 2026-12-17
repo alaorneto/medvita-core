@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.19.0](https://github.com/alaorneto/medvita-core/compare/v0.18.0...v0.19.0) — 2026-12-17
+
+### Funcionalidades
+
+- Gerar o PDF do atendimento assinado e do documento emitido ([#402](https://github.com/alaorneto/medvita-core/issues/402)) — PR [#407](https://github.com/alaorneto/medvita-core/pull/407)
+
 ## [0.18.0](https://github.com/alaorneto/medvita-core/compare/v0.17.0...v0.18.0) — 2026-12-16
 
 ### ⚠ Mudanças incompatíveis
