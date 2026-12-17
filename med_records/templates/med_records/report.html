@@ -6,6 +6,6 @@
 {% if header.issued %}{% include "med_records/_seal.html" with signed=header.issued signed_at=header.issued_at author_name=header.author_name author_council=info.author_council digest=header.seal_digest %}{% endif %}
 {% if info.reason %}<p class="helptext mb-4">{% translate "Motivo da retificação:" %} {{ info.reason }}</p>{% endif %}
 {% include "med_records/_report_content.html" %}
-{% if pdfs %}<section class="card mb-4" aria-labelledby="report-pdfs"><h2 class="section-heading" id="report-pdfs">{% translate "PDF para o paciente" %}</h2><ul>{% for pdf in pdfs %}<li>{% if pdf.state == "available" %}<a href="{% url 'med_records:report_pdf_download' organization_id header.sysid pdf.sysid %}">{% blocktranslate with when=pdf.created_at|moment %}PDF de {{ when }}{% endblocktranslate %}</a>{% elif pdf.state == "failed" %}{% blocktranslate with when=pdf.created_at|moment %}PDF de {{ when }}: a geração falhou; gere de novo.{% endblocktranslate %}{% else %}{% blocktranslate with when=pdf.created_at|moment %}PDF de {{ when }}: em geração.{% endblocktranslate %}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% include "med_records/_pdfs.html" with download="med_records:report_pdf_download" record_id=header.sysid %}
 {% include "med_records/_panels.html" %}
 {% endblock %}

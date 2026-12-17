@@ -31,7 +31,8 @@ from . import forms as record_forms
 from .extension import SECTION_TYPES, active_document_kinds, active_section_types
 from .pickers import LIVE_LIMIT, ExamsField, IcdChoice, loinc_field, search_icd_options, search_loinc_options
 from .pickers import live_exams as live_exams_search
-from .sections import derived_rows, shown_decimal
+from .reading import sections as _sections
+from .sections import derived_rows
 from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput
 from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
@@ -198,98 +199,6 @@ def _slot_panel_html(
 
 def _context(organization_id: UUID, **values: Any) -> dict[str, Any]:
     return {"organization_id": organization_id, **values}
-
-
-def _section_rows(section: Any) -> list[dict[str, Any]]:
-    """Label, value and width of each filled field of a stored section, by the version it was saved with.
-
-    The reading keeps the editor's order and widths (#162), but only what was registered (#349): a
-    field left empty is not shown, and the rows are packed again so each one still fills the grid.
-    """
-    kind = SECTION_TYPES.get(section.section_type, section.type_version)
-    data = json.loads(section.data_json)
-    layout = list(record_forms.SECTION_LAYOUTS.get(kind.code, ())) if kind else []
-    spans = dict(layout)
-    # In the order of the editor's grid, so each row of the reading is the row of the card.
-    order = {name: index for index, (name, _span) in enumerate(layout)}
-    pressure = bool(kind) and record_forms.pressure_pair(kind)
-    if pressure:
-        # #350: the two numbers of the pressure read where the editor asks them, as one value.
-        for name in record_forms.PRESSURE_PARTS:
-            order[name] = order.get(record_forms.PRESSURE, len(order))
-    rows = []
-    for field in sorted(kind.fields if kind else (), key=lambda item: order.get(item.name, len(order))):
-        span = spans.get(field.name, 12)
-        if pressure and field.name in record_forms.PRESSURE_PARTS:
-            if field.name == "systolic" and ("systolic" in data or "diastolic" in data):
-                value = record_forms.pressure_text(data.get("systolic", "—"), data.get("diastolic", "—"))
-                span = spans.get(record_forms.PRESSURE, 6)
-                rows.append(
-                    {
-                        "label": gettext("Pressão arterial"),
-                        "value": f"{value}\u00a0mmHg",
-                        "kind": "pressure",
-                        "span": span,
-                    }
-                )
-            continue
-        if field.name not in data:
-            continue  # #349: the reading shows only what was registered.
-        value = data[field.name]
-        if field.kind == "icd10_list":
-            value = "; ".join(
-                f"{item['code']} {item['description']}".strip()
-                + (" (" + gettext("principal") + ")" if item["primary"] else "")
-                for item in value
-            )
-        elif field.kind == "boolean":
-            value = gettext("Sim") if value else gettext("Não")
-        elif field.kind == "choice":
-            value = str(dict(field.choices).get(value, value))
-        else:
-            if field.kind == "decimal":
-                value = shown_decimal(value)  # Stored with a dot, read with a comma, as it is typed (#200).
-            if field.unit:
-                value = f"{value} {field.unit}"  # The unit never wraps away from its number.
-        # A date stays in ISO: the template shows it with |moment.
-        rows.append({"label": field.label, "value": value, "kind": field.kind, "span": span})
-    return _packed(rows) + [{**row, "span": 12} for row in derived_rows(section.section_type, data)]
-
-
-def _packed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows on the 12-column grid again, once the empty fields left (#349).
-
-    Each field keeps its width and its order; a field that no longer fits goes to the next line, and
-    the room left at the end of a line goes to the line's last field, so no line ends in a gap.
-    """
-    line: list[dict[str, Any]] = []
-    used = 0
-    for row in rows:
-        if line and used + row["span"] > 12:
-            line[-1]["span"] += 12 - used
-            line, used = [], 0
-        line.append(row)
-        used += row["span"]
-    if line:
-        line[-1]["span"] += 12 - used
-    return rows
-
-
-def _sections(info: Any) -> list[dict[str, Any]]:
-    result = []
-    for section in info.sections:
-        kind = SECTION_TYPES.get(section.section_type, section.type_version)
-        rows = _section_rows(section)
-        result.append(
-            {
-                "section": section,
-                "label": kind.label if kind else section.section_type,
-                "rows": rows,
-                # #349: a section with nothing registered stays in the encounter, out of the reading.
-                "empty": not rows and not (section.text or "").strip(),
-            }
-        )
-    return result
 
 
 # ------------------------------------------------------------------------------------ home and setup
@@ -1628,8 +1537,10 @@ def _encounter_page(
     context.update(
         addendum_form=addendum_form or record_forms.AddendumForm(),
         idempotency_key=uuid.uuid4().hex,
-        # A draft has no panel (#176).
+        # A draft has no panel (#176) and no PDF (#402).
         panels=_panels(request, organization_id, ENCOUNTER_PANELS, encounter_id=header.sysid) if header.signed else [],
+        pdfs=_service().encounter_pdfs(actor=request.user, encounter_id=header.sysid) if header.signed else (),
+        pdf_key=uuid.uuid4().hex,
     )
     return render(request, "med_records/encounter.html", context, status=status)
 
@@ -1645,6 +1556,45 @@ def encounter_print(request: HttpRequest, organization_id: UUID, encounter_id: U
     except (NotFound, Forbidden):
         context["practice"] = None
     return render(request, "med_records/encounter_print.html", context)
+
+
+def _pdf_queued(request: HttpRequest, issue: Any, message: str) -> None:
+    """Queue a PDF (#402) and say so; a draft gets the service's sentence, an unreadable record a 404."""
+    try:
+        with transaction.atomic():
+            issue()
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as error:
+        messages.error(request, str(error.detail))
+    else:
+        messages.success(request, message)
+
+
+@clinic_page()
+@require_POST
+def encounter_pdf(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """Queue the PDF of a signed encounter (#402); the page lists it and its download when it is ready."""
+    _pdf_queued(
+        request,
+        lambda: _service().issue_encounter_pdf(
+            actor=request.user, encounter_id=encounter_id, idempotency_key=_key(request)
+        ),
+        gettext("O PDF do atendimento está sendo gerado; atualize a página em instantes."),
+    )
+    return redirect("med_records:encounter", organization_id, encounter_id)
+
+
+@require_GET
+@clinic_page()
+def encounter_pdf_download(
+    request: HttpRequest, organization_id: UUID, encounter_id: UUID, pdf_id: UUID
+) -> HttpResponse:
+    try:
+        url = _service().encounter_pdf_url(actor=request.user, encounter_id=encounter_id, pdf_id=pdf_id)
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
+    return redirect(url)
 
 
 ICD_LIST = "icd10_list"
@@ -2658,10 +2608,12 @@ def _document_context(
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id)
     header = context["header"]
-    # A draft has no panel (#176).
+    # A draft has no panel (#176) and no PDF (#402).
     context["panels"] = (
         _panels(request, organization_id, DOCUMENT_PANELS, document_id=header.sysid) if header.issued else []
     )
+    context["pdfs"] = _service().document_pdfs(actor=request.user, document_id=header.sysid) if header.issued else ()
+    context["pdf_key"] = uuid.uuid4().hex
     return render(request, "med_records/document.html", context)
 
 
@@ -2678,6 +2630,30 @@ def document_print(request: HttpRequest, organization_id: UUID, document_id: UUI
     except (NotFound, Forbidden):
         context["practice"] = None
     return render(request, "med_records/document_print.html", context)
+
+
+@clinic_page()
+@require_POST
+def document_pdf(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+    """Queue the PDF of an issued document (#402); the page lists it and its download when it is ready."""
+    _pdf_queued(
+        request,
+        lambda: _service().issue_document_pdf(
+            actor=request.user, document_id=document_id, idempotency_key=_key(request)
+        ),
+        gettext("O PDF do documento está sendo gerado; atualize a página em instantes."),
+    )
+    return redirect("med_records:document", organization_id, document_id)
+
+
+@require_GET
+@clinic_page()
+def document_pdf_download(request: HttpRequest, organization_id: UUID, document_id: UUID, pdf_id: UUID) -> HttpResponse:
+    try:
+        url = _service().document_pdf_url(actor=request.user, document_id=document_id, pdf_id=pdf_id)
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
+    return redirect(url)
 
 
 @never_cache

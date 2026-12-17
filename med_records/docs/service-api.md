@@ -272,6 +272,22 @@ The panels other apps add to an issued document, in order; only active apps.
 - **Erros:** NotFound para documento inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum (a leitura do documento fica na trilha pela página que o abre).
 
+#### `document_pdf_url(*, actor, document_id, pdf_id) -> str`
+
+The authorized download address of an available PDF of the document (#402); recorded in the trail.
+
+- **Autorização:** leitura do arquivo do prontuário (o download é reautorizado pelo núcleo a cada pedido).
+- **Erros:** NotFound para PDF de outro documento, ilegível ou ainda não disponível.
+- **Efeitos:** registra a impressão na trilha do prontuário.
+
+#### `document_pdfs(*, actor, document_id) -> tuple[PdfInfo, ...]`
+
+The PDFs of a document (#402), newest first (up to 20); a draft has none.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para documento inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `documents(*, actor, chart_id) -> tuple[DocumentHeader, ...]`
 
 Headers of the chart's documents, newest first, without their text.
@@ -336,6 +352,22 @@ The panels other apps add to a signed encounter, in order; only active apps.
 - **Erros:** NotFound para atendimento inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum (a leitura do atendimento fica na trilha pela página que o abre).
 
+#### `encounter_pdf_url(*, actor, encounter_id, pdf_id) -> str`
+
+The authorized download address of an available PDF of the encounter (#402); recorded in the trail.
+
+- **Autorização:** leitura do arquivo do prontuário (o download é reautorizado pelo núcleo a cada pedido).
+- **Erros:** NotFound para PDF de outro atendimento, ilegível ou ainda não disponível.
+- **Efeitos:** registra a impressão na trilha do prontuário.
+
+#### `encounter_pdfs(*, actor, encounter_id) -> tuple[PdfInfo, ...]`
+
+The PDFs of an encounter (#402), newest first (up to 20); a draft has none.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para atendimento inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `encounter_timeline(*, actor, chart_id, cursor=None, page_size=20) -> Page[EncounterInfo]`
 
 The chart's encounters with their sections, newest first, a page at a time (#354).
@@ -375,6 +407,22 @@ Issue the actor's draft document: photograph the author, seal it and publish ``d
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
 - **Efeitos:** grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela e publica o evento (sem título, texto nem alergia).
+
+#### `issue_document_pdf(*, actor, document_id, idempotency_key) -> PdfInfo`
+
+Queue the PDF of an issued document (#402), rendered by the core's job.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound; Conflict("not_issued") para rascunho.
+- **Efeitos:** registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave devolve o mesmo documento.
+
+#### `issue_encounter_pdf(*, actor, encounter_id, idempotency_key) -> PdfInfo`
+
+Queue the PDF of a signed encounter (#402), rendered by the core's job.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound; Conflict("not_signed") para rascunho.
+- **Efeitos:** registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave devolve o mesmo documento.
 
 #### `issue_lab_order(*, actor, order_id, expected_revision) -> LabOrderInfo`
 
@@ -1442,6 +1490,17 @@ A panel another app adds to a signed encounter or an issued document, ready to s
 | `order` | `int` |
 | `context` | `tuple[tuple[str, str], ...]` |
 
+### `PdfInfo`
+
+A PDF of a signed encounter or of an issued document (#402), rendered by the core's job.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `state` | `str` |
+| `page_count` | `int` |
+| `created_at` | `datetime` |
+
 ### `PendingReport`
 
 An item of the reports queue (#360): an issued order waiting for its report, or an open draft.
@@ -1756,4 +1815,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Trilha de leitura (#202): `can_read_access_log` no fim de `ChartInfo`, com padrão, em `chart`, `charts_for_patient` e `open_chart`; `access_log` passa a aceitar também o dono do arquivo (ADR-007) |
 | 0.12.0 | Busca global (#315): `charted_patients`, quais de até 200 pacientes têm prontuário num arquivo que o ator lê clinicamente, sem abrir prontuário nem gravar na trilha; o provedor `med_records.charts` fica em `search.py`, fora do contrato |
 | 0.13.0 | Exames da TUSS (#353): `search_lab_exams` (código ou palavras, `LabExamInfo` com `ref` `t:<código>`) e `exam_codes` em `add_lab_order_items` (o item leva o código TUSS e o termo "(TUSS <código>)"; resultado segue por marcador) |; linha do tempo (#354): `encounter_timeline`, os atendimentos com as seções, 20 por página, numa leitura só e com a trilha de cada um; laudos de exame (#356): modelos (`report_templates`, `report_template`, `add_report_template`, `update_report_template` com versão nova, `deactivate_report_template`; registry `register_report_template`), laudo (`draft_report`, `update_report`, `issue_report` com o evento `report_issued`, `discard_report`, `rectify_report`, `report`, `reports`, `report_panels` e o encaixe `med_records.report_panels`), fila (`pending_reports`, `pending_report_count`) e PDF (`issue_report_pdf`, `report_pdfs`, `report_pdf_url`)
+| 0.19.0 | PDF do atendimento assinado e do documento emitido (#402): `issue_encounter_pdf`, `encounter_pdfs`, `encounter_pdf_url`, `issue_document_pdf`, `document_pdfs`, `document_pdf_url` e o DTO `PdfInfo`, no formato dos do laudo; os modelos de documento `io.medvita.records.atendimento` e `io.medvita.records.documento` e a política de documentos das tabelas `med_records.encounter` e `med_records.clinicaldocument` (emissão pela leitura) |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
