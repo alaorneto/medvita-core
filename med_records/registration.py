@@ -101,8 +101,9 @@ ENCOUNTER_SEQUENCE = "med_records.encounter"
 
 def register_encounters() -> None:
     from skeleton.sequences.registry import SequenceSpec, register_sequence
-    from skeleton.system.registry import AttachmentPolicy, SealPolicy, TableSpec, register
+    from skeleton.system.registry import AttachmentPolicy, DocumentPolicy, SealPolicy, TableSpec, register
 
+    from .clinical_pdfs import ENCOUNTER_TEMPLATE
     from .models import Encounter, EncounterSection
 
     register(
@@ -131,6 +132,8 @@ def register_encounters() -> None:
             access_parent="chart",
             attachments=AttachmentPolicy(max_bytes=ATTACHMENT_MAX_BYTES, types=ATTACHMENT_TYPES),
             seal=SealPolicy(attachments="frozen", comments="frozen"),
+            # #402: the PDF of the signed encounter, issued by the service from the sealed text.
+            documents=DocumentPolicy(templates=(ENCOUNTER_TEMPLATE,), issue_action="read"),
         )
     )
     register(
@@ -381,8 +384,9 @@ DOCUMENT_SEQUENCE = "med_records.document"
 def register_documents() -> None:
     from skeleton.events.registry import EventType, register_event_type
     from skeleton.sequences.registry import SequenceSpec, register_sequence
-    from skeleton.system.registry import SealPolicy, TableSpec, register
+    from skeleton.system.registry import DocumentPolicy, SealPolicy, TableSpec, register
 
+    from .clinical_pdfs import DOCUMENT_TEMPLATE
     from .models import ClinicalDocument, EntryTemplate
 
     register(
@@ -436,6 +440,8 @@ def register_documents() -> None:
             expose_api=False,
             access_parent="chart",
             seal=SealPolicy(attachments="frozen", comments="frozen"),
+            # #402: the PDF of the issued document, issued by the service from the sealed text.
+            documents=DocumentPolicy(templates=(DOCUMENT_TEMPLATE,), issue_action="read"),
         )
     )
     register_sequence(SequenceSpec(key=DOCUMENT_SEQUENCE, period="none", template="D{number:08d}", owner_app=APP_LABEL))

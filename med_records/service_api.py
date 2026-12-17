@@ -161,6 +161,7 @@ __all__ = [
     "ReportInfo",
     "PendingReport",
     "ReportPdfInfo",
+    "PdfInfo",
 ]
 
 
@@ -2828,6 +2829,19 @@ class ReportPdfInfo:
     created_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PdfInfo:
+    """A PDF of a signed encounter or of an issued document (#402), rendered by the core's job.
+
+    The shape of ``ReportPdfInfo``: ``state`` is the core's (``available`` to download).
+    """
+
+    sysid: UUID
+    state: str
+    page_count: int
+    created_at: datetime
+
+
 REPORT_STATUSES = ("draft", "issued", "discarded", "replaced")
 
 
@@ -2869,6 +2883,59 @@ def report_extra(report: Any) -> dict[str, Any]:
         "data": [{"name": item["name"], "label": item["label"], "value": item["value"]} for item in report.data],
         "attachments": sorted(report.attachments),
     }
+
+
+ENCOUNTER_TABLE = "med_records.encounter"
+DOCUMENT_TABLE = "med_records.clinicaldocument"
+
+
+def _issue_pdf(
+    actor: Any, table_key: str, record_id: UUID, *, template: str, title: str, body: str, number: str, key: str
+) -> PdfInfo:
+    """Queue a core document of a sealed record (#402): the caller checked the seal and reads the record."""
+    from skeleton.service_api.documents import DocumentService
+
+    document = DocumentService().issue(
+        actor=actor,
+        table_key=table_key,
+        record_id=record_id,
+        template=template,
+        title=title,
+        body_markdown=body,
+        number=number,
+        idempotency_key=key,
+    )
+    return PdfInfo(document.sysid, document.state, document.page_count, document.created_at)
+
+
+def _pdfs(actor: Any, table_key: str, record_id: UUID) -> tuple[PdfInfo, ...]:
+    from skeleton.service_api.documents import DocumentService
+
+    items = DocumentService().list_for_record(actor=actor, table_key=table_key, record_id=record_id, page_size=20)
+    return tuple(PdfInfo(item.sysid, item.state, item.page_count, item.created_at) for item in items.items)
+
+
+def _pdf_url(actor: Any, table_key: str, record_id: UUID, pdf_id: object) -> str:
+    """The download address of a PDF of this record; NotFound for one of another record."""
+    from skeleton.service_api.documents import DocumentService
+
+    pk = as_uuid(pdf_id, field="pdf_id")
+    documents = DocumentService()
+    found = documents.get(actor=actor, document_id=pk)
+    if found.table_key != table_key or found.record_id != record_id:
+        raise NotFound()
+    return documents.download_url(actor=actor, document_id=pk)
+
+
+def _practice_city(actor: Any) -> str:
+    """The city of the clinic's practice for the place and date of a document; "" when it is not readable."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    try:
+        practice = SchedulingService().practice(actor=actor)
+    except (NotFound, Forbidden):
+        return ""
+    return getattr(practice, "city", "") or ""
 
 
 def _report(actor: Any, report_id: object, *, write: bool = False, lock: bool = False) -> ExamReport:
@@ -6656,6 +6723,131 @@ class RecordsService(ServiceAPI):
             raise NotFound()
         url = documents.download_url(actor=actor, document_id=pk)
         record_access(actor, report.chart, "print_report", report)
+        return url
+
+    @service_method(read_only=False, since="0.19.0")
+    def issue_encounter_pdf(self, *, actor: Any, encounter_id: UUID, idempotency_key: str) -> PdfInfo:
+        """Queue the PDF of a signed encounter (#402), rendered by the core's job.
+
+        O PDF leva o paciente, o tipo e o momento do atendimento, as seções registradas, o autor e o
+        código de verificação do selo, no modelo de documento ``io.medvita.records.atendimento`` (a cópia
+        da clínica dele vence).
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound; Conflict("not_signed") para rascunho.
+        Efeitos: registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave
+        devolve o mesmo documento.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        from .clinical_pdfs import ENCOUNTER_TEMPLATE, encounter_markdown
+        from .trail import record_access
+
+        key = common.key(idempotency_key)
+        encounter = _encounter(actor, encounter_id)
+        if encounter.sealed_at is None:
+            raise Conflict("not_signed", gettext("Só um atendimento assinado gera PDF."))
+        info = _encounter_info(actor, encounter)
+        patient = PatientService().summary(actor=actor, patient_id=encounter.patient_id)
+        kind = str(dict(Encounter.Kind.choices).get(encounter.kind, encounter.kind))
+        pdf = _issue_pdf(
+            actor,
+            ENCOUNTER_TABLE,
+            encounter.pk,
+            template=ENCOUNTER_TEMPLATE,
+            title=gettext("Registro de atendimento"),
+            body=encounter_markdown(info, patient.display_name, kind),
+            number=encounter.code,
+            key=key,
+        )
+        record_access(actor, encounter.chart, "print", encounter)
+        return pdf
+
+    @service_method(read_only=True, since="0.19.0")
+    def encounter_pdfs(self, *, actor: Any, encounter_id: UUID) -> tuple[PdfInfo, ...]:
+        """The PDFs of an encounter (#402), newest first (up to 20); a draft has none.
+
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para atendimento inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        encounter = _encounter(actor, encounter_id)
+        return _pdfs(actor, ENCOUNTER_TABLE, encounter.pk)
+
+    @service_method(read_only=True, since="0.19.0")
+    def encounter_pdf_url(self, *, actor: Any, encounter_id: UUID, pdf_id: UUID) -> str:
+        """The authorized download address of an available PDF of the encounter (#402); recorded in the trail.
+
+        Autorização: leitura do arquivo do prontuário (o download é reautorizado pelo núcleo a cada pedido).
+        Erros: NotFound para PDF de outro atendimento, ilegível ou ainda não disponível.
+        Efeitos: registra a impressão na trilha do prontuário.
+        """
+        from .trail import record_access
+
+        encounter = _encounter(actor, encounter_id)
+        url = _pdf_url(actor, ENCOUNTER_TABLE, encounter.pk, pdf_id)
+        record_access(actor, encounter.chart, "print", encounter)
+        return url
+
+    @service_method(read_only=False, since="0.19.0")
+    def issue_document_pdf(self, *, actor: Any, document_id: UUID, idempotency_key: str) -> PdfInfo:
+        """Queue the PDF of an issued document (#402), rendered by the core's job.
+
+        O PDF leva o paciente, o texto selado, a cidade do consultório e a data, o autor e o código de
+        verificação do selo, no modelo de documento ``io.medvita.records.documento`` (a cópia da clínica
+        dele vence); o título do PDF é o do documento.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound; Conflict("not_issued") para rascunho.
+        Efeitos: registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave
+        devolve o mesmo documento.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        from .clinical_pdfs import DOCUMENT_TEMPLATE, document_markdown
+        from .trail import record_access
+
+        key = common.key(idempotency_key)
+        document = _document(actor, document_id)
+        if document.sealed_at is None:
+            raise Conflict("not_issued", gettext("Só um documento emitido gera PDF."))
+        info = _document_info(actor, document)
+        patient = PatientService().summary(actor=actor, patient_id=document.patient_id)
+        pdf = _issue_pdf(
+            actor,
+            DOCUMENT_TABLE,
+            document.pk,
+            template=DOCUMENT_TEMPLATE,
+            title=document.title,
+            body=document_markdown(info, patient.display_name, _practice_city(actor)),
+            number=document.code,
+            key=key,
+        )
+        record_access(actor, document.chart, "print_document", document)
+        return pdf
+
+    @service_method(read_only=True, since="0.19.0")
+    def document_pdfs(self, *, actor: Any, document_id: UUID) -> tuple[PdfInfo, ...]:
+        """The PDFs of a document (#402), newest first (up to 20); a draft has none.
+
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para documento inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        document = _document(actor, document_id)
+        return _pdfs(actor, DOCUMENT_TABLE, document.pk)
+
+    @service_method(read_only=True, since="0.19.0")
+    def document_pdf_url(self, *, actor: Any, document_id: UUID, pdf_id: UUID) -> str:
+        """The authorized download address of an available PDF of the document (#402); recorded in the trail.
+
+        Autorização: leitura do arquivo do prontuário (o download é reautorizado pelo núcleo a cada pedido).
+        Erros: NotFound para PDF de outro documento, ilegível ou ainda não disponível.
+        Efeitos: registra a impressão na trilha do prontuário.
+        """
+        from .trail import record_access
+
+        document = _document(actor, document_id)
+        url = _pdf_url(actor, DOCUMENT_TABLE, document.pk, pdf_id)
+        record_access(actor, document.chart, "print_document", document)
         return url
 
     # ------------------------------------------------------------------ read trail and attachments

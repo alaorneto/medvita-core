@@ -1,0 +1,7 @@
+{
+  "name": "Documento clínico",
+  "description": "O documento emitido no prontuário (#402): receita, atestado, solicitação ou declaração, com o profissional e o código de verificação.",
+  "header_markdown": "**{organizacao}**",
+  "footer_markdown": "{titulo} {numero} · gerado em {data}",
+  "body_markdown": "# {titulo}\n"
+}

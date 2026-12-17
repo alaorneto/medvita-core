@@ -90,6 +90,14 @@
       {
         "slug": "laudo",
         "path": "document_templates/laudo"
+      },
+      {
+        "slug": "atendimento",
+        "path": "document_templates/atendimento"
+      },
+      {
+        "slug": "documento",
+        "path": "document_templates/documento"
       }
     ],
     "documentation_root": "docs",
