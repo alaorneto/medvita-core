@@ -176,6 +176,14 @@ Charges of the desks the actor reads, newest first, by patient, status, desk, du
 - **Erros:** InvalidInput para situação, datas, ``outstanding``, pacientes, número, cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
+#### `charges_by_id(*, actor, charge_ids) -> tuple[ChargeInfo, ...]`
+
+Up to 50 charges by id in one read (#392), in the order asked.
+
+- **Autorização:** leitura de cada caixa.
+- **Erros:** InvalidInput para mais de 50 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `charges_for_origin(*, actor, origin_app, origin_key) -> tuple[ChargeInfo, ...]`
 
 The charge another app created for one of its records (an appointment, for example).
@@ -382,6 +390,14 @@ What the patient still owes in the open and partially paid charges the actor rea
 
 - **Autorização:** leitura de cada caixa.
 - **Erros:** InvalidInput para identificador inválido.
+- **Efeitos:** nenhum.
+
+#### `patients_due(*, actor, patient_ids, on=None) -> tuple[PatientDueInfo, ...]`
+
+Due state of open charges on ``on`` (default: clinic's today) for up to 20 patients (#394).
+
+- **Autorização:** leitura de cada caixa.
+- **Erros:** InvalidInput para mais de 20 pacientes, identificador inválido ou data inválida.
 - **Efeitos:** nenhum.
 
 #### `pause_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
@@ -622,6 +638,22 @@ The suppliers of the wallets the actor reads, by name; ``query`` finds by name o
 
 - **Autorização:** leitura da carteira.
 - **Erros:** InvalidInput para busca de mais de 100 caracteres.
+- **Efeitos:** nenhum.
+
+#### `suppliers_by_id(*, actor, supplier_ids) -> tuple[SupplierInfo, ...]`
+
+Up to 50 suppliers by id in one read (#392), in the order asked.
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** InvalidInput para mais de 50 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
+#### `suppliers_due(*, actor, supplier_ids, on=None) -> tuple[SupplierDueInfo, ...]`
+
+Due state of open bills due on or before ``on`` (default: clinic's today) for up to 20 suppliers (#394).
+
+- **Autorização:** leitura de cada carteira.
+- **Erros:** InvalidInput para mais de 20 fornecedores, identificador inválido ou data inválida.
 - **Efeitos:** nenhum.
 
 #### `unbilled_appointments(*, actor, patient_id=None, start=None, end=None, limit=50) -> tuple[UnbilledAppointment, ...]`
@@ -1184,6 +1216,16 @@ A panel another app adds to the charge or the receipt page, ready to show.
 | `order` | `int` |
 | `context` | `tuple[tuple[str, str], ...]` |
 
+### `PatientDueInfo`
+
+Due state of open charges for one patient (#394): never carries money amounts.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `state` | `str` |
+| `earliest_due` | `date` |
+
 ### `PayablesReport`
 
 The balance of the open bills on a day, by due date: overdue by age, due in 7 days, later.
@@ -1455,6 +1497,16 @@ One row of a breakdown of the receipts report (#216): the net received of a prof
 | `expected_cash` | `int` |
 | `movements` | `tuple[MovementInfo, ...]` |
 | `bills_paid_cash` | `int` |
+
+### `SupplierDueInfo`
+
+Due state of open payable bills for one supplier (#394): never carries money amounts.
+
+| Campo | Tipo |
+|---|---|
+| `supplier_id` | `UUID` |
+| `state` | `str` |
+| `earliest_due` | `date` |
 
 ### `SupplierInfo`
 

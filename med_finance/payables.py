@@ -20,7 +20,7 @@ from uuid import UUID
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from skeleton.service_api import Conflict, InvalidInput, NotFound, Page, as_uuid, paginate, service_method
+from skeleton.service_api import Conflict, InvalidInput, NotFound, Page, as_uuid, paginate, request_memo, service_method
 from skeleton.service_api.files import AttachmentInfo
 
 from . import common
@@ -53,6 +53,15 @@ class ExpenseCategory:
 
     code: str
     label: str
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierDueInfo:
+    """Due state of open payable bills for one supplier (#394): never carries money amounts."""
+
+    supplier_id: UUID
+    state: str
+    earliest_due: date
 
 
 @dataclass(frozen=True, slots=True)
@@ -713,6 +722,79 @@ class PayablesService:
         Efeitos: nenhum.
         """
         return supplier_info(common.row(actor, Supplier, supplier_id, field="supplier_id", write=False))
+
+    @service_method(read_only=True, since="0.20.0")
+    def suppliers_by_id(self, *, actor: Any, supplier_ids: tuple[UUID, ...]) -> tuple[SupplierInfo, ...]:
+        """Up to 50 suppliers by id in one read (#392), in the order asked.
+
+        A supplier that does not exist, is of another organization or that the actor does not read
+        is left out, the same way for the three; one repeated in ``supplier_ids`` comes once.
+        Autorização: leitura de cada carteira.
+        Erros: InvalidInput para mais de 50 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(supplier_ids, tuple) or len(supplier_ids) > 50:
+            raise InvalidInput({"supplier_ids": [gettext("Informe até 50 fornecedores.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="supplier_ids") for item in supplier_ids))
+        if not wanted:
+            return ()
+
+        def load() -> tuple[SupplierInfo, ...]:
+            rows = {
+                row.pk: row for row in authorized_queryset(Supplier, user=actor, action="read").filter(pk__in=wanted)
+            }
+            return tuple(supplier_info(rows[pk]) for pk in wanted if pk in rows)
+
+        return request_memo("med_finance.suppliers_by_id", (wanted, getattr(actor, "pk", None)), load)
+
+    @service_method(read_only=True, since="0.20.0")
+    def suppliers_due(
+        self, *, actor: Any, supplier_ids: tuple[UUID, ...], on: date | None = None
+    ) -> tuple[SupplierDueInfo, ...]:
+        """Due state of open bills due on or before ``on`` (default: clinic's today) for up to 20 suppliers (#394).
+
+        Returns only suppliers with at least one overdue (``"overdue"``) or due-today
+        (``"due_today"``) readable bill, in the order asked. Never returns money amounts.
+        Autorização: leitura de cada carteira.
+        Erros: InvalidInput para mais de 20 fornecedores, identificador inválido ou data inválida.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Min
+
+        from applications.med_patients.service_api import clinic_today
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(supplier_ids, tuple) or len(supplier_ids) > 20:
+            raise InvalidInput({"supplier_ids": [gettext("Informe até 20 fornecedores.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="supplier_ids") for item in supplier_ids))
+        if on is not None and (not isinstance(on, date) or isinstance(on, datetime)):
+            raise InvalidInput({"on": [gettext("Informe uma data.")]})
+        if not wanted:
+            return ()
+        day = clinic_today(actor=actor) if on is None else on
+        actor_pk = getattr(actor, "pk", None)
+
+        def load() -> tuple[SupplierDueInfo, ...]:
+            rows = (
+                authorized_queryset(Bill, user=actor, action="read")
+                .filter(
+                    supplier_id__in=wanted,
+                    status__in=(Bill.Status.OPEN, Bill.Status.PARTIALLY_PAID),
+                    due_date__lte=day,
+                )
+                .values("supplier_id")
+                .annotate(earliest_due=Min("due_date"))
+            )
+            found: dict[UUID, SupplierDueInfo] = {}
+            for row in rows:
+                due = row["earliest_due"]
+                state = "overdue" if due < day else "due_today"
+                found[row["supplier_id"]] = SupplierDueInfo(row["supplier_id"], state, due)
+            return tuple(found[pk] for pk in wanted if pk in found)
+
+        return request_memo("med_finance.suppliers_due", (tuple(sorted(wanted)), day, actor_pk), load)
 
     @service_method(read_only=False, since="0.6.0")
     def add_supplier(

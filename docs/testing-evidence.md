@@ -468,3 +468,21 @@ Não rodou: o orçamento das páginas (`tests/test_page_budget.py`), que mede te
 - `ruff check .` e `ruff format --check .` → limpos.
 
 Não rodou: o orçamento das páginas (`tests/test_page_budget.py`), que mede tempo e não deve ser comparado entre máquinas; o empacotamento e o ensaio de publicação, que rodam no CI do PR; as telas no navegador.
+
+## Epic #390 — Busca com contexto e acessos recentes (2026-12-17, #391, #392, #393, #394)
+
+**Local.** Windows 11, CPython 3.14, núcleo v0.33.0 instalado das rodas anexadas à release (`django_skeleton-0.33.0` e `skeleton_protocol-0.20.0`), PostgreSQL local descartável (`dev_postgres.py` do Skeleton, com bancos por worker); branch `feat/390-busca-com-contexto-e-acessos-recentes` sobre a `main` em `ea09a09`.
+
+- `python tools/system_checks.py` → `0 mensagem(ns), 0 reprovando.` (sem E070, E075, W019, W059 ou W062).
+- `python -m django makemigrations --check --dry-run` → `No changes detected`.
+- `python tools/service_reference.py --check` → em dia.
+- `ruff check .` e `ruff format --check .` → limpos (`All checks passed!`, `399 files already formatted`).
+- `python -m django appearance --skip-checks check-package med_patients/themes/medvita` → `Pacote válido.`
+- `python -m pytest tests/test_recent_access.py tests/test_global_search.py tests/test_clinic_clock.py med_patients/tests/test_search_signals.py med_scheduling/tests/test_search_signals.py med_records/tests/test_search_signals.py med_finance/tests/test_search_signals.py -q -n 4 --dist loadfile` → `39 passed, 63 subtests passed` (02:33).
+- `python -m pytest tests/test_library_routes.py tests/test_ui_conventions.py tests/test_icons.py -q` → `780 passed` (33 s).
+- `python -m pytest tests/test_isolation_matrix.py med_scheduling/tests/test_appointments_by_id.py med_scheduling/tests/test_board_queries.py -q -n 4 --dist loadfile` → todos passaram na rodada (isolamento A/B e consultas da grade; a execução conjunta com `tests/apps/med_example/tests/test_extension_points.py` apresentou apenas as falhas pré-existentes daquele módulo fora do `testpaths` padrão).
+- `python -m pytest med_records/tests/test_chart_tab_cost.py -q` → `2 passed` (20 s).
+- `python -m pytest tests/test_page_budget.py -q -s` → `1 passed` (64 s), `235 pages (route x person)`, nenhuma mediana acima de 80% de 300 ms (240 ms).
+- `python -m skeleton.system.packages suite-doctor . --git-ref HEAD` → executado sobre os commits finais antes do push.
+
+Não rodou localmente: a suíte inteira de ~2.400 testes (fica para o CI em 8 fatias × Python 3.12 e 3.14); empacotamento e ensaio de publicação (job `packages` do CI); smoke manual no navegador.

@@ -1535,6 +1535,10 @@ def appointment_view(
     except (NotFound, Forbidden):
         raise Http404 from None
     row = detail.appointment
+    if request.method == "GET" and status == 200:
+        from skeleton.service_api.search import record_recent_access
+
+        record_recent_access(actor=request.user, concept="med_scheduling.appointment", ref=row.sysid)
     patient = _patient_names(request, [row.patient_id]).get(row.patient_id)
     zone = ZoneInfo(practice.timezone if practice else "UTC")
     registered = _drawn_actions(request, organization_id, row.sysid, actions)
@@ -3618,6 +3622,10 @@ def schedule_view(request: HttpRequest, organization_id: UUID, schedule_id: UUID
         raise Http404 from None
     if practice is None:
         raise Http404
+    if request.method == "GET":
+        from skeleton.service_api.search import record_recent_access
+
+        record_recent_access(actor=request.user, concept="med_scheduling.schedule", ref=schedule.sysid)
     zone = ZoneInfo(practice.timezone)
     names = {kind.sysid: kind.name for kind in _all_kinds(request)}
     now = dj_timezone.now()

@@ -226,25 +226,46 @@ Um add-on com contêineres próprios não pede ao administrador que monte papéi
 
 ## Busca global
 
-A caixa de busca do cabeçalho do núcleo procura um termo em tudo que a pessoa lê na organização e mostra os resultados agrupados por conceito ([busca global do núcleo](https://github.com/alaorneto/skeleton/blob/v0.33.0/docs/extending.md#busca-global), alaorneto/skeleton#1245). Na suíte, quase tudo que se procura pelo nome ou pelo código é tabela derivada, que a marcação `TableSpec.global_search` não aceita; por isso **toda app da suíte, e todo add-on, registra os conceitos principais dela como provedores de busca** no `ready()`. Cada provedor procura pelo serviço da própria app, com a autorização dela, e devolve título, detalhe e o endereço da tela da app.
+A caixa de busca do cabeçalho do núcleo procura um termo em tudo que a pessoa lê na organização, ordena os resultados dentro de cada grupo pelos sinais de contexto das apps (#393, #394; alaorneto/skeleton#1382) e, aberta sem termo, mostra os acessos recentes da pessoa (#392; alaorneto/skeleton#1384) ([busca global do núcleo](https://github.com/alaorneto/skeleton/blob/v0.33.0/docs/extending.md#busca-global), alaorneto/skeleton#1245). Na suíte, quase tudo que se procura pelo nome ou pelo código é tabela derivada, que a marcação `TableSpec.global_search` não aceita; por isso **toda app da suíte, e todo add-on, registra os conceitos principais dela como provedores de busca** no `ready()`. Cada provedor procura pelo serviço da própria app, com a autorização dela, devolve título, detalhe, endereço da tela, `ref` (`sysid`) e `concept`, e registra `resolve` para os recentes.
 
-| Grupo | Provedor | Procura por | Abre | Porta (`table_key`, leitura) |
-|---|---|---|---|---|
-| Pacientes | `med_patients.patients` | nome, nome social, responsável, código (`P123`), CPF e fim do telefone, como a lista de pacientes (`PatientService.lookup`) | página do paciente | `med_patients.patientregistry` |
-| Agendas | `med_scheduling.schedules` | nome da agenda, nome, especialidade e número do conselho do profissional | página da agenda | `med_scheduling.schedule` |
-| Consultas | `med_scheduling.appointments` | número da consulta (`A123`) | página da consulta | `med_scheduling.schedule` |
-| Prontuários | `med_records.charts` | o paciente, como em Pacientes, quando ele tem prontuário num arquivo que a pessoa lê clinicamente | prontuário do paciente | `med_records.archive` |
-| Contas | `med_finance.charges` | número da conta (`C123`) | página da conta | `med_finance.cashdesk` |
-| Fornecedores | `med_finance.suppliers` | nome, ou início do CNPJ ou CPF | página do fornecedor | `med_finance.payablewallet` |
-| Pessoas | `skeleton.people` (do núcleo) | nome e email dos membros, para quem vê a lista de membros | o vínculo na área de acesso | capacidade `members.view` |
+| Grupo | Provedor | `concept` | Procura por | Abre | Porta (`table_key`, leitura) |
+|---|---|---|---|---|---|
+| Pacientes | `med_patients.patients` | `med_patients.patient` | nome, nome social, responsável, código (`P123`), CPF e fim do telefone, como a lista de pacientes (`PatientService.lookup`) | página do paciente | `med_patients.patientregistry` |
+| Agendas | `med_scheduling.schedules` | `med_scheduling.schedule` | nome da agenda, nome, especialidade e número do conselho do profissional | página da agenda | `med_scheduling.schedule` |
+| Consultas | `med_scheduling.appointments` | `med_scheduling.appointment` | número da consulta (`A123`) | página da consulta | `med_scheduling.schedule` |
+| Prontuários | `med_records.charts` | `med_records.chart` | o paciente, como em Pacientes, quando ele tem prontuário num arquivo que a pessoa lê clinicamente | prontuário do paciente | `med_records.archive` |
+| Contas | `med_finance.charges` | `med_finance.charge` | número da conta (`C123`) | página da conta | `med_finance.cashdesk` |
+| Fornecedores | `med_finance.suppliers` | `med_finance.supplier` | nome, ou início do CNPJ ou CPF | página do fornecedor | `med_finance.payablewallet` |
+| Pessoas | `skeleton.people` (do núcleo) | — | nome e email dos membros, para quem vê a lista de membros | o vínculo na área de acesso | capacidade `members.view` |
 
 ```python
 # <sua_app>/search.py, chamado no ready() da app
 from django.urls import reverse
 from django.utils.translation import gettext_lazy
 
-from skeleton.system.search_providers import ProviderHit, ProviderResults, SearchProvider, register_search_provider
+from skeleton.system.search_providers import (
+    HitBadge,
+    ProviderHit,
+    ProviderResults,
+    SearchProvider,
+    SearchSignal,
+    Signal,
+    register_search_provider,
+    register_search_signal,
+)
 from skeleton.tenancy.context import current_context
+
+CONCEPT = "nutri.plan"
+
+
+def plan_hit(org, plan):
+    return ProviderHit(
+        label=plan.title,
+        url=reverse("nutri:plan", args=(org, plan.sysid)),
+        detail=plan.code,
+        ref=plan.sysid,
+        concept=CONCEPT,
+    )
 
 
 def search_plans(*, actor, term, limit):
@@ -252,11 +273,27 @@ def search_plans(*, actor, term, limit):
 
     found = NutriService().find_plans(actor=actor, query=term, limit=limit + 1)
     org = current_context().organization_id
-    hits = tuple(
-        ProviderHit(label=plan.title, url=reverse("nutri:plan", args=(org, plan.sysid)), detail=plan.code)
-        for plan in found[:limit]
-    )
+    hits = tuple(plan_hit(org, plan) for plan in found[:limit])
     return ProviderResults(hits=hits, has_more=len(found) > limit)
+
+
+def resolve_plans(*, actor, refs):
+    from .service_api import NutriService
+
+    org = current_context().organization_id
+    return {
+        plan.sysid: plan_hit(org, plan) for plan in NutriService().plans_by_id(actor=actor, plan_ids=tuple(refs)[:50])
+    }
+
+
+def annotate_patient_plans(*, actor, refs):
+    from .service_api import NutriService
+
+    badge = HitBadge(text=gettext_lazy("Plano alimentar ativo"), tone="neutral")
+    return {
+        patient_id: Signal(badge=badge, weight=15)
+        for patient_id in NutriService().patients_with_active_plan(actor=actor, patient_ids=tuple(refs)[:20])
+    }
 
 
 PLANS = SearchProvider(
@@ -267,11 +304,24 @@ PLANS = SearchProvider(
     order=70,
     table_key="nutri.nutritionfile",
     action="read",
+    concept=CONCEPT,
+    resolve=resolve_plans,
+)
+PATIENT_PLANS = SearchSignal(
+    name="nutri.patient_plans",
+    owner_app="nutri",
+    concept="med_patients.patient",
+    providers=("med_patients.patients",),
+    annotate=annotate_patient_plans,
+    order=80,
+    table_key="nutri.nutritionfile",
+    action="read",
 )
 
 
 def register():
     register_search_provider(PLANS)
+    register_search_signal(PATIENT_PLANS)
 ```
 
 - **Um provedor por conceito que a pessoa procura pelo nome ou pelo código**, não por tabela: cada um é pelo menos uma consulta por busca. O título é o que a tela da app já mostra (nome, ou o número quando o conceito é achado pelo número); o detalhe confirma o registro (código, situação). `order` põe o grupo na posição: a suíte usa de 10 a 60, e o núcleo põe Pessoas em 900; um add-on usa de 70 em diante.
@@ -281,6 +331,45 @@ def register():
 - **Recusa e erro do serviço somem o grupo** (`Forbidden`, `NotFound`): o núcleo trata como "nada a mostrar" e as outras apps continuam. Leia de outra app só o que a pessoa lê: o nome do paciente no detalhe da consulta vem de `PatientService.summaries`, e quem lê a agenda sem ler o cadastro vê a consulta sem o nome.
 - **Aparecer no resultado não abre nada.** O prontuário não grava na trilha porque o paciente apareceu na busca; grava quando a pessoa abre a página.
 - **Documente e teste na mesma mudança.** O provedor entra na tabela acima, no `docs/spec.md` da app e no `AGENTS.md` dela; o teste mostra o que cada perfil acha e o que nunca acha, como `tests/test_global_search.py`, que também reprova uma app da suíte sem provedor.
+
+### Acessos recentes (#392)
+
+Ao abrir um objeto na tela de detalhe (`GET` bem-sucedido com o objeto legível; nunca em `HEAD`, lista, busca, redirecionamento ou API), a app chama `record_recent_access(actor=request.user, concept="<app>.<conceito>", ref=obj.sysid)` (`skeleton.service_api.search`). O núcleo grava em `on_commit` só `(organização, pessoa, concept, ref, accessed_at)`, sem copiar nome, detalhe nem URL. Quando a pessoa abre a paleta (`Ctrl K`) ou a página de busca sem termo, o núcleo chama `resolve(*, actor, refs)` de cada provedor visível em lote, usando a mesma função de título e detalhe do provedor.
+
+- Quem perdeu acesso, o paciente anonimizado ou excluído e a app desativada somem da lista sem erro.
+- O `resolve` passa pelo `request_memo` quando relê paciente, fuso ou arquivos clínicos, e nunca grava na trilha de leitura do prontuário (`AccessLog`).
+- A app de referência [`tests/apps/med_example/search.py`](../tests/apps/med_example/search.py) e [`tests/apps/med_example/urls.py`](../tests/apps/med_example/urls.py) mostram um add-on gravando e resolvendo o próprio conceito (`med_example.board`).
+
+### Sinais de contexto (#393, #394)
+
+Um `SearchSignal` anota resultados de um `concept` (inclusive de outra app, sem inverter dependências) devolvendo por `ref` um `Signal(badge=HitBadge(text, tone), weight=0..100)`. O núcleo ordena cada grupo pelo **maior** peso de cada item (nunca a soma), preservando a ordem do provedor em empate, e desenha até duas pílulas (texto até 40 caracteres + um dos cinco tons fixos: `brand`, `warning`, `neutral`, `success`, `danger`). A ordem dos grupos não muda.
+
+**Convenção de pesos da suíte e de add-ons:**
+
+| Faixa | Significado | Exemplos |
+|---|---|---|
+| 90–100 | Agora (acontecendo ou esperando na clínica) | Em atendimento (95), Aguardando desde 14:10 (90) |
+| 70–89 | Hoje e pendência da própria pessoa | Pronto para assinar (85), Consulta hoje às 14:30 (80), Seu atendimento em rascunho (75), Sua agenda (70) |
+| 40–69 | Pendência da clínica | 3 aguardando (60), Atendido hoje às 09:10 (60), Conta/Pagamento vencido (55), Faltou hoje (50), Vence hoje (45), Conta em aberto (40) |
+| 10–39 | Próximo e informativo | Consulta em 18/12 (30), Na lista de espera (20), Nota de add-on (15), Aniversário hoje (10), Aberto por você hoje (10, do núcleo) |
+
+Quando uma consulta é na agenda do próprio profissional, `med_scheduling` soma `+3` ao peso da situação (até 100) sem mudar o texto.
+
+**Sinais registrados pela suíte:**
+
+| Sinal | Conceito e grupos | Pílula e tom | Peso | Porta (`table_key`, leitura) |
+|---|---|---|---|---|
+| `med_scheduling.patient_day` / `med_scheduling.chart_patient_day` | `med_patients.patient` em Pacientes; `med_records.chart` em Prontuários | `Em atendimento` (`brand`), `Aguardando desde HH:MM` (`warning`), `Consulta hoje às HH:MM` (`neutral`), `Atendido hoje às HH:MM` (`success`), `Faltou hoje` (`danger`), `Consulta em DD/MM` (`neutral`), `Na lista de espera` (`warning`) | 95 / 90 / 80 / 60 / 50 / 30 / 20 (+3 na própria agenda) | `med_scheduling.schedule` |
+| `med_scheduling.schedule_owner` | `med_scheduling.schedule` em Agendas | `Sua agenda` (`neutral`) | 70 | `med_scheduling.schedule` |
+| `med_scheduling.schedule_day` | `med_scheduling.schedule` em Agendas | `<N> aguardando` (`warning`) | 60 | `med_scheduling.schedule` |
+| `med_patients.birthday` | `med_patients.patient` em Pacientes | `Aniversário hoje` (`neutral`) | 10 | `med_patients.patientregistry` |
+| `med_records.own_encounter` / `med_records.own_chart_encounter` | `med_patients.patient` em Pacientes; `med_records.chart` em Prontuários | `Pronto para assinar` (`brand`), `Seu atendimento em rascunho` (`neutral`) — só do próprio ator, com leitura clínica | 85 / 75 | `med_records.archive` |
+| `med_finance.patient_charges` | `med_patients.patient` em Pacientes | `Conta vencida` (`danger`), `Conta vence hoje` (`warning`), `Conta em aberto` (`warning`) | 55 / 45 / 40 | `med_finance.cashdesk` |
+| `med_finance.charge_due` | `med_finance.charge` em Contas | `Vencida há N dia(s)` (`danger`), `Vence hoje` (`warning`) | 55 / 45 | `med_finance.cashdesk` |
+| `med_finance.supplier_due` | `med_finance.supplier` em Fornecedores | `Pagamento vencido` (`danger`), `Pagamento vence hoje` (`warning`) | 55 / 45 | `med_finance.payablewallet` |
+
+- Cada sinal autoriza pelo `service_api` da própria app em lote (até 20 `ref` por chamada, com `request_memo`), nunca em `system_context`. Recusa ou erro tira só a pílula daquele sinal.
+- Nunca leve conteúdo clínico (`sensitive_fields`), tipo ou motivo da consulta, nem valor em dinheiro numa pílula. `tests/apps/med_example/search.py` registra `med_example.patient_notes` sobre `med_patients.patient` como exemplo de add-on.
 
 ## Configurações
 

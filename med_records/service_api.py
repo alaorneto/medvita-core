@@ -108,6 +108,7 @@ __all__ = [
     "DocumentKind",
     "EncounterHeader",
     "EncounterInfo",
+    "OpenEncounterInfo",
     "Icd10Info",
     "MedicationInfo",
     "RecordsService",
@@ -166,6 +167,14 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True, slots=True)
+class OpenEncounterInfo:
+    """Open draft encounter state of the actor for one patient (#394): never carries clinical content."""
+
+    patient_id: UUID
+    state: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -3672,6 +3681,47 @@ class RecordsService(ServiceAPI):
             .values_list("patient_id", flat=True)
         )
         return tuple(pk for pk in dict.fromkeys(wanted) if pk in found)
+
+    @service_method(read_only=True, since="0.20.0")
+    def own_open_encounters(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[OpenEncounterInfo, ...]:
+        """Open draft encounters of the actor for up to 20 patients (#394), without reading clinical content.
+
+        Returns only patients for whom ``actor`` has an unsigned encounter in an archive they read
+        clinically, in the order asked: ``"ready_to_sign"`` when at least one section has content,
+        otherwise ``"draft"``. Never reads clinical text, never includes another professional's
+        drafts and writes nothing to the access trail.
+        Autorização: leitura clínica de cada arquivo (#218) e autoria do próprio ator.
+        Erros: InvalidInput para mais de 20 pacientes ou identificador inválido.
+        Efeitos: nenhum (sem trilha de leitura).
+        """
+        from django.db.models import Exists, OuterRef, Q
+
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > 20:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 20 pacientes.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="patient_ids") for item in patient_ids))
+        if not wanted:
+            return ()
+        actor_pk = getattr(actor, "pk", None)
+
+        def load() -> tuple[OpenEncounterInfo, ...]:
+            if actor_pk is None or not common.clinical_archive_ids(actor, "read"):
+                return ()
+            filled = EncounterSection.objects.filter(encounter_id=OuterRef("pk")).filter(~Q(data={}) | ~Q(text=""))
+            rows = (
+                common.authorized(Encounter, user=actor, action="read")
+                .filter(author_id=actor_pk, sealed_at__isnull=True, patient_id__in=wanted)
+                .annotate(ready_to_sign=Exists(filled))
+                .values_list("patient_id", "ready_to_sign")
+            )
+            states: dict[UUID, str] = {}
+            for patient_id, ready_to_sign in rows:
+                if ready_to_sign:
+                    states[patient_id] = "ready_to_sign"
+                else:
+                    states.setdefault(patient_id, "draft")
+            return tuple(OpenEncounterInfo(pk, states[pk]) for pk in wanted if pk in states)
+
+        return request_memo("med_records.own_open_encounters", (tuple(sorted(wanted)), actor_pk), load)
 
     # ------------------------------------------------------------------ encounters
 

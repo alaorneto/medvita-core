@@ -360,6 +360,14 @@ The active professional record linked to the actor, or ``None``.
 - **Erros:** nenhum além do contrato; sem consultório legível, ``None``.
 - **Efeitos:** nenhum.
 
+#### `patients_day(*, actor, patient_ids, on=None) -> tuple[PatientDayInfo, ...]`
+
+Most relevant scheduling situation on ``on`` (default: clinic's today) for up to 20 patients (#393).
+
+- **Autorização:** leitura de cada agenda (e do consultório para a lista de espera).
+- **Erros:** InvalidInput para mais de 20 pacientes, identificador inválido ou data inválida.
+- **Efeitos:** nenhum.
+
 #### `plan_conflicts(*, actor, schedule_id, date, windows=None) -> tuple[PlanConflict, ...]`
 
 What changing the periods of one day would do to the appointments already booked on it.
@@ -510,6 +518,14 @@ Schedules the actor reads, by name.
 
 - **Autorização:** leitura de cada agenda.
 - **Erros:** Forbidden sem a permissão de tabela das agendas.
+- **Efeitos:** nenhum.
+
+#### `schedules_day(*, actor, schedule_ids, on=None) -> tuple[ScheduleDayInfo, ...]`
+
+Day summary for up to 20 readable schedules (#393): ownership by the actor and waiting count.
+
+- **Autorização:** leitura de cada agenda.
+- **Erros:** InvalidInput para mais de 20 agendas, identificador inválido ou data inválida.
 - **Efeitos:** nenhum.
 
 #### `set_availability(*, actor, schedule_id, rules, expected_revision) -> tuple[AvailabilityRuleInfo, ...]`
@@ -951,6 +967,17 @@ Where and when an appointment was before one reschedule (#206), and when it was 
 | `from_mode` | `str` |
 | `moved_at` | `datetime` |
 
+### `PatientDayInfo`
+
+Most relevant scheduling situation for one patient on a clinic day (#393).
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `situation` | `str` |
+| `at` | `datetime | None` |
+| `own_schedule` | `bool` |
+
 ### `PeriodPlan`
 
 A period a schedule works on one day, with how much of it is taken.
@@ -1147,6 +1174,16 @@ The weekly grid of one schedule, for ``availabilities`` (#283).
 |---|---|
 | `schedule_id` | `UUID` |
 | `rules` | `tuple[AvailabilityRuleInfo, ...]` |
+
+### `ScheduleDayInfo`
+
+Day summary of one schedule (#393): whether the actor is its professional and how many patients arrived.
+
+| Campo | Tipo |
+|---|---|
+| `schedule_id` | `UUID` |
+| `waiting_count` | `int` |
+| `own_schedule` | `bool` |
 
 ### `ScheduleInfo`
 

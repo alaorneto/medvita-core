@@ -147,6 +147,7 @@ class PatientSummary:
     status: str
     revision: int
     processing_restricted: bool = False
+    anonymized: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +179,7 @@ def patient_summary(patient: Patient) -> PatientSummary:
         patient.status,
         patient.revision,
         patient.processing_restricted,
+        patient.anonymized_at is not None,
     )
 
 
@@ -1249,8 +1251,15 @@ class PatientService(ServiceAPI):
         if not isinstance(patient_ids, tuple) or len(patient_ids) > MAX_SUMMARIES:
             raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
         wanted = [as_uuid(item, field="patient_ids") for item in patient_ids]
-        found = {patient.pk: patient for patient in readable_patients(actor).filter(pk__in=wanted)}
-        return tuple(patient_summary(found[pk]) for pk in dict.fromkeys(wanted) if pk in found)
+        unique = tuple(dict.fromkeys(wanted))
+        if not unique:
+            return ()
+
+        def load() -> tuple[PatientSummary, ...]:
+            found = {patient.pk: patient for patient in readable_patients(actor).filter(pk__in=unique)}
+            return tuple(patient_summary(found[pk]) for pk in unique if pk in found)
+
+        return request_memo("med_patients.summaries", unique, load)
 
     @service_method(read_only=True, since="0.2.0", allow_external=True)
     def portal_patients(self, *, actor: Any) -> tuple[PatientSummary, ...]:
