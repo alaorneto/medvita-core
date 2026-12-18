@@ -880,6 +880,10 @@ def charge_view(
     except (NotFound, Forbidden):
         raise Http404 from None
     charge = detail.charge
+    if request.method == "GET" and status == 200:
+        from skeleton.service_api.search import record_recent_access
+
+        record_recent_access(actor=request.user, concept="med_finance.charge", ref=charge.sysid)
     receipt_of = {item.payment_id: item for item in receipts}
     # #148: an open charge is received only with its desk open; closed, the page offers to open it.
     receiving = detail.writable and charge.status in ("open", "partially_paid")

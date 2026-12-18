@@ -86,3 +86,43 @@ def test_organization_b_shows_the_hour_of_its_own_practice(ready):
     texts = shown_at(html, appointment.starts_at)
     assert texts and all(text.endswith("08:00") for text in texts), texts
     assert "09:00" not in visible(html) and "12:00" not in visible(html)
+
+
+def test_global_search_patient_day_signal_follows_each_clinics_midnight(ready, monkeypatch):
+    """#393: 23:30 on the clinic's clock counts as today even when UTC is already tomorrow."""
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from django.utils import timezone
+
+    from applications.med_scheduling.service_api import AvailabilityRuleInput
+    from skeleton.service_api.search import HitBadge, SearchService
+
+    # 2026-12-18 01:30 UTC is 2026-12-17 22:30 in São Paulo (A) and 2026-12-17 21:30 in Manaus (B).
+    monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 18, 1, 30, tzinfo=ZoneInfo("UTC")))
+    for side, tz_name, late_hour in ((ready.a, "America/Sao_Paulo", 23), (ready.b, "America/Manaus", 22)):
+        zone = ZoneInfo(tz_name)
+        (schedule,) = [row for row in _schedules(ready, side) if row.name == "Agenda da Dra. Ana"]
+        with ready.as_user(side.admin, side.organization) as admin:
+            (kind,) = SchedulingService().appointment_types(actor=admin)
+        with ready.as_user(side.reception, side.organization) as actor:
+            current = SchedulingService().schedule(actor=actor, schedule_id=schedule.sysid)
+            SchedulingService().set_availability(
+                actor=actor,
+                schedule_id=schedule.sysid,
+                rules=tuple(AvailabilityRuleInput(w, 0, 1440, date(2025, 1, 1)) for w in range(7)),
+                expected_revision=current.revision,
+            )
+        patient = new_patient(ready, side, full_name=f"Paciente Meia Noite {side.organization.slug}")
+        with ready.as_user(side.reception, side.organization) as actor:
+            SchedulingService().book(
+                actor=actor,
+                schedule_id=schedule.sysid,
+                patient_id=patient.sysid,
+                appointment_type_id=kind.sysid,
+                starts_at=datetime(2026, 12, 17, late_hour, 30, tzinfo=zone),
+                idempotency_key=f"midnight-{side.organization.slug}",
+            )
+            results = SearchService().search(actor=actor, query="Meia Noite")
+        group = next(g for g in results.groups if g.key == "med_patients.patients")
+        assert group.hits[0].badges == (HitBadge(f"Consulta hoje às {late_hour}:30", "neutral"),)

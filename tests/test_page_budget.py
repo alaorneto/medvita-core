@@ -12,7 +12,8 @@ configuration of each app and follows their links, as far as they go inside the 
 is what the core counts: a ``GET`` answered with HTML that is not a region asked by ``site.js``. One
 URL of each route is measured per person: requested once to warm up, then ``REPEAT`` times, and the
 median must stay within the budget. A route over it is measured once more before it counts, so a
-passing hiccup of the machine does not fail the test.
+passing hiccup of the machine does not fail the test. The search page and palette run the suite's
+signals on POST, outside the crawl, so we measure both explicitly with the same demo data (#393, #394).
 
 Time is measured only with the machine to itself: under ``pytest -n`` the test is skipped, and the
 CI runs it alone after the suite (``.github/workflows/ci.yml``).
@@ -29,8 +30,10 @@ import os
 import statistics
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
 from datetime import time as clock
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
@@ -38,6 +41,7 @@ from urllib.parse import urldefrag, urlsplit
 
 import pytest
 from django.conf import settings
+from django.http import HttpResponse
 from django.test import Client
 from django.urls import Resolver404, resolve, reverse
 
@@ -118,13 +122,21 @@ def is_page(response) -> bool:
     )
 
 
-def median_ms(client: Client, path: str) -> float:
+def median_ms(request: Callable[[], HttpResponse]) -> float:
     timings = []
     for _ in range(REPEAT):
         started = time.perf_counter()
-        client.get(path)
+        response = request()
         timings.append((time.perf_counter() - started) * 1000)
+        assert response.status_code == 200
     return statistics.median(timings)
+
+
+def measured_ms(request: Callable[[], HttpResponse]) -> float:
+    elapsed = median_ms(request)
+    if elapsed > budget_ms():
+        elapsed = min(elapsed, median_ms(request))
+    return elapsed
 
 
 def crawl(user, organization_id) -> dict[str, float]:
@@ -143,11 +155,14 @@ def crawl(user, organization_id) -> dict[str, float]:
         response = client.get(path)
         if not is_page(response):
             continue
-        elapsed = median_ms(client, path)
-        if elapsed > budget_ms():
-            elapsed = min(elapsed, median_ms(client, path))
-        timings[route] = elapsed
+        timings[route] = measured_ms(partial(client.get, path))
         queue.extend(links(response))
+    for route in ("web:search", "web:search-palette"):
+        path = reverse(route, kwargs={"organization_id": organization_id})
+        search = partial(client.post, path, {"q": "Almeida"})
+        response = search()
+        assert response.status_code == 200 and b"Pacientes" in response.content and b"Almeida" in response.content
+        timings[route] = measured_ms(search)
     return timings
 
 
@@ -167,6 +182,9 @@ def test_every_page_of_the_apps_answers_within_the_budget(clinic):
             reached.setdefault(route.split(":")[0], set()).add(route)
             timings.append((elapsed, person, route))
     timings.sort(reverse=True)
+    for ms, person, route in timings:
+        if route.startswith("web:search"):
+            print(f"{ms:6.1f} ms  {person} {route}")
     print(
         f"{len(timings)} pages (route x person); medians above {REPORT_SHARE:.0%} of {budget} ms:",
         *(

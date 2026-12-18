@@ -928,9 +928,13 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
     """
     from django.urls import reverse
 
+    from skeleton.service_api.search import record_recent_access
+
     context = _patient_tab_context(request, organization_id, patient_id, "med_records.chart")
     chart = context["chart"]
     if chart is not None:
+        if request.method == "GET":
+            record_recent_access(actor=request.user, concept="med_records.chart", ref=chart.patient_id)
         drafts = _service().my_drafts(actor=request.user, chart_id=chart.sysid, limit=1)
         resume_url = ""
         if drafts:

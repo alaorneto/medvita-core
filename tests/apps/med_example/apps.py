@@ -173,3 +173,6 @@ class MedExampleConfig(AppConfig):
         )
         register_consumable_provider("med_example.supplies", _supplies)
         register_charge_origin(ChargeOrigin("med_example", "Exemplo"))
+        from . import search
+
+        search.register()

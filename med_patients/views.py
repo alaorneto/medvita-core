@@ -389,6 +389,7 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
     """
     from django.template.loader import render_to_string
 
+    from skeleton.service_api.search import record_recent_access
     from skeleton.web.fragments import deferred_region_html
     from skeleton.web.slots import resolve_slot
 
@@ -398,6 +399,8 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
         summary = _service().summary(actor=request.user, patient_id=patient_id)
     except (NotFound, Forbidden, InvalidInput):
         raise Http404 from None
+    if request.method == "GET" and not summary.anonymized:
+        record_recent_access(actor=request.user, concept="med_patients.patient", ref=summary.sysid)
     # The core already ran gate, ``visible`` and ``context`` of each panel: the order is the one of
     # ``summary_panels`` (``order``, then code), without asking ``visible`` again (#283).
     resolved = sorted(

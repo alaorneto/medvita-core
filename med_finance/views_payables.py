@@ -714,6 +714,10 @@ def supplier_view(request: HttpRequest, organization_id: UUID, supplier_id: UUID
             return redirect("med_finance:supplier", organization_id, supplier_id)
         status = 400
     bills = _service().bills(actor=request.user, supplier_id=supplier_id, page_size=50).items
+    if request.method == "GET" and status == 200:
+        from skeleton.service_api.search import record_recent_access
+
+        record_recent_access(actor=request.user, concept="med_finance.supplier", ref=supplier.sysid)
     return render(
         request,
         "med_finance/supplier.html",

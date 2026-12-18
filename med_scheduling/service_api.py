@@ -85,6 +85,7 @@ __all__ = [
     "DayException",
     "DayWindowInput",
     "MoveInfo",
+    "PatientDayInfo",
     "PeriodPlan",
     "PlanConflict",
     "PracticeInfo",
@@ -94,6 +95,7 @@ __all__ = [
     "RoomInfo",
     "ScheduleAccess",
     "ScheduleAvailabilityInfo",
+    "ScheduleDayInfo",
     "ScheduleInfo",
     "ScheduleTypeInfo",
     "ScheduleTypeInput",
@@ -114,6 +116,28 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True, slots=True)
+class PatientDayInfo:
+    """Most relevant scheduling situation for one patient on a clinic day (#393).
+
+    Never carries appointment type, clinical reason, professional or room; ``at`` is in UTC.
+    """
+
+    patient_id: UUID
+    situation: str
+    at: datetime | None
+    own_schedule: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleDayInfo:
+    """Day summary of one schedule (#393): whether the actor is its professional and how many patients arrived."""
+
+    schedule_id: UUID
+    waiting_count: int
+    own_schedule: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -4515,6 +4539,188 @@ class SchedulingService(ServiceAPI):
             row.pk: row for row in authorized_queryset(Appointment, user=actor, action="read").filter(pk__in=wanted)
         }
         return tuple(appointment_info(rows[pk]) for pk in wanted if pk in rows)
+
+    @service_method(read_only=True, since="0.20.0")
+    def patients_day(
+        self, *, actor: Any, patient_ids: tuple[UUID, ...], on: date | None = None
+    ) -> tuple[PatientDayInfo, ...]:
+        """Most relevant scheduling situation on ``on`` (default: clinic's today) for up to 20 patients (#393).
+
+        Checks today's readable appointments (in progress, arrived, scheduled/confirmed, completed,
+        no-show), then upcoming scheduled/confirmed appointments in the next 7 days, and finally
+        active waitlist entries. Cancelled appointments are ignored; between two appointments in
+        the same situation the one closest to now wins. Returns only patients with a situation, in
+        the order asked, never carrying appointment type, reason, professional or room.
+        Autorização: leitura de cada agenda (e do consultório para a lista de espera).
+        Erros: InvalidInput para mais de 20 pacientes, identificador inválido ou data inválida.
+        Efeitos: nenhum.
+        """
+        from datetime import time, timedelta
+        from zoneinfo import ZoneInfo
+
+        from django.core.exceptions import PermissionDenied
+        from django.db.models import DateTimeField, UUIDField, Value
+        from django.utils import timezone as dj_timezone
+
+        from applications.med_patients.service_api import clinic_timezone, clinic_today
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > 20:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 20 pacientes.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="patient_ids") for item in patient_ids))
+        if on is not None and (not isinstance(on, date) or isinstance(on, datetime)):
+            raise InvalidInput({"on": [gettext("Informe uma data.")]})
+        if not wanted:
+            return ()
+        day = clinic_today(actor=actor) if on is None else on
+        zone = ZoneInfo(clinic_timezone(actor=actor).name)
+        day_start = datetime.combine(day, time.min, tzinfo=zone)
+        day_end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
+        horizon_end = datetime.combine(day + timedelta(days=8), time.min, tzinfo=zone)
+        actor_pk = getattr(actor, "pk", None)
+
+        def load() -> tuple[PatientDayInfo, ...]:
+            now = dj_timezone.now()
+            rows = (
+                authorized_queryset(Appointment, user=actor, action="read")
+                .filter(patient_id__in=wanted, starts_at__gte=day_start, starts_at__lt=horizon_end)
+                .exclude(status=Appointment.Status.CANCELLED)
+                .values_list(
+                    "pk",
+                    "patient_id",
+                    "status",
+                    "starts_at",
+                    "arrived_at",
+                    "started_at",
+                    "completed_at",
+                    "schedule__professional__user_id",
+                )
+            )
+            # The two sources have different access parents. Authorize each independently,
+            # then read them together, including patients with only a waitlist entry.
+            try:
+                waiting = authorized_queryset(WaitlistEntry, user=actor, action="read")
+            except PermissionDenied:
+                pass  # No practice access: readable appointments still contribute.
+            else:
+                no_time = Value(None, output_field=DateTimeField())
+                rows = rows.union(
+                    waiting.filter(patient_id__in=wanted, status=WaitlistEntry.Status.WAITING).values_list(
+                        "pk",
+                        "patient_id",
+                        "status",
+                        no_time,
+                        no_time,
+                        no_time,
+                        no_time,
+                        Value(None, output_field=UUIDField()),
+                    ),
+                    all=True,
+                )
+            best: dict[UUID, tuple[tuple[int, float, datetime, str], PatientDayInfo]] = {}
+            for pk, patient_id, status, starts_at, arrived_at, started_at, completed_at, prof_user_id in rows:
+                if starts_at is None:  # Only waitlist entries lack a start time. Any appointment outranks them.
+                    best.setdefault(
+                        patient_id, ((6, 0.0, day_start, str(pk)), PatientDayInfo(patient_id, "waitlist", None))
+                    )
+                    continue
+                if starts_at < day_end:
+                    if status == Appointment.Status.IN_PROGRESS:
+                        rank, situation, at = 0, "in_progress", started_at or starts_at
+                    elif status == Appointment.Status.ARRIVED:
+                        rank, situation, at = 1, "arrived", arrived_at or starts_at
+                    elif status in (Appointment.Status.SCHEDULED, Appointment.Status.CONFIRMED):
+                        rank, situation, at = 2, "today", starts_at
+                    elif status == Appointment.Status.COMPLETED:
+                        rank, situation, at = 3, "completed", completed_at or starts_at
+                    elif status == Appointment.Status.NO_SHOW:
+                        rank, situation, at = 4, "no_show", None
+                    else:
+                        continue
+                elif status in (Appointment.Status.SCHEDULED, Appointment.Status.CONFIRMED):
+                    rank, situation, at = 5, "upcoming", starts_at
+                else:
+                    continue
+                order = (rank, abs((starts_at - now).total_seconds()), starts_at, str(pk))
+                current = best.get(patient_id)
+                if current is None or order < current[0]:
+                    best[patient_id] = (
+                        order,
+                        PatientDayInfo(
+                            patient_id=patient_id,
+                            situation=situation,
+                            at=as_utc(at) if at is not None else None,
+                            own_schedule=actor_pk is not None and prof_user_id == actor_pk,
+                        ),
+                    )
+            return tuple(info for _, info in best.values())
+
+        batch = request_memo("med_scheduling.patients_day", (frozenset(wanted), day, actor_pk), load)
+        by_patient = {info.patient_id: info for info in batch}
+        return tuple(by_patient[pk] for pk in wanted if pk in by_patient)
+
+    @service_method(read_only=True, since="0.20.0")
+    def schedules_day(
+        self, *, actor: Any, schedule_ids: tuple[UUID, ...], on: date | None = None
+    ) -> tuple[ScheduleDayInfo, ...]:
+        """Day summary for up to 20 readable schedules (#393): ownership by the actor and waiting count.
+
+        Autorização: leitura de cada agenda.
+        Erros: InvalidInput para mais de 20 agendas, identificador inválido ou data inválida.
+        Efeitos: nenhum.
+        """
+        from datetime import time, timedelta
+        from zoneinfo import ZoneInfo
+
+        from django.db.models import Count, OuterRef, Subquery
+
+        from applications.med_patients.service_api import clinic_timezone, clinic_today
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(schedule_ids, tuple) or len(schedule_ids) > 20:
+            raise InvalidInput({"schedule_ids": [gettext("Informe até 20 agendas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="schedule_ids") for item in schedule_ids))
+        if on is not None and (not isinstance(on, date) or isinstance(on, datetime)):
+            raise InvalidInput({"on": [gettext("Informe uma data.")]})
+        if not wanted:
+            return ()
+        day = clinic_today(actor=actor) if on is None else on
+        zone = ZoneInfo(clinic_timezone(actor=actor).name)
+        day_start = datetime.combine(day, time.min, tzinfo=zone)
+        day_end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
+        actor_pk = getattr(actor, "pk", None)
+
+        def load() -> tuple[ScheduleDayInfo, ...]:
+            arrivals = (
+                authorized_queryset(Appointment, user=actor, action="read")
+                .filter(
+                    schedule_id=OuterRef("pk"),
+                    starts_at__gte=day_start,
+                    starts_at__lt=day_end,
+                    status=Appointment.Status.ARRIVED,
+                )
+                .order_by()
+                .values("schedule_id")
+                .annotate(total=Count("pk"))
+                .values("total")
+            )
+            readable = (
+                authorized_queryset(Schedule, user=actor, action="read")
+                .filter(pk__in=wanted)
+                .values_list("pk", "professional__user_id", Subquery(arrivals))
+            )
+            return tuple(
+                ScheduleDayInfo(
+                    schedule_id=pk,
+                    waiting_count=count or 0,
+                    own_schedule=actor_pk is not None and user_id == actor_pk,
+                )
+                for pk, user_id, count in readable
+            )
+
+        batch = request_memo("med_scheduling.schedules_day", (frozenset(wanted), day, actor_pk), load)
+        by_schedule = {info.schedule_id: info for info in batch}
+        return tuple(by_schedule[pk] for pk in wanted if pk in by_schedule)
 
     @service_method(read_only=True, since="0.1.0")
     def appointments(

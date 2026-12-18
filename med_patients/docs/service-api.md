@@ -702,6 +702,7 @@ What other apps show of a patient in a list: never contacts, documents or addres
 | `status` | `str` |
 | `revision` | `int` |
 | `processing_restricted` | `bool` |
+| `anonymized` | `bool` |
 
 ### `RegistryInfo`
 

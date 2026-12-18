@@ -584,6 +584,14 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
 
+#### `own_open_encounters(*, actor, patient_ids) -> tuple[OpenEncounterInfo, ...]`
+
+Open draft encounters of the actor for up to 20 patients (#394), without reading clinical content.
+
+- **Autorização:** leitura clínica de cada arquivo (#218) e autoria do próprio ator.
+- **Erros:** InvalidInput para mais de 20 pacientes ou identificador inválido.
+- **Efeitos:** nenhum (sem trilha de leitura).
+
 #### `pending_report_count(*, actor) -> int`
 
 How many reports wait for the actor (#360, the dashboard card): the pending orders of the archives the actor writes and the actor's own drafts.
@@ -1476,6 +1484,15 @@ A LOINC laboratory term (#377): ``name`` is the official name shown next to the 
 | `status` | `str` |
 | `note` | `str` |
 | `revision` | `int` |
+
+### `OpenEncounterInfo`
+
+Open draft encounter state of the actor for one patient (#394): never carries clinical content.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `state` | `str` |
 
 ### `PanelInfo`
 

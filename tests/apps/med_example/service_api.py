@@ -16,7 +16,13 @@ APP_LABEL = "med_example"
 BOARD_TABLE = "med_example.exampleboard"
 NOTE_TABLE = "med_example.examplenote"
 
-__all__ = ["ExampleService", "NoteInfo"]
+__all__ = ["BoardInfo", "ExampleService", "NoteInfo"]
+
+
+@dataclass(frozen=True, slots=True)
+class BoardInfo:
+    sysid: UUID
+    name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,3 +173,70 @@ class ExampleService(ServiceAPI):
             idempotency_key=idempotency_key,
         )
         return detail.charge.sysid
+
+    @service_method(read_only=True, since="0.1.0")
+    def board(self, *, actor: Any, board_id: UUID) -> BoardInfo:
+        """One readable board of the example app.
+
+        Autorização: leitura do quadro.
+        Erros: NotFound para quadro inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        row = (
+            authorized_queryset(ExampleBoard, user=actor, action="read")
+            .filter(pk=as_uuid(board_id, field="board_id"))
+            .first()
+        )
+        if row is None:
+            raise NotFound()
+        return BoardInfo(row.pk, row.name)
+
+    @service_method(read_only=True, since="0.1.0")
+    def boards(
+        self, *, actor: Any, query: str = "", board_ids: tuple[UUID, ...] | None = None
+    ) -> tuple[BoardInfo, ...]:
+        """Readable boards filtered by name or by ids (up to 50).
+
+        Autorização: leitura de cada quadro.
+        Erros: InvalidInput para mais de 50 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        rows = authorized_queryset(ExampleBoard, user=actor, action="read")
+        if board_ids is not None:
+            if not isinstance(board_ids, tuple) or len(board_ids) > 50:
+                raise InvalidInput({"board_ids": [gettext("Informe até 50 quadros.")]})
+            wanted = tuple(dict.fromkeys(as_uuid(item, field="board_ids") for item in board_ids))
+            if not wanted:
+                return ()
+            by_id = {row.pk: row for row in rows.filter(pk__in=wanted)}
+            return tuple(BoardInfo(by_id[pk].pk, by_id[pk].name) for pk in wanted if pk in by_id)
+        if query:
+            rows = rows.filter(name__icontains=query.strip()[:100])
+        return tuple(BoardInfo(row.pk, row.name) for row in rows.order_by("name", "sysid")[:50])
+
+    @service_method(read_only=True, since="0.1.0")
+    def patients_with_kept_notes(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[UUID, ...]:
+        """Which of up to 20 patients have a note marked ``keep=True`` on a board the actor reads (#393).
+
+        Never returns note text (``sensitive_fields``).
+        Autorização: leitura de cada quadro.
+        Erros: InvalidInput para mais de 20 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > 20:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 20 pacientes.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="patient_ids") for item in patient_ids))
+        if not wanted:
+            return ()
+        found = set(
+            authorized_queryset(ExampleNote, user=actor, action="read")
+            .filter(patient_id__in=wanted, keep=True)
+            .values_list("patient_id", flat=True)
+        )
+        return tuple(pk for pk in wanted if pk in found)

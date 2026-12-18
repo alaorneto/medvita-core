@@ -82,6 +82,7 @@ from .payables import (
     PayablesService,
     PaymentBreakdown,
     RecurrenceInfo,
+    SupplierDueInfo,
     SupplierInfo,
     WalletInfo,
     bill_cash_payments,
@@ -118,8 +119,10 @@ __all__ = [
     "PayablesReport",
     "PaymentBreakdown",
     "RecurrenceInfo",
+    "SupplierDueInfo",
     "SupplierInfo",
     "WalletInfo",
+    "PatientDueInfo",
     "register_bill_origin",
     "ReceivablesReport",
     "ReceiptsReport",
@@ -160,6 +163,15 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True, slots=True)
+class PatientDueInfo:
+    """Due state of open charges for one patient (#394): never carries money amounts."""
+
+    patient_id: UUID
+    state: str
+    earliest_due: date
 
 
 @dataclass(frozen=True, slots=True)
@@ -2388,6 +2400,79 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         Efeitos: nenhum.
         """
         return _charge_detail(actor, _charge(actor, charge_id))
+
+    @service_method(read_only=True, since="0.20.0")
+    def charges_by_id(self, *, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[ChargeInfo, ...]:
+        """Up to 50 charges by id in one read (#392), in the order asked.
+
+        A charge that does not exist, is of another organization or that the actor does not read is
+        left out, the same way for the three; one repeated in ``charge_ids`` comes once.
+        Autorização: leitura de cada caixa.
+        Erros: InvalidInput para mais de 50 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(charge_ids, tuple) or len(charge_ids) > 50:
+            raise InvalidInput({"charge_ids": [gettext("Informe até 50 contas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="charge_ids") for item in charge_ids))
+        if not wanted:
+            return ()
+
+        def load() -> tuple[ChargeInfo, ...]:
+            rows = {row.pk: row for row in authorized_queryset(Charge, user=actor, action="read").filter(pk__in=wanted)}
+            return tuple(charge_info(rows[pk]) for pk in wanted if pk in rows)
+
+        return request_memo("med_finance.charges_by_id", (wanted, getattr(actor, "pk", None)), load)
+
+    @service_method(read_only=True, since="0.20.0")
+    def patients_due(
+        self, *, actor: Any, patient_ids: tuple[UUID, ...], on: date | None = None
+    ) -> tuple[PatientDueInfo, ...]:
+        """Due state of open charges on ``on`` (default: clinic's today) for up to 20 patients (#394).
+
+        Returns only patients with at least one open or partially paid readable charge, in the
+        order asked: ``"overdue"`` (earliest due before ``on``), ``"due_today"`` (on ``on``) or
+        ``"open"`` (after ``on``). Never returns money amounts.
+        Autorização: leitura de cada caixa.
+        Erros: InvalidInput para mais de 20 pacientes, identificador inválido ou data inválida.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Min
+
+        from applications.med_patients.service_api import clinic_today
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > 20:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 20 pacientes.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="patient_ids") for item in patient_ids))
+        if on is not None and (not isinstance(on, date) or isinstance(on, datetime)):
+            raise InvalidInput({"on": [gettext("Informe uma data.")]})
+        if not wanted:
+            return ()
+        day = clinic_today(actor=actor) if on is None else on
+        actor_pk = getattr(actor, "pk", None)
+
+        def load() -> tuple[PatientDueInfo, ...]:
+            rows = (
+                authorized_queryset(Charge, user=actor, action="read")
+                .filter(
+                    patient_id__in=wanted,
+                    status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID),
+                )
+                .values("patient_id")
+                .annotate(earliest_due=Min("due_date"))
+            )
+            found = []
+            for row in rows:
+                due = row["earliest_due"]
+                state = "overdue" if due < day else ("due_today" if due == day else "open")
+                found.append(PatientDueInfo(row["patient_id"], state, due))
+            return tuple(found)
+
+        batch = request_memo("med_finance.patients_due", (frozenset(wanted), day, actor_pk), load)
+        by_patient = {info.patient_id: info for info in batch}
+        return tuple(by_patient[pk] for pk in wanted if pk in by_patient)
 
     @service_method(read_only=True, since="0.1.0")
     def charges(
