@@ -96,6 +96,12 @@ Revogar não apaga: a linha fica com a hora da revogação, e conceder de novo c
 
 As linhas que pertencem a um paciente (responsáveis, convênios, consentimentos) não impedem a exclusão lógica dele: a autorização derivada as esconde junto e a restauração do paciente as traz de volta. Registros de outras apps que apontam para o paciente (consultas, prontuários, contas) continuam impedindo a exclusão.
 
+### Avisos de utilidade (#409)
+
+`PatientService.send_notice` permite que uma app solicite um aviso sem receber o telefone ou o e-mail do paciente. A cada pedido, `contact_for` confere a leitura do cadastro, as restrições, o consentimento, o responsável legal e o contato preferido. A finalidade `med_patients.contact` permite avisos de atendimento. Uma finalidade adicional precisa declarar `utility_notices=True`. Marketing fica fora desse serviço.
+
+Somente o provedor ativo do canal escolhido recebe o destino e o texto. O e-mail usa por padrão o `MailService` do núcleo. Sem provedor, o pedido volta com `no_sender`, sem tentar outro canal. O recibo indica se a fila aceitou o pedido, se ele era repetido ou por que foi recusado. A app de entrega guarda o aviso e trata a idempotência. Nenhum texto, link ou contato vai para eventos, auditoria, logs ou payloads de jobs.
+
 ### Importação por CSV
 
 O cadastro aceita uma lista de pacientes em CSV (exemplo com dados fictícios em `docs/examples/patients.csv`):

@@ -223,6 +223,7 @@ def register_consents() -> None:
             code="med_patients.contact",
             label=_("Contato com o paciente"),
             description=_("Contato por telefone, mensagem e email para assuntos do atendimento."),
+            utility_notices=True,
         )
     )
 

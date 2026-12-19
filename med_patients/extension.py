@@ -115,6 +115,7 @@ class ConsentPurpose:
     code: str
     label: Any  # Lazy gettext text.
     description: Any = ""
+    utility_notices: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,6 +201,7 @@ class SetupStep:
 
 
 CONSENT_PURPOSES = Registry("consent purpose")
+NOTICE_SENDERS = Registry("notice sender")
 RETENTION_GUARDS = Registry("retention guard")
 TIMELINE_PROVIDERS = Registry("timeline provider")
 DATA_PROVIDERS = Registry("patient data provider")
@@ -208,6 +210,7 @@ PORTAL_PATIENTS = Registry("portal patients resolver")
 CLINIC_TIMEZONES = Registry("clinic time zone")
 REGISTRIES = [
     CONSENT_PURPOSES,
+    NOTICE_SENDERS,
     RETENTION_GUARDS,
     TIMELINE_PROVIDERS,
     DATA_PROVIDERS,
@@ -222,6 +225,52 @@ def register_consent_purpose(purpose: ConsentPurpose) -> ConsentPurpose:
     if not isinstance(purpose, ConsentPurpose):
         raise TypeError("register_consent_purpose takes a ConsentPurpose.")
     return CONSENT_PURPOSES.add(purpose.code, purpose, caller=_caller_label())
+
+
+def register_notice_sender(channel: str, sender: Callable[..., str]) -> Callable[..., str]:
+    """Register a utility notice queue in the providing app's ready() (#409).
+
+    The sender receives actor, patient_id, purpose, channel, destination, text and idempotency_key
+    as keywords. It queues in the caller's transaction and returns "queued" or "duplicate".
+    A reused key with different content must raise Conflict("idempotency_mismatch").
+    """
+    owner = _caller_label()
+    if not owner or channel not in ("phone", "whatsapp", "email"):
+        raise ValueError("A notice sender belongs to an app and a supported contact channel.")
+    if not callable(sender):
+        raise TypeError("register_notice_sender takes a callable.")
+    return NOTICE_SENDERS.add(f"{owner}.{channel}", sender, caller=owner)
+
+
+def notice_sender(actor: Any, channel: str) -> Callable[..., str] | None:
+    """Resolve only this channel's active contributions. Never guess who may receive contact data."""
+    from skeleton.service_api import Unavailable
+
+    senders = [
+        sender
+        for code, sender in NOTICE_SENDERS.all()
+        if code.endswith(f".{channel}") and _app_enabled(actor, code.split(".", 1)[0])
+    ]
+    if len(senders) > 1:
+        raise Unavailable(code="ambiguous_notice_sender")
+    if senders:
+        return senders[0]
+    return _queue_email if channel == "email" else None
+
+
+def _queue_email(*, actor: Any, destination: str, text: str, idempotency_key: str, **kwargs: Any) -> str:
+    from django.utils.translation import gettext
+
+    from skeleton.service_api.mail import MailService
+
+    receipt = MailService().send(
+        actor=actor,
+        to=destination,
+        subject=gettext("Aviso da clínica"),
+        text=text,
+        idempotency_key=idempotency_key,
+    )
+    return "duplicate" if receipt.duplicate else "queued"
 
 
 def register_retention_guard(code: str, guard: Callable[..., str | None]) -> Callable[..., str | None]:
