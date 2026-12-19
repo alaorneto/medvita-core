@@ -2,6 +2,19 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.20.0](https://github.com/alaorneto/medvita-core/compare/v0.19.0...v0.20.0) — 2026-12-19
+
+### Funcionalidades
+
+- Identificar os resultados da busca e abrir a busca com os acessos recentes da suíte ([#392](https://github.com/alaorneto/medvita-core/issues/392)) — PR [#408](https://github.com/alaorneto/medvita-core/pull/408)
+- Destacar na busca o paciente com consulta hoje e o andamento do dia na agenda ([#393](https://github.com/alaorneto/medvita-core/issues/393)) — PR [#408](https://github.com/alaorneto/medvita-core/pull/408)
+- Destacar na busca as pendências do financeiro e do prontuário ([#394](https://github.com/alaorneto/medvita-core/issues/394)) — PR [#408](https://github.com/alaorneto/medvita-core/pull/408)
+- Avisar o paciente pelo provedor do canal, sem a app conhecer a Mensagens ([#409](https://github.com/alaorneto/medvita-core/issues/409)) — PR [#410](https://github.com/alaorneto/medvita-core/pull/410)
+
+### Manutenção
+
+- Subir o núcleo para a versão com sinais de busca e acessos recentes ([#391](https://github.com/alaorneto/medvita-core/issues/391)) — PR [#408](https://github.com/alaorneto/medvita-core/pull/408)
+
 ## [0.19.0](https://github.com/alaorneto/medvita-core/compare/v0.18.0...v0.19.0) — 2026-12-17
 
 ### Funcionalidades
