@@ -92,6 +92,7 @@ class MedExampleConfig(AppConfig):
             ConsentPurpose,
             SetupStep,
             register_consent_purpose,
+            register_notice_sender,
             register_patient_data_provider,
             register_portal_patients,
             register_retention_guard,
@@ -114,6 +115,7 @@ class MedExampleConfig(AppConfig):
         from skeleton.system.registry import TableSpec, register
 
         from .models import ExampleBoard, ExampleNote
+        from .notices import queue_notice
         from .slots import contribute_all
 
         register_app(AppManifest.from_json(Path(self.path) / "manifest.json", app_config=self))
@@ -152,6 +154,8 @@ class MedExampleConfig(AppConfig):
         register_timeline_provider("med_example.notes", _notes_of)
         register_portal_patients("med_example.portal", _portal_patients)
         register_consent_purpose(ConsentPurpose("med_example.reminders", "Lembretes de exemplo"))
+        register_notice_sender("whatsapp", queue_notice)
+        register_notice_sender("phone", queue_notice)
         register_retention_guard("med_example.keep", _keep)
         register_patient_data_provider("med_example.notes", lambda *, actor, patient_id: (("Notas de exemplo", "—"),))
         register_setup_step(SetupStep("med_example.board", "Exemplo", "med_example:notes_home", lambda **kw: True, 90))

@@ -9,6 +9,7 @@ slots of the patient page (#178).
 
 from __future__ import annotations
 
+import hashlib
 import warnings
 from dataclasses import dataclass, fields
 from datetime import date, datetime
@@ -24,6 +25,7 @@ from skeleton.service_api import (
     NotFound,
     Page,
     ServiceAPI,
+    Unavailable,
     as_utc,
     as_uuid,
     paginate,
@@ -43,6 +45,7 @@ from .extension import (
     _caller_label,
     register_clinic_timezone,
     register_consent_purpose,
+    register_notice_sender,
     register_patient_data_provider,
     register_portal_patients,
     register_retention_guard,
@@ -79,6 +82,8 @@ __all__ = [
     "GuardianInput",
     "ImportStatus",
     "CONTACT_REASONS",
+    "NOTICE_REASONS",
+    "NoticeResult",
     "PatientContact",
     "PatientDataReport",
     "PatientHeader",
@@ -109,6 +114,7 @@ __all__ = [
     "range_hint",
     "register_clinic_timezone",
     "register_consent_purpose",
+    "register_notice_sender",
     "register_patient_data_provider",
     "register_patient_section",
     "register_retention_guard",
@@ -448,6 +454,16 @@ class PatientContact:
 
 # Why a notice cannot go to the patient (``PatientContact.reason``), in the order they are checked.
 CONTACT_REASONS = ("anonymized", "deceased", "restricted", "no_consent", "guardian_required", "no_channel")
+NOTICE_REASONS = (*CONTACT_REASONS, "no_sender")
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeResult:
+    """Outcome of a utility notice request. No address, phone, message or provider response."""
+
+    queued: bool
+    reason: str = ""
+    duplicate: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1807,6 +1823,62 @@ class PatientService(ServiceAPI):
             return refused("no_channel")
         first = (patient.display_name.split() or [""])[0]
         return PatientContact(patient.pk, True, "", channel, phone=phone, email=email, first_name=first)
+
+    @service_method(read_only=False, since="0.20.0", allow_system=True)
+    def send_notice(
+        self, *, actor: Any, patient_id: UUID, purpose: str, text: str, idempotency_key: str
+    ) -> NoticeResult:
+        """Queue a utility notice on the preferred channel, rechecking contact and consent on every call (#409).
+
+        A refusal returns a code from ``NOTICE_REASONS``. A duplicate is already queued, not a new delivery.
+        The provider owns the message and deduplicates the caller's key per patient and purpose.
+        Autorização: leitura do cadastro como em ``contact_for``, inclusive em contexto de sistema
+        com ``actor=None``. Só finalidades de aviso de utilidade.
+        Erros: NotFound para paciente ilegível, InvalidInput para finalidade, texto ou chave inválidos,
+        Conflict("idempotency_mismatch") para conteúdo diferente na mesma chave, Unavailable para
+        falha ou ambiguidade do provedor.
+        Efeitos: enfileira no provedor ativo ou no MailService para e-mail. Nunca devolve o contato.
+        """
+        from skeleton.tenancy.context import current_context
+
+        from .extension import CONSENT_PURPOSES, notice_sender
+
+        key = _key(idempotency_key)
+        if not key.strip():
+            raise InvalidInput({"idempotency_key": [gettext("Informe uma chave de idempotência.")]})
+        if not isinstance(text, str) or not text.strip() or len(text) > 100_000 or "\x00" in text:
+            raise InvalidInput({"text": [gettext("Informe o texto do aviso com até 100 mil caracteres.")]})
+        contact = self.contact_for(actor=actor, patient_id=patient_id, purpose=purpose)
+        if dict(CONSENT_PURPOSES.all())[purpose].utility_notices is not True:
+            raise InvalidInput({"purpose": [gettext("Esta finalidade não permite avisos de utilidade.")]})
+        if not contact.allowed:
+            return NoticeResult(False, reason=contact.reason)
+        sender = notice_sender(actor, contact.channel)
+        if sender is None:
+            return NoticeResult(False, reason="no_sender")
+
+        # The key is opaque and independent of content: a changed message must conflict, not resend.
+        scope = f"{current_context().organization_id}:{contact.patient_id}:{purpose}:{key}"
+        notice_key = "notice:" + hashlib.sha256(scope.encode()).hexdigest()
+        try:
+            outcome = sender(
+                actor=actor,
+                patient_id=contact.patient_id,
+                purpose=purpose,
+                channel=contact.channel,
+                destination=contact.email or contact.phone,
+                text=text,
+                idempotency_key=notice_key,
+            )
+        except Conflict as error:
+            if error.code == "idempotency_mismatch":
+                raise Conflict("idempotency_mismatch") from None
+            raise Unavailable(code="notice_sender_failed") from None
+        except Exception:  # noqa: BLE001 - provider errors may contain contact details or links
+            raise Unavailable(code="notice_sender_failed") from None
+        if type(outcome) is not str or outcome not in ("queued", "duplicate"):
+            raise Unavailable(code="notice_sender_failed")
+        return NoticeResult(True, duplicate=outcome == "duplicate")
 
     @service_method(read_only=True, since="0.10.0", allow_system=True)
     def notice_candidates(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[UUID, ...]:

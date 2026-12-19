@@ -8,10 +8,15 @@ from datetime import date
 
 import pytest
 
-from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
+from skeleton.service_api.audit import AuditLogService
+from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.events import capture_events
+from skeleton.testing.jobs import run_pending_jobs
+from skeleton.testing.service_api import assert_rejects_other_actor, assert_unavailable_when_disabled
 
-from ..service_api import CONTACT_REASONS, GuardianInput, PatientService
+from ..extension import isolated_registries
+from ..service_api import CONTACT_REASONS, GuardianInput, NoticeResult, PatientService, register_notice_sender
 from .helpers import new_patient, setup_registry
 
 PURPOSE = "med_patients.contact"
@@ -43,6 +48,94 @@ def grant(clinic, patient, side=None):
 def contact(clinic, patient, organization=None, purpose=PURPOSE):
     with clinic.as_system(organization) as actor:
         return service().contact_for(actor=actor, patient_id=patient.sysid, purpose=purpose)
+
+
+def send(actor, patient, text="Aviso de teste", key="example:notice"):
+    return service().send_notice(actor=actor, patient_id=patient.sysid, purpose=PURPOSE, text=text, idempotency_key=key)
+
+
+def test_send_notice_queues_one_private_email_and_rechecks_consent(ready, mailoutbox, caplog):
+    address = "notice-recipient@example.test"
+    patient = new_patient(ready, email=address, contact_preference="email")
+    grant(ready, patient)
+    link = "https://example.test/receita/aviso-confidencial"
+    text = f"Acesse a receita em {link}"
+    caplog.clear()
+    with capture_events() as events:
+        with ready.as_user(ready.a.reception) as actor:
+            result = send(actor, patient, text)
+            assert result == NoticeResult(True)
+        with ready.as_system() as actor:
+            assert send(actor, patient, text) == NoticeResult(True, duplicate=True)
+            with pytest.raises(Conflict) as mismatch:
+                send(actor, patient, "Conteúdo alterado")
+            assert mismatch.value.code == "idempotency_mismatch"
+        assert not mailoutbox
+        run_pending_jobs()
+    assert [(message.to, message.body) for message in mailoutbox] == [([address], text)]
+    with ready.as_user(ready.a.admin) as admin:
+        audit = AuditLogService().events(actor=admin).items
+    assert not events
+    visible = repr((result, audit, [record.__dict__ for record in caplog.records]))
+    assert link not in visible and address not in visible
+    with ready.as_system() as actor:
+        service().revoke_consent_by_patient(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+        assert send(actor, patient, text) == NoticeResult(False, "no_consent")
+
+
+def test_send_notice_refuses_without_falling_back_or_sending(ready, mailoutbox):
+    minor = new_patient(ready, birth_date=date(2020, 1, 1), contact_preference="email", email="minor@example.test")
+    missing = new_patient(ready, contact_preference="email", phone="61999990002")
+    disabled = new_patient(ready, contact_preference="phone", phone="61999990003", email="no@example.test")
+    for patient in (minor, missing, disabled):
+        grant(ready, patient)
+    with ready.as_user(ready.a.reception) as actor:
+        assert send(actor, minor) == NoticeResult(False, "guardian_required")
+        assert send(actor, missing) == NoticeResult(False, "no_channel")
+        assert send(actor, disabled) == NoticeResult(False, "no_sender")
+        assert_rejects_other_actor(lambda: send(ready.a.admin, minor))
+        for key, text in (("", "a"), ("  ", "a"), ("k" * 201, "a"), ("k", " "), ("k", "a" * 100_001)):
+            with pytest.raises(InvalidInput):
+                send(actor, minor, text, key)
+    with ready.as_user(ready.b.admin, ready.org_b) as actor, pytest.raises(NotFound):
+        send(actor, minor)
+    with ready.as_system(ready.org_b) as actor, pytest.raises(NotFound):
+        send(actor, minor)
+    assert_unavailable_when_disabled(
+        ready.caller(lambda actor: send(actor, minor), ready.a.reception),
+        disabled=lambda: ready.app_disabled("med_patients"),
+    )
+    run_pending_jobs()
+    assert not mailoutbox
+
+
+def test_notice_sender_registration_and_private_failure(ready, caplog):
+    patient = new_patient(ready, contact_preference="phone", phone="61999990003")
+    grant(ready, patient)
+
+    def broken(**kwargs):
+        raise RuntimeError(kwargs["destination"], kwargs["text"])
+
+    with isolated_registries():
+        with pytest.raises(ValueError):
+            register_notice_sender("other", broken)
+        with pytest.raises(TypeError):
+            register_notice_sender("phone", None)
+        register_notice_sender("phone", broken)
+        register_notice_sender("phone", broken)
+        with pytest.raises(ValueError):
+            register_notice_sender("phone", lambda **kwargs: "queued")
+        caplog.clear()
+        with ready.as_system() as actor, pytest.raises(Unavailable) as error:
+            send(actor, patient, "sigiloso")
+        assert error.value.code == "notice_sender_failed"
+        visible = repr((error.value, [record.__dict__ for record in caplog.records]))
+        assert "sigiloso" not in visible and "61999990003" not in visible
+        open_app("med_example")
+        activate_app("med_example", ready.org_a.pk)
+        with ready.as_user(ready.a.reception) as actor, pytest.raises(Unavailable) as ambiguous:
+            send(actor, patient)
+        assert ambiguous.value.code == "ambiguous_notice_sender"
 
 
 def test_contact_for_gives_the_preferred_channel_only_with_consent(ready):

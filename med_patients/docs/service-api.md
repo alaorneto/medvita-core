@@ -306,6 +306,14 @@ Patients the actor reads, by name order, filtered by a free-text query and a sta
 - **Erros:** InvalidInput para situação desconhecida, cursor ou tamanho de página inválidos; Forbidden sem a permissão de tabela do cadastro.
 - **Efeitos:** nenhum.
 
+#### `send_notice(*, actor, patient_id, purpose, text, idempotency_key) -> NoticeResult`
+
+Queue a utility notice on the preferred channel, rechecking contact and consent on every call (#409).
+
+- **Autorização:** leitura do cadastro como em ``contact_for``, inclusive em contexto de sistema com ``actor=None``. Só finalidades de aviso de utilidade.
+- **Erros:** NotFound para paciente ilegível, InvalidInput para finalidade, texto ou chave inválidos, Conflict("idempotency_mismatch") para conteúdo diferente na mesma chave, Unavailable para falha ou ambiguidade do provedor.
+- **Efeitos:** enfileira no provedor ativo ou no MailService para e-mail. Nunca devolve o contato.
+
 #### `set_status(*, actor, patient_id, status, expected_revision, deceased_on=None) -> PatientInfo`
 
 Mark a patient active, inactive or deceased (with the date of death), with CAS.
@@ -446,6 +454,7 @@ A purpose of data processing a patient may consent to (beyond care itself).
 | `code` | `str` |
 | `label` | `Any` |
 | `description` | `Any` |
+| `utility_notices` | `bool` |
 
 ### `ConsentPurposeInfo`
 
@@ -534,6 +543,16 @@ A CSV import: counts and a report of (row, error code); never the cells.
 | `revision` | `int` |
 | `created_at` | `datetime` |
 | `finished_at` | `datetime | None` |
+
+### `NoticeResult`
+
+Outcome of a utility notice request. No address, phone, message or provider response.
+
+| Campo | Tipo |
+|---|---|
+| `queued` | `bool` |
+| `reason` | `str` |
+| `duplicate` | `bool` |
 
 ### `PatientContact`
 
@@ -840,7 +859,8 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 
 | Função | Para quê |
 |---|---|
-| `register_consent_purpose(ConsentPurpose(code, label, description))` | Finalidade de consentimento LGPD |
+| `register_consent_purpose(ConsentPurpose(code, label, description, utility_notices=False))` | Finalidade de consentimento. A opção `utility_notices` permite o uso por `send_notice` |
+| `register_notice_sender(channel, sender)` | Registra a fila de avisos da app para `phone`, `whatsapp` ou `email` (#409) |
 | `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve o motivo ou `None` e roda no contexto da organização do chamador. Uma guarda que falha também veta |
 | `register_patient_section(PatientSection(code, label, url_name, order, visible, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.tabs`.** Ainda acrescenta a aba, como a contribuição `<code>_tab` ao encaixe (rótulo, rota, `order`, `visible` e ícone do DTO; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. A rota recebe `organization_id` e `patient_id` pelo nome (o check `skeleton.E056` do núcleo confere) |
 | `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.summary`.** Ainda acrescenta o painel à aba Resumo, como a contribuição `<code>_panel` ao encaixe (rótulo, template, `order`, `visible` e ícone do DTO; o `context(actor=..., patient_id=...)` antigo roda sem a requisição, e um painel sem `context` desenha o template sem valores próprios; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. O template recebe o que o encaixe dá (`organization_id`, `patient_id`, `slot`, `contribution` e o mapeamento), não mais `panel` |
@@ -857,6 +877,14 @@ Um provedor que levanta exceção não derruba a página: a falha vai para o log
 **Número com unidade e máscara (#350).** `UnitInput(unit="", prefix="", mask="integer", decimals=0, minimum=None, maximum=None, example="", range_text=None)` é o widget de todo número com formato da suíte (sinais vitais e medidas do prontuário, valores de exame, dias de retorno, minutos da agenda, reais do financeiro): desenha a unidade depois do número ("°C", "min") ou o prefixo antes ("R$") dentro da caixa do campo, como texto que não é digitado nem enviado e que o campo aponta (`aria-describedby`), o exemplo como `placeholder` e o `inputmode` do teclado numérico. As máscaras (`integer`, `decimal`, `money`, `pressure`) e a conferência da faixa ao sair do campo, com a mensagem do servidor (`range_text`; vazio não confere), estão em `static/med_patients/fields.js`, opcional: sem ele a página funciona e o servidor confere tudo. `range_hint(mask, decimals, minimum, maximum)` dá a ajuda do formato ("Com vírgula, até 1 casa decimal, de 30 a 45."). É interface compartilhada, como `clinic_page`: as outras apps o importam daqui, nunca de `fields.py`.
 
 `summary_panel_context(actor=..., patient_id=..., code=...)` devolve o que o painel `code` da aba Resumo mostra: roda, sem a requisição, o `context` da contribuição a `med_patients.summary` cujo código na página é `code`, e devolve `None` quando o painel não existe, a app dele está desligada ou o `context` é recusado, falha, nada tem a mostrar ou não devolve um mapeamento de nomes (nem usa `panel`, `organization_id`, `patient_id`). A página não o usa: ela roda o encaixe pelo núcleo.
+
+## Envio de avisos de utilidade
+
+Use `send_notice` com o ator que lê o paciente ou com `actor=None` no contexto de sistema do job. A finalidade `med_patients.contact` já declara `utility_notices=True`. O texto aceita até 100 mil caracteres. Use uma chave de até 200 caracteres, estável e sem dados pessoais, com o prefixo da app e o identificador da operação.
+
+O serviço reavalia `contact_for` em toda chamada. `NoticeResult.queued` indica aceite pela fila e `duplicate` identifica a repetição. Na recusa, `reason` vem de `NOTICE_REASONS`, que acrescenta `no_sender` aos motivos de contato. O resultado não contém o contato nem o texto. Não há troca automática de canal.
+
+O provedor ativo recebe `sender(*, actor, patient_id, purpose, channel, destination, text, idempotency_key)`. Ele enfileira na transação, devolve `"queued"` ou `"duplicate"` e recusa a chave repetida com outro conteúdo com `Conflict("idempotency_mismatch")`. A chave é opaca e separada por organização, paciente e finalidade. O provedor mantém o registro de idempotência. Na ausência de um provedor de e-mail, o serviço usa `MailService`. Para exemplos e regras de privacidade, consulte a seção “Avisos ao paciente” dos pontos de extensão da suíte.
 
 ## Avisos ao paciente, em contexto de sistema
 
@@ -913,3 +941,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.5.0 | Busca (#220): `search` acha pelos 4 dígitos finais do telefone e pelo nome do responsável, e `lookup` (`PatientLookup`, `PatientHit`) dá à página do cadastro o final do telefone e o responsável que casou. Relógio da clínica (#217): `register_clinic_timezone`, `clinic_timezone` (`ClinicTimezone`), `clinic_today` e `clinic_page`; as páginas desta app mostram as horas no fuso da clínica |
 | 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `contact_for` (`PatientContact`, `CONTACT_REASONS`, #294), `notice_candidates` e `birthday_patients` (#301), `grant_consent_by_patient` e `revoke_consent_by_patient` com a forma de coleta `link` (#300). As contribuições dos registries (`ConsentPurpose` e os demais) passam a ser lidas também em `system_context` |
 | 0.13.0 | Número com unidade e máscara (#350): `UnitInput` e `range_hint` |
+| 0.20.0 | Avisos de utilidade pelo canal preferido (#409) com `send_notice`, `NoticeResult`, `NOTICE_REASONS`, `ConsentPurpose.utility_notices` e `register_notice_sender` |

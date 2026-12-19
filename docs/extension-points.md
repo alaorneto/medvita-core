@@ -153,7 +153,8 @@ Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` do ad
 | App dona | Função | Para quê |
 |---|---|---|
 | `med_patients` | `register_timeline_provider(code, provider)` | Itens na linha do tempo do paciente: `provider(*, actor, patient_id, before, limit)` autoriza e devolve até `limit` `TimelineEntry` com `at <= before`; o título nunca leva dado de saúde |
-| `med_patients` | `register_consent_purpose(ConsentPurpose(code, label, description))` | Finalidade de consentimento LGPD |
+| `med_patients` | `register_consent_purpose(ConsentPurpose(code, label, description, utility_notices=False))` | Finalidade de consentimento. Só marque `utility_notices=True` para avisos de utilidade |
+| `med_patients` | `register_notice_sender(channel, sender)` | [Enfileirar avisos ao paciente](#avisos-ao-paciente) pelo canal preferido, com consentimento (#409) |
 | `med_patients` | `register_retention_guard(code, guard)` | Veto à anonimização ou exclusão de paciente; `guard(patient_id=...)` devolve o motivo ou `None`, e uma guarda que falha também veta |
 | `med_patients` | `register_patient_data_provider(code, provider)` | Seção do relatório "dados do titular": `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
 | `med_patients` | `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo do assistente "Configuração da clínica" ([configurações](#configurações)) |
@@ -170,6 +171,39 @@ Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` do ad
 | `med_finance` | `register_bill_origin(BillOrigin(app_label, label))` | App que lança contas a pagar por `FinanceService.create_bill(origin_app=..., origin_key=...)` (o repasse do Medvita Business, por exemplo); a mesma origem devolve as mesmas contas (#231) |
 
 Um pacote de especialidade registra os próprios tipos de seção (por exemplo, `<app>.ophthalmic_exam` com acuidade visual e pressão intraocular) e de documento; o prontuário os valida e mostra como os básicos.
+
+### Avisos ao paciente
+
+A app que pede um aviso depende apenas de Pacientes. Use uma chave estável por operação, com o prefixo da app e o identificador do registro de origem. O contato fica entre Pacientes e o provedor.
+
+```python
+from applications.med_patients.service_api import PatientService
+
+result = PatientService().send_notice(
+    actor=actor,
+    patient_id=patient_id,
+    purpose="med_patients.contact",
+    text=notice_text,
+    idempotency_key=f"my_app:notice:{record_id}",
+)
+```
+
+O serviço consulta `contact_for` a cada tentativa, inclusive nas repetições. `result.queued` indica que o provedor aceitou o pedido. Se `result.duplicate` for verdadeiro, a fila já conhecia o aviso. Na recusa, `result.reason` traz um código de `CONTACT_REASONS` ou `no_sender`. O serviço nunca tenta outro canal. A finalidade `med_patients.contact` já permite avisos de atendimento. Finalidades de marketing ficam fora deste fluxo.
+
+A app que entrega os avisos registra sua função em `ready()`. A chave do registry combina o label da app que chama e o canal.
+
+```python
+from applications.med_patients.service_api import register_notice_sender
+
+register_notice_sender("whatsapp", queue_notice)
+register_notice_sender("phone", queue_notice)
+```
+
+- Só participa uma app ativa na organização. Dois provedores ativos para o mesmo canal causam `Unavailable` com o código `ambiguous_notice_sender` antes da entrega de dados. Para `email`, o padrão é o `MailService` do núcleo.
+- `queue_notice(*, actor, patient_id, purpose, channel, destination, text, idempotency_key)` recebe apenas o destino do canal escolhido. Preserve o ator e o contexto, inclusive `actor=None` em jobs. Grave o aviso na própria app dentro da transação e entregue depois do commit. Guarde contato e texto como dados pessoais. Nunca os inclua em logs, erros, auditoria, eventos ou payloads de jobs. O job recebe só identificadores.
+- O provedor recebe uma chave opaca por organização, paciente, finalidade e chave de origem. Ele garante a idempotência no seu registro, devolve `"queued"` ou `"duplicate"` e levanta `Conflict("idempotency_mismatch")` se a mesma chave trouxer outro conteúdo. A deduplicação vale no provedor que aceitou o aviso, durante a retenção dele. Falhas do provedor viram `Unavailable` com código `notice_sender_failed`.
+
+O dublê em `tests/apps/med_example/notices.py` ilustra o contrato sem enviar mensagens reais.
 
 ## Registries de tela depreciados
 
