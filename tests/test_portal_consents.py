@@ -56,7 +56,7 @@ def test_the_person_accepts_and_the_consent_is_recorded_as_the_portals(ready):
     with capture_events() as events:
         granted = accept(ready, term_version="v2", evidence_note="Aceite no portal")
     assert (granted.status, granted.collected_via, granted.term_version) == ("granted", "portal", "v2")
-    assert accept(ready).sysid == granted.sysid  # Accepting again keeps the live consent.
+    assert accept(ready, term_version="v2").sysid == granted.sysid  # The same version keeps the live consent.
     (event,) = [item for item in events if item.event_type == "med_patients.consent_changed"]
     assert dict(event.data) == {"patient": str(ready.patient.sysid), "purpose": PURPOSE, "status": "granted"}
     with acting_external(ready.scenario.external, ready.org_a) as actor:
@@ -64,6 +64,16 @@ def test_the_person_accepts_and_the_consent_is_recorded_as_the_portals(ready):
     assert seen.sysid == granted.sysid
     with ready.as_user(ready.a.reception) as actor:
         assert PatientService().has_consent(actor=actor, patient_id=ready.patient.sysid, purpose=PURPOSE)
+
+
+def test_a_new_version_of_the_term_replaces_the_live_consent(ready):
+    first = accept(ready, term_version="v1")
+    second = accept(ready, term_version="v2")
+    assert second.sysid != first.sysid and second.term_version == "v2"
+    with ready.as_user(ready.a.reception) as actor:
+        rows = {row.sysid: row for row in PatientService().consents(actor=actor, patient_id=ready.patient.sysid)}
+    assert (rows[first.sysid].status, rows[second.sysid].status) == ("revoked", "granted")
+    assert rows[first.sysid].revoked_at is not None
 
 
 def test_what_is_refused(ready):

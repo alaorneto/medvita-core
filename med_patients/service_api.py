@@ -2024,13 +2024,14 @@ class PatientService(ServiceAPI):
         """Record the consent the person accepted in the portal for a linked patient (#419), ``collected_via="portal"``.
 
         The portal app showed the term and keeps the evidence of the acceptance; ``evidence_note``
-        says where (for example, the app's acceptance record). Accepting again a purpose already
-        granted returns the live consent, unchanged.
+        says where (for example, the app's acceptance record). Accepting again the same
+        ``term_version`` returns the live consent, unchanged; accepting another version (the term
+        changed) revokes the live consent and records the new one, so the history keeps both.
         Autorização: só no portal, pelo vínculo do paciente.
         Erros: Forbidden fora do portal; NotFound para paciente não ligado à pessoa; InvalidInput para
         finalidade não registrada ou texto longo; Conflict("anonymized", "processing_restricted").
-        Efeitos: grava o consentimento e publica ``med_patients.consent_changed`` com a pessoa externa
-        como ator.
+        Efeitos: grava o consentimento (e revoga o vivo de outra versão) e publica
+        ``med_patients.consent_changed`` com a pessoa externa como ator.
         """
         from django.utils import timezone
 
@@ -2045,14 +2046,19 @@ class PatientService(ServiceAPI):
         patient = _portal_linked(actor, patient_id, lock=True)
         _require_changeable(patient)
         live = Consent.objects.filter(patient=patient, purpose=purpose, status=Consent.Status.GRANTED).first()
+        now = timezone.now()
         if live is not None:
-            return consent_info(live)
+            if live.term_version == term_version.strip():
+                return consent_info(live)
+            live.status, live.revoked_at = Consent.Status.REVOKED, now
+            live.save()
+            _publish_consent(actor, live)
         row = Consent(
             organization_id=patient.organization_id,
             patient=patient,
             purpose=purpose,
             status=Consent.Status.GRANTED,
-            granted_at=timezone.now(),
+            granted_at=now,
             collected_via=Consent.CollectedVia.PORTAL,
             term_version=term_version.strip(),
             evidence_note=evidence_note.strip(),

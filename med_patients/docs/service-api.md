@@ -168,7 +168,7 @@ Record the consent the person accepted in the portal for a linked patient (#419)
 
 - **Autorização:** só no portal, pelo vínculo do paciente.
 - **Erros:** Forbidden fora do portal; NotFound para paciente não ligado à pessoa; InvalidInput para finalidade não registrada ou texto longo; Conflict("anonymized", "processing_restricted").
-- **Efeitos:** grava o consentimento e publica ``med_patients.consent_changed`` com a pessoa externa como ator.
+- **Efeitos:** grava o consentimento (e revoga o vivo de outra versão) e publica ``med_patients.consent_changed`` com a pessoa externa como ator.
 
 #### `guardians(*, actor, patient_id) -> tuple[GuardianInfo, ...]`
 
