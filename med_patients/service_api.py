@@ -1232,15 +1232,19 @@ class PatientService(ServiceAPI):
             writable = False  # A token without the update scope reads, and the page offers no edit.
         return patient_info(patient, writable=writable, needs_guardian=needs_guardian(patient, actor))
 
-    @service_method(read_only=True, since="0.1.0")
+    @service_method(read_only=True, since="0.1.0", allow_system=True)
     def summary(self, *, actor: Any, patient_id: UUID) -> PatientSummary:
         """Code, display name, birth date and status of one patient.
 
-        Autorização: leitura do cadastro do paciente.
+        Since 0.23.0 a job or consumer (``actor=None``, in ``system_context``) reads it too, for a
+        patient of the context's organization (#417: the charge an app creates by its origin).
+        Autorização: leitura do cadastro do paciente; ``actor=None`` em ``system_context``.
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
         pk = as_uuid(patient_id, field="patient_id")
+        if actor is None:
+            return patient_summary(_patient_for_notice(None, pk))
         return request_memo("med_patients.summary", pk, lambda: patient_summary(_page_patient(actor, pk)))
 
     @service_method(read_only=True, since="0.2.0")

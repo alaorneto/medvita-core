@@ -1151,11 +1151,9 @@ def _item_row(actor: Any, charge: Charge, desk: CashDesk, item: object, today: d
     if item.code:
         if desk.price_list_id is None:
             raise InvalidInput({"code": [gettext("O caixa não tem tabela de preços.")]})
-        price = (
-            authorized_queryset(PriceItem, user=actor, action="read")
-            .filter(price_list_id=desk.price_list_id, code=item.code, is_active=True)
-            .first()
-        )
+        # A job or consumer (``actor=None``, #417) prices from the desk's list of its organization.
+        prices = PriceItem.objects.all() if actor is None else authorized_queryset(PriceItem, user=actor, action="read")
+        price = prices.filter(price_list_id=desk.price_list_id, code=item.code, is_active=True).first()
         if price is None and item.unit_amount is None:
             raise InvalidInput({"code": [gettext("Código sem preço ativo na tabela do caixa.")]})
     # The amount in force on the charge's day (#212); the line keeps it, whatever the list says later.
@@ -2871,6 +2869,94 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         if charge.status == Charge.Status.PAID:
             _publish_charge(None, "paid", charge)
         return payment_info(payment)
+
+    @service_method(read_only=False, since="0.23.0", allow_system=True)
+    def create_charge_by_origin(
+        self,
+        *,
+        actor: Any,
+        origin_app: str,
+        origin_key: str,
+        patient_id: UUID,
+        items: tuple[ChargeItemInput, ...],
+        appointment_id: UUID | None = None,
+        due_date: date | None = None,
+        note: str = "",
+    ) -> ChargeInfo:
+        """Create, for the job or consumer of an app, a confirmed charge at the default desk (#417).
+
+        ``origin_app`` is a registered charge origin (``register_charge_origin``) and ``origin_key``
+        the app's key for it: the same origin returns the same charge, so a consumer that runs
+        twice creates one. With ``appointment_id`` the charge is the appointment's (one live charge
+        per appointment, #213), for a private appointment of the same patient. The items are priced
+        by the desk's price list, as at the desk.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator; NotFound para paciente, consulta ou caixa padrão inexistente;
+        InvalidInput para origem não registrada, chave, itens, valores, consulta de outro paciente,
+        cancelada, com falta ou de convênio; Conflict("appointment_charged") para consulta com
+        outra conta viva; Conflict("ledger_rejected").
+        Efeitos: grava a conta e os itens, cria o título no livro e publica ``charge_confirmed``.
+        """
+        from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.sequences import SequenceService
+
+        from .extension import charge_origin
+        from .registration import CHARGE_SEQUENCE
+
+        _system_only(actor)
+        if charge_origin(origin_app) is None:
+            raise InvalidInput({"origin_app": [gettext("Origem de conta não registrada.")]})
+        if not isinstance(origin_key, str) or not 1 <= len(origin_key) <= 80:
+            raise InvalidInput({"origin_key": [gettext("Informe a chave da origem (até 80 caracteres).")]})
+        existing = Charge.objects.filter(origin_app=origin_app, origin_key=origin_key).first()
+        if existing is not None:
+            return charge_info(existing)
+        if not isinstance(note, str) or len(note) > 300:
+            raise InvalidInput({"note": [gettext("Use até 300 caracteres.")]})
+        if due_date is not None and not isinstance(due_date, date):
+            raise InvalidInput({"due_date": [gettext("Informe uma data.")]})
+        patient = PatientService().summary(actor=None, patient_id=as_uuid(patient_id, field="patient_id"))
+        desk = CashDesk.objects.select_for_update().filter(is_default=True).first()
+        if desk is None:
+            raise NotFound()
+        appointment = None
+        if appointment_id is not None:
+            from applications.med_scheduling.service_api import SchedulingService
+
+            appointment = SchedulingService().appointment_notice(
+                actor=None, appointment_id=as_uuid(appointment_id, field="appointment_id")
+            )
+            if appointment.patient_id != patient.sysid:
+                raise InvalidInput({"appointment_id": [gettext("A consulta é de outro paciente.")]})
+            if appointment.status in ("cancelled", "no_show"):
+                raise InvalidInput({"appointment_id": [gettext("A consulta foi cancelada ou o paciente faltou.")]})
+            if appointment.payment_kind != "private":
+                raise InvalidInput({"appointment_id": [gettext("Consulta de convênio ou cortesia não gera conta.")]})
+            taken = _active_charge(appointment.appointment_id)
+            if taken is not None:
+                raise Conflict(
+                    "appointment_charged",
+                    gettext("A consulta %(appointment)s já tem a conta %(charge)s.")
+                    % {"appointment": appointment.code, "charge": taken.code},
+                )
+        number = SequenceService().next_number(actor=None, key=CHARGE_SEQUENCE)
+        charge = Charge(
+            organization_id=desk.organization_id,
+            desk=desk,
+            code=number.formatted,
+            patient_id=patient.sysid,
+            due_date=due_date or _today(None),
+            origin_app=origin_app,
+            origin_key=origin_key,
+            appointment_id=appointment.appointment_id if appointment else None,
+            note=note.strip(),
+        )
+        charge.save()
+        for row in _item_rows(None, charge, desk, items, keyed=True):
+            row.save()
+        _recalculate(charge)
+        _confirm(None, charge)
+        return charge_info(charge)
 
     @service_method(read_only=False, since="0.22.0", allow_system=True)
     def reverse_online_payment(self, *, actor: Any, origin: str, payment_id: UUID, reason: str) -> PaymentInfo:

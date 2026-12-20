@@ -907,6 +907,8 @@ class AppointmentNotice:
     timezone: str
     type_label: str
     confirmed_via: str
+    # How the appointment is paid ("private", "insurance", "courtesy"; #417): a charge only for "private".
+    payment_kind: str = "private"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2730,6 +2732,7 @@ def _notice(row: Appointment) -> AppointmentNotice:
         practice.timezone,
         "" if kind.discreet else kind.name,
         row.confirmed_via,
+        str(row.payment_kind),
     )
 
 
