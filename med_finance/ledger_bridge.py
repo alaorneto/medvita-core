@@ -20,6 +20,8 @@ BILL_TABLE = "med_finance.bill"
 EXTRA_ACCOUNTS = (
     ("1.4", "Pix a compensar", "asset", "1"),
     ("1.5", "Cartões a receber", "asset", "1"),
+    # Online payments (#413): the clinic's balance at the payment provider.
+    ("1.6", "Contas de pagamento online", "asset", "1"),
     ("3.2", "Aportes e retiradas do titular", "equity", "3"),
     # Accounts payable (#230): the clinic's credit card and the expense categories of the bills.
     ("2.2", "Cartão de crédito da clínica", "liability", "2"),
@@ -38,6 +40,8 @@ BINDINGS = {
     "med_finance.pix": "1.4",
     "med_finance.cards": "1.5",
     "med_finance.bank": "1.2",
+    "med_finance.online": "1.6",
+    "med_finance.payment_fees": "5.4",
     "med_finance.owner_transfers": "3.2",
     "med_finance.company_card": "2.2",
     "med_finance.expense_rent": "5.5",
@@ -93,7 +97,7 @@ def setup_book(actor: Any) -> tuple[UUID, dict[str, str]]:
         if bound.get(key) is None:
             ledger.bind_key(actor=actor, key=key, account_id=accounts[code].sysid, book_id=book.sysid)
             bound[key] = accounts[code].sysid
-    desk_accounts = {name: str(bound[f"med_finance.{name}"]) for name in ("cash", "pix", "cards", "bank")}
+    desk_accounts = {name: str(bound[f"med_finance.{name}"]) for name in ("cash", "pix", "cards", "bank", "online")}
     return book.sysid, desk_accounts
 
 
@@ -192,11 +196,22 @@ def cancel_title(actor: Any, *, title_id: UUID, reason: str) -> None:
     ledger.cancel_title(actor=actor, title_id=title_id, expected_revision=title.revision, reason=reason)
 
 
-def settle(actor: Any, *, title_id: UUID, desk: Any, method: str, amount: int, on: date, idempotency_key: str) -> UUID:
+def settle(
+    actor: Any,
+    *,
+    title_id: UUID,
+    desk: Any,
+    method: str,
+    amount: int,
+    on: date,
+    idempotency_key: str,
+    account_key: str | None = None,
+) -> UUID:
+    """Settle the title from the desk's account of the method, or of ``account_key`` ("online", #413)."""
     from skeleton.service_api import Conflict
 
     key, ledger_method = METHODS[method]
-    account = (desk.payment_accounts or {}).get(key)
+    account = (desk.payment_accounts or {}).get(account_key or key)
     if not account:
         raise Conflict("ledger_rejected", gettext("O caixa não tem a conta desta forma de pagamento no livro."))
     ledger = _ledger()
@@ -221,6 +236,26 @@ def reverse_settlement(actor: Any, *, title_id: UUID, settlement_id: UUID, on: d
     ledger.reverse_settlement(
         actor=actor, settlement_id=settlement_id, date=on, expected_revision=title.revision, reason=reason
     )
+
+
+def post_fee(actor: Any, *, payment: Any, desk: Any, on: date) -> UUID:
+    """Post the provider's fee of an online payment (#413): the expense from the online account."""
+    entry = _ledger().post(
+        actor=actor,
+        rule="med_finance.payment_fee",
+        amounts={"amount": payment.fee},
+        date=on,
+        description=f"Tarifa do pagamento da conta {payment.charge.code}"[:200],
+        source_id=payment.pk,
+        idempotency_key=f"med_finance:payment_fee:{payment.pk}",
+        book_id=desk.book_id,
+    )
+    return entry.sysid
+
+
+def reverse_entry(actor: Any, *, entry_id: UUID, on: date, reason: str) -> None:
+    """Reverse an entry of a rule (the fee of an online payment, #413)."""
+    _ledger().reverse(actor=actor, entry_id=entry_id, date=on, reason=reason)
 
 
 def post_movement(actor: Any, *, movement: Any, desk: Any, on: date, idempotency_key: str) -> UUID:

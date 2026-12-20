@@ -264,6 +264,14 @@ The cash desks the actor reads, the default first.
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
+#### `enable_online_payments(*, actor, desk_id) -> DeskInfo`
+
+Give a desk its online account (#413), for the desks set up before it; idempotent.
+
+- **Autorização:** alteração do caixa e gestão do livro.
+- **Erros:** NotFound; Forbidden; Conflict("ledger_rejected").
+- **Efeitos:** cria a conta e as chaves que faltam no livro e grava a conta online no caixa.
+
 #### `end_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
 
 End a recurring bill for good, with CAS (#232); the bills already generated stay.
@@ -536,6 +544,14 @@ The recurring bills of the wallets the actor reads, by description.
 - **Erros:** InvalidInput para situação desconhecida.
 - **Efeitos:** nenhum.
 
+#### `register_online_payment(*, actor, origin, charge_id, method, amount, paid_at, idempotency_key, installments=1, authorization_code='', fee=0) -> PaymentInfo`
+
+Register a payment an app received online for a charge (#413): no person and no cash session.
+
+- **Autorização:** só em ``system_context`` (``actor=None``).
+- **Erros:** Forbidden com um ator; NotFound para conta inexistente ou de outra organização; InvalidInput para origem, forma (Pix, crédito ou débito), valor acima do saldo, parcelas, código de autorização, tarifa igual ou acima do valor, ou data sem fuso; Conflict("not_open"); Conflict("online_not_enabled") sem a conta online no caixa; Conflict("ledger_rejected").
+- **Efeitos:** grava o pagamento, a baixa e a tarifa no livro, o total pago e a situação da conta; publica ``payment_registered`` e, ao quitar, ``charge_paid``. A mesma chave da mesma origem devolve o já registrado.
+
 #### `register_payment(*, actor, charge_id, method, amount, expected_revision, idempotency_key, installments=1, authorization_code='', issue_receipt=True, tendered_amount=None) -> PaymentInfo`
 
 Receive a payment of a charge in the open session of its desk and settle the title in the ledger.
@@ -575,6 +591,14 @@ Reverse a bill payment: the settlement is reversed in the ledger and the bill is
 - **Autorização:** alteração na carteira.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected").
 - **Efeitos:** grava o estorno, estorna a baixa, recalcula a conta e publica ``bill_payment_reversed``.
+
+#### `reverse_online_payment(*, actor, origin, payment_id, reason) -> PaymentInfo`
+
+Reverse an online payment its app registered (#413): the provider gave the money back.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), pela app que registrou o pagamento.
+- **Erros:** Forbidden com um ator; NotFound para pagamento inexistente, de outra organização, de outra app ou do caixa; InvalidInput sem motivo ou com origem inválida; Conflict("ledger_rejected").
+- **Efeitos:** grava o estorno e a anulação do recibo (publicando ``receipt_voided``), estorna a baixa e a tarifa, recalcula a conta e publica ``payment_reversed``.
 
 #### `reverse_payment(*, actor, payment_id, reason, expected_revision, void_receipt=False) -> PaymentInfo`
 
@@ -990,6 +1014,7 @@ One local day: ``received`` is the net (payments not reversed), ``gross`` all th
 | `revision` | `int` |
 | `writable` | `bool` |
 | `fiscal_issuer` | `str` |
+| `online` | `bool` |
 
 ### `DueBucket`
 
@@ -1278,17 +1303,19 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 
 ### `PaymentInfo`
 
+A payment; an online one (#413) has no ``session_id`` nor ``received_by_id``, and ``origin`` its app.
+
 | Campo | Tipo |
 |---|---|
 | `sysid` | `UUID` |
 | `charge_id` | `UUID` |
-| `session_id` | `UUID` |
+| `session_id` | `UUID | None` |
 | `method` | `str` |
 | `amount` | `int` |
 | `received_at` | `datetime` |
 | `installments` | `int` |
 | `authorization_code` | `str` |
-| `received_by_id` | `UUID` |
+| `received_by_id` | `UUID | None` |
 | `status` | `str` |
 | `reversed_at` | `datetime | None` |
 | `reverse_reason` | `str` |
@@ -1296,6 +1323,8 @@ What a fiscal document of one payment needs (Receita Saúde, NFS-e), read throug
 | `revision` | `int` |
 | `tendered_amount` | `int | None` |
 | `change` | `int` |
+| `origin` | `str` |
+| `fee` | `int` |
 
 ### `PriceChangeInfo`
 
@@ -1560,7 +1589,7 @@ The accounts payable of the clinic: a container; ``writable`` says the actor cre
 | Tipo | Quando | Payload |
 |---|---|---|
 | `med_finance.charge_confirmed`, `_paid`, `_cancelled` | confirmação, quitação e cancelamento da conta | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
-| `med_finance.payment_registered`, `_reversed` | `register_payment`, `reverse_payment` | `charge`, `method`, `amount`, `status` |
+| `med_finance.payment_registered`, `_reversed` | `register_payment`, `reverse_payment`, `register_online_payment`, `reverse_online_payment` | `charge`, `method`, `amount`, `status` |
 | `med_finance.receipt_issued`, `_voided` | emissão e anulação do recibo | `number`, `charge`, `amount`, `seal_digest` |
 | `med_finance.bill_created`, `_paid`, `_cancelled` | lançamento, quitação e cancelamento da conta a pagar (#231) | `code`, `wallet`, `supplier`, `status`, `amount`, `origin_app`, `origin_key` |
 | `med_finance.bill_payment_registered`, `_reversed` | `pay_bill`, `reverse_bill_payment` | `bill`, `method`, `amount`, `status` |
@@ -1613,3 +1642,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.5.0 | Relatório de recebimentos (#216): `receipts_report` (`ReceiptsReport`, `ReportTotal`, `ReportLine`); `gross`, `cancelled` e `cancelled_total` no fim de `DailySummary`, com padrão, e `charges_created` e `charged` deixam de contar as contas canceladas |
 | 0.6.0 | Contas a pagar (#228): `setup_payables`, `wallets`, `expense_categories`, `suppliers`, `supplier`, `add_supplier`, `update_supplier`, `create_bill`, `bill`, `bills`, `bills_for_origin`, `cancel_bill`, `pay_bill`, `reverse_bill_payment`, `attach_to_bill`, `bill_attachments`, `bill_attachment_url`, `create_recurrence`, `recurrences`, `recurrence`, `update_recurrence`, `pending_recurring_bills`, `generate_recurring_bills`, `payables` e `bill_payments_report`, com os DTOs deles e o registry `register_bill_origin`; `bills_paid_cash` no fim de `SessionReport`, com padrão, e o dinheiro esperado da sessão desconta as contas pagas em dinheiro |
 | 0.12.0 | Sistema de design nas telas (#317): `open_due_total` no fim de `DailySummary`, com padrão (o saldo das contas `open_due`); a contribuição "A receber hoje" (`med_finance.receivable_today`) no encaixe `med_scheduling.reception_highlights`; o Caixa do dia e as Contas a pagar seguem o desenho novo |
+| 0.22.0 | Pagamento online (#413): `register_online_payment` e `reverse_online_payment`, só em `system_context`, e `enable_online_payments`; `origin` e `fee` no fim de `PaymentInfo`, com padrão, e `session_id` e `received_by_id` passam a poder ser `None` (no pagamento online); `online` no fim de `DeskInfo`, com padrão |

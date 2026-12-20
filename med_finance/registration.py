@@ -82,6 +82,9 @@ ACCOUNT_KEYS = (
     ("bank", "Banco", "asset"),
     ("owner_transfers", "Aportes e retiradas do titular", "equity"),
     ("company_card", "Cartão de crédito da clínica", "liability"),
+    # Online payments (#413): the balance at the provider and its fees.
+    ("online", "Contas de pagamento online", "asset"),
+    ("payment_fees", "Tarifas de pagamento online", "expense"),
 )
 # Expense categories of the bills (#230): account key name, label, account code in the services chart.
 EXPENSE_CATEGORIES = (
@@ -281,7 +284,9 @@ def register_payments() -> None:
     register(
         TableSpec(
             model=Payment,
-            description=_("Pagamentos das contas, recebidos numa sessão de caixa e baixados no livro."),
+            description=_(
+                "Pagamentos das contas, recebidos numa sessão de caixa ou online por uma app e baixados no livro."
+            ),
             label=_("Pagamentos"),
             scope="organization",
             read_fields=(
@@ -298,6 +303,9 @@ def register_payments() -> None:
                 "reverse_reason",
                 "ledger_settlement",
                 "tendered_amount",
+                "origin",
+                "fee",
+                "ledger_fee_entry",
             ),
             write_fields=(),
             sensitive_fields=(),
@@ -314,6 +322,21 @@ def register_payments() -> None:
                 owner_app=APP_LABEL,
             )
         )
+    # The provider's fee of an online payment (#413): an expense taken from the online account.
+    from skeleton.contrib.ledger.service_api import Key, PostingRule, RuleLine, register_posting_rule
+
+    register_posting_rule(
+        PostingRule(
+            code=f"{APP_LABEL}.payment_fee",
+            label="Tarifa de pagamento online",
+            source_table_key="med_finance.payment",
+            source_action="update",
+            lines=(
+                RuleLine("debit", Key("med_finance.payment_fees"), "amount"),
+                RuleLine("credit", Key("med_finance.online"), "amount"),
+            ),
+        )
+    )
 
 
 RECEIPT_SEQUENCE = "med_finance.receipt"
