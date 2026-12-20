@@ -2,6 +2,19 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.23.0](https://github.com/alaorneto/medvita-core/compare/v0.22.0...v0.23.0) — 2026-12-20
+
+### Funcionalidades
+
+- Listar no portal as consultas dos pacientes da pessoa ([#416](https://github.com/alaorneto/medvita-core/issues/416)) — PR [#421](https://github.com/alaorneto/medvita-core/pull/421)
+- Criar uma conta por origem registrada fora de uma página ([#417](https://github.com/alaorneto/medvita-core/issues/417)) — PR [#421](https://github.com/alaorneto/medvita-core/pull/421)
+- Mostrar no portal os recibos dos pacientes da pessoa ([#418](https://github.com/alaorneto/medvita-core/issues/418)) — PR [#421](https://github.com/alaorneto/medvita-core/pull/421)
+- Registrar o consentimento que o paciente aceita no portal ([#419](https://github.com/alaorneto/medvita-core/issues/419)) — PR [#421](https://github.com/alaorneto/medvita-core/pull/421)
+
+### Correções
+
+- Mostrar os horários do portal no relógio da clínica ([#415](https://github.com/alaorneto/medvita-core/issues/415)) — PR [#421](https://github.com/alaorneto/medvita-core/pull/421)
+
 ## [0.22.0](https://github.com/alaorneto/medvita-core/compare/v0.21.0...v0.22.0) — 2026-12-20
 
 ### Funcionalidades
