@@ -962,6 +962,13 @@ def receipt_extra(receipt: Receipt) -> dict[str, Any]:
     return extra
 
 
+def _portal_patient_ids(actor: Any) -> tuple[UUID, ...]:
+    """The patients the portal app links to the external person (``PatientService.portal_patients``)."""
+    from applications.med_patients.service_api import PatientService
+
+    return tuple(item.sysid for item in PatientService().portal_patients(actor=actor))
+
+
 def _receipt_with_void(row: Receipt) -> ReceiptInfo:
     patient_id = Charge.objects.filter(pk=row.charge_id).values_list("patient_id", flat=True).first()
     return receipt_info(row, ReceiptVoid.objects.filter(receipt=row).first(), patient_id=patient_id)
@@ -3126,6 +3133,41 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         Efeitos: nenhum.
         """
         return _receipt_with_void(common.row(actor, Receipt, receipt_id, field="receipt_id", write=False))
+
+    @service_method(read_only=True, since="0.23.0", allow_external=True)
+    def portal_receipts(self, *, actor: Any) -> tuple[ReceiptInfo, ...]:
+        """The receipts of the patients the person acts for, newest first, at most 50 (#418).
+
+        The patients are the ones the portal app links to the person (``register_portal_patients``);
+        a voided receipt comes marked, as at the desk. For the second copy the patient asks for.
+        Autorização: só no portal, pelo vínculo do paciente; nenhuma concessão no caixa.
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        patients = _portal_patient_ids(actor)
+        if not patients:
+            return ()
+        rows = Receipt.objects.filter(charge__patient_id__in=patients).order_by("-issued_at", "-sysid")[:50]
+        voids = {void.receipt_id: void for void in ReceiptVoid.objects.filter(receipt__in=[row.pk for row in rows])}
+        charges = dict(Charge.objects.filter(pk__in=[row.charge_id for row in rows]).values_list("pk", "patient_id"))
+        return tuple(receipt_info(row, voids.get(row.pk), patient_id=charges.get(row.charge_id)) for row in rows)
+
+    @service_method(read_only=True, since="0.23.0", allow_external=True)
+    def portal_receipt(self, *, actor: Any, receipt_id: UUID) -> ReceiptInfo:
+        """One receipt of a patient the person acts for (#418), marked when voided.
+
+        A receipt of another patient answers like a missing one.
+        Autorização: só no portal, pelo vínculo do paciente.
+        Erros: Forbidden fora do portal; NotFound para recibo inexistente ou de paciente não ligado.
+        Efeitos: nenhum.
+        """
+        patients = _portal_patient_ids(actor)
+        row = Receipt.objects.filter(
+            pk=as_uuid(receipt_id, field="receipt_id"), charge__patient_id__in=patients
+        ).first()
+        if row is None:
+            raise NotFound()
+        return _receipt_with_void(row)
 
     @service_method(read_only=True, since="0.2.0")
     def charge_panels(self, *, actor: Any, charge_id: UUID) -> tuple[PanelInfo, ...]:
