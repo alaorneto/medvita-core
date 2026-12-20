@@ -82,6 +82,14 @@ Every consent of a patient, granted and revoked, the most recent first.
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `consents_in_portal(*, actor, patient_id) -> tuple[ConsentInfo, ...]`
+
+The consents of a patient the person acts for, the most recent first (#419).
+
+- **Autorização:** só no portal, pelo vínculo do paciente (``register_portal_patients``).
+- **Erros:** Forbidden fora do portal; NotFound para paciente não ligado à pessoa.
+- **Efeitos:** nenhum.
+
 #### `contact_for(*, actor, patient_id, purpose) -> PatientContact`
 
 Whether a notice of ``purpose`` may go to the patient, and by which channel and contact (#294).
@@ -153,6 +161,14 @@ Record the consent the patient gave through a link (#300), ``collected_via="link
 - **Autorização:** só em ``system_context`` (``actor=None``), com o paciente vivo na organização.
 - **Erros:** Forbidden com um ator; NotFound para paciente inexistente ou de outra organização; InvalidInput para finalidade não registrada ou termo longo; Conflict("anonymized", "processing_restricted").
 - **Efeitos:** grava o consentimento e publica ``med_patients.consent_changed``.
+
+#### `grant_consent_in_portal(*, actor, patient_id, purpose, term_version='', evidence_note='') -> ConsentInfo`
+
+Record the consent the person accepted in the portal for a linked patient (#419), ``collected_via="portal"``.
+
+- **Autorização:** só no portal, pelo vínculo do paciente.
+- **Erros:** Forbidden fora do portal; NotFound para paciente não ligado à pessoa; InvalidInput para finalidade não registrada ou texto longo; Conflict("anonymized", "processing_restricted").
+- **Efeitos:** grava o consentimento (e revoga o vivo de outra versão) e publica ``med_patients.consent_changed`` com a pessoa externa como ator.
 
 #### `guardians(*, actor, patient_id) -> tuple[GuardianInfo, ...]`
 
@@ -374,7 +390,7 @@ Summaries of up to 200 patients, in the order asked; the ones the actor does not
 
 Code, display name, birth date and status of one patient.
 
-- **Autorização:** leitura do cadastro do paciente.
+- **Autorização:** leitura do cadastro do paciente; ``actor=None`` em ``system_context``.
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
@@ -872,7 +888,7 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 
 Um provedor que levanta exceção não derruba a página: a falha vai para o log só com o código da contribuição e o tipo do erro, e a linha do tempo lista o provedor em `unavailable`.
 
-**Relógio da clínica (#217).** `clinic_timezone(actor=...)` devolve o `ClinicTimezone` (`name`, o nome IANA; `source`, `"clinic"`, `"organization"` ou `"instance"`; `provider`, o código do provedor quando é da clínica) em que as páginas da suíte mostram as horas: o do primeiro provedor de `register_clinic_timezone`, senão o padrão da organização (`OrganizationSettings.default_timezone` do núcleo), senão o da instância (`SKELETON_DEFAULT_TIMEZONE`, UTC). Não autoriza nada além do vínculo e nunca levanta erro: na falta de um, vale o seguinte. `clinic_page(admin=False, capability=None)` é o `tenant_page` do núcleo com esse fuso ativo durante a view e a renderização da resposta (lido uma vez por requisição); toda página das quatro apps o usa, e a biblioteca de templates `med_clock` dá o filtro `zone_label` ("America/Sao_Paulo, UTC−3") para documento selado e impressão. `clinic_today(actor=...)` é o dia de hoje nesse relógio: a data de negócio (vencimento e pagamento de conta, vigência de preço, coleta de exame, óbito, idade) que os serviços usam dentro e fora de uma página (API REST, evento, tarefa), porque `timezone.localdate()` só é o da clínica enquanto uma `clinic_page` roda. Os DTOs e a API REST continuam em UTC (ADR-004 de [`adr.md`](adr.md)).
+**Relógio da clínica (#217).** `clinic_timezone(actor=...)` devolve o `ClinicTimezone` (`name`, o nome IANA; `source`, `"clinic"`, `"organization"` ou `"instance"`; `provider`, o código do provedor quando é da clínica) em que as páginas da suíte mostram as horas: o do primeiro provedor de `register_clinic_timezone`, senão o padrão da organização (`OrganizationSettings.default_timezone` do núcleo), senão o da instância (`SKELETON_DEFAULT_TIMEZONE`, UTC). Não autoriza nada além do vínculo e nunca levanta erro: na falta de um, vale o seguinte. No portal do núcleo (contexto externo) vale o mesmo relógio: a ativação das apps é lida pela organização do contexto e a agenda dá o fuso do consultório padrão (#415). `clinic_page(admin=False, capability=None)` é o `tenant_page` do núcleo com esse fuso ativo durante a view e a renderização da resposta (lido uma vez por requisição); toda página das quatro apps o usa, e a biblioteca de templates `med_clock` dá o filtro `zone_label` ("America/Sao_Paulo, UTC−3") para documento selado e impressão. `clinic_today(actor=...)` é o dia de hoje nesse relógio: a data de negócio (vencimento e pagamento de conta, vigência de preço, coleta de exame, óbito, idade) que os serviços usam dentro e fora de uma página (API REST, evento, tarefa), porque `timezone.localdate()` só é o da clínica enquanto uma `clinic_page` roda. Os DTOs e a API REST continuam em UTC (ADR-004 de [`adr.md`](adr.md)).
 
 **Número com unidade e máscara (#350).** `UnitInput(unit="", prefix="", mask="integer", decimals=0, minimum=None, maximum=None, example="", range_text=None)` é o widget de todo número com formato da suíte (sinais vitais e medidas do prontuário, valores de exame, dias de retorno, minutos da agenda, reais do financeiro): desenha a unidade depois do número ("°C", "min") ou o prefixo antes ("R$") dentro da caixa do campo, como texto que não é digitado nem enviado e que o campo aponta (`aria-describedby`), o exemplo como `placeholder` e o `inputmode` do teclado numérico. As máscaras (`integer`, `decimal`, `money`, `pressure`) e a conferência da faixa ao sair do campo, com a mensagem do servidor (`range_text`; vazio não confere), estão em `static/med_patients/fields.js`, opcional: sem ele a página funciona e o servidor confere tudo. `range_hint(mask, decimals, minimum, maximum)` dá a ajuda do formato ("Com vírgula, até 1 casa decimal, de 30 a 45."). É interface compartilhada, como `clinic_page`: as outras apps o importam daqui, nunca de `fields.py`.
 
@@ -942,3 +958,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `contact_for` (`PatientContact`, `CONTACT_REASONS`, #294), `notice_candidates` e `birthday_patients` (#301), `grant_consent_by_patient` e `revoke_consent_by_patient` com a forma de coleta `link` (#300). As contribuições dos registries (`ConsentPurpose` e os demais) passam a ser lidas também em `system_context` |
 | 0.13.0 | Número com unidade e máscara (#350): `UnitInput` e `range_hint` |
 | 0.20.0 | Avisos de utilidade pelo canal preferido (#409) com `send_notice`, `NoticeResult`, `NOTICE_REASONS`, `ConsentPurpose.utility_notices` e `register_notice_sender` |
+| 0.23.0 | Portal e tarefas (#415, #417, #419): `grant_consent_in_portal` e `consents_in_portal` (`allow_external`), com a forma de coleta nova `portal`, que `grant_consent` recusa; `summary` aceita `actor=None` em `system_context`; o relógio da clínica (`clinic_timezone`) dá no portal o fuso do consultório, com a ativação das apps lida pela organização do contexto |

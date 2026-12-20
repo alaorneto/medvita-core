@@ -967,6 +967,18 @@ def _patient_for_notice(actor: Any, patient_id: object, *, lock: bool = False) -
     return patient
 
 
+def _portal_linked(actor: Any, patient_id: object, *, lock: bool = False) -> Patient:
+    """A patient the portal app links to the external person, or ``NotFound`` (also for any other)."""
+    pk = as_uuid(patient_id, field="patient_id")
+    if pk not in {item.sysid for item in PatientService().portal_patients(actor=actor)}:
+        raise NotFound()
+    rows = Patient.objects.select_for_update(of=("self",)) if lock else Patient.objects
+    patient = rows.filter(pk=pk).first()
+    if patient is None:
+        raise NotFound()
+    return patient
+
+
 def _reachable(rows: Any) -> Any:
     """The patients a notice may consider: active, not anonymized, not restricted (#301)."""
     return rows.filter(status=Patient.Status.ACTIVE, anonymized_at__isnull=True, processing_restricted=False)
@@ -1232,15 +1244,19 @@ class PatientService(ServiceAPI):
             writable = False  # A token without the update scope reads, and the page offers no edit.
         return patient_info(patient, writable=writable, needs_guardian=needs_guardian(patient, actor))
 
-    @service_method(read_only=True, since="0.1.0")
+    @service_method(read_only=True, since="0.1.0", allow_system=True)
     def summary(self, *, actor: Any, patient_id: UUID) -> PatientSummary:
         """Code, display name, birth date and status of one patient.
 
-        Autorização: leitura do cadastro do paciente.
+        Since 0.23.0 a job or consumer (``actor=None``, in ``system_context``) reads it too, for a
+        patient of the context's organization (#417: the charge an app creates by its origin).
+        Autorização: leitura do cadastro do paciente; ``actor=None`` em ``system_context``.
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
         pk = as_uuid(patient_id, field="patient_id")
+        if actor is None:
+            return patient_summary(_patient_for_notice(None, pk))
         return request_memo("med_patients.summary", pk, lambda: patient_summary(_page_patient(actor, pk)))
 
     @service_method(read_only=True, since="0.2.0")
@@ -1723,8 +1739,11 @@ class PatientService(ServiceAPI):
         key = _key(idempotency_key)
         if purpose not in dict(CONSENT_PURPOSES.active(actor)):
             raise InvalidInput({"purpose": [gettext("Finalidade não registrada.")]})
-        if collected_via not in Consent.CollectedVia.values or collected_via == Consent.CollectedVia.LINK:
-            # "link" is the patient's own (``grant_consent_by_patient``, #300).
+        if collected_via not in Consent.CollectedVia.values or collected_via in (
+            Consent.CollectedVia.LINK,
+            Consent.CollectedVia.PORTAL,
+        ):
+            # "link" and "portal" are the patient's own (``grant_consent_by_patient``, #300; the portal, #419).
             raise InvalidInput({"collected_via": [gettext("Escolha uma das opções.")]})
         if len(str(term_version)) > 40 or len(str(evidence_note)) > 2000:
             raise InvalidInput({"evidence_note": [gettext("Texto longo demais.")]})
@@ -1981,6 +2000,68 @@ class PatientService(ServiceAPI):
             granted_at=timezone.now(),
             collected_via=Consent.CollectedVia.LINK,
             term_version=term_version.strip(),
+        )
+        row.save()
+        _publish_consent(actor, row)
+        return consent_info(row)
+
+    @service_method(read_only=True, since="0.23.0", allow_external=True)
+    def consents_in_portal(self, *, actor: Any, patient_id: UUID) -> tuple[ConsentInfo, ...]:
+        """The consents of a patient the person acts for, the most recent first (#419).
+
+        Autorização: só no portal, pelo vínculo do paciente (``register_portal_patients``).
+        Erros: Forbidden fora do portal; NotFound para paciente não ligado à pessoa.
+        Efeitos: nenhum.
+        """
+        patient = _portal_linked(actor, patient_id)
+        rows = Consent.objects.filter(patient=patient).order_by("-granted_at", "sysid")[:200]
+        return tuple(consent_info(row) for row in rows)
+
+    @service_method(read_only=False, since="0.23.0", allow_external=True)
+    def grant_consent_in_portal(
+        self, *, actor: Any, patient_id: UUID, purpose: str, term_version: str = "", evidence_note: str = ""
+    ) -> ConsentInfo:
+        """Record the consent the person accepted in the portal for a linked patient (#419), ``collected_via="portal"``.
+
+        The portal app showed the term and keeps the evidence of the acceptance; ``evidence_note``
+        says where (for example, the app's acceptance record). Accepting again the same
+        ``term_version`` returns the live consent, unchanged; accepting another version (the term
+        changed) revokes the live consent and records the new one, so the history keeps both.
+        Autorização: só no portal, pelo vínculo do paciente.
+        Erros: Forbidden fora do portal; NotFound para paciente não ligado à pessoa; InvalidInput para
+        finalidade não registrada ou texto longo; Conflict("anonymized", "processing_restricted").
+        Efeitos: grava o consentimento (e revoga o vivo de outra versão) e publica
+        ``med_patients.consent_changed`` com a pessoa externa como ator.
+        """
+        from django.utils import timezone
+
+        from .extension import CONSENT_PURPOSES
+
+        if not isinstance(purpose, str) or purpose not in dict(CONSENT_PURPOSES.active(actor)):
+            raise InvalidInput({"purpose": [gettext("Finalidade não registrada.")]})
+        if not isinstance(term_version, str) or not isinstance(evidence_note, str):
+            raise InvalidInput({"evidence_note": [gettext("Texto longo demais.")]})
+        if len(term_version.strip()) > 40 or len(evidence_note.strip()) > 2000:
+            raise InvalidInput({"evidence_note": [gettext("Texto longo demais.")]})
+        patient = _portal_linked(actor, patient_id, lock=True)
+        _require_changeable(patient)
+        live = Consent.objects.filter(patient=patient, purpose=purpose, status=Consent.Status.GRANTED).first()
+        now = timezone.now()
+        if live is not None:
+            if live.term_version == term_version.strip():
+                return consent_info(live)
+            live.status, live.revoked_at = Consent.Status.REVOKED, now
+            live.save()
+            _publish_consent(actor, live)
+        row = Consent(
+            organization_id=patient.organization_id,
+            patient=patient,
+            purpose=purpose,
+            status=Consent.Status.GRANTED,
+            granted_at=now,
+            collected_via=Consent.CollectedVia.PORTAL,
+            term_version=term_version.strip(),
+            evidence_note=evidence_note.strip(),
         )
         row.save()
         _publish_consent(actor, row)

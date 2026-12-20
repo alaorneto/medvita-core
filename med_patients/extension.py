@@ -44,14 +44,21 @@ def _caller_label() -> str | None:
 
 
 def _app_enabled(actor: Any, app: str) -> bool:
-    """Whether ``app`` is active in the organization: by the actor, or by the system context's tenant."""
-    if actor is None:
+    """Whether ``app`` is active in the organization: by the actor, or by the context's tenant.
+
+    The system context (a job, a consumer) and the portal's external context read the activation of
+    the organization of the context: the external person asks the core's ``ApplicationService``
+    nothing, it is not a member (#217: the clinic's clock in the portal pages).
+    """
+    from skeleton.tenancy.context import current_context
+
+    context = current_context()
+    if actor is None or context.external:
         from django.core.exceptions import PermissionDenied
 
         from skeleton.system.applications import require_application_enabled
-        from skeleton.tenancy.context import current_context
 
-        if not current_context().system:
+        if not (context.system or context.external):
             return False
         try:
             require_application_enabled(app)

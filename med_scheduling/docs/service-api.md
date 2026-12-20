@@ -376,6 +376,14 @@ What changing the periods of one day would do to the appointments already booked
 - **Erros:** NotFound para agenda ilegível; InvalidInput para data ou períodos inválidos.
 - **Efeitos:** nenhum.
 
+#### `portal_appointments(*, actor) -> tuple[PortalAppointment, ...]`
+
+The appointments of the patients the person acts for: the future ones and the last 30 days (#416).
+
+- **Autorização:** só no portal, pelo vínculo do paciente; nenhuma concessão na agenda.
+- **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo.
+- **Efeitos:** nenhum.
+
 #### `practice(*, actor) -> PracticeInfo`
 
 The default practice of the organization.
@@ -787,6 +795,7 @@ What a notice to the patient says of an appointment (#295): when, where and with
 | `timezone` | `str` |
 | `type_label` | `str` |
 | `confirmed_via` | `str` |
+| `payment_kind` | `str` |
 
 ### `AppointmentTypeInfo`
 
@@ -1012,6 +1021,25 @@ An appointment that a change of the periods of its day does not hold as it is.
 | `ends_at` | `datetime | None` |
 | `over_capacity` | `bool` |
 | `kind_not_listed` | `bool` |
+
+### `PortalAppointment`
+
+An appointment as the portal shows it to the person who acts for the patient (#416).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `code` | `str` |
+| `patient_id` | `UUID` |
+| `schedule_id` | `UUID` |
+| `schedule_name` | `str` |
+| `professional_name` | `str` |
+| `type_name` | `str` |
+| `modality` | `str` |
+| `starts_at` | `datetime` |
+| `ends_at` | `datetime` |
+| `status` | `str` |
+| `booked_online` | `bool` |
 
 ### `PracticeInfo`
 
@@ -1357,3 +1385,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.10.0 | Avisos ao paciente em contexto de sistema (#293): `appointment_notice` (`AppointmentNotice`) e `discreet` no tipo de atendimento (#295); `confirm_by_patient` e `cancel_by_patient`, com `confirmed_via`, `cancelled_via` e `booked_via` no fim de `AppointmentDetail` (#296); `appointment_cancelled` e `appointment_confirmed` na versão 2 (#297); `offer_waitlist` na agenda e em `set_online_booking`, `waitlist_offer_candidates` (`WaitlistOffer`) e `book_from_waitlist_by_patient` (#298); o evento `return_requested` e `return_notice` (`ReturnNotice`, #299); `inactive_patients` (#301); o encaixe `med_scheduling.appointment_panels` (#302) |
 | 0.12.0 | Busca global (#315): `appointments(code="")`, com padrão, acha a consulta pelo número (`A0000123`, sem diferenciar maiúscula); os provedores `med_scheduling.schedules` e `med_scheduling.appointments` ficam em `search.py`, fora do contrato |
 | 0.12.0 | Sistema de design nas telas (#317): o encaixe `med_scheduling.reception_highlights` (#319), um cartão de outra app entre as contagens da Recepção; a Recepção, o Dia e o cancelamento da consulta seguem o desenho novo, sem mudar serviço |
+| 0.23.0 | Portal (#415, #416, #417): `portal_appointments` e `PortalAppointment` (`allow_external`); o provedor do relógio da clínica lê no portal o fuso do consultório padrão; `payment_kind` no fim de `AppointmentNotice`, com padrão |

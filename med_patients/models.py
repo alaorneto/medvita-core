@@ -213,6 +213,8 @@ class Consent(OrganizationRecord):
         VERBAL = "verbal", gettext_lazy("Verbal")
         # By the patient, through the link of a message (#300): only ``*_consent_by_patient`` writes it.
         LINK = "link", gettext_lazy("Pelo paciente, por link")
+        # By the person who acts for the patient, in the portal (#419): only ``grant_consent_in_portal`` writes it.
+        PORTAL = "portal", gettext_lazy("Pelo paciente, no portal")
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
     purpose = models.CharField(max_length=80)

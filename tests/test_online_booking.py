@@ -216,6 +216,7 @@ def test_the_portal_contract_of_each_method(ready):
     for method, call in (
         ("public_schedules", lambda actor: service.public_schedules(actor=actor)),
         ("public_slots", slots),
+        ("portal_appointments", lambda actor: service.portal_appointments(actor=actor)),
     ):
         assert_external_contract(
             SchedulingService,
@@ -275,3 +276,49 @@ def test_the_pages_publish_the_schedule_and_offer_the_kind(ready):
         ).status_code
         == 404
     )
+
+
+def test_the_portal_pages_show_the_hours_on_the_clinics_clock(ready):
+    """In the portal the person reads no practice, but the clock is still the clinic's (#217)."""
+    from applications.med_patients.service_api import clinic_timezone
+
+    with ready.as_user(ready.a.reception) as actor:
+        practice = SchedulingService().practice(actor=actor)
+    with portal(ready) as actor:
+        zone = clinic_timezone(actor=actor)
+    assert (zone.name, zone.source, zone.provider) == (practice.timezone, "clinic", "med_scheduling.practice")
+
+
+def test_the_portal_lists_the_appointments_of_the_linked_patients_only(ready):
+    """What is booked shows to the person, by the link; a discreet kind without its name (#416)."""
+    service = SchedulingService()
+    booked = _book(ready, 9)
+    with ready.as_user(ready.a.reception) as actor:
+        other = service.book(
+            actor=actor,
+            schedule_id=ready.schedule.sysid,
+            patient_id=ready.other.sysid,
+            appointment_type_id=ready.kind.sysid,
+            starts_at=at(ready, 10),
+            idempotency_key="other-patient",
+        )
+    with portal(ready) as actor:
+        (seen,) = service.portal_appointments(actor=actor)
+    assert (seen.sysid, seen.code, seen.patient_id, seen.status) == (
+        booked.sysid,
+        booked.code,
+        ready.patient.sysid,
+        "scheduled",
+    )
+    assert (seen.professional_name, seen.type_name, seen.booked_online) == ("Dra. Ana", ready.kind.name, True)
+    assert other.sysid != seen.sysid
+    with as_admin(ready) as admin:
+        kind = next(row for row in service.appointment_types(actor=admin) if row.sysid == ready.kind.sysid)
+        service.update_appointment_type(
+            actor=admin, type_id=kind.sysid, changes=(("discreet", True),), expected_revision=kind.revision
+        )
+    with portal(ready) as actor:
+        (hidden,) = service.portal_appointments(actor=actor)
+    assert hidden.type_name == ""
+    with ready.as_user(ready.a.reception) as member, pytest.raises(Forbidden):
+        service.portal_appointments(actor=member)

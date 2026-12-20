@@ -140,11 +140,20 @@ def practice_is_set_up(*, actor: Any) -> bool:
 
 
 def practice_timezone(*, actor: Any) -> str | None:
-    """The zone of the clinic's clock (#217): the practice's, or ``None`` with none set up or readable."""
-    from skeleton.service_api import Forbidden, NotFound
+    """The zone of the clinic's clock (#217): the practice's, or ``None`` with none set up or readable.
 
+    In the portal the person reads no practice, but the pages show the agenda's hours too: the zone
+    of the default practice is the clinic's clock, not a member's datum, so it is read as the
+    online booking reads the published schedules.
+    """
+    from skeleton.service_api import Forbidden, NotFound
+    from skeleton.tenancy.context import current_context
+
+    from .models import Practice
     from .service_api import SchedulingService
 
+    if current_context().external:
+        return Practice.objects.filter(is_default=True).values_list("timezone", flat=True).first()
     try:
         return SchedulingService().practice(actor=actor).timezone
     except (NotFound, Forbidden):
