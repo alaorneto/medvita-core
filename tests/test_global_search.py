@@ -19,9 +19,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from applications.med_finance.service_api import ChargeItemInput, FinanceService
+from applications.med_patients.search import search_patients
 from applications.med_patients.service_api import PatientService, clinic_today
 from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import AvailabilityRuleInput, SchedulingService
+from skeleton.service_api import InvalidInput
 from skeleton.service_api.search import HitBadge, SearchService
 from skeleton.system.search_providers import search_providers, search_signals
 
@@ -185,9 +187,16 @@ def test_the_patient_is_found_as_the_registry_search_finds_it(ready, subtests):
             groups = found(ready, ready.a.reception, query)
             ((label, _url, seen),) = groups["med_patients.patients"]
             assert (label, seen) == ("Joana Buscável", detail)
-    for query in ("--", "12"):  # No words left, or too few digits for a phone: nobody, never everyone.
-        with subtests.test(query=query):
-            assert "med_patients.patients" not in found(ready, ready.a.reception, query)
+    assert "med_patients.patients" not in found(ready, ready.a.reception, "12")  # Too few digits for a phone.
+
+
+def test_punctuation_alone_cannot_list_patients(ready):
+    # Skeleton 0.34 rejects the query before dispatch. The provider also guards against a full listing.
+    with pytest.raises(InvalidInput) as error:
+        found(ready, ready.a.reception, "--")
+    assert "q" in error.value.errors
+    with ready.as_user(ready.a.reception) as actor:
+        assert search_patients(actor=actor, term="--", limit=10).hits == ()
 
 
 def test_appointment_and_charge_by_their_numbers(ready, subtests):
