@@ -275,3 +275,14 @@ def test_the_pages_publish_the_schedule_and_offer_the_kind(ready):
         ).status_code
         == 404
     )
+
+
+def test_the_portal_pages_show_the_hours_on_the_clinics_clock(ready):
+    """In the portal the person reads no practice, but the clock is still the clinic's (#217)."""
+    from applications.med_patients.service_api import clinic_timezone
+
+    with ready.as_user(ready.a.reception) as actor:
+        practice = SchedulingService().practice(actor=actor)
+    with portal(ready) as actor:
+        zone = clinic_timezone(actor=actor)
+    assert (zone.name, zone.source, zone.provider) == (practice.timezone, "clinic", "med_scheduling.practice")
