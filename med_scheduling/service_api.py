@@ -64,6 +64,7 @@ BOOKED = Mode.BOOKED.value
 WALK_IN = Mode.WALK_IN.value
 
 __all__ = [
+    "PortalAppointment",
     "PublicSchedule",
     "PublicType",
     "APP_ID",
@@ -1382,6 +1383,34 @@ class PublicSchedule:
     min_notice_hours: int
     horizon_days: int
     types: tuple[PublicType, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PortalAppointment:
+    """An appointment as the portal shows it to the person who acts for the patient (#416).
+
+    No member datum but the professional of the schedule; ``type_name`` is empty for a kind marked
+    discreet. ``status`` is the appointment's ("scheduled", "confirmed", "arrived", "completed",
+    "cancelled", "no_show", "rescheduled").
+    """
+
+    sysid: UUID
+    code: str
+    patient_id: UUID
+    schedule_id: UUID
+    schedule_name: str
+    professional_name: str
+    type_name: str
+    modality: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    booked_online: bool
+
+
+# The appointments the portal lists: the future ones and the past this many days, at most this many.
+PORTAL_PAST_DAYS = 30
+PORTAL_APPOINTMENTS = 50
 
 
 # Online booking: at most this many by one patient in a day, and by everyone in one schedule in an hour.
@@ -4300,6 +4329,53 @@ class SchedulingService(ServiceAPI):
         _project(actor, row, schedule)
         _publish(actor, "booked", row)
         return appointment_info(row)
+
+    @service_method(read_only=True, since="0.23.0", allow_external=True)
+    def portal_appointments(self, *, actor: Any) -> tuple[PortalAppointment, ...]:
+        """The appointments of the patients the person acts for: the future ones and the last 30 days (#416).
+
+        Earliest first, at most 50. The patients are the ones the portal app links to the person
+        (``register_portal_patients``); a kind marked discreet shows without its name.
+        Autorização: só no portal, pelo vínculo do paciente; nenhuma concessão na agenda.
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+
+        from applications.med_patients.service_api import PatientService
+
+        patients = tuple(item.sysid for item in PatientService().portal_patients(actor=actor))
+        if not patients:
+            return ()
+        since = dj_timezone.now() - timedelta(days=PORTAL_PAST_DAYS)
+        rows = (
+            Appointment.objects.filter(patient_id__in=patients, ends_at__gte=since)
+            .select_related("schedule", "schedule__professional", "appointment_type")
+            .order_by("starts_at", "sysid")[:PORTAL_APPOINTMENTS]
+        )
+        result = []
+        for row in rows:
+            professional = row.schedule.professional
+            kind = row.appointment_type
+            result.append(
+                PortalAppointment(
+                    row.pk,
+                    row.code,
+                    row.patient_id,
+                    row.schedule_id,
+                    row.schedule.name,
+                    professional.display_name if professional else "",
+                    "" if kind is None or kind.discreet else kind.name,
+                    str(row.modality),
+                    row.starts_at,
+                    row.ends_at,
+                    str(row.status),
+                    row.booked_online,
+                )
+            )
+        return tuple(result)
 
     @service_method(read_only=False, since="0.1.0")
     def reschedule(
