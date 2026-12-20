@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.21.0](https://github.com/alaorneto/medvita-core/compare/v0.20.0...v0.21.0) — 2026-12-20
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** move to Skeleton v0.34.0 (PR [#412](https://github.com/alaorneto/medvita-core/pull/412)) — `!` em ae38968: move to Skeleton v0.34.0; BREAKING CHANGE em ae38968: Install pg_trgm in public and upgrade Skeleton to 0.34.x together with the suite.; `!` em título do PR: move to Skeleton v0.34.0; label `breaking-change`; A suíte deixa de aceitar Skeleton 0.33. Instale pg_trgm no schema public e atualize o núcleo e a suíte juntos para usar Skeleton 0.34.x.
+
+### Manutenção
+
+- Atualizar a suíte para o Skeleton 0.34 ([#411](https://github.com/alaorneto/medvita-core/issues/411)) — PR [#412](https://github.com/alaorneto/medvita-core/pull/412)
+
 ## [0.20.0](https://github.com/alaorneto/medvita-core/compare/v0.19.0...v0.20.0) — 2026-12-19
 
 ### Funcionalidades
