@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.22.0](https://github.com/alaorneto/medvita-core/compare/v0.21.0...v0.22.0) — 2026-12-20
+
+### Funcionalidades
+
+- Registrar o pagamento online de uma conta por uma app, fora do caixa, com a taxa do provedor ([#413](https://github.com/alaorneto/medvita-core/issues/413)) — PR [#414](https://github.com/alaorneto/medvita-core/pull/414)
+
 ## [0.21.0](https://github.com/alaorneto/medvita-core/compare/v0.20.0...v0.21.0) — 2026-12-20
 
 ### ⚠ Mudanças incompatíveis
