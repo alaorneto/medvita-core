@@ -184,11 +184,21 @@ class DeskInfo:
     revision: int
     writable: bool = False
     fiscal_issuer: str = "practice"
+    # Whether the desk has the online account (#413): an app registers online payments into it.
+    online: bool = False
 
 
 def desk_info(row: CashDesk, *, writable: bool = False) -> DeskInfo:
     return DeskInfo(
-        row.pk, row.name, row.book_id, row.price_list_id, row.is_default, row.revision, writable, str(row.fiscal_issuer)
+        row.pk,
+        row.name,
+        row.book_id,
+        row.price_list_id,
+        row.is_default,
+        row.revision,
+        writable,
+        str(row.fiscal_issuer),
+        bool((row.payment_accounts or {}).get("online")),
     )
 
 
@@ -744,15 +754,17 @@ def _has_active_payments(charge: Charge) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class PaymentInfo:
+    """A payment; an online one (#413) has no ``session_id`` nor ``received_by_id``, and ``origin`` its app."""
+
     sysid: UUID
     charge_id: UUID
-    session_id: UUID
+    session_id: UUID | None
     method: str
     amount: int
     received_at: datetime
     installments: int
     authorization_code: str
-    received_by_id: UUID
+    received_by_id: UUID | None
     status: str
     reversed_at: datetime | None
     reverse_reason: str
@@ -761,6 +773,9 @@ class PaymentInfo:
     # Cash handed over and the change given back (#214); ``None`` and 0 when no change was asked.
     tendered_amount: int | None = None
     change: int = 0
+    # Online (#413): the label of the app that registered it and the provider's fee.
+    origin: str = ""
+    fee: int = 0
 
 
 def payment_info(row: Payment) -> PaymentInfo:
@@ -781,7 +796,40 @@ def payment_info(row: Payment) -> PaymentInfo:
         row.revision,
         row.tendered_amount,
         row.tendered_amount - row.amount if row.tendered_amount is not None else 0,
+        row.origin,
+        row.fee,
     )
+
+
+ONLINE_METHODS = ("pix", "credit_card", "debit_card")
+
+
+def _system_only(actor: Any) -> None:
+    """A method made for the jobs of an app (#413): a person never calls it, not even an admin."""
+    if actor is not None:
+        raise Forbidden(gettext("Operação só para tarefas do sistema."))
+
+
+def _origin(value: object) -> str:
+    """The label of the installed app that calls (#413); never the finance app itself."""
+    from django.apps import apps
+
+    if not isinstance(value, str) or not value or value == APP_LABEL or value not in apps.app_configs:
+        raise InvalidInput({"origin": [gettext("Informe o rótulo da app que registra o pagamento.")]})
+    return value
+
+
+def _online_id(origin: str, idempotency_key: str) -> UUID:
+    import uuid
+
+    from skeleton.tenancy.context import current_context
+
+    organization = current_context().organization_id
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"med-finance:online-payment:{organization}:{origin}:{idempotency_key}")
+
+
+def _local_day(moment: datetime) -> date:
+    return timezone.localtime(moment, _zone(None)).date()
 
 
 def _publish_payment(actor: Any, suffix: str, row: Payment) -> None:
@@ -1038,13 +1086,14 @@ def _void(actor: Any, receipt: Receipt, reason: str) -> None:
     from skeleton.access.policies import require_parent_action
     from skeleton.service_api.events import EventService
 
-    require_parent_action(ReceiptVoid, receipt, user=actor, action="create")
+    if actor is not None:  # In system context, the app reverses its own online payment (#413).
+        require_parent_action(ReceiptVoid, receipt, user=actor, action="create")
     ReceiptVoid(
         organization_id=receipt.organization_id,
         receipt=receipt,
         reason=reason,
         voided_at=timezone.now(),
-        voided_by_id=actor.pk,
+        voided_by_id=getattr(actor, "pk", None),
     ).save()
     EventService().publish(
         actor=actor,
@@ -2715,6 +2764,187 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         charge.save(update_fields={"paid_total", "status"})
         _publish_payment(actor, "reversed", payment)
         return payment_info(payment)
+
+    @service_method(read_only=False, since="0.22.0", allow_system=True)
+    def register_online_payment(
+        self,
+        *,
+        actor: Any,
+        origin: str,
+        charge_id: UUID,
+        method: str,
+        amount: int,
+        paid_at: datetime,
+        idempotency_key: str,
+        installments: int = 1,
+        authorization_code: str = "",
+        fee: int = 0,
+    ) -> PaymentInfo:
+        """Register a payment an app received online for a charge (#413): no person and no cash session.
+
+        For the job of an app that confirmed the payment with its provider (a Pix, a card on the
+        provider's page or terminal). The money is the clinic's balance at the provider: the title is
+        settled from the desk's online account (``DeskInfo.online``, ``enable_online_payments``) on
+        the clinic's day of ``paid_at``, and the provider's ``fee`` is posted as an expense taken from
+        that account. ``origin`` is the label of the calling app, kept on the payment: only it
+        reverses the payment (``reverse_online_payment``). No receipt: a person issues it later. The
+        cash session reports and its closing leave it out; the daily summary and the receipts report
+        count it under its method.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator; NotFound para conta inexistente ou de outra organização;
+        InvalidInput para origem, forma (Pix, crédito ou débito), valor acima do saldo, parcelas, código
+        de autorização, tarifa igual ou acima do valor, ou data sem fuso; Conflict("not_open");
+        Conflict("online_not_enabled") sem a conta online no caixa; Conflict("ledger_rejected").
+        Efeitos: grava o pagamento, a baixa e a tarifa no livro, o total pago e a situação da conta;
+        publica ``payment_registered`` e, ao quitar, ``charge_paid``. A mesma chave da mesma origem
+        devolve o já registrado.
+        """
+        from . import ledger_bridge
+
+        _system_only(actor)
+        source = _origin(origin)
+        key = common.key(idempotency_key)
+        if method not in ONLINE_METHODS:
+            raise InvalidInput({"method": [gettext("Use Pix, cartão de crédito ou cartão de débito.")]})
+        value = _amount(amount, positive=True)
+        if type(installments) is not int or not 1 <= installments <= 24:
+            raise InvalidInput({"installments": [gettext("Use de 1 a 24 parcelas.")]})
+        if installments > 1 and method != Payment.Method.CREDIT_CARD:
+            raise InvalidInput({"installments": [gettext("Só o cartão de crédito é parcelado.")]})
+        if not isinstance(authorization_code, str) or len(authorization_code) > 40:
+            raise InvalidInput({"authorization_code": [gettext("Use até 40 caracteres.")]})
+        charged_fee = _amount(fee, "fee")
+        if charged_fee and charged_fee >= value:
+            raise InvalidInput({"fee": [gettext("A tarifa precisa ser menor que o valor.")]})
+        if not isinstance(paid_at, datetime) or timezone.is_naive(paid_at):
+            raise InvalidInput({"paid_at": [gettext("Use uma data e hora com fuso.")]})
+        sysid = _online_id(source, key)
+        existing = Payment.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return payment_info(existing)
+        charge = (
+            Charge.objects.select_for_update(of=("self",))
+            .select_related("desk")
+            .filter(pk=as_uuid(charge_id, field="charge_id"))
+            .first()
+        )
+        if charge is None:
+            raise NotFound()
+        if charge.status not in (Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID):
+            raise Conflict("not_open", gettext("Só uma conta em aberto recebe pagamento."))
+        if value > charge.total - charge.paid_total:
+            raise InvalidInput({"amount": [gettext("O valor passa o saldo da conta.")]})
+        if not (charge.desk.payment_accounts or {}).get("online"):
+            raise Conflict("online_not_enabled", gettext("O caixa não recebe pagamento online."))
+        payment = Payment(
+            sysid=sysid,
+            organization_id=charge.organization_id,
+            charge=charge,
+            method=method,
+            amount=value,
+            received_at=paid_at,
+            installments=installments,
+            authorization_code=authorization_code.strip(),
+            origin=source,
+            fee=charged_fee,
+        )
+        payment.save()
+        day = _local_day(paid_at)
+        with _ledger_errors():
+            payment.ledger_settlement = ledger_bridge.settle(
+                None,
+                title_id=charge.ledger_title,
+                desk=charge.desk,
+                method=method,
+                amount=value,
+                on=day,
+                idempotency_key=f"med_finance:payment:{payment.pk}",
+                account_key="online",
+            )
+            if charged_fee:
+                payment.ledger_fee_entry = ledger_bridge.post_fee(None, payment=payment, desk=charge.desk, on=day)
+        payment.save(update_fields={"ledger_settlement", "ledger_fee_entry"})
+        charge.paid_total += value
+        charge.status = Charge.Status.PAID if charge.paid_total == charge.total else Charge.Status.PARTIALLY_PAID
+        charge.save(update_fields={"paid_total", "status"})
+        _publish_payment(None, "registered", payment)
+        if charge.status == Charge.Status.PAID:
+            _publish_charge(None, "paid", charge)
+        return payment_info(payment)
+
+    @service_method(read_only=False, since="0.22.0", allow_system=True)
+    def reverse_online_payment(self, *, actor: Any, origin: str, payment_id: UUID, reason: str) -> PaymentInfo:
+        """Reverse an online payment its app registered (#413): the provider gave the money back.
+
+        A refund, a Pix returned by the Central Bank's MED or a card chargeback. The settlement and
+        the fee are reversed in the ledger on the clinic's day, the live receipt is voided with the
+        reason (with no person) and the charge is open again. Reversing it again returns it as it is:
+        a provider repeats its notices.
+        Autorização: só em ``system_context`` (``actor=None``), pela app que registrou o pagamento.
+        Erros: Forbidden com um ator; NotFound para pagamento inexistente, de outra organização, de
+        outra app ou do caixa; InvalidInput sem motivo ou com origem inválida;
+        Conflict("ledger_rejected").
+        Efeitos: grava o estorno e a anulação do recibo (publicando ``receipt_voided``), estorna a
+        baixa e a tarifa, recalcula a conta e publica ``payment_reversed``.
+        """
+        from . import ledger_bridge
+
+        _system_only(actor)
+        source = _origin(origin)
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
+            raise InvalidInput({"reason": [gettext("Informe o motivo (até 200 caracteres).")]})
+        payment = (
+            Payment.objects.select_for_update()
+            .filter(pk=as_uuid(payment_id, field="payment_id"), origin=source)
+            .first()
+        )
+        if payment is None:
+            raise NotFound()
+        if payment.status != Payment.Status.REGISTERED:
+            return payment_info(payment)
+        text = reason.strip()
+        if _has_live_receipt(payment):
+            _void(None, Receipt.objects.select_for_update().get(payment=payment), text)
+        charge = Charge.objects.select_for_update().get(pk=payment.charge_id)
+        today = _today(None)
+        with _ledger_errors():
+            ledger_bridge.reverse_settlement(
+                None, title_id=charge.ledger_title, settlement_id=payment.ledger_settlement, on=today, reason=text
+            )
+            if payment.ledger_fee_entry:
+                ledger_bridge.reverse_entry(None, entry_id=payment.ledger_fee_entry, on=today, reason=text)
+        common.apply_changes(
+            payment, {"status": Payment.Status.REVERSED, "reversed_at": timezone.now(), "reverse_reason": text}
+        )
+        charge.paid_total -= payment.amount
+        charge.status = Charge.Status.PARTIALLY_PAID if charge.paid_total else Charge.Status.OPEN
+        charge.save(update_fields={"paid_total", "status"})
+        _publish_payment(None, "reversed", payment)
+        return payment_info(payment)
+
+    @service_method(read_only=False, since="0.22.0")
+    def enable_online_payments(self, *, actor: Any, desk_id: UUID) -> DeskInfo:
+        """Give a desk its online account (#413), for the desks set up before it; idempotent.
+
+        The desks set up from 0.22.0 already have it. Adds to the book, when missing, the account
+        "Contas de pagamento online" and the keys of the online account and of the fees ("Tarifas"),
+        and keeps the online account on the desk. The app of online payments calls it in its own
+        setup step.
+        Autorização: alteração do caixa e gestão do livro.
+        Erros: NotFound; Forbidden; Conflict("ledger_rejected").
+        Efeitos: cria a conta e as chaves que faltam no livro e grava a conta online no caixa.
+        """
+        from . import ledger_bridge
+
+        desk = _container(actor, CashDesk, desk_id, field="desk_id", write=True)
+        if (desk.payment_accounts or {}).get("online"):
+            return desk_info(desk, writable=True)
+        with _ledger_errors():
+            _book, accounts = ledger_bridge.setup_book(actor)
+        common.apply_changes(
+            desk, {"payment_accounts": {**(desk.payment_accounts or {}), "online": accounts["online"]}}
+        )
+        return desk_info(desk, writable=True)
 
     @service_method(read_only=True, since="0.2.0")
     def fiscal_data(self, *, actor: Any, payment_id: UUID) -> PaymentFiscalData:

@@ -8,7 +8,7 @@ an integer of the minor unit (``skeleton.common.money``), never a float.
 from __future__ import annotations
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils.translation import gettext_lazy
 
 from skeleton.common.models import OrganizationRecord, SealableMixin, SecuredRecord
@@ -247,7 +247,12 @@ class ChargeItem(OrganizationRecord):
 
 
 class Payment(OrganizationRecord):
-    """A payment of a charge received in an open cash session; a settlement of the title in the ledger."""
+    """A payment of a charge: received in an open cash session, or online by an app (#413); a settlement in the ledger.
+
+    An online payment has no session and no person: ``origin`` is the label of the app that
+    registered it, settled from the desk's online account, and ``fee`` the provider's fee, posted as
+    an expense (``ledger_fee_entry``).
+    """
 
     class Method(models.TextChoices):
         CASH = "cash", gettext_lazy("Dinheiro")
@@ -262,13 +267,15 @@ class Payment(OrganizationRecord):
         REVERSED = "reversed", gettext_lazy("Estornado")
 
     charge = models.ForeignKey(Charge, on_delete=models.PROTECT, related_name="+")
-    session = models.ForeignKey(CashSession, on_delete=models.PROTECT, related_name="+")
+    session = models.ForeignKey(CashSession, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     method = models.CharField(max_length=16, choices=Method.choices)
     amount = models.PositiveBigIntegerField()
     received_at = models.DateTimeField()
     installments = models.PositiveSmallIntegerField(default=1)
     authorization_code = models.CharField(max_length=40, blank=True)
-    received_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    received_by = models.ForeignKey(
+        "sk_accounts.User", on_delete=models.PROTECT, related_name="+", null=True, blank=True
+    )
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.REGISTERED)
     reversed_at = models.DateTimeField(null=True, blank=True)
     reverse_reason = models.CharField(max_length=200, blank=True)
@@ -276,6 +283,10 @@ class Payment(OrganizationRecord):
     # The cash the patient handed over (#214), when more than the amount: the change is the rest.
     # Only cash has it; the payment, the settlement and the receipt are the amount.
     tendered_amount = models.PositiveBigIntegerField(null=True, blank=True)
+    # Online (#413): the app that registered it, the provider's fee and its expense entry.
+    origin = models.CharField(max_length=64, blank=True)
+    fee = models.PositiveBigIntegerField(default=0)
+    ledger_fee_entry = models.UUIDField(null=True, blank=True)
     immutable_fields = (
         "charge_id",
         "session_id",
@@ -285,6 +296,8 @@ class Payment(OrganizationRecord):
         "installments",
         "received_by_id",
         "tendered_amount",
+        "origin",
+        "fee",
     )
 
     class Meta(OrganizationRecord.Meta):
@@ -293,6 +306,13 @@ class Payment(OrganizationRecord):
             models.CheckConstraint(
                 condition=Q(installments__gte=1, installments__lte=24), name="med_finance_payment_installments"
             ),
+            # At the desk: a session and a person; online (#413): an app, neither of them.
+            models.CheckConstraint(
+                condition=Q(origin="", session__isnull=False, received_by__isnull=False)
+                | (~Q(origin="") & Q(session__isnull=True, received_by__isnull=True)),
+                name="med_finance_payment_origin",
+            ),
+            models.CheckConstraint(condition=Q(fee__lt=F("amount")) | Q(fee=0), name="med_finance_payment_fee"),
         ]
         ordering = ("received_at", "sysid")
 
@@ -354,7 +374,8 @@ class ReceiptVoid(OrganizationRecord):
     receipt = models.OneToOneField(Receipt, on_delete=models.PROTECT, related_name="+")
     reason = models.CharField(max_length=300)
     voided_at = models.DateTimeField()
-    voided_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    # Empty when the online payment was reversed by its app (#413), with no person.
+    voided_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     immutable_fields = ("receipt_id", "reason", "voided_at", "voided_by_id")
 
     class Meta(OrganizationRecord.Meta):
