@@ -464,7 +464,7 @@ The walk-in sessions of a schedule on one local day, each with its queue.
 - **Erros:** NotFound para agenda inexistente, de outra organização ou ilegível; InvalidInput para data inválida.
 - **Efeitos:** nenhum.
 
-#### `register_professional(*, actor, display_name, council='crm', council_number='', council_state='', specialty='', rqe='', tax_id='', membership_user_id=None, idempotency_key=None, council_region=None) -> ProfessionalInfo`
+#### `register_professional(*, actor, display_name, council='crm', council_number='', council_state='', specialty='', rqe='', tax_id='', membership_user_id=None, idempotency_key=None, council_region=None, cns='') -> ProfessionalInfo`
 
 Register a professional of the practice, optionally linked to a member of the organization.
 
@@ -1144,6 +1144,7 @@ An appointment as the portal shows it to the person who acts for the patient (#4
 | `revision` | `int` |
 | `council_region` | `int | None` |
 | `council_needs_region` | `bool` |
+| `cns` | `str` |
 
 ### `PublicSchedule`
 
@@ -1472,3 +1473,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.24.0 | Portal (#422, #423): `booked_online` e `billing_code` no fim de `AppointmentNotice`; `portal_appointments` pede o escopo `appointments` do portal, e `public_schedules`, `public_slots` e `book_external`, o escopo `act` |
 | 0.25.0 | Equipamentos (#432, #433): `block_room`, `release_room_block`, `room_blocks`, `set_room_active` e `RoomBlockInfo`; a reserva e a remarcação recusam a sala ou o equipamento bloqueado com `room_unavailable`; `professional_id` no fim de `AppointmentNotice`, com padrão |
 | 0.26.0 | Chegada pelo paciente (#437): `check_in_by_patient`, só em `system_context`, pela consulta ou pelo paciente (a consulta do dia que ainda não terminou), com o número, o evento e o aviso de `check_in`; a consulta que já chegou volta sem mudança e, sem consulta no dia, `None` |
+| 0.29.0 | CNS do profissional (#447): `cns` em `register_professional` (padrão vazio) e em `update_professional`, conferido pelo dígito (`InvalidInput` no campo `cns`); `cns` no fim de `ProfessionalInfo`, com padrão |

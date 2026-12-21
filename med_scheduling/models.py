@@ -112,6 +112,8 @@ class Professional(OrganizationRecord):
     specialty = models.CharField(max_length=120, blank=True)
     rqe = models.CharField(max_length=20, blank=True)
     tax_id = models.CharField(max_length=11, blank=True)
+    # Cartão Nacional de Saúde (#447): the RNDS asks for the professional's on every call.
+    cns = models.CharField(max_length=15, blank=True)
     is_active = models.BooleanField(default=True)
     immutable_fields = ("practice_id",)
 
@@ -126,6 +128,7 @@ class Professional(OrganizationRecord):
             models.CheckConstraint(
                 condition=Q(tax_id__regex=r"^([0-9]{11})?$"), name="med_scheduling_professional_tax_id"
             ),
+            models.CheckConstraint(condition=Q(cns__regex=r"^([0-9]{15})?$"), name="med_scheduling_professional_cns"),
             models.CheckConstraint(
                 condition=Q(council_region__isnull=True) | Q(council_region__gte=1, council_region__lte=99),
                 name="med_scheduling_professional_council_region",

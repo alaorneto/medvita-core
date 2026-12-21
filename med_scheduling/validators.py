@@ -33,6 +33,32 @@ def valid_cnpj(value: str) -> bool:
     return True
 
 
+def valid_cns(value: str) -> bool:
+    """Cartão Nacional de Saúde: 15 digits; definitive numbers start with 1 or 2, provisional with 7, 8 or 9.
+
+    The same rule as the patient's card in Pacientes (#447): a definitive number is rebuilt from
+    its first 11 digits; a provisional one has its weighted sum, 15 down to 1, a multiple of 11.
+    """
+    if not re.fullmatch(r"[0-9]{15}", value or ""):
+        return False
+    if value[0] in "12":
+        base = value[:11]
+        total = sum(int(char) * (15 - index) for index, char in enumerate(base))
+        check = 11 - total % 11
+        if check == 11:
+            check = 0
+        if check == 10:
+            total += 2
+            check = 11 - total % 11
+            expected = f"{base}001{check}"
+        else:
+            expected = f"{base}000{check}"
+        return expected == value
+    if value[0] in "789":
+        return sum(int(char) * (15 - index) for index, char in enumerate(value)) % 11 == 0
+    return False
+
+
 def valid_tax_id(value: str) -> bool:
     """CPF (a person) or CNPJ (a company); empty is accepted."""
     return not value or valid_cpf(value) or valid_cnpj(value)

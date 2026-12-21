@@ -63,11 +63,12 @@ def register_practice_tables() -> None:
                 "specialty",
                 "rqe",
                 "tax_id",
+                "cns",
                 "is_active",
             ),
             write_fields=(),
             sensitive_fields=(),
-            personal_fields=("display_name", "council_number", "tax_id"),
+            personal_fields=("display_name", "council_number", "tax_id", "cns"),
             expose_api=False,
             access_parent="practice",
         )

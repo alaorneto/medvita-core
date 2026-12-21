@@ -1779,6 +1779,7 @@ def _professional_fields(item, **values):
         "council_state": item.council_state,
         "council_region": item.council_region or "",
         "specialty": item.specialty,
+        "cns": item.cns,
         "is_active": "on" if item.is_active else None,
     }
     return _edit_fields(form, item, **values)
@@ -1817,6 +1818,16 @@ def test_rooms_and_professionals_are_edited_and_deactivated(ready, subtests):
         assert response.status_code == 302 and response["Location"] == professionals
         assert "Dra. Ana Souza" in assert_safe(admin.get(professionals))
         assert "Dra. Ana Souza" in assert_safe(admin.get(url(ready, "appointment", booked.sysid)))
+    with subtests.test("the CNS is typed in the edit and a wrong digit is refused on the field (#447)"):
+        with ready.as_user(ready.a.admin) as actor:
+            item = SchedulingService().professional(actor=actor, professional_id=ready.doctor.sysid)
+        here = url(ready, "settings-professional", item.sysid)
+        assert 'name="cns"' in assert_safe(admin.get(here))
+        refused = admin.post(here, _professional_fields(item, cns="700000000000004"))
+        assert refused.status_code == 400 and refused.context["form"].errors["cns"]
+        assert admin.post(here, _professional_fields(item, cns="700 0000 0000 0005")).status_code == 302
+        with ready.as_user(ready.a.admin) as actor:
+            assert SchedulingService().professional(actor=actor, professional_id=item.sysid).cns == "700000000000005"
     with subtests.test("the deactivated room leaves the choices; the appointment keeps it"):
         current = _rooms(ready)["Consultório Azul"]
         data = _edit_fields({"name": current.name, "kind": "room"}, current)
