@@ -1,6 +1,6 @@
 # Guia de implantação
 
-Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
+Para o operador da plataforma e para o administrador da clínica. As regras de instalação, atualização e operação do núcleo estão na documentação do Skeleton ([implantação](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/deployment.md) e [atualizações](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/updates.md)); este guia só cobre o que é próprio da suíte.
 
 ## 1. Operador da plataforma
 
@@ -32,7 +32,7 @@ Para o operador da plataforma e para o administrador da clínica. As regras de i
 
 ### Instalar pela fonte GitHub
 
-O agente do núcleo lê o índice assinado (`skeleton-index.json`) da release Latest do repositório e baixa dele os pacotes. Desde a versão da suíte para o núcleo `v0.21.0`, o índice está no formato 4: a suíte `io.medvita.core` é um componente com o seu pacote assinado (`.sksuite`), que fixa o digest de cada um dos quatro `.skapp` ([a suíte instalada como unidade](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/updates.md#apps)). Só o agente `0.21.0` ou mais novo lê o formato 4; um agente anterior marca a fonte como indisponível (`catalogue_verification_failed`) até se atualizar (cartão "Agente de deployment" em "Atualizações da plataforma"). Instalar e atualizar são escolhas na tela, sem baixar nem enviar arquivo, editar arquivo do agente ou reiniciar serviço. Os passos abaixo valem para o núcleo `v0.21.0` em containers ([publicadores confiáveis e repositórios privados](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/updates.md#instalar-apps-de-outro-publicador)). Para chegar a ele de um núcleo anterior, veja a [seção 15](#15-ao-atualizar-para-o-núcleo-v0210). A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
+O agente do núcleo lê o índice assinado (`skeleton-index.json`) da release Latest do repositório e baixa dele os pacotes. Desde a versão da suíte para o núcleo `v0.21.0`, o índice está no formato 4: a suíte `io.medvita.core` é um componente com o seu pacote assinado (`.sksuite`), que fixa o digest de cada um dos quatro `.skapp` ([a suíte instalada como unidade](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/updates.md#apps)). Só o agente `0.21.0` ou mais novo lê o formato 4; um agente anterior marca a fonte como indisponível (`catalogue_verification_failed`) até se atualizar (cartão "Agente de deployment" em "Atualizações da plataforma"). Instalar e atualizar são escolhas na tela, sem baixar nem enviar arquivo, editar arquivo do agente ou reiniciar serviço. Os passos abaixo valem para o núcleo `v0.21.0` em containers ([publicadores confiáveis e repositórios privados](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/updates.md#instalar-apps-de-outro-publicador)). Para chegar a ele de um núcleo anterior, veja a [seção 15](#15-ao-atualizar-para-o-núcleo-v0210). A suíte não fixa publicador no núcleo: `katua-tech` é só quem assina estes pacotes, e a instância decide se confia nele.
 
 1. **Aprovar o publicador.** Baixe `katua-tech.pub.pem` da release e confira a impressão digital dela com a que o publicador divulga por outro canal (`openssl pkey -pubin -in katua-tech.pub.pem -outform DER | sha256sum`). Em `/platform/updates/`, aba **Publicadores**, informe o id `katua-tech`, cole a chave pública, confira a impressão digital mostrada e confirme. Um publicador cadastrado pela plataforma assina só aplicativos; o núcleo continua vindo do publicador do arquivo do agente. Com `platform_publishers: false` no `agent.json`, a aba fica só para leitura e o publicador entra pelo arquivo, como antes.
 2. **Cadastrar a fonte.** Na aba **Fontes**, cadastre o repositório `alaorneto/medvita-core` com o publicador `katua-tech` e o canal `stable`. Se o repositório for privado, marque "Repositório privado" e cole no campo "Token de leitura desta fonte" um token fine-grained do GitHub com acesso só a esse repositório e só **Contents: Read-only**. O campo é só de escrita: o token fica com o agente e nunca volta à tela. Clique em **Verificar agora**.
@@ -96,7 +96,7 @@ O núcleo exige `apps.manage` só na entrada de cada app; as abas mantêm a auto
 
 ## 4. Planos e limites
 
-Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
+Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
 
 ## 5. Dados de demonstração
 
@@ -160,7 +160,7 @@ De `0.18.x`, o próximo passo é a `v0.19.0` ([atualizações](https://github.co
 
 A versão da suíte para a `v0.21.0` (a `0.9.0`) exige o núcleo `>=0.21.0,<0.22.0` e declara a suíte em cada app; a `0.8.0` exige `<0.20.0`. A ponte **`0.8.1`** (#267) aceita os núcleos `0.19`, `0.20` e `0.21` e não declara a suíte: é ela que acompanha o núcleo até a `0.21`.
 
-1. **Agente `0.21`.** O índice desta fonte está no formato 4, que só o agente `0.21.0` ou mais novo lê. Confira a versão no cartão "Agente de deployment" em `/platform/updates/` e, se for anterior, atualize-o por ali (ele também se atualiza sozinho, pelo pacote próprio). Com o agente `0.21`, o núcleo vai direto da `0.19.x` à `0.21.0`, sem parar na `0.20` ([passo a passo e a regra de linhas](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/updates.md#passo-a-passo-e-a-regra-de-linhas)).
+1. **Agente `0.21`.** O índice desta fonte está no formato 4, que só o agente `0.21.0` ou mais novo lê. Confira a versão no cartão "Agente de deployment" em `/platform/updates/` e, se for anterior, atualize-o por ali (ele também se atualiza sozinho, pelo pacote próprio). Com o agente `0.21`, o núcleo vai direto da `0.19.x` à `0.21.0`, sem parar na `0.20` ([passo a passo e a regra de linhas](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/updates.md#passo-a-passo-e-a-regra-de-linhas)).
 2. **Apps na ponte `0.8.1`, ainda no núcleo `0.19`.** Em `/platform/updates/apps/`, em "Atualizações disponíveis", use **Atualizar todas as apps** e confira na coluna "Nova versão" que as quatro vão para a `0.8.1`. Ela é a versão mais nova que aceita o núcleo `0.19`, então a `0.9.0` não entra neste passo.
 3. **Núcleo `0.21`.** Em `/platform/updates/`, escolha a `0.21.0` e use **Atualizar só o necessário**, que leva só o núcleo, porque nenhuma app precisa mudar junto.
 
@@ -177,18 +177,18 @@ Com o agente `0.19` (antes de ele se atualizar), o núcleo sobe uma linha minor 
 
 ## 16. Ao atualizar para o núcleo `v0.22.0`
 
-A versão da suíte para a `v0.22.0` exige o núcleo `>=0.22.0,<0.23.0`, e a anterior (`0.10.0`) exige `<0.22.0`. Por isso o núcleo e a suíte sobem juntos, num plano só ([a suíte junto com o resto](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/updates.md#apps)):
+A versão da suíte para a `v0.22.0` exige o núcleo `>=0.22.0,<0.23.0`, e a anterior (`0.10.0`) exige `<0.22.0`. Por isso o núcleo e a suíte sobem juntos, num plano só ([a suíte junto com o resto](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/updates.md#apps)):
 
 1. Em `/platform/updates/`, escolha a `0.22.0` e use **Atualizar tudo para 0.22.0**. O passo do núcleo leva a suíte inteira na versão compatível.
 2. Não use **Atualizar só o necessário**: a suíte `0.10.0` não funciona com o núcleo `0.22`, e o passo fica bloqueado citando-a.
 
-O núcleo `0.22` traz as integrações externas das apps (HTTP de saída, segredos, webhooks de entrada, links públicos e e-mail). A suíte ainda não as usa; elas servem às apps do Medvita Business. Uma instância que vá instalar uma app que guarda segredos ou recebe webhooks precisa do keyring `APP_SECRET_ENCRYPTION_KEYS` do núcleo ([implantação do núcleo](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/deployment.md)). Não há mudança de dados nem migration nova nas apps da suíte.
+O núcleo `0.22` traz as integrações externas das apps (HTTP de saída, segredos, webhooks de entrada, links públicos e e-mail). A suíte ainda não as usa; elas servem às apps do Medvita Business. Uma instância que vá instalar uma app que guarda segredos ou recebe webhooks precisa do keyring `APP_SECRET_ENCRYPTION_KEYS` do núcleo ([implantação do núcleo](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/deployment.md)). Não há mudança de dados nem migration nova nas apps da suíte.
 
 ## 17. Ao atualizar para o núcleo `v0.24.0`
 
 A versão da suíte para a `v0.24.0` exige o núcleo `>=0.24.0,<0.25.0`, e a anterior (`0.11.0`) exige `<0.23.0`. A linha `0.23` do núcleo não tem versão da suíte: o agente vai direto até a `0.24.0` sobre a linhagem assinada do núcleo. Como na [seção 16](#16-ao-atualizar-para-o-núcleo-v0220), o núcleo e a suíte sobem juntos, num plano só: em `/platform/updates/`, escolha a `0.24.0` e use **Atualizar tudo para 0.24.0**. **Atualizar só o necessário** fica bloqueado citando a suíte `0.11.0`.
 
-O núcleo `0.23` trouxe os segredos de app da instância ([integrações externas das apps](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/extending.md#integrações-externas-das-apps)): uma app declara um segredo comum a todas as organizações, como o segredo de assinatura de um provedor, e o operador da plataforma o grava uma vez em **Plataforma › Aplicativos › app › Segredos da instância**. A suíte não declara nenhum; eles servem às apps do Medvita Business. O núcleo `0.24` grava registros com menos idas ao banco, lê as permissões de tabela uma vez por requisição e acorda o worker de jobs assim que um job é enfileirado: uma operação demorada disparada por uma tela começa sem esperar até um segundo. O worker de jobs passa a abrir uma segunda conexão com o banco, só para esse aviso; some uma conexão por nó na conta de `max_connections` ([alta disponibilidade do núcleo](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/high-availability.md)). Não há mudança de dados nem migration nova nas apps da suíte.
+O núcleo `0.23` trouxe os segredos de app da instância ([integrações externas das apps](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/extending.md#integrações-externas-das-apps)): uma app declara um segredo comum a todas as organizações, como o segredo de assinatura de um provedor, e o operador da plataforma o grava uma vez em **Plataforma › Aplicativos › app › Segredos da instância**. A suíte não declara nenhum; eles servem às apps do Medvita Business. O núcleo `0.24` grava registros com menos idas ao banco, lê as permissões de tabela uma vez por requisição e acorda o worker de jobs assim que um job é enfileirado: uma operação demorada disparada por uma tela começa sem esperar até um segundo. O worker de jobs passa a abrir uma segunda conexão com o banco, só para esse aviso; some uma conexão por nó na conta de `max_connections` ([alta disponibilidade do núcleo](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/high-availability.md)). Não há mudança de dados nem migration nova nas apps da suíte.
 
 ## 18. Ao atualizar para o núcleo `v0.27.0`
 
@@ -242,7 +242,7 @@ O núcleo traz migrations próprias (links públicos, imagens dos documentos e d
 
 A suíte 0.20.x exige Skeleton abaixo de 0.34.0. A nova faixa é `>=0.34.0,<0.35.0` (#411). Em `/platform/updates/`, selecione a versão 0.34.0 e atualize o núcleo e a suíte no mesmo plano.
 
-Antes de migrar, confira no banco da instância se `SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'pg_trgm'` retorna `public`. Se a extensão estiver ausente, siga o [procedimento do Skeleton](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/deployment.md) para instalá-la como operador. Reserve uma janela de manutenção e espaço para os índices GIN e o WAL. A criação dos índices pode bloquear escritas.
+Antes de migrar, confira no banco da instância se `SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'pg_trgm'` retorna `public`. Se a extensão estiver ausente, siga o [procedimento do Skeleton](https://github.com/alaorneto/skeleton/blob/v0.37.0/docs/deployment.md) para instalá-la como operador. Reserve uma janela de manutenção e espaço para os índices GIN e o WAL. A criação dos índices pode bloquear escritas.
 
 A atualização aplica as migrations do núcleo. As quatro apps mantêm a busca lexical existente e não exigem migrations novas.
 
@@ -257,3 +257,9 @@ O núcleo `0.35` traz o portal que as apps do Medvita Business usam: o documento
 A suíte 0.24.x exige Skeleton abaixo de 0.36.0. A nova faixa é `>=0.36.0,<0.37.0` (#435). Em `/platform/updates/`, selecione a versão 0.36.0 e atualize o núcleo e a suíte no mesmo plano.
 
 O núcleo `0.36` traz o certificado de cliente na chamada externa de uma app, que a NFS-e nacional do Medvita Business usa. A suíte aplica uma migration na Agenda médica (o bloqueio de sala e equipamento, #432); as outras apps não têm migrations novas.
+
+## 27. Ao atualizar para o núcleo `v0.37.0`
+
+A suíte 0.25.x exige Skeleton abaixo de 0.37.0. A nova faixa é `>=0.37.0,<0.38.0` (#441). Em `/platform/updates/`, selecione a versão 0.37.0 e atualize o núcleo e a suíte no mesmo plano.
+
+O núcleo `0.37` traz o link público que aceita envio de formulário, que a Recepção do Medvita Business usa no totem e no link de chegada. A suíte não tem migrations novas: a chegada informada pelo paciente (#437) e a marcação pelo sistema para o paciente (#439) só acrescentam serviços.
