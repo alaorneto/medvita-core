@@ -232,6 +232,14 @@ Register that the patient arrived, with CAS, and tell the professional.
 - **Erros:** NotFound; Forbidden; InvalidInput para prioridade que não seja verdadeiro ou falso ou aviso desconhecido; Conflict("stale_revision", "invalid_transition", "not_today"; com ``acknowledged``, "arrived_elsewhere"), sem dar número.
 - **Efeitos:** grava a situação, a hora, o número de chegada e a prioridade, publica ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda (uma vez por consulta; a notificação leva o código, a hora e a situação, nunca o paciente nem a prioridade).
 
+#### `check_in_by_patient(*, actor, appointment_id=None, patient_id=None) -> AppointmentNotice | None`
+
+Register the arrival for the patient, who identified at a link or a kiosk (#437).
+
+- **Autorização:** só em ``system_context`` (``actor=None``): a chegada informada pelo paciente.
+- **Erros:** Forbidden com um ator; InvalidInput sem a consulta nem o paciente; NotFound para consulta inexistente ou de outra organização; Conflict("not_today") para consulta de outro dia; Conflict("invalid_transition") para consulta cancelada, em atendimento ou encerrada.
+- **Efeitos:** grava a situação, a hora e o número de chegada, publica ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda, como ``check_in``.
+
 #### `claim_schedule_calendars(*, actor) -> int`
 
 Mark in the core, as managed by this app, the calendars of the schedules that are not yet.
@@ -1439,3 +1447,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.23.0 | Portal (#415, #416, #417): `portal_appointments` e `PortalAppointment` (`allow_external`); o provedor do relógio da clínica lê no portal o fuso do consultório padrão; `payment_kind` no fim de `AppointmentNotice`, com padrão |
 | 0.24.0 | Portal (#422, #423): `booked_online` e `billing_code` no fim de `AppointmentNotice`; `portal_appointments` pede o escopo `appointments` do portal, e `public_schedules`, `public_slots` e `book_external`, o escopo `act` |
 | 0.25.0 | Equipamentos (#432, #433): `block_room`, `release_room_block`, `room_blocks`, `set_room_active` e `RoomBlockInfo`; a reserva e a remarcação recusam a sala ou o equipamento bloqueado com `room_unavailable`; `professional_id` no fim de `AppointmentNotice`, com padrão |
+| 0.26.0 | Chegada pelo paciente (#437): `check_in_by_patient`, só em `system_context`, pela consulta ou pelo paciente (a consulta do dia que ainda não terminou), com o número, o evento e o aviso de `check_in`; a consulta que já chegou volta sem mudança e, sem consulta no dia, `None` |
