@@ -95,6 +95,10 @@ MEMBER_TABLES = (ARCHIVE_TABLE,)
 CLINICAL_PROFILES = ("med_patients.health_professional", "med_patients.physician")
 
 __all__ = [
+    "SectionLine",
+    "SectionReading",
+    "record_kind_label",
+    "section_reading",
     "AccessLogEntry",
     "ConsumptionNotice",
     "RecordsReading",
@@ -310,6 +314,51 @@ def section_info(row: EncounterSection) -> SectionInfo:
     return SectionInfo(
         row.pk, row.section_type, row.type_version, row.position, canonical_bytes(row.data).decode(), row.text
     )
+
+
+@dataclass(frozen=True, slots=True)
+class SectionLine:
+    """One filled field of a section as a person reads it: its label and its value in text, with the unit."""
+
+    label: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class SectionReading:
+    """A section as the page of the encounter shows it: its label, the filled fields in order and the free text."""
+
+    label: str
+    lines: tuple[SectionLine, ...]
+    text: str
+
+
+def section_reading(section: SectionInfo) -> SectionReading:
+    """The labels and values of a section the caller already read, as the encounter's page shows them (#457).
+
+    For an app that shows, exports or summarizes the encounter it read through ``RecordsService``:
+    the fields of the version the section was saved with, with the unit, the chosen option, the
+    ICD-10 codes, yes or no and the date as dd/mm/yyyy; an empty field is left out. A type that is
+    not registered any more reads with its own code and field names. It only formats what it
+    gets: no query, no authorization and nothing in the trail.
+    """
+    from .reading import section_lines
+
+    label, lines = section_lines(section)
+    return SectionReading(label, tuple(SectionLine(name, value) for name, value in lines), section.text or "")
+
+
+def record_kind_label(kind: str) -> str:
+    """The label of a kind of encounter or of document (``EncounterHeader.kind``, ``DocumentHeader.kind``; #457).
+
+    A kind that is not registered any more reads as its own code.
+    """
+    from .extension import DOCUMENT_KINDS
+
+    if kind in Encounter.Kind.values:
+        return str(Encounter.Kind(kind).label)
+    found = DOCUMENT_KINDS.get(kind)
+    return str(found.label) if found is not None else str(kind)
 
 
 @dataclass(frozen=True, slots=True)

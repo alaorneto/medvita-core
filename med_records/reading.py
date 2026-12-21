@@ -7,6 +7,7 @@ registered is marked empty, so the page and the PDF leave it out.
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 
 from django.utils.translation import gettext
@@ -70,6 +71,26 @@ def section_rows(section: Any) -> list[dict[str, Any]]:
         # A date stays in ISO: the template shows it with |moment.
         rows.append({"label": field.label, "value": value, "kind": field.kind, "span": span})
     return packed(rows) + [{**row, "span": 12} for row in derived_rows(section.section_type, data)]
+
+
+def section_lines(section: Any) -> tuple[str, list[tuple[str, str]]]:
+    """The section's label and its rows in plain text, for the apps that read it (#457)."""
+    kind = SECTION_TYPES.get(section.section_type, section.type_version)
+    if kind is None:
+        data = json.loads(section.data_json or "{}")
+        rows = data.items() if isinstance(data, dict) else ()
+        return section.section_type, [
+            (name, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+            for name, value in rows
+            if value not in (None, "", [], {})
+        ]
+    lines = []
+    for row in section_rows(section):
+        value = str(row["value"])
+        if row.get("kind") == "date":
+            value = date.fromisoformat(value).strftime("%d/%m/%Y")
+        lines.append((str(row["label"]), value.replace("\u00a0", " ")))
+    return str(kind.label), lines
 
 
 def packed(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
