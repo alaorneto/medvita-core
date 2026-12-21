@@ -2,6 +2,24 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.25.0](https://github.com/alaorneto/medvita-core/compare/v0.24.0...v0.25.0) — 2026-12-21
+
+### ⚠ Mudanças incompatíveis
+
+- **scheduling:** block equipment from the schedule and move to Skeleton v0.36.0 (PR [#436](https://github.com/alaorneto/medvita-core/pull/436)) — `!` em 2f6f333: move to Skeleton v0.36.0; BREAKING CHANGE em 2f6f333: Upgrade Skeleton to 0.36.x together with the suite.; label `breaking-change`; A faixa do Skeleton passa a >=0.36.0,<0.37.0: instalar a suíte exige o núcleo 0.36. A API ganha o bloqueio de sala e equipamento e o aviso do item consumido, só com acréscimos.
+
+### Funcionalidades
+
+- Bloquear uma sala ou equipamento da agenda num período ([#432](https://github.com/alaorneto/medvita-core/issues/432)) — PR [#436](https://github.com/alaorneto/medvita-core/pull/436)
+
+### Melhorias
+
+- Dizer ao consumidor dos itens consumidos o atendimento e o profissional ([#433](https://github.com/alaorneto/medvita-core/issues/433)) — PR [#436](https://github.com/alaorneto/medvita-core/pull/436)
+
+### Manutenção
+
+- Mudar para o Skeleton v0.36.0 ([#435](https://github.com/alaorneto/medvita-core/issues/435)) — PR [#436](https://github.com/alaorneto/medvita-core/pull/436)
+
 ## [0.24.0](https://github.com/alaorneto/medvita-core/compare/v0.23.0...v0.24.0) — 2026-12-21
 
 ### ⚠ Mudanças incompatíveis
