@@ -3,7 +3,7 @@
 import pytest
 from django.db import transaction
 
-from skeleton.service_api import Conflict, InvalidInput, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.testing.events import capture_events
 
 from ..extension import isolated_registries
@@ -143,3 +143,38 @@ def test_the_editor_shows_the_section_only_with_a_provider(ready, draft):
         page = client.get(address).content.decode()
     assert "Gaze estéril" in page  # What was recorded stays listed, without the form to add more.
     assert 'value="consumption_add"' not in page
+
+
+def test_the_consumer_reads_where_by_whom_and_when_from_the_system(ready):
+    """#433: the notice of an item consumed says the encounter, the appointment and its professional; never the patient."""
+    from applications.med_patients.service_api import PatientService
+
+    from .helpers import book_arrived, register_doctor
+
+    chart = open_chart(ready, new_patient(ready))
+    with ready.as_user(ready.a.reception) as actor:
+        patient = PatientService().summary(actor=actor, patient_id=chart.patient_id)
+    professional = register_doctor(ready)
+    appointment = book_arrived(ready, patient, professional)
+    with ready.as_user(ready.a.doctor) as actor:
+        draft = RecordsService().start_encounter(
+            actor=actor, chart_id=chart.sysid, appointment_id=appointment.sysid, idempotency_key="attend"
+        )
+    info = _add(ready, draft, "vac-01", 1, "L9")
+    loose = _add(ready, start(ready, chart, key="loose"), "gauze", "0.5")
+    service = RecordsService()
+    with ready.as_system() as system:
+        notice = service.consumption_notice(actor=system, consumption_id=info.consumption[0].sysid)
+        alone = service.consumption_notice(actor=system, consumption_id=loose.consumption[0].sysid)
+    assert (notice.encounter_id, notice.appointment_id, notice.professional_id) == (
+        info.header.sysid,
+        appointment.sysid,
+        professional.sysid,
+    )
+    assert (notice.author_id, notice.item_ref, notice.quantity, notice.lot) == (ready.a.doctor.pk, "vac-01", "1", "L9")
+    assert "antirrábica" not in repr(notice) and str(chart.patient_id) not in repr(notice)
+    assert (alone.appointment_id, alone.professional_id, alone.quantity) == (None, None, "0.5")
+    with pytest.raises(Forbidden), ready.as_user(ready.a.doctor) as actor:
+        service.consumption_notice(actor=actor, consumption_id=info.consumption[0].sysid)
+    with pytest.raises(NotFound), ready.as_system(ready.org_b) as system:
+        service.consumption_notice(actor=system, consumption_id=info.consumption[0].sysid)

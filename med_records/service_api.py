@@ -95,6 +95,7 @@ CLINICAL_PROFILES = ("med_patients.health_professional", "med_patients.physician
 
 __all__ = [
     "AccessLogEntry",
+    "ConsumptionNotice",
     "RecordsReading",
     "TemplateSectionInput",
     "TemplateInfo",
@@ -378,6 +379,27 @@ def consumption_info(row: EncounterConsumption) -> ConsumptionInfo:
     return ConsumptionInfo(
         row.pk, row.provider, row.item_ref, row.item_label, row.unit, _quantity_text(row.quantity), row.lot
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ConsumptionNotice:
+    """What the consumer of ``items_consumed`` of an app needs of the item (#433): where, by whom and when.
+
+    The encounter, its appointment, the professional of the appointment (``None`` without one), the
+    author and the time, with the provider's reference and the quantity. Never the patient nor the
+    item's label, which may say why the patient came.
+    """
+
+    consumption_id: UUID
+    encounter_id: UUID
+    appointment_id: UUID | None
+    professional_id: UUID | None
+    author_id: UUID
+    occurred_at: datetime
+    provider: str
+    item_ref: str
+    quantity: str
+    lot: str
 
 
 def _quantity_text(value: Decimal) -> str:
@@ -4135,6 +4157,48 @@ class RecordsService(ServiceAPI):
         ).save()
         _touch(encounter)
         return _encounter_info(actor, encounter)
+
+    @service_method(read_only=True, since="0.25.0", allow_system=True)
+    def consumption_notice(self, *, actor: Any, consumption_id: UUID) -> ConsumptionNotice:
+        """For the consumer of ``items_consumed`` of an app (#433): the encounter, the professional and the time.
+
+        The equipment app counts the use of a device by who saw the patient, say. The professional
+        is the one of the encounter's appointment, read from the scheduling app in the system.
+        Autorização: só em ``system_context`` (``actor=None``), com o item na organização do contexto.
+        Erros: Forbidden com um ator; NotFound para item inexistente ou de outra organização.
+        Efeitos: nenhum.
+        """
+        if actor is not None:
+            raise Forbidden(gettext("Operação só para tarefas do sistema."))
+        row = (
+            EncounterConsumption.objects.select_related("encounter")
+            .filter(pk=as_uuid(consumption_id, field="consumption_id"))
+            .first()
+        )
+        if row is None:
+            raise NotFound()
+        encounter = row.encounter
+        professional = None
+        if encounter.appointment_id is not None:
+            from applications.med_scheduling.service_api import SchedulingService
+
+            try:
+                notice = SchedulingService().appointment_notice(actor=None, appointment_id=encounter.appointment_id)
+            except NotFound:
+                notice = None
+            professional = notice.professional_id if notice is not None else None
+        return ConsumptionNotice(
+            row.pk,
+            encounter.pk,
+            encounter.appointment_id,
+            professional,
+            encounter.author_id,
+            as_utc(encounter.occurred_at),
+            row.provider,
+            row.item_ref,
+            _quantity_text(row.quantity),
+            row.lot,
+        )
 
     @service_method(read_only=False, since="0.2.0")
     def remove_consumption(

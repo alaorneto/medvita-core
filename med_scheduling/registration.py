@@ -18,7 +18,7 @@ def register_practice_tables() -> None:
     from skeleton.system.record_operations import RecordOperations, register_record_operations
     from skeleton.system.registry import TableSpec, register
 
-    from .models import AppointmentType, Practice, Professional, Room
+    from .models import AppointmentType, Practice, Professional, Room, RoomBlock
 
     register(
         TableSpec(
@@ -83,6 +83,19 @@ def register_practice_tables() -> None:
             sensitive_fields=(),
             expose_api=False,
             access_parent="practice",
+        )
+    )
+    register(
+        TableSpec(
+            model=RoomBlock,
+            description=_("Bloqueios de salas e equipamentos: manutenção e calibração."),
+            label=_("Bloqueios de salas"),
+            scope="organization",
+            read_fields=("room", "starts_at", "ends_at", "reason", "note", "origin_app", "origin_key"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="room",
         )
     )
     register(

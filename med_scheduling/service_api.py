@@ -46,6 +46,7 @@ from .models import (
     Professional,
     ReturnRequest,
     Room,
+    RoomBlock,
     Schedule,
     ScheduleAppointmentType,
     ScheduleBlock,
@@ -93,6 +94,7 @@ __all__ = [
     "ProfessionalInfo",
     "QueueEntry",
     "QueueSession",
+    "RoomBlockInfo",
     "RoomInfo",
     "ScheduleAccess",
     "ScheduleAvailabilityInfo",
@@ -225,6 +227,37 @@ class RoomInfo:
 
 def room_info(row: Room) -> RoomInfo:
     return RoomInfo(row.pk, row.practice_id, row.name, row.kind, row.is_active, row.revision)
+
+
+@dataclass(frozen=True, slots=True)
+class RoomBlockInfo:
+    """A block of a room or a piece of equipment (#432); ``ends_at`` is ``None`` while it is open."""
+
+    sysid: UUID
+    room_id: UUID
+    starts_at: datetime
+    ends_at: datetime | None
+    reason: str
+    note: str
+    origin_app: str
+    origin_key: str
+    revision: int
+
+
+def room_block_info(row: RoomBlock) -> RoomBlockInfo:
+    from skeleton.service_api import as_utc
+
+    return RoomBlockInfo(
+        row.pk,
+        row.room_id,
+        as_utc(row.starts_at),
+        as_utc(row.ends_at) if row.ends_at is not None else None,
+        row.reason,
+        row.note,
+        row.origin_app,
+        row.origin_key,
+        row.revision,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -912,6 +945,8 @@ class AppointmentNotice:
     # Booked by the person in the portal (``book_external``), and the billing code of its kind (#422).
     booked_online: bool = False
     billing_code: str = ""
+    # The professional of the appointment's schedule (#433), for the apps that share by who saw the patient.
+    professional_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1032,6 +1067,41 @@ def _new_child(actor: Any, model: type, practice: Practice, idempotency_key: str
     row = model(organization_id=practice.organization_id, practice=practice)
     if idempotency_key is not None:
         row.sysid = common.deterministic_id(kind, actor, common.key(idempotency_key))
+    return row
+
+
+def _room_blocked(room: Room, start: datetime, end: datetime) -> bool:
+    """Whether a block of the room, open or closed, overlaps the interval (#432)."""
+    from django.db.models import Q
+
+    return (
+        RoomBlock.objects.filter(room=room, starts_at__lt=end)
+        .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=start))
+        .exists()
+    )
+
+
+def _calling_app() -> str:
+    """The Django app whose code called this service, from the call stack; never from an argument (#432)."""
+    import sys
+
+    from django.apps import apps
+
+    frame = sys._getframe(1)
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        if not module.startswith(("skeleton.service_api", "functools", "contextlib")) and module != __name__:
+            config = apps.get_containing_app_config(module)
+            return config.label if config is not None else ""
+        frame = frame.f_back
+    return ""
+
+
+def _system_room(room_id: object, *, lock: bool = False) -> Room:
+    rows = Room.objects.filter(pk=as_uuid(room_id, field="room_id"))
+    row = (rows.select_for_update() if lock else rows).first()
+    if row is None:
+        raise NotFound()
     return row
 
 
@@ -1861,6 +1931,8 @@ def _check_interval(
             busy_room = busy_room.exclude(pk=ignore)
         if busy_room.exists():
             raise Conflict("room_unavailable", gettext("A sala já está ocupada neste horário."))
+        if _room_blocked(room, starts_at, ends_at):
+            raise Conflict("room_unavailable", gettext("A sala ou o equipamento está bloqueado neste horário."))
 
 
 def _type_not_taken(mode: str) -> Conflict:
@@ -1929,6 +2001,8 @@ def _check_session(
         ).exclude(schedule=schedule)
         if busy_room.exists():
             raise Conflict("room_unavailable", gettext("A sala já está ocupada neste horário."))
+        if _room_blocked(room, period.starts_at, period.ends_at):
+            raise Conflict("room_unavailable", gettext("A sala ou o equipamento está bloqueado neste horário."))
 
 
 def _locked(actor: Any, appointment_id: object, expected_revision: object) -> tuple[Schedule, Appointment]:
@@ -2739,6 +2813,7 @@ def _notice(row: Appointment) -> AppointmentNotice:
         str(row.payment_kind),
         row.booked_online,
         row.billing_code,
+        row.professional_id,
     )
 
 
@@ -4012,6 +4087,143 @@ class SchedulingService(ServiceAPI):
         calendar_bridge.remove_event(actor, source_key=f"block:{row.pk}")
 
     # ------------------------------------------------------------------ free slots
+
+    # ------------------------------------------------------------------ blocks of rooms and equipment
+
+    @service_method(read_only=True, since="0.25.0")
+    def room_blocks(self, *, actor: Any, room_id: UUID, open_only: bool = False) -> tuple[RoomBlockInfo, ...]:
+        """The blocks of a room or a piece of equipment, the newest first (#432).
+
+        Autorização: leitura do consultório.
+        Erros: NotFound para sala inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        room = common.row(actor, Room, room_id, field="room_id", write=False)
+        rows = common.readable(actor, RoomBlock).filter(room=room)
+        if open_only:
+            rows = rows.filter(ends_at__isnull=True)
+        return tuple(room_block_info(row) for row in rows.order_by("-starts_at", "-sysid")[:200])
+
+    @service_method(read_only=False, since="0.25.0", allow_system=True)
+    def block_room(
+        self,
+        *,
+        actor: Any,
+        room_id: UUID,
+        starts_at: datetime,
+        ends_at: datetime | None = None,
+        reason: str = "other",
+        note: str = "",
+        origin_key: str = "",
+        idempotency_key: str | None = None,
+    ) -> RoomBlockInfo:
+        """Block a room or a piece of equipment from ``starts_at``, until ``ends_at`` or its release (#432).
+
+        A booking or a move with the room over the block is refused (``room_unavailable``); what was
+        booked before stays. From the system (``actor=None``) an app blocks by its origin: the app,
+        read from the call stack, and ``origin_key`` (the ``sysid`` of its record); the same origin
+        returns the same block.
+        Autorização: alteração no consultório; ou só o sistema, com ``origin_key``.
+        Erros: NotFound; Forbidden; InvalidInput para período sem fuso ou invertido, motivo desconhecido,
+        observação acima de 200 caracteres ou origem ausente no sistema.
+        Efeitos: grava o bloqueio.
+        """
+        starts_at = _aware(starts_at, "starts_at")
+        if ends_at is not None:
+            ends_at = _aware(ends_at, "ends_at")
+            if ends_at <= starts_at:
+                raise InvalidInput({"ends_at": [gettext("O fim precisa ser depois do início.")]})
+        if reason not in RoomBlock.Reason.values:
+            raise InvalidInput({"reason": [gettext("Motivo desconhecido.")]})
+        if not isinstance(note, str) or len(note) > 200:
+            raise InvalidInput({"note": [gettext("Texto longo demais.")]})
+        if not isinstance(origin_key, str) or len(origin_key) > 100:
+            raise InvalidInput({"origin_key": [gettext("Use até 100 caracteres.")]})
+        values = {"starts_at": starts_at, "ends_at": ends_at, "reason": reason, "note": note.strip()}
+        if actor is None:
+            origin = _calling_app()
+            if not origin or not origin_key:
+                raise InvalidInput({"origin_key": [gettext("Informe a origem do bloqueio.")]})
+            room = _system_room(room_id, lock=True)
+            existing = RoomBlock.objects.filter(origin_app=origin, origin_key=origin_key).first()
+            if existing is not None:
+                return room_block_info(existing)
+            row = RoomBlock(
+                organization_id=room.organization_id, room=room, origin_app=origin, origin_key=origin_key, **values
+            )
+            row.save()
+            return room_block_info(row)
+        from skeleton.access.policies import require_parent_action
+
+        _practice(actor, write=True)
+        room = common.row(actor, Room, room_id, field="room_id", write=True, lock=True)
+        require_parent_action(RoomBlock, room, user=actor, action="create")
+        row = RoomBlock(organization_id=room.organization_id, room=room, **values)
+        if idempotency_key is not None:
+            row.sysid = common.deterministic_id("room-block", actor, common.key(idempotency_key))
+            existing = RoomBlock.objects.filter(pk=row.sysid).first()
+            if existing is not None:
+                return room_block_info(existing)
+        row.save()
+        return room_block_info(row)
+
+    @service_method(read_only=False, since="0.25.0", allow_system=True)
+    def release_room_block(self, *, actor: Any, block_id: UUID, ends_at: datetime | None = None) -> RoomBlockInfo:
+        """End a block of a room now, or at ``ends_at`` (#432); a block already ended earlier stays as it is.
+
+        A block that has not started yet ends one second after its start: nothing is deleted. From
+        the system, only the app that made the block releases it.
+        Autorização: alteração no consultório; ou só o sistema, a app de origem do bloqueio.
+        Erros: NotFound; Forbidden; InvalidInput para hora sem fuso.
+        Efeitos: grava o fim do bloqueio.
+        """
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        moment = _aware(ends_at, "ends_at") if ends_at is not None else timezone.now()
+        if actor is None:
+            row = RoomBlock.objects.select_for_update().filter(pk=as_uuid(block_id, field="block_id")).first()
+            if row is None:
+                raise NotFound()
+            if not row.origin_app or row.origin_app != _calling_app():
+                raise Forbidden()
+        else:
+            _practice(actor, write=True)
+            row = common.row(actor, RoomBlock, block_id, field="block_id", write=True, lock=True)
+        if row.ends_at is not None and row.ends_at <= moment:
+            return room_block_info(row)
+        common.apply_changes(row, {"ends_at": max(moment, row.starts_at + timedelta(seconds=1))})
+        return room_block_info(row)
+
+    @service_method(read_only=False, since="0.25.0", allow_system=True)
+    def set_room_active(self, *, actor: Any, room_id: UUID, active: bool) -> RoomInfo:
+        """Turn a room or a piece of equipment on or off (#432), as ``update_room`` does with ``is_active``.
+
+        For the app that owns the equipment (inactive or retired there), from the system. A room
+        off leaves the choices of new schedules and bookings; what was booked keeps it. Turned on,
+        it never takes the name of another active room.
+        Autorização: alteração no consultório; ou o sistema.
+        Erros: NotFound; Forbidden; InvalidInput para nome de outra sala ativa ao ligar.
+        Efeitos: grava ``is_active`` quando muda.
+        """
+        from .services import room_key
+
+        if type(active) is not bool:
+            raise InvalidInput({"active": [gettext("Informe se a sala fica ativa.")]})
+        if actor is None:
+            row = _system_room(room_id, lock=True)
+            others = Room.objects.filter(practice_id=row.practice_id, is_active=True).exclude(pk=row.pk)
+            if active and any(room_key(name) == room_key(row.name) for name in others.values_list("name", flat=True)):
+                raise InvalidInput({"name": [gettext("Já existe uma sala ou equipamento ativo com este nome.")]})
+        else:
+            practice = _practice(actor, write=True, lock=True)
+            row = common.row(actor, Room, room_id, field="room_id", write=True, lock=True)
+            if active:
+                _refuse_room_twice(actor, practice, row.name, keep=row.pk)
+        if row.is_active != active:
+            common.apply_changes(row, {"is_active": active})
+        return room_info(row)
 
     @service_method(read_only=True, since="0.1.0")
     def available_slots(
