@@ -152,6 +152,14 @@ Book an appointment; a fit-in skips the grid and the overlap check, never a bloc
 - **Erros:** NotFound (agenda, paciente, tipo ou sala ilegível); Forbidden se só lê a agenda; InvalidInput (horário sem fuso, duração fora de 5 a 480, modo, forma de pagamento, modalidade, observação longa, sala exigida pelo tipo, aviso desconhecido, convênio que não é do paciente ou não vale no dia, pedido de retorno de outro paciente); Conflict("type_not_allowed", "slot_unavailable", "mode_mismatch" para hora num período de ordem de chegada ou o contrário, "session_full", "room_unavailable", "patient_inactive", "processing_restricted", "invalid_transition" para pedido de retorno que já saiu da fila; com ``acknowledged``, "past_time" e "fit_in_overlap").
 - **Efeitos:** código da sequência sem lacunas, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked`` publicados; a mesma chave devolve a já marcada.
 
+#### `book_by_patient(*, actor, schedule_id, appointment_type_id, patient_id, starts_at, idempotency_key) -> AppointmentInfo`
+
+Book the slot a patient chose from a conversation with the clinic (#439), as in ``book_external``.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), pela publicação da agenda e do tipo.
+- **Erros:** Forbidden com um ator; NotFound para agenda ou tipo não publicado ou chave de outro paciente; InvalidInput para horário sem fuso ou chave inválida; Conflict("slot_unavailable"), Conflict("rate_limited"), Conflict("patient_inactive") para paciente inativo, restrito, anonimizado ou de outra organização.
+- **Efeitos:** código da sequência, consulta gravada, evento no calendário e ``med_scheduling.appointment_booked``.
+
 #### `book_external(*, actor, schedule_id, appointment_type_id, patient_id, starts_at, idempotency_key) -> AppointmentInfo`
 
 Book, from the portal, a free slot of a published kind for a patient the person acts for.
@@ -376,6 +384,14 @@ The active professional record linked to the actor, or ``None``.
 - **Erros:** nenhum além do contrato; sem consultório legível, ``None``.
 - **Efeitos:** nenhum.
 
+#### `patient_appointments(*, actor, patient_id) -> tuple[AppointmentInfo, ...]`
+
+The future live appointments of a patient (#439), earliest first, at most 20.
+
+- **Autorização:** só em ``system_context`` (``actor=None``).
+- **Erros:** Forbidden com um ator; InvalidInput para identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `patients_day(*, actor, patient_ids, on=None) -> tuple[PatientDayInfo, ...]`
 
 Most relevant scheduling situation on ``on`` (default: clinic's today) for up to 20 patients (#393).
@@ -428,16 +444,16 @@ Professionals of the practice, by name.
 
 The schedules published for online booking, each with the kinds offered on it.
 
-- **Autorização:** só no portal, para a pessoa externa com um paciente ligado pela app do portal.
-- **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo.
+- **Autorização:** no portal, para a pessoa externa com um paciente ligado pela app do portal; ou em ``system_context`` (``actor=None``).
+- **Erros:** Forbidden fora do portal com um ator; NotFound sem acesso externo ativo.
 - **Efeitos:** nenhum.
 
 #### `public_slots(*, actor, schedule_id, appointment_type_id, start_date, end_date) -> tuple[Slot, ...]`
 
 Free booked-time slots of a published kind on a published schedule (at most 62 days).
 
-- **Autorização:** só no portal, para a pessoa externa com um paciente ligado pela app do portal.
-- **Erros:** Forbidden fora do portal; NotFound para agenda ou tipo não publicado; InvalidInput para intervalo invertido ou acima de 62 dias.
+- **Autorização:** no portal, para a pessoa externa com um paciente ligado pela app do portal; ou em ``system_context`` (``actor=None``).
+- **Erros:** Forbidden fora do portal com um ator; NotFound para agenda ou tipo não publicado; InvalidInput para intervalo invertido ou acima de 62 dias.
 - **Efeitos:** nenhum.
 
 #### `queue(*, actor, schedule_id, date) -> tuple[QueueSession, ...]`
@@ -487,6 +503,14 @@ Move an appointment to another time (same duration), with CAS; to another schedu
 - **Autorização:** alteração na agenda atual (e na nova, quando outra).
 - **Erros:** NotFound; Forbidden; InvalidInput; Conflict("stale_revision", "invalid_transition", "slot_unavailable", "mode_mismatch", "session_full", "room_unavailable"; "type_not_allowed" quando a agenda de destino não atende o tipo, ou não naquele modo ou período).
 - **Efeitos:** atualiza (ou cancela e cria) a consulta e os eventos do calendário (o da consulta ou o da sessão de onde sai e o da sessão aonde chega) e publica ``appointment_rescheduled`` (ou ``appointment_cancelled`` e ``appointment_booked``).
+
+#### `reschedule_by_patient(*, actor, appointment_id, patient_id, starts_at, expected_starts_at) -> AppointmentInfo`
+
+Move the patient's appointment to a slot they chose from a conversation (#439), in the same schedule.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), pela publicação da agenda e do tipo.
+- **Erros:** Forbidden com um ator; NotFound para consulta de outro paciente ou de outra organização, agenda ou tipo não publicado; InvalidInput para horário sem fuso; Conflict("stale") para consulta já mudada, Conflict("invalid_transition") para consulta que não está agendada nem confirmada ou já começou, Conflict("slot_unavailable").
+- **Efeitos:** atualiza a consulta e o evento do calendário e publica ``med_scheduling.appointment_rescheduled``.
 
 #### `return_notice(*, actor, request_id) -> ReturnNotice`
 

@@ -1578,6 +1578,78 @@ def _public_free(
     return [(begin, finish) for begin, finish, _kinds in found if begin >= earliest and finish <= latest]
 
 
+def _book_online(
+    actor: Any, sysid: UUID, patient_id: UUID, schedule_id: object, type_id: object, starts_at: datetime
+) -> Appointment:
+    """Book a published slot for a patient online (the portal or a conversation, #439), with the limits."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from django.utils import timezone as dj_timezone
+
+    from skeleton.service_api.sequences import SequenceService
+
+    from .registration import APPOINTMENT_SEQUENCE
+
+    schedule = _published_schedule(schedule_id, lock=True)
+    kind, duration = _published_kind(actor, schedule, type_id)
+    now = dj_timezone.now()
+    online = Appointment.objects.filter(booked_online=True)
+    if (
+        online.filter(patient_id=patient_id, created_at__gte=now - timedelta(days=1)).count()
+        >= PORTAL_BOOKINGS_PER_PATIENT_DAY
+        or online.filter(schedule=schedule, created_at__gte=now - timedelta(hours=1)).count()
+        >= PORTAL_BOOKINGS_PER_SCHEDULE_HOUR
+    ):
+        raise Conflict("rate_limited", gettext("Muitas marcações em pouco tempo. Tente mais tarde."))
+    day = starts_at.astimezone(ZoneInfo(schedule.practice.timezone)).date()
+    ends_at = starts_at + timedelta(minutes=duration)
+    if (starts_at, ends_at) not in _public_free(actor, schedule, kind, duration, day, day):
+        raise Conflict("slot_unavailable", gettext("Este horário não está mais livre."))
+    number = SequenceService().next_number(actor=actor, key=APPOINTMENT_SEQUENCE)
+    row = Appointment(
+        sysid=sysid,
+        organization_id=schedule.organization_id,
+        schedule=schedule,
+        code=number.formatted,
+        patient_id=patient_id,
+        appointment_type=kind,
+        professional_id=schedule.professional_id,
+        room_id=schedule.room_id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        billing_code=kind.billing_code,
+        payment_kind=str(kind.payment_kind),
+        modality=str(kind.modality),
+        mode=Mode.BOOKED,
+        duration_minutes=duration,
+        booked_online=True,
+    )
+    row.save()
+    _project(actor, row, schedule)
+    _publish(actor, "booked", row)
+    return row
+
+
+def _portal_appointment(row: Appointment) -> PortalAppointment:
+    professional = row.schedule.professional
+    kind = row.appointment_type
+    return PortalAppointment(
+        row.pk,
+        row.code,
+        row.patient_id,
+        row.schedule_id,
+        row.schedule.name,
+        professional.display_name if professional else "",
+        "" if kind is None or kind.discreet else kind.name,
+        str(row.modality),
+        row.starts_at,
+        row.ends_at,
+        str(row.status),
+        row.booked_online,
+    )
+
+
 def _payload(row: Appointment) -> tuple[tuple[str, str], ...]:
     return (
         ("code", row.code),
@@ -4440,18 +4512,20 @@ class SchedulingService(ServiceAPI):
 
     # ------------------------------------------------------------------ online booking (portal)
 
-    @service_method(read_only=True, since="0.2.0", allow_external=True)
+    @service_method(read_only=True, since="0.2.0", allow_external=True, allow_system=True)
     def public_schedules(self, *, actor: Any) -> tuple[PublicSchedule, ...]:
         """The schedules published for online booking, each with the kinds offered on it.
 
-        Only in the portal. A schedule without any published kind it takes is left out.
-        Autorização: só no portal, para a pessoa externa com um paciente ligado pela app do portal.
-        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        In the portal, and in ``system_context`` for the app that books for a patient who wrote to
+        the clinic (#439). A schedule without any published kind it takes is left out.
+        Autorização: no portal, para a pessoa externa com um paciente ligado pela app do portal; ou
+        em ``system_context`` (``actor=None``).
+        Erros: Forbidden fora do portal com um ator; NotFound sem acesso externo ativo.
         Efeitos: nenhum.
         """
         from applications.med_patients.service_api import PatientService
 
-        if not PatientService().portal_patients(actor=actor, scope="act"):
+        if actor is not None and not PatientService().portal_patients(actor=actor, scope="act"):
             return ()
         result = []
         for schedule in Schedule.objects.filter(online_booking=True, is_active=True).order_by("name", "sysid")[:100]:
@@ -4472,7 +4546,7 @@ class SchedulingService(ServiceAPI):
             )
         return tuple(result)
 
-    @service_method(read_only=True, since="0.2.0", allow_external=True)
+    @service_method(read_only=True, since="0.2.0", allow_external=True, allow_system=True)
     def public_slots(
         self, *, actor: Any, schedule_id: UUID, appointment_type_id: UUID, start_date: date, end_date: date
     ) -> tuple[Slot, ...]:
@@ -4481,9 +4555,12 @@ class SchedulingService(ServiceAPI):
         Only from the schedule's minimum notice to its online horizon (never beyond the booking
         horizon). A schedule or kind not published answers like a missing one. The professional's
         own calendar is not consulted in the portal: the schedule's blocks and appointments are.
-        Autorização: só no portal, para a pessoa externa com um paciente ligado pela app do portal.
-        Erros: Forbidden fora do portal; NotFound para agenda ou tipo não publicado; InvalidInput
-        para intervalo invertido ou acima de 62 dias.
+        The same slots in ``system_context`` (#439), for ``book_by_patient`` and
+        ``reschedule_by_patient``.
+        Autorização: no portal, para a pessoa externa com um paciente ligado pela app do portal; ou
+        em ``system_context`` (``actor=None``).
+        Erros: Forbidden fora do portal com um ator; NotFound para agenda ou tipo não publicado;
+        InvalidInput para intervalo invertido ou acima de 62 dias.
         Efeitos: nenhum.
         """
         from applications.med_patients.service_api import PatientService
@@ -4492,7 +4569,7 @@ class SchedulingService(ServiceAPI):
             raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
         if (end_date - start_date).days >= MAX_SLOT_DAYS:
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 62 dias por vez.")]})
-        if not PatientService().portal_patients(actor=actor, scope="act"):
+        if actor is not None and not PatientService().portal_patients(actor=actor, scope="act"):
             raise NotFound()
         schedule = _published_schedule(schedule_id)
         kind, duration = _published_kind(actor, schedule, appointment_type_id)
@@ -4527,15 +4604,6 @@ class SchedulingService(ServiceAPI):
         ``med_scheduling.appointment_booked`` com a pessoa externa como ator; a mesma chave devolve
         a mesma consulta.
         """
-        from datetime import timedelta
-        from zoneinfo import ZoneInfo
-
-        from django.utils import timezone as dj_timezone
-
-        from skeleton.service_api.sequences import SequenceService
-
-        from .registration import APPOINTMENT_SEQUENCE
-
         key = common.key(idempotency_key)
         starts_at = _aware(starts_at, "starts_at")
         patient = _portal_patient(actor, patient_id)
@@ -4549,43 +4617,126 @@ class SchedulingService(ServiceAPI):
             raise Conflict("patient_inactive", gettext("O paciente não está ativo."))
         if patient.processing_restricted:
             raise Conflict("processing_restricted", gettext("O tratamento dos dados deste paciente está restrito."))
-        schedule = _published_schedule(schedule_id, lock=True)
-        kind, duration = _published_kind(actor, schedule, appointment_type_id)
-        now = dj_timezone.now()
-        online = Appointment.objects.filter(booked_online=True)
-        if (
-            online.filter(patient_id=patient.sysid, created_at__gte=now - timedelta(days=1)).count()
-            >= PORTAL_BOOKINGS_PER_PATIENT_DAY
-            or online.filter(schedule=schedule, created_at__gte=now - timedelta(hours=1)).count()
-            >= PORTAL_BOOKINGS_PER_SCHEDULE_HOUR
-        ):
-            raise Conflict("rate_limited", gettext("Muitas marcações em pouco tempo. Tente mais tarde."))
+        return appointment_info(_book_online(actor, sysid, patient.sysid, schedule_id, appointment_type_id, starts_at))
+
+    @service_method(read_only=False, since="0.26.0", allow_system=True)
+    def book_by_patient(
+        self,
+        *,
+        actor: Any,
+        schedule_id: UUID,
+        appointment_type_id: UUID,
+        patient_id: UUID,
+        starts_at: datetime,
+        idempotency_key: str,
+    ) -> AppointmentInfo:
+        """Book the slot a patient chose from a conversation with the clinic (#439), as in ``book_external``.
+
+        For the app that identified the patient (by the phone that wrote, for example) and offered
+        the slots of ``public_slots``. The same schedule lock, the same limits and the same marks
+        as the portal's booking; the appointment is booked by the patient (``booked_via``
+        "patient_link"). The same key for the same patient returns the same appointment.
+        Autorização: só em ``system_context`` (``actor=None``), pela publicação da agenda e do tipo.
+        Erros: Forbidden com um ator; NotFound para agenda ou tipo não publicado ou chave de outro
+        paciente; InvalidInput para horário sem fuso ou chave inválida; Conflict("slot_unavailable"),
+        Conflict("rate_limited"), Conflict("patient_inactive") para paciente inativo, restrito,
+        anonimizado ou de outra organização.
+        Efeitos: código da sequência, consulta gravada, evento no calendário e
+        ``med_scheduling.appointment_booked``.
+        """
+        from applications.med_patients.service_api import PatientService
+
+        _system_only(actor)
+        key = common.key(idempotency_key)
+        starts_at = _aware(starts_at, "starts_at")
+        patient = as_uuid(patient_id, field="patient_id")
+        sysid = common.deterministic_id("patient-appointment", None, key)
+        existing = Appointment.objects.filter(pk=sysid).first()
+        if existing is not None:
+            if existing.patient_id != patient:
+                raise NotFound()
+            return appointment_info(existing)
+        if not PatientService().notice_candidates(actor=None, patient_ids=(patient,)):
+            raise Conflict("patient_inactive", gettext("O paciente não está ativo."))
+        row = _book_online(None, sysid, patient, schedule_id, appointment_type_id, starts_at)
+        row.booked_via = Appointment.Via.PATIENT_LINK
+        row.save(update_fields={"booked_via"})
+        return appointment_info(row)
+
+    @service_method(read_only=True, since="0.26.0", allow_system=True)
+    def patient_appointments(self, *, actor: Any, patient_id: UUID) -> tuple[AppointmentInfo, ...]:
+        """The future live appointments of a patient (#439), earliest first, at most 20.
+
+        For the app that talks with the patient and offers to move one: the schedule and the kind
+        of each are the ones ``public_schedules`` names, when published.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator; InvalidInput para identificador inválido.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone as dj_timezone
+
+        from .transitions import LIVE
+
+        _system_only(actor)
+        patient = as_uuid(patient_id, field="patient_id")
+        rows = Appointment.objects.filter(
+            patient_id=patient, status__in=LIVE, starts_at__gt=dj_timezone.now()
+        ).order_by("starts_at", "sysid")[:20]
+        return tuple(appointment_info(row) for row in rows)
+
+    @service_method(read_only=False, since="0.26.0", allow_system=True)
+    def reschedule_by_patient(
+        self, *, actor: Any, appointment_id: UUID, patient_id: UUID, starts_at: datetime, expected_starts_at: datetime
+    ) -> AppointmentInfo:
+        """Move the patient's appointment to a slot they chose from a conversation (#439), in the same schedule.
+
+        Only a future appointment, scheduled or confirmed, of that patient, on a schedule and of a
+        kind still published, to a slot ``public_slots`` offers; ``expected_starts_at`` is the
+        start the patient saw, and a moved appointment is refused. As ``reschedule`` in the same
+        schedule: the time left stays in a line of its own, the appointment goes back to
+        "agendada", and the same choice again returns it unchanged. The slot the appointment holds
+        counts as taken: a move that overlaps its own current time is not offered.
+        Autorização: só em ``system_context`` (``actor=None``), pela publicação da agenda e do tipo.
+        Erros: Forbidden com um ator; NotFound para consulta de outro paciente ou de outra
+        organização, agenda ou tipo não publicado; InvalidInput para horário sem fuso;
+        Conflict("stale") para consulta já mudada, Conflict("invalid_transition") para consulta que
+        não está agendada nem confirmada ou já começou, Conflict("slot_unavailable").
+        Efeitos: atualiza a consulta e o evento do calendário e publica
+        ``med_scheduling.appointment_rescheduled``.
+        """
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+
+        from django.utils import timezone as dj_timezone
+
+        from .transitions import CONFIRMED, SCHEDULED
+
+        _system_only(actor)
+        starts_at = _aware(starts_at, "starts_at")
+        expected = _aware(expected_starts_at, "expected_starts_at")
+        patient = as_uuid(patient_id, field="patient_id")
+        seen = Appointment.objects.filter(pk=as_uuid(appointment_id, field="appointment_id")).first()
+        if seen is None or seen.patient_id != patient:
+            raise NotFound()
+        schedule = _published_schedule(seen.schedule_id, lock=True)
+        row = Appointment.objects.select_for_update(of=("self",)).select_related("appointment_type").get(pk=seen.pk)
+        if row.starts_at == starts_at and row.status == SCHEDULED:
+            return appointment_info(row)
+        if row.starts_at != expected:
+            raise Conflict("stale", gettext("A consulta mudou desde a escolha."))
+        if row.status not in (SCHEDULED, CONFIRMED) or row.mode != Mode.BOOKED or row.starts_at <= dj_timezone.now():
+            raise Conflict("invalid_transition", gettext("Esta consulta não pode mais ser remarcada."))
+        kind, duration = _published_kind(None, schedule, row.appointment_type_id)
+        minutes = _planned(row)
         day = starts_at.astimezone(ZoneInfo(schedule.practice.timezone)).date()
-        ends_at = starts_at + timedelta(minutes=duration)
-        if (starts_at, ends_at) not in _public_free(actor, schedule, kind, duration, day, day):
+        ends_at = starts_at + timedelta(minutes=minutes)
+        if minutes != duration or (starts_at, ends_at) not in _public_free(None, schedule, kind, duration, day, day):
             raise Conflict("slot_unavailable", gettext("Este horário não está mais livre."))
-        number = SequenceService().next_number(actor=actor, key=APPOINTMENT_SEQUENCE)
-        row = Appointment(
-            sysid=sysid,
-            organization_id=schedule.organization_id,
-            schedule=schedule,
-            code=number.formatted,
-            patient_id=patient.sysid,
-            appointment_type=kind,
-            professional_id=schedule.professional_id,
-            room_id=schedule.room_id,
-            starts_at=starts_at,
-            ends_at=ends_at,
-            billing_code=kind.billing_code,
-            payment_kind=str(kind.payment_kind),
-            modality=str(kind.modality),
-            mode=Mode.BOOKED,
-            duration_minutes=duration,
-            booked_online=True,
-        )
-        row.save()
-        _project(actor, row, schedule)
-        _publish(actor, "booked", row)
+        before = (row.schedule_id, row.starts_at, row.ends_at, str(row.mode))
+        _record_move(row, *before, dj_timezone.now())
+        common.apply_changes(row, {"starts_at": starts_at, "ends_at": ends_at, "status": SCHEDULED})
+        _project(None, row, schedule)
+        _publish(None, "rescheduled", row)
         return appointment_info(row)
 
     @service_method(read_only=True, since="0.23.0", allow_external=True)
@@ -4613,27 +4764,7 @@ class SchedulingService(ServiceAPI):
             .select_related("schedule", "schedule__professional", "appointment_type")
             .order_by("starts_at", "sysid")[:PORTAL_APPOINTMENTS]
         )
-        result = []
-        for row in rows:
-            professional = row.schedule.professional
-            kind = row.appointment_type
-            result.append(
-                PortalAppointment(
-                    row.pk,
-                    row.code,
-                    row.patient_id,
-                    row.schedule_id,
-                    row.schedule.name,
-                    professional.display_name if professional else "",
-                    "" if kind is None or kind.discreet else kind.name,
-                    str(row.modality),
-                    row.starts_at,
-                    row.ends_at,
-                    str(row.status),
-                    row.booked_online,
-                )
-            )
-        return tuple(result)
+        return tuple(_portal_appointment(row) for row in rows)
 
     @service_method(read_only=False, since="0.1.0")
     def reschedule(
