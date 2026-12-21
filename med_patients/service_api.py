@@ -1664,6 +1664,28 @@ class PatientService(ServiceAPI):
         rows = authorized_queryset(PatientCoverage, user=actor, action="read").filter(patient_id=patient.sysid)
         return tuple(coverage_info(row) for row in rows.order_by("-is_primary", "insurer_name", "sysid")[:50])
 
+    @service_method(read_only=True, since="0.29.0", allow_system=True)
+    def coverage(self, *, actor: Any, coverage_id: UUID) -> CoverageInfo:
+        """One health plan card by its id: the card an appointment was booked by (#450).
+
+        A job or consumer (``actor=None``, in ``system_context``) reads a card of the context's
+        organization: the app that bills the plan learns the id from ``appointment_notice``.
+        Autorização: leitura do cadastro do paciente; ``actor=None`` em ``system_context``.
+        Erros: NotFound para carteirinha inexistente, removida, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        pk = as_uuid(coverage_id, field="coverage_id")
+        rows = PatientCoverage.objects.all()
+        if actor is not None:
+            rows = authorized_queryset(PatientCoverage, user=actor, action="read")
+        row = rows.filter(pk=pk).first()
+        if row is None:
+            raise NotFound()
+        _patient_for_notice(actor, row.patient_id)
+        return coverage_info(row)
+
     @service_method(read_only=False, since="0.1.0")
     def add_coverage(
         self, *, actor: Any, patient_id: UUID, data: CoverageInput, idempotency_key: str | None = None

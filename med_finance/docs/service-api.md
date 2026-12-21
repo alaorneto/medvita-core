@@ -240,12 +240,12 @@ Create a charge of the patient at a desk; confirmed (the default), it becomes a 
 - **Erros:** NotFound; Forbidden; InvalidInput para itens, valores, pagador, origem não registrada, consulta de outro paciente, cancelada ou com falta, ou total zero ao confirmar; Conflict("appointment_charged") para consulta que já tem conta viva, com a mensagem que diz a conta; Conflict("ledger_rejected").
 - **Efeitos:** grava a conta e os itens; ao confirmar, cria o título no livro (sem nome nem documento do paciente, só ``party_ref``) e publica ``charge_confirmed``. A mesma chave devolve a já criada.
 
-#### `create_charge_by_origin(*, actor, origin_app, origin_key, patient_id, items, appointment_id=None, due_date=None, note='') -> ChargeInfo`
+#### `create_charge_by_origin(*, actor, origin_app, origin_key, patient_id, items, appointment_id=None, due_date=None, note='', payer_name='', payer_document='') -> ChargeInfo`
 
 Create, for the job or consumer of an app, a confirmed charge at the default desk (#417).
 
 - **Autorização:** só em ``system_context`` (``actor=None``).
-- **Erros:** Forbidden com um ator; NotFound para paciente, consulta ou caixa padrão inexistente; InvalidInput para origem não registrada, chave, itens, valores, consulta de outro paciente, cancelada, com falta ou de convênio; Conflict("appointment_charged") para consulta com outra conta viva; Conflict("ledger_rejected").
+- **Erros:** Forbidden com um ator; NotFound para paciente, consulta ou caixa padrão inexistente; InvalidInput para origem não registrada, chave, itens, valores, pagador, consulta de outro paciente, cancelada, com falta ou de convênio; Conflict("appointment_charged") para consulta com outra conta viva; Conflict("ledger_rejected").
 - **Efeitos:** grava a conta e os itens, cria o título no livro e publica ``charge_confirmed``.
 
 #### `create_recurrence(*, actor, supplier_id, description, category, amount, day_of_month, start_date, idempotency_key, interval_months=1, end_date=None, max_occurrences=None) -> RecurrenceInfo`
@@ -995,10 +995,13 @@ A line to bill: with ``code`` and no ``unit_amount``, the price comes from the d
 
 ### `ChargeOrigin`
 
+An app that creates charges through ``FinanceService.create_charge(origin_app=...)``.
+
 | Campo | Tipo |
 |---|---|
 | `app_label` | `str` |
 | `label` | `Any` |
+| `third_party` | `bool` |
 
 ### `ChargePanel`
 
@@ -1697,3 +1700,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.22.0 | Pagamento online (#413): `register_online_payment` e `reverse_online_payment`, só em `system_context`, e `enable_online_payments`; `origin` e `fee` no fim de `PaymentInfo`, com padrão, e `session_id` e `received_by_id` passam a poder ser `None` (no pagamento online); `online` no fim de `DeskInfo`, com padrão |
 | 0.23.0 | Portal e tarefas (#417, #418): `create_charge_by_origin`, só em `system_context`, para uma origem de conta registrada; `portal_receipts` e `portal_receipt` (`allow_external`) |
 | 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou; `receipt_notice` (#428), só em `system_context`, para o consumidor de `receipt_issued` saber o paciente |
+| 0.29.0 | Faturar o convênio (#450): `payer_name` e `payer_document` em `create_charge_by_origin`, com padrão; `third_party` no fim de `ChargeOrigin`, com padrão `False`: a conta de uma origem de terceiro fica fora de `patient_balance` |
