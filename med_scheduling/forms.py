@@ -368,7 +368,7 @@ class ProfessionalForm(forms.Form):
     )
 
     sections = (
-        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("cns", 6))),
+        (_("Identificação"), (("display_name", 12), ("specialty", 6), ("cns", 6))),
         (_("Conselho"), (("council", 6), ("council_number", 6), ("council_state", 6), ("council_region", 6))),
         (_("Pessoa e agenda"), (("member", 12), ("create_schedule", 12))),
     )
@@ -410,7 +410,7 @@ class ProfessionalEditForm(forms.Form):
     )
 
     sections = (
-        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("cns", 6), ("is_active", 12))),
+        (_("Identificação"), (("display_name", 12), ("specialty", 6), ("cns", 6), ("is_active", 12))),
         ProfessionalForm.sections[1],
     )
 
