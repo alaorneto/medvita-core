@@ -274,6 +274,14 @@ The patient who identified with the CPF and the birth date at a kiosk (#437), or
 - **Erros:** Forbidden com um ator.
 - **Efeitos:** nenhum.
 
+#### `recognize_phone(*, actor, phone) -> UUID | None`
+
+The patient whose phone wrote to the clinic (#439), or ``None``.
+
+- **Autorização:** só em ``system_context`` (``actor=None``).
+- **Erros:** Forbidden com um ator.
+- **Efeitos:** nenhum.
+
 #### `recognize_portal_patient(*, actor, email, birth_date) -> UUID | None`
 
 The patient a self signup to the portal is (#429): the registry's email and birth date, or ``None``.

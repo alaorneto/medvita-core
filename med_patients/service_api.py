@@ -1094,6 +1094,24 @@ def _own_name_matches(row: Patient, words: list[str]) -> bool:
     return all(word in row.search_name for word in words)
 
 
+def phone_key(value: object) -> tuple[str, str] | None:
+    """A Brazilian phone as (area code, last 8 digits), or ``None`` (#439).
+
+    The country code (55) and the ninth digit of a mobile are left out: WhatsApp sends the number
+    with the country code, and some numbers without the ninth digit.
+    """
+    from .validators import digits
+
+    number = digits(str(value or ""))
+    if len(number) in (12, 13) and number.startswith("55"):
+        number = number[2:]
+    if len(number) == 11 and number[2] == "9":
+        number = number[:2] + number[3:]
+    if len(number) != 10 or number[0] == "0":
+        return None
+    return number[:2], number[2:]
+
+
 def _phone_end(row: Patient, tail: str) -> str:
     """The last four digits of the phone that ends in ``tail``, or of the main phone (or the other)."""
     from .validators import digits
@@ -2012,6 +2030,35 @@ class PatientService(ServiceAPI):
             _reachable(Patient.objects.all()).filter(cpf=digits, birth_date=birth_date).values_list("pk", flat=True)[:2]
         )
         return found[0] if len(found) == 1 else None
+
+    @service_method(read_only=True, since="0.26.0", allow_system=True)
+    def recognize_phone(self, *, actor: Any, phone: str) -> UUID | None:
+        """The patient whose phone wrote to the clinic (#439), or ``None``.
+
+        For the app that receives the patient's messages. The number is compared by its area code
+        and its last 8 digits, without the country code (55), in the main phone or the other: it
+        matches what WhatsApp sends with or without the ninth digit. Only a single live, active
+        patient of the context's organization, not anonymized nor restricted; ``None`` for anything
+        else, never saying why.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+
+        _system_only(actor)
+        key = phone_key(phone)
+        if not key:
+            return None
+        area, tail = key
+        rows = _reachable(Patient.objects.all()).filter(Q(phone__endswith=tail) | Q(phone_secondary__endswith=tail))
+        found = []
+        for pk, main, other in rows.values_list("pk", "phone", "phone_secondary")[:20]:
+            if key in (phone_key(main), phone_key(other)):
+                found.append(pk)
+            if len(found) > 1:
+                return None
+        return found[0] if found else None
 
     @service_method(read_only=True, since="0.10.0", allow_system=True)
     def birthday_patients(
