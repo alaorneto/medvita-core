@@ -2,6 +2,21 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.26.0](https://github.com/alaorneto/medvita-core/compare/v0.25.0...v0.26.0) — 2026-12-21
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** move to Skeleton v0.37.0 (PR [#442](https://github.com/alaorneto/medvita-core/pull/442)) — `!` em 1bdaf26: move to Skeleton v0.37.0; BREAKING CHANGE em 1bdaf26: Upgrade Skeleton to 0.37.x together with the suite.; `!` em título do PR: move to Skeleton v0.37.0; label `breaking-change`; A faixa do Skeleton passa a >=0.37.0,<0.38.0: quem instala a suíte precisa subir o núcleo junto
+
+### Funcionalidades
+
+- Registrar a chegada pelo paciente identificado, em system_context ([#437](https://github.com/alaorneto/medvita-core/issues/437)) — PR [#438](https://github.com/alaorneto/medvita-core/pull/438)
+- Marcar e remarcar pelo sistema para o paciente que escreveu à clínica ([#439](https://github.com/alaorneto/medvita-core/issues/439)) — PR [#440](https://github.com/alaorneto/medvita-core/pull/440)
+
+### Manutenção
+
+- Mudar para o Skeleton v0.37.0 ([#441](https://github.com/alaorneto/medvita-core/issues/441)) — PR [#442](https://github.com/alaorneto/medvita-core/pull/442)
+
 ## [0.25.0](https://github.com/alaorneto/medvita-core/compare/v0.24.0...v0.25.0) — 2026-12-21
 
 ### ⚠ Mudanças incompatíveis
