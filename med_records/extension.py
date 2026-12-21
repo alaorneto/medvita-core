@@ -15,6 +15,8 @@ while its app is active in the current organization.
   with more than one active rule, the intersection applies.
 - ``register_pregnancy_status_provider``: an app that follows pregnancies (nutrition, obstetrics)
   tells the lab results the active trimester of a patient on the collection day (#188).
+- ``register_document_note``: an app adds a short line to the text of a clinical document when it
+  is issued, before the seal (#445); the Telemedicina says the document was issued at a distance.
 
 The panels of a signed encounter and of an issued document go through the core's slots
 (``slots.py``, #176). The DTOs ``EncounterPanel`` and ``DocumentPanel`` stay here for the deprecated
@@ -366,7 +368,19 @@ CONSUMABLE_PROVIDERS = _Registry("register_consumable_provider")
 LAB_SCOPES = _Registry("register_lab_scope")
 PREGNANCY_PROVIDERS = _Registry("register_pregnancy_status_provider")
 REPORT_TEMPLATES = _VersionedRegistry("register_report_template")
-REGISTRIES = (SECTION_TYPES, DOCUMENT_KINDS, CONSUMABLE_PROVIDERS, LAB_SCOPES, PREGNANCY_PROVIDERS, REPORT_TEMPLATES)
+DOCUMENT_NOTES = _Registry("register_document_note")
+REGISTRIES = (
+    SECTION_TYPES,
+    DOCUMENT_KINDS,
+    CONSUMABLE_PROVIDERS,
+    LAB_SCOPES,
+    PREGNANCY_PROVIDERS,
+    REPORT_TEMPLATES,
+    DOCUMENT_NOTES,
+)
+# A document note (#445): one line of the app's own text, a few per document.
+NOTE_MAX_LENGTH = 300
+NOTE_MAX_COUNT = 3
 TRIMESTERS = ("t1", "t2", "t3")
 
 
@@ -449,6 +463,46 @@ def register_pregnancy_status_provider(code: str, provider: Callable[..., str | 
         raise TypeError("register_pregnancy_status_provider takes a callable.")
     PREGNANCY_PROVIDERS.add(code, _Provider(code, provider), caller=_caller_label())
     return provider
+
+
+def register_document_note(code: str, provider: Callable[..., str | None]) -> Callable[..., str | None]:
+    """Add a short line to a clinical document when it is issued, before the seal (#445); call it in ``ready()``.
+
+    ``provider(*, actor, patient_id, kind, encounter_id, issued_at)`` decides with the app's own
+    service and returns the line, or ``None``. The line is the app's text, never a patient's data: at
+    most 300 characters, without line breaks or control characters (anything else is left out). The
+    lines of the active apps go to the end of the text, after a blank line, in the order of their
+    codes, at most three and without repeating; a provider that fails is left out and never stops the
+    issue. The line is part of the sealed text: it shows in the PDF and on the verification page.
+    """
+    if not callable(provider):
+        raise TypeError("register_document_note takes a callable.")
+    DOCUMENT_NOTES.add(code, _Provider(code, provider), caller=_caller_label())
+    return provider
+
+
+def _clean_note(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text or len(text) > NOTE_MAX_LENGTH or any(ord(char) < 32 or 127 <= ord(char) < 160 for char in text):
+        return ""
+    return text
+
+
+def document_notes(actor: Any, **arguments: Any) -> tuple[str, ...]:
+    """The lines the active apps add to a document being issued (#445), cleaned, in code order."""
+    found: list[str] = []
+    for entry in _active(actor, DOCUMENT_NOTES.all()):
+        ok, value = call_safely(entry.code, entry.provider, actor=actor, **arguments)
+        note = _clean_note(value) if ok else ""
+        if value is not None and ok and not note:
+            logger.warning("med_records.document_note_invalid", extra={"contribution": entry.code})
+        if note and note not in found:
+            found.append(note)
+        if len(found) == NOTE_MAX_COUNT:
+            break
+    return tuple(found)
 
 
 def has_pregnancy_provider(actor: Any) -> bool:

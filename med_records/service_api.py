@@ -49,6 +49,7 @@ from .extension import (
     _caller_label,
     register_consumable_provider,
     register_document_kind,
+    register_document_note,
     register_lab_scope,
     register_pregnancy_status_provider,
     register_report_template,
@@ -154,6 +155,7 @@ __all__ = [
     "LabEvolution",
     "LabSetSummary",
     "register_pregnancy_status_provider",
+    "register_document_note",
     "AppointmentDrafts",
     "ReportSection",
     "ReportTemplate",
@@ -1805,11 +1807,23 @@ def _issue_document(actor: Any, document: ClinicalDocument, *, allergy_ids: tupl
     professional = SchedulingService().my_professional(actor=actor)
     if professional is None or not professional.council_label:
         raise Conflict("professional_required", gettext("Só um profissional com conselho cadastrado emite."))
+    from .extension import document_notes
+
     document.issued_at = timezone.now()
     document.author_name = professional.display_name
     document.author_council = professional.council_label
     document.allergy_confirmations = sorted(allergy_ids)
-    document.save(update_fields={"issued_at", "author_name", "author_council", "allergy_confirmations"})
+    # The lines the active apps add (#445), inside the seal: "emitido por telemedicina", for one.
+    notes = document_notes(
+        actor,
+        patient_id=document.patient_id,
+        kind=document.kind,
+        encounter_id=document.encounter_id,
+        issued_at=document.issued_at,
+    )
+    if notes:
+        document.body = document.body.rstrip() + "\n\n" + "\n".join(notes)
+    document.save(update_fields={"issued_at", "author_name", "author_council", "allergy_confirmations", "body"})
     current = ClinicalDocument.objects.get(pk=document.pk)
     sealed = seal_record(current, user=actor, expected_revision=current.revision, extra=document_extra(current))
     EventService().publish(
