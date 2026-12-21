@@ -624,6 +624,22 @@ Apps from Medvita Business plug into Core screens via Skeleton slots, events and
 - **One verb, one action icon:** save `check`, conclude `check-circle`, cancel/clear/dismiss `close`, back `arrow-left`, continue `arrow-right`, edit `pencil`, remove `trash`, deactivate/revoke `ban`, reactivate `restore`, end `archive`, swap/refresh `refresh`, see times `clock`, more `chevron-down` / `ellipsis`, next/previous `chevron-right`/`chevron-left`, download `download`, upload `arrow-up-tray`, pause/resume `player-pause`/`player-play`, print `printer`.
 - **App menu icons (`<app>/icons/menu.svg`):** each app draws the icon of its main concept (`Agenda médica` schedule, `Pacientes` patient, `Prontuário` chart, `Financeiro` cash desk) inside its **subject group** in the rail. The suite mark `icon.svg` identifies `io.medvita.core` in **Configurações › Plano e aplicativos** (`C15`) and in `/platform/apps/`, not as a rail group header.
 
+## Landing page (`med_patients/landings/medvita/`)
+
+The public page of the instance (#452) is a landing page package of the core: its own HTML, CSS and JavaScript, isolated from the system. It is the only Medvita screen that does not use the shell or the Base components, so it repeats their values. It has no frame in `design/` yet.
+
+**Idea:** the page walks through one day at the practice, from the 07:50 schedule to the cash desk closed at 18:10. The big clock follows the scroll; the times are the structure of the page, not decoration.
+
+| Decision | Rule |
+|---|---|
+| Colours | The Medvita tokens in both schemes. Identity teal (`#035258`) paints the opening, the Business plan and the closing; blue stays on what is clicked. On teal, the primary button is white with blue ink and the secondary one is outlined |
+| Brand mark | The logo mark at monumental scale is the only illustration. Its teal piece is the page ground, so the blue and green pieces look cut by it. Text never runs over the green |
+| Type | IBM Plex Sans, carried by the package. Headline up to 84 px, sections up to 52 px, weight 600, tight tracking |
+| Product mocks | Drawn in HTML with the real status vocabulary and the five fixed tones, always with fictitious names |
+| Motion | The reception board runs by itself and has a pause button; the mark slides in once. Nothing moves with reduced motion |
+| Without JavaScript | Everything is visible and every button works; both links, with and without Nutri, are shown |
+| Content | No typed plan price, testimonial or customer number. Only features that exist in Core, Business or Nutri |
+
 ## Do's and Don'ts
 
 ### Do:

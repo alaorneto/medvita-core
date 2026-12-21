@@ -162,6 +162,10 @@ path = "med_patients/themes/medvita/theme.json"
 search = '"version": "{current}"'
 
 [[versioning.files]]
+path = "med_patients/landings/medvita/landing.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
 path = "med_scheduling/manifest.json"
 regex = '"io\.medvita\.patients": ">=\d+\.\d+\.\d+,<\d+\.\d+\.\d+"'
 replace = '"io.medvita.patients": ">={new_major}.{new_minor}.0,<{new_next_minor}"'

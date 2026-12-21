@@ -7,7 +7,7 @@
   "version": "0.28.0",
   "publisher": "katua-tech",
   "compatibility": {
-    "skeleton": ">=0.38.0,<0.39.0",
+    "skeleton": ">=0.40.0,<0.41.0",
     "python": ">=3.12,<3.15"
   },
   "members": {

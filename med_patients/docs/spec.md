@@ -8,6 +8,10 @@ O paciente é um registro da organização, nunca um usuário. Esta app guarda i
 
 `med_patients` é instalada globalmente e ativada por organização; instalar o código não concede permissões. A app nasce indisponível e desativada: a plataforma concede a disponibilidade e cada organização ativa a app.
 
+### Landing page da instância
+
+`landings/medvita/` é a landing page do Medvita (`runtime.landing_pages`, `id` `io.medvita.patients.landing.medvita`, #452). É dado estático validado pelo núcleo, sem código da app e sem dado de paciente: os nomes e valores da demonstração são fictícios. Os campos `core`, `business` e `nutri` guardam o código do pacote no catálogo da instância. `tests/test_landing.py` roda `assert_app_landing_pages_valid` e confere a página com o catálogo completo, sem catálogo e com o cadastro fechado. O `README.md` do diretório diz a origem de cada arquivo.
+
 ### Tema da instância
 
 Por ser a app que toda instalação da suíte tem, `med_patients` carrega o tema Medvita da instância em `themes/medvita/` (`runtime.instance_themes`, `id` `io.medvita.patients.theme.medvita`). É dado estático validado pelo núcleo, sem código da app: aparece em `/platform/appearance/` como tema da app, o administrador da plataforma o ativa, e a desinstalação da app o tira do catálogo. `tests/test_theme.py` roda `assert_app_themes_valid` e confere que o CSS não fixa token de marca, para a cor de uma clínica continuar vencendo. O `README.md` do diretório diz a origem de cada arquivo.
