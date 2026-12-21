@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.27.0](https://github.com/alaorneto/medvita-core/compare/v0.26.0...v0.27.0) — 2026-12-21
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** move to Skeleton v0.38.0 (PR [#444](https://github.com/alaorneto/medvita-core/pull/444)) — `!` em cbd0394: move to Skeleton v0.38.0; BREAKING CHANGE em cbd0394: Upgrade Skeleton to 0.38.x together with the suite.; `!` em título do PR: move to Skeleton v0.38.0; label `breaking-change`; The Skeleton range moves to >=0.38.0,<0.39.0 in the suite, the four apps, the theme and the reference app: whoever installs the suite upgrades the core with it. No service, model or migration changes.
+
+### Manutenção
+
+- Mudar para o Skeleton v0.38.0 ([#443](https://github.com/alaorneto/medvita-core/issues/443)) — PR [#444](https://github.com/alaorneto/medvita-core/pull/444)
+
 ## [0.26.0](https://github.com/alaorneto/medvita-core/compare/v0.25.0...v0.26.0) — 2026-12-21
 
 ### ⚠ Mudanças incompatíveis
