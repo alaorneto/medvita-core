@@ -91,3 +91,29 @@ def test_what_is_refused(ready):
     other_side = new_patient(ready, ready.b)
     with pytest.raises(NotFound):
         create(ready, other_side, "other-organization")
+
+
+def test_the_origin_cancels_its_charge_without_a_person(ready):
+    """``cancel_charge_by_origin`` (#426): the prepayment not paid in time, say; again returns the same."""
+    patient = new_patient(ready)
+    charge = create(ready, patient, "prepay:1")
+    with ready.as_system() as actor:
+        cancelled = service().cancel_charge_by_origin(
+            actor=actor, origin_app=ORIGIN, origin_key="prepay:1", reason="Prazo do pagamento vencido"
+        )
+        again = service().cancel_charge_by_origin(
+            actor=actor, origin_app=ORIGIN, origin_key="prepay:1", reason="Prazo do pagamento vencido"
+        )
+    assert (cancelled.sysid, cancelled.status, again.status) == (charge.sysid, "cancelled", "cancelled")
+    with ready.as_user(ready.a.reception) as actor:
+        seen = service().charge(actor=actor, charge_id=charge.sysid)
+    assert seen.charge.status == "cancelled"
+    with ready.as_user(ready.a.reception) as actor, pytest.raises(Forbidden):
+        service().cancel_charge_by_origin(actor=actor, origin_app=ORIGIN, origin_key="prepay:1", reason="x")
+    with ready.as_system() as actor:
+        with pytest.raises(NotFound):
+            service().cancel_charge_by_origin(actor=actor, origin_app=ORIGIN, origin_key="none", reason="x")
+        with pytest.raises(InvalidInput):
+            service().cancel_charge_by_origin(actor=actor, origin_app="med_patients", origin_key="k", reason="x")
+        with pytest.raises(InvalidInput):
+            service().cancel_charge_by_origin(actor=actor, origin_app=ORIGIN, origin_key="prepay:1", reason=" ")

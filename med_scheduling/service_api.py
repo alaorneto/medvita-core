@@ -909,6 +909,9 @@ class AppointmentNotice:
     confirmed_via: str
     # How the appointment is paid ("private", "insurance", "courtesy"; #417): a charge only for "private".
     payment_kind: str = "private"
+    # Booked by the person in the portal (``book_external``), and the billing code of its kind (#422).
+    booked_online: bool = False
+    billing_code: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1425,7 +1428,8 @@ def _portal_patient(actor: Any, patient_id: object) -> Any:
     from applications.med_patients.service_api import PatientService
 
     pk = as_uuid(patient_id, field="patient_id")
-    found = next((item for item in PatientService().portal_patients(actor=actor) if item.sysid == pk), None)
+    patients = PatientService().portal_patients(actor=actor, scope="act")
+    found = next((item for item in patients if item.sysid == pk), None)
     if found is None:
         raise NotFound()
     return found
@@ -2733,6 +2737,8 @@ def _notice(row: Appointment) -> AppointmentNotice:
         "" if kind.discreet else kind.name,
         row.confirmed_via,
         str(row.payment_kind),
+        row.booked_online,
+        row.billing_code,
     )
 
 
@@ -4196,7 +4202,7 @@ class SchedulingService(ServiceAPI):
         """
         from applications.med_patients.service_api import PatientService
 
-        if not PatientService().portal_patients(actor=actor):
+        if not PatientService().portal_patients(actor=actor, scope="act"):
             return ()
         result = []
         for schedule in Schedule.objects.filter(online_booking=True, is_active=True).order_by("name", "sysid")[:100]:
@@ -4237,7 +4243,7 @@ class SchedulingService(ServiceAPI):
             raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
         if (end_date - start_date).days >= MAX_SLOT_DAYS:
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 62 dias por vez.")]})
-        if not PatientService().portal_patients(actor=actor):
+        if not PatientService().portal_patients(actor=actor, scope="act"):
             raise NotFound()
         schedule = _published_schedule(schedule_id)
         kind, duration = _published_kind(actor, schedule, appointment_type_id)
@@ -4349,7 +4355,7 @@ class SchedulingService(ServiceAPI):
 
         from applications.med_patients.service_api import PatientService
 
-        patients = tuple(item.sysid for item in PatientService().portal_patients(actor=actor))
+        patients = tuple(item.sysid for item in PatientService().portal_patients(actor=actor, scope="appointments"))
         if not patients:
             return ()
         since = dj_timezone.now() - timedelta(days=PORTAL_PAST_DAYS)

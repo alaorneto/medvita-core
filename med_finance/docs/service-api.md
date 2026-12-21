@@ -128,6 +128,14 @@ Cancel a charge without registered payments (reverse them first); its title is c
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"), Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
 - **Efeitos:** grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica ``charge_cancelled``.
 
+#### `cancel_charge_by_origin(*, actor, origin_app, origin_key, reason) -> ChargeInfo`
+
+Cancel, for the job or consumer of an app, the charge it created by its origin (#426).
+
+- **Autorização:** só em ``system_context`` (``actor=None``), pela app da origem.
+- **Erros:** Forbidden com um ator; NotFound para conta inexistente daquela origem; InvalidInput sem motivo ou para origem não registrada; Conflict("has_payments"), Conflict("paid") ou Conflict("ledger_rejected").
+- **Efeitos:** grava a situação, o motivo e quando, sem pessoa, cancela o título no livro e publica ``charge_cancelled``.
+
 #### `change_price(*, actor, item_id, amount, valid_from, idempotency_key) -> PriceItemInfo`
 
 Give a price item a new amount from a day on (#212); the price before it keeps its days.
@@ -1668,3 +1676,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.12.0 | Sistema de design nas telas (#317): `open_due_total` no fim de `DailySummary`, com padrão (o saldo das contas `open_due`); a contribuição "A receber hoje" (`med_finance.receivable_today`) no encaixe `med_scheduling.reception_highlights`; o Caixa do dia e as Contas a pagar seguem o desenho novo |
 | 0.22.0 | Pagamento online (#413): `register_online_payment` e `reverse_online_payment`, só em `system_context`, e `enable_online_payments`; `origin` e `fee` no fim de `PaymentInfo`, com padrão, e `session_id` e `received_by_id` passam a poder ser `None` (no pagamento online); `online` no fim de `DeskInfo`, com padrão |
 | 0.23.0 | Portal e tarefas (#417, #418): `create_charge_by_origin`, só em `system_context`, para uma origem de conta registrada; `portal_receipts` e `portal_receipt` (`allow_external`) |
+| 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou |

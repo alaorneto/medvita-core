@@ -214,6 +214,10 @@ TIMELINE_PROVIDERS = Registry("timeline provider")
 DATA_PROVIDERS = Registry("patient data provider")
 SETUP_STEPS = Registry("setup step")
 PORTAL_PATIENTS = Registry("portal patients resolver")
+# What a person of the portal sees and does for a patient (#423): a resolver gives the bare ``sysid``
+# for all of it, or ``(sysid, scopes)`` for part of it, as the portal app decided (a companion who
+# only follows the patient, say). ``act`` is acting for the patient: booking, answering, consenting.
+PORTAL_SCOPES = ("appointments", "documents", "receipts", "act")
 CLINIC_TIMEZONES = Registry("clinic time zone")
 REGISTRIES = [
     CONSENT_PURPOSES,
@@ -323,8 +327,10 @@ def register_portal_patients(code: str, resolver: Callable[..., Any]) -> Callabl
     """Say for which patients an external person of the portal acts (the portal app's link).
 
     ``resolver(*, actor, access_id)`` runs inside the portal (``external_context``) and returns the
-    ``sysid`` of the patients the person may act for (the patient, a child): only the ones the app
-    linked to that access. Only the resolvers of the app that admitted the person
+    patients the person may act for (the patient, a child): only the ones the app linked to that
+    access. Each item is the patient's ``sysid``, for everything the portal shows of them, or
+    ``(sysid, scopes)``, for only the scopes of ``PORTAL_SCOPES`` given (#423): a scope it does not
+    know gives nothing. Only the resolvers of the app that admitted the person
     (``ExternalAccessInfo.app_label``) are asked. It reads with its own app's service, marked
     ``allow_external``, so a disabled app answers nothing.
     """

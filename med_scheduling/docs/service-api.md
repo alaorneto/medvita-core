@@ -796,6 +796,8 @@ What a notice to the patient says of an appointment (#295): when, where and with
 | `type_label` | `str` |
 | `confirmed_via` | `str` |
 | `payment_kind` | `str` |
+| `booked_online` | `bool` |
+| `billing_code` | `str` |
 
 ### `AppointmentTypeInfo`
 
@@ -1386,3 +1388,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.12.0 | Busca global (#315): `appointments(code="")`, com padrão, acha a consulta pelo número (`A0000123`, sem diferenciar maiúscula); os provedores `med_scheduling.schedules` e `med_scheduling.appointments` ficam em `search.py`, fora do contrato |
 | 0.12.0 | Sistema de design nas telas (#317): o encaixe `med_scheduling.reception_highlights` (#319), um cartão de outra app entre as contagens da Recepção; a Recepção, o Dia e o cancelamento da consulta seguem o desenho novo, sem mudar serviço |
 | 0.23.0 | Portal (#415, #416, #417): `portal_appointments` e `PortalAppointment` (`allow_external`); o provedor do relógio da clínica lê no portal o fuso do consultório padrão; `payment_kind` no fim de `AppointmentNotice`, com padrão |
+| 0.24.0 | Portal (#422, #423): `booked_online` e `billing_code` no fim de `AppointmentNotice`; `portal_appointments` pede o escopo `appointments` do portal, e `public_schedules`, `public_slots` e `book_external`, o escopo `act` |

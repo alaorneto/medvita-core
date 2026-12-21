@@ -37,6 +37,7 @@ from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 from . import slots
 from .clock import ClinicTimezone, clinic_page, clinic_timezone, clinic_today
 from .extension import (
+    PORTAL_SCOPES,
     ConsentPurpose,
     PatientSection,
     SetupStep,
@@ -72,6 +73,8 @@ Scalar = str | int | bool | date | None
 
 __all__ = [
     "APP_ID",
+    "PORTAL_SCOPES",
+    "PortalGuardian",
     "ClinicTimezone",
     "ConsentInfo",
     "ConsentPurpose",
@@ -334,6 +337,17 @@ class GuardianInfo:
     is_financial_responsible: bool
     notes: str
     revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class PortalGuardian:
+    """A guardian as the portal shows them to who acts for the patient (#423): no contact nor document."""
+
+    sysid: UUID
+    patient_id: UUID
+    name: str
+    relationship: str
+    is_legal_representative: bool
 
 
 def guardian_info(row: PatientGuardian) -> GuardianInfo:
@@ -967,10 +981,20 @@ def _patient_for_notice(actor: Any, patient_id: object, *, lock: bool = False) -
     return patient
 
 
+def _portal_item(item: Any) -> tuple[UUID, frozenset[str]]:
+    """One item of a portal resolver (#423): a bare ``sysid`` sees everything; a pair, its known scopes."""
+    if isinstance(item, tuple | list):
+        pk, scopes = item
+        if isinstance(scopes, str) or not isinstance(scopes, tuple | list | set | frozenset):
+            raise TypeError("scopes")
+        return as_uuid(pk, field="patient_id"), frozenset(scopes) & frozenset(PORTAL_SCOPES)
+    return as_uuid(item, field="patient_id"), frozenset(PORTAL_SCOPES)
+
+
 def _portal_linked(actor: Any, patient_id: object, *, lock: bool = False) -> Patient:
-    """A patient the portal app links to the external person, or ``NotFound`` (also for any other)."""
+    """A patient the external person acts for (scope ``act``, #423), or ``NotFound`` (also for any other)."""
     pk = as_uuid(patient_id, field="patient_id")
-    if pk not in {item.sysid for item in PatientService().portal_patients(actor=actor)}:
+    if pk not in {item.sysid for item in PatientService().portal_patients(actor=actor, scope="act")}:
         raise NotFound()
     rows = Patient.objects.select_for_update(of=("self",)) if lock else Patient.objects
     patient = rows.filter(pk=pk).first()
@@ -1294,22 +1318,27 @@ class PatientService(ServiceAPI):
         return request_memo("med_patients.summaries", unique, load)
 
     @service_method(read_only=True, since="0.2.0", allow_external=True)
-    def portal_patients(self, *, actor: Any) -> tuple[PatientSummary, ...]:
+    def portal_patients(self, *, actor: Any, scope: str = "") -> tuple[PatientSummary, ...]:
         """The patients the external person of the portal acts for: the ones the app that admitted
         the person linked to the access (``register_portal_patients``), live and in the organization.
 
-        Only in the portal. A resolver that fails, or returns something other than identifiers,
-        adds nothing (logged by code and error type).
+        With ``scope`` (one of ``PORTAL_SCOPES``, #423), only the patients whose link lets the person
+        see that part: the methods of the portal ask for theirs. Only in the portal. A resolver that
+        fails, or returns something other than identifiers or ``(identifier, scopes)``, adds nothing
+        (logged by code and error type).
         Autorização: só no portal, pela ligação da app que admitiu a pessoa.
-        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo; InvalidInput para
+        escopo desconhecido.
         Efeitos: nenhum.
         """
         from skeleton.service_api.external import ExternalAccessService
 
         from .extension import PORTAL_PATIENTS, call_safely
 
+        if scope and scope not in PORTAL_SCOPES:
+            raise InvalidInput({"scope": [gettext("Escopo do portal desconhecido.")]})
         access = ExternalAccessService().me(actor=actor)
-        wanted: list[UUID] = []
+        wanted: dict[UUID, frozenset[str]] = {}
         for code, resolver in PORTAL_PATIENTS.all():
             if code.split(".", 1)[0] != access.app_label:
                 continue
@@ -1317,14 +1346,18 @@ class PatientService(ServiceAPI):
             if not ok:
                 continue
             try:
-                wanted += [as_uuid(item, field="patient_id") for item in tuple(found or ())[:MAX_SUMMARIES]]
-            except (InvalidInput, TypeError):
+                items = [_portal_item(item) for item in tuple(found or ())[:MAX_SUMMARIES]]
+            except (InvalidInput, TypeError, ValueError):
                 continue
+            for pk, scopes in items:
+                wanted[pk] = wanted.get(pk, frozenset()) | scopes
+        if scope:
+            wanted = {pk: scopes for pk, scopes in wanted.items() if scope in scopes}
         if not wanted:
             return ()
         # The portal reaches no member record by access: the app's link above is the authorization.
-        rows = {row.pk: row for row in Patient.objects.filter(pk__in=wanted)}
-        return tuple(patient_summary(rows[pk]) for pk in dict.fromkeys(wanted) if pk in rows)
+        rows = {row.pk: row for row in Patient.objects.filter(pk__in=tuple(wanted))}
+        return tuple(patient_summary(rows[pk]) for pk in wanted if pk in rows)
 
     @service_method(read_only=True, since="0.1.0")
     def find_duplicates(
@@ -1509,6 +1542,21 @@ class PatientService(ServiceAPI):
         return patient_info(patient, writable=True)
 
     # ------------------------------------------------------------------ guardians and coverages
+
+    @service_method(read_only=True, since="0.24.0", allow_external=True)
+    def portal_guardians(self, *, actor: Any, patient_id: UUID) -> tuple[PortalGuardian, ...]:
+        """In the portal (#423): the guardians of a patient the person acts for, by name, no contact.
+
+        The portal app shows them to the patient, who sees whom they authorized to follow them.
+        Autorização: só no portal, pela ligação da app do portal com o escopo ``act``.
+        Erros: Forbidden fora do portal; NotFound para paciente que a pessoa não representa.
+        Efeitos: nenhum.
+        """
+        patient = _portal_linked(actor, patient_id)
+        rows = PatientGuardian.objects.filter(patient=patient).order_by("created_at", "sysid")[:MAX_SUMMARIES]
+        return tuple(
+            PortalGuardian(row.pk, patient.pk, row.name, row.relationship, row.is_legal_representative) for row in rows
+        )
 
     @service_method(read_only=True, since="0.1.0")
     def guardians(self, *, actor: Any, patient_id: UUID) -> tuple[GuardianInfo, ...]:

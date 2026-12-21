@@ -250,12 +250,20 @@ Tabs and shortcuts other apps add to the patient page, in order; only active app
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
-#### `portal_patients(*, actor) -> tuple[PatientSummary, ...]`
+#### `portal_guardians(*, actor, patient_id) -> tuple[PortalGuardian, ...]`
+
+In the portal (#423): the guardians of a patient the person acts for, by name, no contact.
+
+- **Autorização:** só no portal, pela ligação da app do portal com o escopo ``act``.
+- **Erros:** Forbidden fora do portal; NotFound para paciente que a pessoa não representa.
+- **Efeitos:** nenhum.
+
+#### `portal_patients(*, actor, scope='') -> tuple[PatientSummary, ...]`
 
 The patients the external person of the portal acts for: the ones the app that admitted the person linked to the access (``register_portal_patients``), live and in the organization.
 
 - **Autorização:** só no portal, pela ligação da app que admitiu a pessoa.
-- **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo.
+- **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo; InvalidInput para escopo desconhecido.
 - **Efeitos:** nenhum.
 
 #### `registries(*, actor) -> tuple[RegistryInfo, ...]`
@@ -739,6 +747,18 @@ What other apps show of a patient in a list: never contacts, documents or addres
 | `processing_restricted` | `bool` |
 | `anonymized` | `bool` |
 
+### `PortalGuardian`
+
+A guardian as the portal shows them to who acts for the patient (#423): no contact nor document.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `patient_id` | `UUID` |
+| `name` | `str` |
+| `relationship` | `str` |
+| `is_legal_representative` | `bool` |
+
 ### `RegistryInfo`
 
 | Campo | Tipo |
@@ -959,3 +979,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.13.0 | Número com unidade e máscara (#350): `UnitInput` e `range_hint` |
 | 0.20.0 | Avisos de utilidade pelo canal preferido (#409) com `send_notice`, `NoticeResult`, `NOTICE_REASONS`, `ConsentPurpose.utility_notices` e `register_notice_sender` |
 | 0.23.0 | Portal e tarefas (#415, #417, #419): `grant_consent_in_portal` e `consents_in_portal` (`allow_external`), com a forma de coleta nova `portal`, que `grant_consent` recusa; `summary` aceita `actor=None` em `system_context`; o relógio da clínica (`clinic_timezone`) dá no portal o fuso do consultório, com a ativação das apps lida pela organização do contexto |
+| 0.24.0 | Recorte do portal (#423): `portal_patients(scope="")` e `PORTAL_SCOPES` (`appointments`, `documents`, `receipts` e `act`, agir pelo paciente); o resolvedor de `register_portal_patients` pode devolver `(sysid, escopos)`, e o `sysid` sozinho segue com tudo; `consents_in_portal` e `grant_consent_in_portal` pedem `act`; `portal_guardians` (`PortalGuardian`): os responsáveis do paciente por nome, sem contato, a quem age por ele |
