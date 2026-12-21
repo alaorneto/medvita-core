@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0038_record_infrastructure"
+      "0039_access_log_portal_origin"
     ]
   },
   "name": "Prontuário",

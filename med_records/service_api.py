@@ -99,6 +99,7 @@ __all__ = [
     "TemplateSectionInput",
     "TemplateInfo",
     "DocumentInfo",
+    "PortalDocument",
     "DocumentHeader",
     "APP_ID",
     "AllergyInfo",
@@ -844,6 +845,27 @@ class DocumentInfo:
     # Whether the actor may replace the issued document (#218): its author, or who manages the access
     # of the archive, writing it in both cases.
     can_replace: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PortalDocument:
+    """An issued clinical document in the portal (#424): what the list shows, never the text.
+
+    ``pdf_id`` is the PDF to download (the signed one, derived from the rendered PDF, when there
+    is one; else the newest), or ``None`` while the clinic has not generated it.
+    """
+
+    sysid: UUID
+    patient_id: UUID
+    code: str
+    kind: str
+    kind_label: str
+    title: str
+    issued_at: datetime | None
+    author_name: str
+    author_council: str
+    pdf_id: UUID | None
+    signed: bool
 
 
 def document_extra(document: ClinicalDocument) -> dict[str, Any]:
@@ -6899,6 +6921,84 @@ class RecordsService(ServiceAPI):
 
         document = _document(actor, document_id)
         url = _pdf_url(actor, DOCUMENT_TABLE, document.pk, pdf_id)
+        record_access(actor, document.chart, "print_document", document)
+        return url
+
+    # ------------------------------------------------------------------ the portal (#424)
+
+    @service_method(read_only=True, since="0.24.0", allow_external=True)
+    def portal_documents(self, *, actor: Any) -> tuple[PortalDocument, ...]:
+        """The issued documents of the patients the person reads in the portal, newest first, at most 50 (#424).
+
+        Only the patients whose link has the scope ``documents``; a draft, a document replaced by an
+        issued one and another patient's never come. The text is not returned: the patient reads the PDF.
+        Autorização: só no portal, pelo vínculo do paciente; nenhuma concessão no prontuário.
+        Erros: Forbidden fora do portal; NotFound sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        from skeleton.service_api.documents import DocumentService
+
+        from .extension import DOCUMENT_KINDS
+        from .portal import live_documents, portal_patient_ids
+
+        patients = portal_patient_ids(actor)
+        if not patients:
+            return ()
+        rows = live_documents(patients).order_by("-issued_at", "-sysid")[:50]
+        documents = DocumentService()
+        found = []
+        for row in rows:
+            pdfs = documents.external_documents(actor=actor, table_key=DOCUMENT_TABLE, record_id=row.pk)
+            signed = next((pdf for pdf in pdfs if pdf.derived_from), None)
+            pdf = signed or (pdfs[0] if pdfs else None)
+            kind = DOCUMENT_KINDS.get(row.kind)
+            found.append(
+                PortalDocument(
+                    row.pk,
+                    row.patient_id,
+                    row.code,
+                    row.kind,
+                    str(kind.label) if kind is not None else "",
+                    row.title,
+                    as_utc(row.issued_at) if row.issued_at else None,
+                    row.author_name,
+                    row.author_council,
+                    pdf.sysid if pdf is not None else None,
+                    signed is not None,
+                )
+            )
+        return tuple(found)
+
+    @service_method(read_only=False, since="0.24.0", allow_external=True)
+    def portal_document_url(self, *, actor: Any, document_id: UUID, pdf_id: UUID) -> str:
+        """The portal address of a PDF of an issued document the person reads (#424); recorded in the trail.
+
+        The core asks the records app again on every download (the document's external reader).
+        Autorização: só no portal, pelo vínculo do paciente com o escopo ``documents``.
+        Erros: Forbidden fora do portal; NotFound para documento não emitido, substituído, de
+        paciente não ligado e PDF de outro documento ou ainda não disponível.
+        Efeitos: registra na trilha do prontuário a impressão pela pessoa do portal.
+        """
+        from skeleton.service_api.documents import DocumentService
+
+        from .portal import live_documents, portal_patient_ids
+        from .trail import record_access
+
+        patients = portal_patient_ids(actor)
+        document = (
+            live_documents(patients)
+            .select_related("chart")
+            .filter(pk=as_uuid(document_id, field="document_id"))
+            .first()
+        )
+        if document is None:
+            raise NotFound()
+        pk = as_uuid(pdf_id, field="pdf_id")
+        documents = DocumentService()
+        pdfs = documents.external_documents(actor=actor, table_key=DOCUMENT_TABLE, record_id=document.pk)
+        if pk not in {pdf.sysid for pdf in pdfs}:
+            raise NotFound()
+        url = documents.external_download_url(actor=actor, document_id=pk)
         record_access(actor, document.chart, "print_document", document)
         return url
 

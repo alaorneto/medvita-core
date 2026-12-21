@@ -608,6 +608,22 @@ The reports queue (#360): issued orders with an exam some active template report
 - **Erros:** InvalidInput para código ou período inválidos.
 - **Efeitos:** nenhum.
 
+#### `portal_document_url(*, actor, document_id, pdf_id) -> str`
+
+The portal address of a PDF of an issued document the person reads (#424); recorded in the trail.
+
+- **Autorização:** só no portal, pelo vínculo do paciente com o escopo ``documents``.
+- **Erros:** Forbidden fora do portal; NotFound para documento não emitido, substituído, de paciente não ligado e PDF de outro documento ou ainda não disponível.
+- **Efeitos:** registra na trilha do prontuário a impressão pela pessoa do portal.
+
+#### `portal_documents(*, actor) -> tuple[PortalDocument, ...]`
+
+The issued documents of the patients the person reads in the portal, newest first, at most 50 (#424).
+
+- **Autorização:** só no portal, pelo vínculo do paciente; nenhuma concessão no prontuário.
+- **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo.
+- **Efeitos:** nenhum.
+
 #### `reading(*, actor) -> RecordsReading`
 
 What the records app is to the actor (#218): whether it reads, may ask to read or manages.
@@ -1535,6 +1551,24 @@ An item of the reports queue (#360): an issued order waiting for its report, or 
 | `author_id` | `UUID` |
 | `author_name` | `str` |
 
+### `PortalDocument`
+
+An issued clinical document in the portal (#424): what the list shows, never the text.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `patient_id` | `UUID` |
+| `code` | `str` |
+| `kind` | `str` |
+| `kind_label` | `str` |
+| `title` | `str` |
+| `issued_at` | `datetime | None` |
+| `author_name` | `str` |
+| `author_council` | `str` |
+| `pdf_id` | `UUID | None` |
+| `signed` | `bool` |
+
 ### `RecordsReading`
 
 What the records app is to a person (#218), for the menu and the entry page only.
@@ -1833,4 +1867,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.12.0 | Busca global (#315): `charted_patients`, quais de até 200 pacientes têm prontuário num arquivo que o ator lê clinicamente, sem abrir prontuário nem gravar na trilha; o provedor `med_records.charts` fica em `search.py`, fora do contrato |
 | 0.13.0 | Exames da TUSS (#353): `search_lab_exams` (código ou palavras, `LabExamInfo` com `ref` `t:<código>`) e `exam_codes` em `add_lab_order_items` (o item leva o código TUSS e o termo "(TUSS <código>)"; resultado segue por marcador) |; linha do tempo (#354): `encounter_timeline`, os atendimentos com as seções, 20 por página, numa leitura só e com a trilha de cada um; laudos de exame (#356): modelos (`report_templates`, `report_template`, `add_report_template`, `update_report_template` com versão nova, `deactivate_report_template`; registry `register_report_template`), laudo (`draft_report`, `update_report`, `issue_report` com o evento `report_issued`, `discard_report`, `rectify_report`, `report`, `reports`, `report_panels` e o encaixe `med_records.report_panels`), fila (`pending_reports`, `pending_report_count`) e PDF (`issue_report_pdf`, `report_pdfs`, `report_pdf_url`)
 | 0.19.0 | PDF do atendimento assinado e do documento emitido (#402): `issue_encounter_pdf`, `encounter_pdfs`, `encounter_pdf_url`, `issue_document_pdf`, `document_pdfs`, `document_pdf_url` e o DTO `PdfInfo`, no formato dos do laudo; os modelos de documento `io.medvita.records.atendimento` e `io.medvita.records.documento` e a política de documentos das tabelas `med_records.encounter` e `med_records.clinicaldocument` (emissão pela leitura) |
+| 0.24.0 | Documentos no portal (#424): `portal_documents` e `portal_document_url` (`allow_external`, escopo `documents` do vínculo), o DTO `PortalDocument` (sem o texto), o leitor externo da tabela `med_records.clinicaldocument` (o documento emitido e não substituído de paciente ligado, perguntado a cada download) e a origem `portal` da trilha (`AccessLog.Origin.PORTAL`) |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

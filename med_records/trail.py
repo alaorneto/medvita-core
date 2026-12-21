@@ -24,6 +24,7 @@ from django.utils import timezone
 
 DEDUPLICATION = timedelta(minutes=5)
 NATIVE_CLIENT_SOURCE = "http:oidc:"
+PORTAL_SOURCE = "http:portal"
 API_TOKEN_SOURCE = "http:token:"  # noqa: S105 - the source prefix the core gives a token request, not a secret
 
 
@@ -33,6 +34,8 @@ def request_origin(source: str) -> tuple[str, str]:
 
     if source == "http":
         return AccessLog.Origin.WEB, ""
+    if source == PORTAL_SOURCE:  # The external person of the portal (#424): the patient or who acts for them.
+        return AccessLog.Origin.PORTAL, ""
     if source.startswith(NATIVE_CLIENT_SOURCE):
         return AccessLog.Origin.NATIVE_CLIENT, source.removeprefix(NATIVE_CLIENT_SOURCE)[:64]
     if source.startswith(API_TOKEN_SOURCE):
