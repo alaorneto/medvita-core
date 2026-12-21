@@ -1966,6 +1966,30 @@ class PatientService(ServiceAPI):
         found = set(_reachable(rows).filter(pk__in=wanted).values_list("pk", flat=True))
         return tuple(dict.fromkeys(pk for pk in wanted if pk in found))
 
+    @service_method(read_only=True, since="0.24.0", allow_system=True)
+    def recognize_portal_patient(self, *, actor: Any, email: str, birth_date: date) -> UUID | None:
+        """The patient a self signup to the portal is (#429): the registry's email and birth date, or ``None``.
+
+        For the recognizer of the portal app (the core's self signup), which proves the email and
+        asks for the birth date. Only a single live, active patient of the context's organization,
+        not anonymized nor restricted, whose email (case ignored) and birth date match; ``None`` for
+        anything else, two patients with the email included, never saying why.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator.
+        Efeitos: nenhum.
+        """
+        _system_only(actor)
+        if not isinstance(email, str) or not email.strip() or not isinstance(birth_date, date):
+            return None
+        if isinstance(birth_date, datetime):
+            return None
+        found = list(
+            _reachable(Patient.objects.all())
+            .filter(email__iexact=email.strip(), birth_date=birth_date)
+            .values_list("pk", flat=True)[:2]
+        )
+        return found[0] if len(found) == 1 else None
+
     @service_method(read_only=True, since="0.10.0", allow_system=True)
     def birthday_patients(
         self,
