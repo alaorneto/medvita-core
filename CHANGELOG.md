@@ -2,6 +2,22 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.29.0](https://github.com/alaorneto/medvita-core/compare/v0.28.0...v0.29.0) — 2026-12-21
+
+### Funcionalidades
+
+- Guardar o CNS do profissional ([#447](https://github.com/alaorneto/medvita-core/issues/447)) — PR [#448](https://github.com/alaorneto/medvita-core/pull/448)
+- Deixar uma app faturar a consulta de convênio sem um ator ([#450](https://github.com/alaorneto/medvita-core/issues/450)) — PR [#454](https://github.com/alaorneto/medvita-core/pull/454)
+- Criar a landing page do Medvita com a contratação do Core, do Business e do Nutri ([#452](https://github.com/alaorneto/medvita-core/issues/452)) — PR [#456](https://github.com/alaorneto/medvita-core/pull/456)
+
+### Melhorias
+
+- Dar às apps a leitura pronta das seções do atendimento ([#457](https://github.com/alaorneto/medvita-core/issues/457)) — PR [#458](https://github.com/alaorneto/medvita-core/pull/458)
+
+### Manutenção
+
+- Subir a suíte para o núcleo v0.40.0 ([#451](https://github.com/alaorneto/medvita-core/issues/451)) — PR [#456](https://github.com/alaorneto/medvita-core/pull/456)
+
 ## [0.28.0](https://github.com/alaorneto/medvita-core/compare/v0.27.0...v0.28.0) — 2026-12-21
 
 ### Funcionalidades
