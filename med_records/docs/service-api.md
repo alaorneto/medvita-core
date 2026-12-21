@@ -1,6 +1,6 @@
 # API de serviços: Prontuário
 
-Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.35.0/docs/service-api.md).
+Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -174,6 +174,14 @@ The items the providers of active apps offer the actor to record in the encounte
 
 - **Autorização:** leitura do arquivo do atendimento; cada provedor autoriza o que oferece.
 - **Erros:** NotFound para atendimento inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `consumption_notice(*, actor, consumption_id) -> ConsumptionNotice`
+
+For the consumer of ``items_consumed`` of an app (#433): the encounter, the professional and the time.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), com o item na organização do contexto.
+- **Erros:** Forbidden com um ator; NotFound para item inexistente ou de outra organização.
 - **Efeitos:** nenhum.
 
 #### `create_archive(*, actor, name, kind='shared', owner_user_id=None, writer_group_ids=(), writer_user_ids=(), idempotency_key) -> ArchiveInfo`
@@ -1054,6 +1062,23 @@ An item to record as consumed: one the provider offers (``provider`` code and ``
 | `quantity` | `Any` |
 | `lot` | `str` |
 
+### `ConsumptionNotice`
+
+What the consumer of ``items_consumed`` of an app needs of the item (#433): where, by whom and when.
+
+| Campo | Tipo |
+|---|---|
+| `consumption_id` | `UUID` |
+| `encounter_id` | `UUID` |
+| `appointment_id` | `UUID | None` |
+| `professional_id` | `UUID | None` |
+| `author_id` | `UUID` |
+| `occurred_at` | `datetime` |
+| `provider` | `str` |
+| `item_ref` | `str` |
+| `quantity` | `str` |
+| `lot` | `str` |
+
 ### `DocumentHeader`
 
 A clinical document without its text: what lists show.
@@ -1823,7 +1848,7 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 
 ## Encaixes do prontuário
 
-As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.35.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1868,4 +1893,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.13.0 | Exames da TUSS (#353): `search_lab_exams` (código ou palavras, `LabExamInfo` com `ref` `t:<código>`) e `exam_codes` em `add_lab_order_items` (o item leva o código TUSS e o termo "(TUSS <código>)"; resultado segue por marcador) |; linha do tempo (#354): `encounter_timeline`, os atendimentos com as seções, 20 por página, numa leitura só e com a trilha de cada um; laudos de exame (#356): modelos (`report_templates`, `report_template`, `add_report_template`, `update_report_template` com versão nova, `deactivate_report_template`; registry `register_report_template`), laudo (`draft_report`, `update_report`, `issue_report` com o evento `report_issued`, `discard_report`, `rectify_report`, `report`, `reports`, `report_panels` e o encaixe `med_records.report_panels`), fila (`pending_reports`, `pending_report_count`) e PDF (`issue_report_pdf`, `report_pdfs`, `report_pdf_url`)
 | 0.19.0 | PDF do atendimento assinado e do documento emitido (#402): `issue_encounter_pdf`, `encounter_pdfs`, `encounter_pdf_url`, `issue_document_pdf`, `document_pdfs`, `document_pdf_url` e o DTO `PdfInfo`, no formato dos do laudo; os modelos de documento `io.medvita.records.atendimento` e `io.medvita.records.documento` e a política de documentos das tabelas `med_records.encounter` e `med_records.clinicaldocument` (emissão pela leitura) |
 | 0.24.0 | Documentos no portal (#424): `portal_documents` e `portal_document_url` (`allow_external`, escopo `documents` do vínculo), o DTO `PortalDocument` (sem o texto), o leitor externo da tabela `med_records.clinicaldocument` (o documento emitido e não substituído de paciente ligado, perguntado a cada download) e a origem `portal` da trilha (`AccessLog.Origin.PORTAL`) |
+| 0.25.0 | Equipamentos (#433): `consumption_notice` e `ConsumptionNotice`, só em `system_context`, para o consumidor de `items_consumed`: o atendimento, a consulta, o profissional dela, o autor e a data, nunca o paciente nem o rótulo |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |

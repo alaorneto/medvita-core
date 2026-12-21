@@ -1,6 +1,6 @@
 # API de serviços: Agenda médica
 
-Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.35.0/docs/service-api.md).
+Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -127,6 +127,14 @@ Free slots of a schedule between two dates (inclusive, at most 62 days).
 - **Autorização:** leitura da agenda.
 - **Erros:** NotFound para agenda ou tipo ilegível; InvalidInput para intervalo invertido ou acima de 62 dias, ou duração fora de 5 a 480 minutos.
 - **Efeitos:** nenhum.
+
+#### `block_room(*, actor, room_id, starts_at, ends_at=None, reason='other', note='', origin_key='', idempotency_key=None) -> RoomBlockInfo`
+
+Block a room or a piece of equipment from ``starts_at``, until ``ends_at`` or its release (#432).
+
+- **Autorização:** alteração no consultório; ou só o sistema, com ``origin_key``.
+- **Erros:** NotFound; Forbidden; InvalidInput para período sem fuso ou invertido, motivo desconhecido, observação acima de 200 caracteres ou origem ausente no sistema.
+- **Efeitos:** grava o bloqueio.
 
 #### `blocks(*, actor, schedule_id, start, end) -> tuple[BlockInfo, ...]`
 
@@ -440,6 +448,14 @@ Register a professional of the practice, optionally linked to a member of the or
 - **Erros:** NotFound sem consultório; Forbidden se só lê; InvalidInput com o nome do campo ou para pessoa que não é membro ativo; Conflict("integrity_conflict") para pessoa já ligada a outro profissional vivo; Conflict("quota_exceeded") acima do limite de profissionais do plano.
 - **Efeitos:** grava o profissional; a mesma chave do mesmo ator devolve o já criado.
 
+#### `release_room_block(*, actor, block_id, ends_at=None) -> RoomBlockInfo`
+
+End a block of a room now, or at ``ends_at`` (#432); a block already ended earlier stays as it is.
+
+- **Autorização:** alteração no consultório; ou só o sistema, a app de origem do bloqueio.
+- **Erros:** NotFound; Forbidden; InvalidInput para hora sem fuso.
+- **Efeitos:** grava o fim do bloqueio.
+
 #### `remove_block(*, actor, block_id, expected_revision) -> None`
 
 Remove a block of a schedule, with CAS, and its calendar event.
@@ -486,6 +502,14 @@ The returns to book (#203): of the schedules the actor books in, the nearest tar
 
 - **Autorização:** alteração em cada agenda.
 - **Erros:** InvalidInput para situação, cursor ou página inválidos.
+- **Efeitos:** nenhum.
+
+#### `room_blocks(*, actor, room_id, open_only=False) -> tuple[RoomBlockInfo, ...]`
+
+The blocks of a room or a piece of equipment, the newest first (#432).
+
+- **Autorização:** leitura do consultório.
+- **Erros:** NotFound para sala inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
 #### `rooms(*, actor, active_only=True) -> tuple[RoomInfo, ...]`
@@ -583,6 +607,14 @@ Deactivate (or reactivate) a professional, with CAS.
 - **Autorização:** alteração no consultório.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision"); Conflict("quota_exceeded") ao reativar acima do limite de profissionais do plano.
 - **Efeitos:** grava a situação; um profissional inativo some das listas e não recebe agenda nova.
+
+#### `set_room_active(*, actor, room_id, active) -> RoomInfo`
+
+Turn a room or a piece of equipment on or off (#432), as ``update_room`` does with ``is_active``.
+
+- **Autorização:** alteração no consultório; ou o sistema.
+- **Erros:** NotFound; Forbidden; InvalidInput para nome de outra sala ativa ao ligar.
+- **Efeitos:** grava ``is_active`` quando muda.
 
 #### `set_schedule_access(*, actor, schedule_id, writer_group_ids, reader_group_ids, writer_user_ids=(), expected_revision) -> ScheduleInfo`
 
@@ -798,6 +830,7 @@ What a notice to the patient says of an appointment (#295): when, where and with
 | `payment_kind` | `str` |
 | `booked_online` | `bool` |
 | `billing_code` | `str` |
+| `professional_id` | `UUID | None` |
 
 ### `AppointmentTypeInfo`
 
@@ -1173,6 +1206,22 @@ A return asked for at an appointment (#203): administrative only, never anything
 | `dismiss_reason` | `str` |
 | `revision` | `int` |
 
+### `RoomBlockInfo`
+
+A block of a room or a piece of equipment (#432); ``ends_at`` is ``None`` while it is open.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `room_id` | `UUID` |
+| `starts_at` | `datetime` |
+| `ends_at` | `datetime | None` |
+| `reason` | `str` |
+| `note` | `str` |
+| `origin_app` | `str` |
+| `origin_key` | `str` |
+| `revision` | `int` |
+
 ### `RoomInfo`
 
 | Campo | Tipo |
@@ -1337,7 +1386,7 @@ Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pesso
 
 ## Encaixe da consulta
 
-A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.35.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.36.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1389,3 +1438,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.12.0 | Sistema de design nas telas (#317): o encaixe `med_scheduling.reception_highlights` (#319), um cartão de outra app entre as contagens da Recepção; a Recepção, o Dia e o cancelamento da consulta seguem o desenho novo, sem mudar serviço |
 | 0.23.0 | Portal (#415, #416, #417): `portal_appointments` e `PortalAppointment` (`allow_external`); o provedor do relógio da clínica lê no portal o fuso do consultório padrão; `payment_kind` no fim de `AppointmentNotice`, com padrão |
 | 0.24.0 | Portal (#422, #423): `booked_online` e `billing_code` no fim de `AppointmentNotice`; `portal_appointments` pede o escopo `appointments` do portal, e `public_schedules`, `public_slots` e `book_external`, o escopo `act` |
+| 0.25.0 | Equipamentos (#432, #433): `block_room`, `release_room_block`, `room_blocks`, `set_room_active` e `RoomBlockInfo`; a reserva e a remarcação recusam a sala ou o equipamento bloqueado com `room_unavailable`; `professional_id` no fim de `AppointmentNotice`, com padrão |

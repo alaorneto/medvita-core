@@ -387,3 +387,11 @@ def test_inactive_patients_by_the_last_appointment_attended(ready):
         assert service().inactive_patients(actor=actor, since=later).items == ()
     with ready.as_user(ready.a.admin) as admin, pytest.raises(Forbidden):
         service().inactive_patients(actor=admin, since=date(2027, 1, 1))
+
+
+def test_the_notice_names_the_professional_of_the_schedule(ready):
+    """#433: the apps that share by who saw the patient read the professional of the appointment."""
+    appointment = book(ready, 9, key="professional")
+    with ready.as_system() as system:
+        notice = SchedulingService().appointment_notice(actor=system, appointment_id=appointment.sysid)
+    assert notice.professional_id == ready.doctor.sysid

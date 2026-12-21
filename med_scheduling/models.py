@@ -165,6 +165,43 @@ class Room(OrganizationRecord):
         ordering = ("name", "sysid")
 
 
+class RoomBlock(OrganizationRecord):
+    """A period in which a room or a piece of equipment takes no appointment (maintenance, calibration; #432).
+
+    Open while ``ends_at`` is empty. An app blocks from the system by its origin (``origin_app``,
+    ``origin_key``), and the same origin keeps one block; a person blocks without one.
+    """
+
+    class Reason(models.TextChoices):
+        MAINTENANCE = "maintenance", gettext_lazy("Manutenção")
+        CALIBRATION = "calibration", gettext_lazy("Calibração")
+        OTHER = "other", gettext_lazy("Outro")
+
+    room = models.ForeignKey(Room, on_delete=models.PROTECT, related_name="+")
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(null=True, blank=True)
+    reason = models.CharField(max_length=12, choices=Reason.choices, default=Reason.OTHER)
+    note = models.CharField(max_length=200, blank=True)
+    origin_app = models.CharField(max_length=60, blank=True)
+    origin_key = models.CharField(max_length=100, blank=True)
+    immutable_fields = ("room_id", "starts_at", "origin_app", "origin_key")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(ends_at__isnull=True) | Q(starts_at__lt=models.F("ends_at")),
+                name="med_scheduling_room_block_window",
+            ),
+            models.UniqueConstraint(
+                fields=("organization", "origin_app", "origin_key"),
+                condition=~Q(origin_app=""),
+                name="med_scheduling_room_block_origin",
+            ),
+        ]
+        indexes = [models.Index(fields=("room", "starts_at"), name="med_scheduling_room_block")]
+        ordering = ("starts_at", "sysid")
+
+
 class AppointmentType(OrganizationRecord):
     """A kind of appointment: duration, payment, color and the opaque billing code finance resolves.
 
