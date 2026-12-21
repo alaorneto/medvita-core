@@ -14,7 +14,7 @@ from applications.med_scheduling.service_api import SchedulingService
 from applications.med_scheduling.tests.booking import at, prepare
 from applications.med_scheduling.tests.helpers import as_admin, new_patient
 from skeleton.contrib.calendar.service_api import CalendarService
-from skeleton.service_api import Conflict, Forbidden, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.service_api.external import ExternalAccessService
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.events import capture_events
@@ -312,6 +312,12 @@ def test_the_portal_lists_the_appointments_of_the_linked_patients_only(ready):
     )
     assert (seen.professional_name, seen.type_name, seen.booked_online) == ("Dra. Ana", ready.kind.name, True)
     assert other.sysid != seen.sysid
+    # The notice of a job or a consumer tells the two apart (#422): online, and the billing code.
+    with ready.as_system() as system:
+        online = service.appointment_notice(actor=system, appointment_id=booked.sysid)
+        desk = service.appointment_notice(actor=system, appointment_id=other.sysid)
+    assert (online.booked_online, desk.booked_online) == (True, False)
+    assert online.billing_code == booked.billing_code == ready.kind.billing_code
     with as_admin(ready) as admin:
         kind = next(row for row in service.appointment_types(actor=admin) if row.sysid == ready.kind.sysid)
         service.update_appointment_type(
@@ -322,3 +328,64 @@ def test_the_portal_lists_the_appointments_of_the_linked_patients_only(ready):
     assert hidden.type_name == ""
     with ready.as_user(ready.a.reception) as member, pytest.raises(Forbidden):
         service.portal_appointments(actor=member)
+
+
+def test_the_link_scopes_what_the_person_sees_of_the_patient(ready):
+    """A companion's link (#423): the portal app gives ``(patient, scopes)``; each method asks for its own."""
+    from applications.med_patients.service_api import PatientService
+
+    booked = _book(ready, 9)
+    with portal(ready) as actor:
+        access = ExternalAccessService().me(actor=actor).sysid
+    patients = PatientService()
+
+    def seen(scope=""):
+        with portal(ready) as actor:
+            return [item.sysid for item in patients.portal_patients(actor=actor, scope=scope)]
+
+    PORTAL_LINKS[access] = ((ready.patient.sysid, ("receipts", "documents")),)
+    assert seen() == seen("receipts") == seen("documents") == [ready.patient.sysid]
+    assert seen("appointments") == seen("act") == []
+    with portal(ready) as actor:
+        assert SchedulingService().portal_appointments(actor=actor) == ()
+    with pytest.raises(NotFound):
+        _book(ready, 10, key="companion")
+    PORTAL_LINKS[access] = ((ready.patient.sysid, ("appointments",)),)
+    with portal(ready) as actor:
+        assert [item.sysid for item in SchedulingService().portal_appointments(actor=actor)] == [booked.sysid]
+        assert SchedulingService().public_schedules(actor=actor) == ()  # Following is not booking.
+    # A scope the core does not know gives nothing; a bare sysid, everything; both merge.
+    PORTAL_LINKS[access] = ((ready.patient.sysid, ("everything",)),)
+    assert seen() == [ready.patient.sysid] and seen("appointments") == []
+    PORTAL_LINKS[access] = ((ready.patient.sysid, ("receipts",)), ready.patient.sysid)
+    assert seen("act") == [ready.patient.sysid]
+    # A malformed item drops the whole answer of the resolver, as before.
+    PORTAL_LINKS[access] = ((ready.patient.sysid, "receipts"),)
+    assert seen() == []
+    with portal(ready) as actor, pytest.raises(InvalidInput):
+        patients.portal_patients(actor=actor, scope="everything")
+
+
+def test_the_portal_shows_the_patients_guardians_by_name_to_who_acts(ready):
+    """``portal_guardians`` (#423): names and roles, never a contact; only with the scope ``act``."""
+    from applications.med_patients.service_api import GuardianInput, PatientService
+
+    patients = PatientService()
+    with ready.as_user(ready.a.reception) as actor:
+        patients.add_guardian(
+            actor=actor,
+            patient_id=ready.patient.sysid,
+            data=GuardianInput(name="Lúcia Souza", relationship="other", email="lucia@example.test"),
+        )
+    with portal(ready) as actor:
+        access = ExternalAccessService().me(actor=actor).sysid
+        (guardian,) = patients.portal_guardians(actor=actor, patient_id=ready.patient.sysid)
+        with pytest.raises(NotFound):
+            patients.portal_guardians(actor=actor, patient_id=ready.other.sysid)
+    assert (guardian.name, guardian.is_legal_representative) == ("Lúcia Souza", False)
+    assert not hasattr(guardian, "email")
+    PORTAL_LINKS[access] = ((ready.patient.sysid, ("appointments",)),)
+    with portal(ready) as actor, pytest.raises(NotFound):
+        patients.portal_guardians(actor=actor, patient_id=ready.patient.sysid)
+    with ready.as_user(ready.a.reception) as member, pytest.raises(Forbidden):
+        patients.portal_guardians(actor=member, patient_id=ready.patient.sysid)

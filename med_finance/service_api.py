@@ -131,6 +131,7 @@ __all__ = [
     "DailySummary",
     "AgingRow",
     "ReceiptInfo",
+    "ReceiptNotice",
     "PaymentInfo",
     "PaymentFiscalData",
     "ChargeDetail",
@@ -844,6 +845,17 @@ def _publish_payment(actor: Any, suffix: str, row: Payment) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class ReceiptNotice:
+    """What a notice to the patient may say of a receipt (#428): whose it is and its number, never amounts or names."""
+
+    receipt_id: UUID
+    patient_id: UUID
+    number: str
+    issued_at: datetime
+    voided: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ReceiptInfo:
     sysid: UUID
     charge_id: UUID
@@ -966,7 +978,7 @@ def _portal_patient_ids(actor: Any) -> tuple[UUID, ...]:
     """The patients the portal app links to the external person (``PatientService.portal_patients``)."""
     from applications.med_patients.service_api import PatientService
 
-    return tuple(item.sysid for item in PatientService().portal_patients(actor=actor))
+    return tuple(item.sysid for item in PatientService().portal_patients(actor=actor, scope="receipts"))
 
 
 def _receipt_with_void(row: Receipt) -> ReceiptInfo:
@@ -2445,6 +2457,51 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         _publish_charge(actor, "cancelled", charge)
         return _charge_detail(actor, charge)
 
+    @service_method(read_only=False, since="0.24.0", allow_system=True)
+    def cancel_charge_by_origin(self, *, actor: Any, origin_app: str, origin_key: str, reason: str) -> ChargeInfo:
+        """Cancel, for the job or consumer of an app, the charge it created by its origin (#426).
+
+        The app's prepayment that was not paid in time (alaorneto/medvita-business#49), say. A
+        charge already cancelled is returned as it is; one paid, or with a registered payment, is
+        refused, as at the desk.
+        Autorização: só em ``system_context`` (``actor=None``), pela app da origem.
+        Erros: Forbidden com um ator; NotFound para conta inexistente daquela origem; InvalidInput
+        sem motivo ou para origem não registrada; Conflict("has_payments"), Conflict("paid") ou
+        Conflict("ledger_rejected").
+        Efeitos: grava a situação, o motivo e quando, sem pessoa, cancela o título no livro e publica
+        ``charge_cancelled``.
+        """
+        from . import ledger_bridge
+        from .extension import charge_origin
+
+        _system_only(actor)
+        if charge_origin(origin_app) is None:
+            raise InvalidInput({"origin_app": [gettext("Origem de conta não registrada.")]})
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
+            raise InvalidInput({"reason": [gettext("Informe o motivo (até 200 caracteres).")]})
+        charge = (
+            Charge.objects.select_for_update()
+            .filter(origin_app=origin_app, origin_key=origin_key if isinstance(origin_key, str) else "")
+            .first()
+        )
+        if charge is None:
+            raise NotFound()
+        if charge.status == Charge.Status.CANCELLED:
+            return charge_info(charge)
+        if charge.status == Charge.Status.PAID:
+            raise Conflict("paid", gettext("A conta já foi paga."))
+        if _has_active_payments(charge):
+            raise Conflict("has_payments", gettext("Estorne os pagamentos antes de cancelar a conta."))
+        if charge.ledger_title:
+            with _ledger_errors():
+                ledger_bridge.cancel_title(None, title_id=charge.ledger_title, reason=reason.strip())
+        common.apply_changes(
+            charge,
+            {"status": Charge.Status.CANCELLED, "cancelled_at": timezone.now(), "cancel_reason": reason.strip()},
+        )
+        _publish_charge(None, "cancelled", charge)
+        return charge_info(charge)
+
     @service_method(read_only=True, since="0.1.0")
     def charge(self, *, actor: Any, charge_id: UUID) -> ChargeDetail:
         """One charge with its items.
@@ -3133,6 +3190,22 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         Efeitos: nenhum.
         """
         return _receipt_with_void(common.row(actor, Receipt, receipt_id, field="receipt_id", write=False))
+
+    @service_method(read_only=True, since="0.24.0", allow_system=True)
+    def receipt_notice(self, *, actor: Any, receipt_id: UUID) -> ReceiptNotice:
+        """For the consumer of ``receipt_issued`` of an app (#428): whose the receipt is, to tell the patient.
+
+        The portal's notice of a new receipt, say. Never the amount, the payer or a name.
+        Autorização: só em ``system_context`` (``actor=None``), com o recibo na organização do contexto.
+        Erros: Forbidden com um ator; NotFound para recibo inexistente ou de outra organização.
+        Efeitos: nenhum.
+        """
+        _system_only(actor)
+        row = Receipt.objects.select_related("charge").filter(pk=as_uuid(receipt_id, field="receipt_id")).first()
+        if row is None:
+            raise NotFound()
+        voided = ReceiptVoid.objects.filter(receipt=row).exists()
+        return ReceiptNotice(row.pk, row.charge.patient_id, row.number, as_utc(row.issued_at), voided)
 
     @service_method(read_only=True, since="0.23.0", allow_external=True)
     def portal_receipts(self, *, actor: Any) -> tuple[ReceiptInfo, ...]:

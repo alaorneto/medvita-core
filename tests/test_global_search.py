@@ -645,8 +645,14 @@ def test_med_example_addon_signal_annotates_patient_when_enabled(ready):
         ExampleService().setup(
             actor=admin, writer_group_ids=(ready.a.groups["reception"],), idempotency_key="signal-example"
         )
+    appointment = ready.records["appointment"]
     with ready.as_user(ready.a.reception) as actor:
         ExampleService().add_note(actor=actor, patient_id=patient.sysid, text="Texto sensível", keep=True)
+        # Without the appointment: on a Monday it is 7 days ahead, and its pill (weight 30) would push
+        # the note (weight 15) out of the two badges a hit shows.
+        SchedulingService().cancel(
+            actor=actor, appointment_id=appointment.sysid, reason="clinic", expected_revision=appointment.revision
+        )
     hit = _search_hits(ready, ready.a.reception, "Joana")["med_patients.patients"][0]
     assert HitBadge("Nota de exemplo", "neutral") in hit.badges
     assert all("sensível" not in b.text for b in hit.badges)

@@ -388,6 +388,7 @@ def register_documents() -> None:
 
     from .clinical_pdfs import DOCUMENT_TEMPLATE
     from .models import ClinicalDocument, EntryTemplate
+    from .portal import reads_document
 
     register(
         TableSpec(
@@ -441,7 +442,10 @@ def register_documents() -> None:
             access_parent="chart",
             seal=SealPolicy(attachments="frozen", comments="frozen"),
             # #402: the PDF of the issued document, issued by the service from the sealed text.
-            documents=DocumentPolicy(templates=(DOCUMENT_TEMPLATE,), issue_action="read"),
+            # #424: the patient downloads it in the portal, by the link the portal app keeps.
+            documents=DocumentPolicy(
+                templates=(DOCUMENT_TEMPLATE,), issue_action="read", external_reader=reads_document
+            ),
         )
     )
     register_sequence(SequenceSpec(key=DOCUMENT_SEQUENCE, period="none", template="D{number:08d}", owner_app=APP_LABEL))

@@ -54,7 +54,11 @@ def online(ready, charge, amount, key, **values):
 
 def balance(ready, key):
     with ready.as_user(ready.a.admin) as actor:
-        return LedgerService().balance(actor=actor, as_of=datetime.now().date(), account_key=key).balance
+        return (
+            LedgerService()
+            .balance(actor=actor, as_of=(datetime.now(UTC) + timedelta(days=1)).date(), account_key=key)
+            .balance
+        )
 
 
 def test_registers_with_the_desk_closed_and_posts_the_fee(ready, monkeypatch):

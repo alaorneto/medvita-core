@@ -884,6 +884,7 @@ class AccessLog(OrganizationRecord):
         NATIVE_CLIENT = "native_client", gettext_lazy("Cliente nativo")
         API_TOKEN = "api_token", gettext_lazy("Token de API")
         OTHER = "other", gettext_lazy("Outra")
+        PORTAL = "portal", gettext_lazy("Portal do paciente")
 
     chart = models.ForeignKey(PatientChart, on_delete=models.PROTECT, related_name="+")
     actor = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
