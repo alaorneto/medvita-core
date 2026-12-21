@@ -2772,6 +2772,43 @@ def _locked_for_patient(appointment_id: object) -> tuple[Schedule, Appointment]:
     return schedule, row
 
 
+def _todays_appointment_of(patient_id: object) -> UUID | None:
+    """The appointment of the day the patient arrives for (#437), in the system context's organization.
+
+    Of the patient's appointments of today on each practice's clock, scheduled or confirmed, the
+    first that has not ended yet; past all of them, the last one (a late patient); with none waiting,
+    one that already has the arrival, so that a second identification answers it unchanged.
+    """
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from django.utils import timezone
+
+    from .transitions import ARRIVED, CONFIRMED, SCHEDULED
+
+    now = timezone.now()
+    rows = (
+        Appointment.objects.filter(
+            patient_id=as_uuid(patient_id, field="patient_id"),
+            status__in=(SCHEDULED, CONFIRMED, ARRIVED),
+            starts_at__gte=now - timedelta(hours=36),
+            starts_at__lte=now + timedelta(hours=36),
+        )
+        .select_related("schedule__practice")
+        .order_by("starts_at", "sysid")[:50]
+    )
+    today = []
+    for row in rows:
+        zone = ZoneInfo(row.schedule.practice.timezone)
+        if row.starts_at.astimezone(zone).date() == now.astimezone(zone).date():
+            today.append(row)
+    waiting = [row for row in today if row.status != ARRIVED]
+    if waiting:
+        coming = [row for row in waiting if row.ends_at > now]
+        return (coming[0] if coming else waiting[-1]).pk
+    return today[0].pk if today else None
+
+
 def _check_patient_answer(row: Appointment, expected: datetime) -> None:
     """The patient answers the appointment the message announced, before it starts (#296)."""
     from django.utils import timezone
@@ -5809,6 +5846,70 @@ class SchedulingService(ServiceAPI):
             {"status": CONFIRMED, "confirmed_at": timezone.now(), "confirmed_via": Appointment.Via.PATIENT_LINK},
         )
         _publish(None, "confirmed", row)
+        return _notice(row)
+
+    @service_method(read_only=False, since="0.26.0", allow_system=True)
+    def check_in_by_patient(
+        self, *, actor: Any, appointment_id: UUID | None = None, patient_id: UUID | None = None
+    ) -> AppointmentNotice | None:
+        """Register the arrival for the patient, who identified at a link or a kiosk (#437).
+
+        The app that owns the link or the kiosk checked the patient (the core's public link; a CPF
+        and a birth date through ``PatientsService.recognize_patient``) and calls this in
+        ``system_context``, with one of the two:
+
+        - ``appointment_id``: that appointment, on its day on the practice's clock;
+        - ``patient_id``: the patient's appointment of the day, scheduled or confirmed, in any
+          schedule of the organization: the first not ended yet, or the last one past all of them.
+          With none, ``None``: the caller says "procure a recepção" without telling why.
+
+        With both, the appointment must be the patient's (``NotFound`` otherwise).
+
+        An appointment that already has the arrival is answered unchanged: a link or a kiosk may be
+        used twice. The arrival is the one of ``check_in``: the number of a walk-in session, the
+        event and the notice to the professional; the legal priority stays with the reception.
+        Autorização: só em ``system_context`` (``actor=None``): a chegada informada pelo paciente.
+        Erros: Forbidden com um ator; InvalidInput sem a consulta nem o paciente;
+        NotFound para consulta inexistente ou de outra organização; Conflict("not_today") para
+        consulta de outro dia; Conflict("invalid_transition") para consulta cancelada, em
+        atendimento ou encerrada.
+        Efeitos: grava a situação, a hora e o número de chegada, publica
+        ``med_scheduling.appointment_arrived`` e notifica o profissional da agenda, como ``check_in``.
+        """
+        from zoneinfo import ZoneInfo
+
+        from django.utils import timezone
+
+        from . import queue, transitions
+        from .transitions import ARRIVED
+
+        _system_only(actor)
+        if appointment_id is None and patient_id is None:
+            raise InvalidInput({"appointment_id": [gettext("Informe a consulta ou o paciente.")]})
+        if appointment_id is None:
+            appointment_id = _todays_appointment_of(patient_id)
+            if appointment_id is None:
+                return None
+        schedule, row = _locked_for_patient(appointment_id)
+        if patient_id is not None and row.patient_id != as_uuid(patient_id, field="patient_id"):
+            raise NotFound()
+        zone = ZoneInfo(schedule.practice.timezone)
+        now = timezone.now()
+        if row.starts_at.astimezone(zone).date() != now.astimezone(zone).date():
+            raise Conflict("not_today", gettext("A chegada só é registrada no dia da consulta."))
+        if row.status == ARRIVED:
+            return _notice(row)
+        try:
+            state = transitions.target("check_in", row.status)
+        except transitions.InvalidTransition:
+            raise Conflict("invalid_transition", gettext("Esta consulta não pode mais registrar chegada.")) from None
+        values: dict[str, Any] = {"status": state, transitions.STAMP_OF["check_in"]: now}
+        if row.mode == WALK_IN:
+            given = Appointment.all_objects.filter(schedule=schedule, mode=WALK_IN, starts_at=row.starts_at)
+            values["arrival_number"] = queue.next_number(given.values_list("arrival_number", flat=True))
+        common.apply_changes(row, values)
+        _publish(None, transitions.EVENT_OF["check_in"], row)
+        _notify_arrival(None, row)
         return _notice(row)
 
     @service_method(read_only=False, since="0.10.0", allow_system=True)

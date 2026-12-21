@@ -1990,6 +1990,29 @@ class PatientService(ServiceAPI):
         )
         return found[0] if len(found) == 1 else None
 
+    @service_method(read_only=True, since="0.26.0", allow_system=True)
+    def recognize_patient(self, *, actor: Any, cpf: str, birth_date: date) -> UUID | None:
+        """The patient who identified with the CPF and the birth date at a kiosk (#437), or ``None``.
+
+        For the app that owns the kiosk or the link, which limits the attempts. Only a single live,
+        active patient of the context's organization, not anonymized nor restricted, whose CPF (the
+        11 digits; dots and dash ignored) and birth date match; ``None`` for anything else, never
+        saying why.
+        Autorização: só em ``system_context`` (``actor=None``).
+        Erros: Forbidden com um ator.
+        Efeitos: nenhum.
+        """
+        _system_only(actor)
+        if not isinstance(cpf, str) or not isinstance(birth_date, date) or isinstance(birth_date, datetime):
+            return None
+        digits = "".join(character for character in cpf if character.isdigit())
+        if len(digits) != 11 or len(cpf) > 14:
+            return None
+        found = list(
+            _reachable(Patient.objects.all()).filter(cpf=digits, birth_date=birth_date).values_list("pk", flat=True)[:2]
+        )
+        return found[0] if len(found) == 1 else None
+
     @service_method(read_only=True, since="0.10.0", allow_system=True)
     def birthday_patients(
         self,

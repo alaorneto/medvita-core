@@ -266,6 +266,14 @@ The patients the external person of the portal acts for: the ones the app that a
 - **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo; InvalidInput para escopo desconhecido.
 - **Efeitos:** nenhum.
 
+#### `recognize_patient(*, actor, cpf, birth_date) -> UUID | None`
+
+The patient who identified with the CPF and the birth date at a kiosk (#437), or ``None``.
+
+- **Autorização:** só em ``system_context`` (``actor=None``).
+- **Erros:** Forbidden com um ator.
+- **Efeitos:** nenhum.
+
 #### `recognize_portal_patient(*, actor, email, birth_date) -> UUID | None`
 
 The patient a self signup to the portal is (#429): the registry's email and birth date, or ``None``.
@@ -989,3 +997,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.23.0 | Portal e tarefas (#415, #417, #419): `grant_consent_in_portal` e `consents_in_portal` (`allow_external`), com a forma de coleta nova `portal`, que `grant_consent` recusa; `summary` aceita `actor=None` em `system_context`; o relógio da clínica (`clinic_timezone`) dá no portal o fuso do consultório, com a ativação das apps lida pela organização do contexto |
 | 0.24.0 | Recorte do portal (#423): `portal_patients(scope="")` e `PORTAL_SCOPES` (`appointments`, `documents`, `receipts` e `act`, agir pelo paciente); o resolvedor de `register_portal_patients` pode devolver `(sysid, escopos)`, e o `sysid` sozinho segue com tudo; `consents_in_portal` e `grant_consent_in_portal` pedem `act`; `portal_guardians` (`PortalGuardian`): os responsáveis do paciente por nome, sem contato, a quem age por ele |
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
+| 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
