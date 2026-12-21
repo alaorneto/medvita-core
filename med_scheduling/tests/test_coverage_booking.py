@@ -153,3 +153,15 @@ def test_organization_b_neither_reads_nor_uses_the_coverages_of_a(ready):
         assert SchedulingService().booking_coverages(actor=actor, patient_id=outsider.sysid, day=ready.monday) == ()
     with pytest.raises(InvalidInput):
         book(ready, 9, key="b-card", coverage_id=unimed.sysid, patient_id=new_patient(ready).sysid)
+
+
+def test_the_notice_says_the_card_the_appointment_was_booked_by(ready):
+    """#450: the consumer that bills the plan learns the card's id, and nothing else of it."""
+    card = coverage(ready, ready.patient, "unimed", insurer_name="Unimed Rio", card_number="0009998887")
+    by_plan = book(ready, 9, coverage_id=card.sysid)
+    private = book(ready, 10)
+    with ready.as_system() as actor:
+        notice = SchedulingService().appointment_notice(actor=actor, appointment_id=by_plan.sysid)
+        assert (notice.payment_kind, notice.coverage_id) == ("insurance", card.sysid)
+        assert "0009998887" not in repr(notice)
+        assert SchedulingService().appointment_notice(actor=actor, appointment_id=private.sysid).coverage_id is None

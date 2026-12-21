@@ -863,6 +863,7 @@ What a notice to the patient says of an appointment (#295): when, where and with
 | `booked_online` | `bool` |
 | `billing_code` | `str` |
 | `professional_id` | `UUID | None` |
+| `coverage_id` | `UUID | None` |
 
 ### `AppointmentTypeInfo`
 
@@ -1474,3 +1475,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.25.0 | Equipamentos (#432, #433): `block_room`, `release_room_block`, `room_blocks`, `set_room_active` e `RoomBlockInfo`; a reserva e a remarcação recusam a sala ou o equipamento bloqueado com `room_unavailable`; `professional_id` no fim de `AppointmentNotice`, com padrão |
 | 0.26.0 | Chegada pelo paciente (#437): `check_in_by_patient`, só em `system_context`, pela consulta ou pelo paciente (a consulta do dia que ainda não terminou), com o número, o evento e o aviso de `check_in`; a consulta que já chegou volta sem mudança e, sem consulta no dia, `None` |
 | 0.29.0 | CNS do profissional (#447): `cns` em `register_professional` (padrão vazio) e em `update_professional`, conferido pelo dígito (`InvalidInput` no campo `cns`); `cns` no fim de `ProfessionalInfo`, com padrão |
+| 0.29.0 | Faturar o convênio (#450): `coverage_id` no fim de `AppointmentNotice`, com padrão: a carteirinha pela qual a consulta foi marcada |
