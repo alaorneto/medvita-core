@@ -35,7 +35,7 @@ Regras de organização das telas:
 
 - Cada app declara **uma** tela de administração no manifesto (`runtime.administration.screens`, `url_name` = `<app>:settings`), acessível também via Configurações da organização; as sub-rotas (`settings/<conceito>/…`) mantêm autorização própria para que quem gere a agenda sem administrar a organização (como a Recepção) possa configurar o que lhe compete.
 - A entrada raiz `runtime.navigation` nunca aponta diretamente para uma rota de configuração (`skeleton.W059`).
-- Ações principais ("Marcar consulta", "Cadastrar paciente", "Lançar conta") ficam no canto direito do cabeçalho (ou à esquerda da barra fixa nos formulários); ações secundárias extras agrupam-se em "Novo" (com atalhos `N`/`D`/`E`, `Core · Prontuário do paciente`) ou "…".
+- Ações principais ("Marcar consulta", "Cadastrar paciente", "Lançar conta") ficam no canto direito do cabeçalho (ou no canto direito da barra fixa nos formulários, com a primária por último); ações secundárias extras agrupam-se em "Novo" (com atalhos `N`/`D`/`E`, `Core · Prontuário do paciente`) ou "…".
 
 Cada app organiza sua configuração pelos conceitos próprios: Agenda médica tem Consultório · Profissionais · Salas · Tipos de atendimento · Agendas; Financeiro tem Caixas · Tabela de preços; Prontuário tem Arquivos clínicos · Modelos da clínica · Modelos de laudo · Catálogo de exames · Bases de referência; Pacientes tem Cadastro · Importação.
 

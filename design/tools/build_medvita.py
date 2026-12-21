@@ -1,20 +1,24 @@
-"""Build design/medvita.figcraft: the Skeleton design system in the Medvita theme.
+"""Build the Medvita design files: medvita.figcraft, medvita-business.figcraft and medvita-nutri.figcraft.
 
 Usage (from the repository root, with figcraft-cli on PATH and a checkout of the
 Skeleton repository next to this one):
 
-    py -3 design/tools/build_medvita.py [--skeleton ../skeleton]
+    py -3 design/tools/build_medvita.py [--skeleton ../skeleton]     # the three files; about 2 minutes
+    py -3 design/tools/build_medvita.py --screens                    # reuse the last library; seconds
 
-The Medvita file is not drawn here. This script runs the Skeleton generator
-(design/tools/build_library.py of the Skeleton checkout) with the Medvita theme:
+The Medvita library is not drawn here. This script runs the Skeleton generator
+(design/tools/build_screens.py of the Skeleton checkout) with the Medvita theme:
 the 12 theme colour tokens, the logo mark from icon.svg and the product name.
 Base, states, categories, type, spacing, every component and the screen patterns
 come from Skeleton unchanged. What this script adds is only the "Domínio" page:
 the few components that serve no product but Medvita, and Medvita's vocabulary
-on Skeleton components. A component that could serve another product goes to the
+on Skeleton components, the screen blocks of medvita_pieces.py and the rail of
+medvita_rails.py. The screens are data, one line per template, in design/telas/core,
+business and nutri. Business and Nutri use medvita.figcraft as their library, by a
+relative path: keep the three files in the same folder. A component that could serve another product goes to the
 Skeleton generator instead (DESIGN.md, "Arquivos de design").
 
-Never edit medvita.figcraft by hand: the next build replaces it.
+Never edit the .figcraft files by hand: the next build replaces them.
 """
 
 from __future__ import annotations
@@ -25,8 +29,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "design/medvita.figcraft"
-SCRIPT = ROOT / "design/tools/.build/medvita.json"
 
 # The 12 theme tokens of docs/themes.md (Skeleton), Medvita values: (light, dark).
 MEDVITA_COLORS = {
@@ -46,9 +48,9 @@ MEDVITA_COLORS = {
 
 # Medvita words for the generic Skeleton day schedule (Agenda/Linha do dia).
 DAY_WORDS = (
-    ("Sala Azul", "Dr. Exemplo"),
-    ("Sala Verde", "Dra. Demonstração"),
-    ("Sala Externa", "Dra. Fictícia"),
+    ("Sala Azul", "Dra. Fictícia"),
+    ("Sala Verde", "Dr. Exemplo"),
+    ("Sala Externa", "Nutri. Modelo"),
     ("· térreo", "· sala 1"),
     ("· 1º andar", "· sala 2"),
     ("· anexo", "· sala 3"),
@@ -256,20 +258,23 @@ def domain_page(s, lib, icons, pages, components) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
+    skeleton = argparse.ArgumentParser(add_help=False)
+    skeleton.add_argument(
         "--skeleton",
         type=Path,
         default=ROOT.parent / "skeleton",
         help="checkout of the Skeleton repository (default: next to this one)",
     )
-    args = parser.parse_args()
+    skeleton.add_argument("--screens", action="store_true", help="reuse the library of the last build")
+    args = argparse.ArgumentParser(description=__doc__.splitlines()[0], parents=[skeleton]).parse_args()
     tools = args.skeleton.resolve() / "design/tools"
-    if not (tools / "build_library.py").is_file():
+    if not (tools / "build_screens.py").is_file():
         raise SystemExit(f"Skeleton design generator not found in {tools}: pass --skeleton")
     sys.path.insert(0, str(tools))
-    import build_library  # noqa: E402  (from the Skeleton checkout)
+    import build_screens  # noqa: E402  (from the Skeleton checkout)
     import components  # noqa: E402
+    from medvita_pieces import medvita_pieces  # noqa: E402
+    from medvita_rails import MEDVITA_RAILS  # noqa: E402
     from theme import Theme  # noqa: E402
 
     theme = Theme(
@@ -278,11 +283,30 @@ def main() -> None:
         logo_icon="medvita",
         extra_icons={"medvita": logo_paths()},
         description="Sistema de design do Medvita: a base do Skeleton no tema Medvita",
-        generator="design/tools/build_medvita.py (Medvita) sobre design/tools/build_library.py (Skeleton)",
+        generator="design/tools/build_medvita.py (Medvita) sobre design/tools/build_screens.py (Skeleton)",
     )
-    build_library.build(
-        theme, out=OUT, script=SCRIPT, extra=lambda s, lib, icons, pages: domain_page(s, lib, icons, pages, components)
+
+    def product(name: str, folder: str, **extra) -> build_screens.Product:
+        return build_screens.Product(
+            name=name,
+            out=ROOT / f"design/{name}.figcraft",
+            screens=ROOT / "design/telas" / folder,
+            work=ROOT / "design/tools/.build",
+            organization="Clínica Exemplo",
+            **{"rails": MEDVITA_RAILS, **extra},
+        )
+
+    core = product(
+        "medvita",
+        "core",
+        theme=theme,
+        rails=MEDVITA_RAILS,
+        extra=lambda s, lib, icons, pages: domain_page(s, lib, icons, pages, components),
+        blocks=medvita_pieces,
     )
+    build_screens.build(core, screens_only=args.screens)
+    for name in ("business", "nutri"):
+        build_screens.build_linked(product(f"medvita-{name}", name), core)
 
 
 if __name__ == "__main__":
