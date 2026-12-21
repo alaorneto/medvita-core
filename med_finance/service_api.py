@@ -2664,6 +2664,8 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
     def patient_balance(self, *, actor: Any, patient_id: UUID) -> int:
         """What the patient still owes in the open and partially paid charges the actor reads (centavos).
 
+        The charges of an origin registered with ``third_party`` are owed by someone else (a health
+        plan operator) and stay out of it (#450).
         Autorização: leitura de cada caixa.
         Erros: InvalidInput para identificador inválido.
         Efeitos: nenhum.
@@ -2672,9 +2674,12 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
 
         from skeleton.access.policies import authorized_queryset
 
+        from .extension import third_party_origins
+
         rows = authorized_queryset(Charge, user=actor, action="read").filter(
             patient_id=as_uuid(patient_id, field="patient_id"), status__in=("open", "partially_paid")
         )
+        rows = rows.exclude(origin_app__in=third_party_origins())
         return int(rows.aggregate(total=Sum(F("total") - F("paid_total")))["total"] or 0)
 
     # ------------------------------------------------------------------ payments
@@ -2946,6 +2951,8 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         appointment_id: UUID | None = None,
         due_date: date | None = None,
         note: str = "",
+        payer_name: str = "",
+        payer_document: str = "",
     ) -> ChargeInfo:
         """Create, for the job or consumer of an app, a confirmed charge at the default desk (#417).
 
@@ -2953,11 +2960,12 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         the app's key for it: the same origin returns the same charge, so a consumer that runs
         twice creates one. With ``appointment_id`` the charge is the appointment's (one live charge
         per appointment, #213), for a private appointment of the same patient. The items are priced
-        by the desk's price list, as at the desk.
+        by the desk's price list, as at the desk. ``payer_name`` and ``payer_document`` (#450) say
+        who pays when it is not the patient, as in ``create_charge``.
         Autorização: só em ``system_context`` (``actor=None``).
         Erros: Forbidden com um ator; NotFound para paciente, consulta ou caixa padrão inexistente;
-        InvalidInput para origem não registrada, chave, itens, valores, consulta de outro paciente,
-        cancelada, com falta ou de convênio; Conflict("appointment_charged") para consulta com
+        InvalidInput para origem não registrada, chave, itens, valores, pagador, consulta de outro
+        paciente, cancelada, com falta ou de convênio; Conflict("appointment_charged") para consulta com
         outra conta viva; Conflict("ledger_rejected").
         Efeitos: grava a conta e os itens, cria o título no livro e publica ``charge_confirmed``.
         """
@@ -2975,6 +2983,7 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         existing = Charge.objects.filter(origin_app=origin_app, origin_key=origin_key).first()
         if existing is not None:
             return charge_info(existing)
+        payer, document = _clean_payer(payer_name, payer_document)
         if not isinstance(note, str) or len(note) > 300:
             raise InvalidInput({"note": [gettext("Use até 300 caracteres.")]})
         if due_date is not None and not isinstance(due_date, date):
@@ -3013,6 +3022,8 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
             origin_app=origin_app,
             origin_key=origin_key,
             appointment_id=appointment.appointment_id if appointment else None,
+            payer_name=payer,
+            payer_document=document,
             note=note.strip(),
         )
         charge.save()

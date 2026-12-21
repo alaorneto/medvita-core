@@ -949,6 +949,8 @@ class AppointmentNotice:
     billing_code: str = ""
     # The professional of the appointment's schedule (#433), for the apps that share by who saw the patient.
     professional_id: UUID | None = None
+    # The health plan card it was booked by (#450), for the app that bills the plan: only its id.
+    coverage_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2925,6 +2927,7 @@ def _notice(row: Appointment) -> AppointmentNotice:
         row.booked_online,
         row.billing_code,
         row.professional_id,
+        row.coverage_id,
     )
 
 

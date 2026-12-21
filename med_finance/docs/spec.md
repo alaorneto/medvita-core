@@ -79,7 +79,7 @@ Valores sempre em inteiros de centavos.
 - Confirmar congela os itens, cria o título a receber no livro (categoria `med_finance.service_revenue`, origem a própria conta, contraparte só por `party_ref` = o `sysid` do paciente, nunca nome nem documento) e publica `charge_confirmed`. Total zero não confirma: cortesia é da agenda (`payment_kind="courtesy"`), não uma conta zerada.
 - `origin_app` (uma origem registrada por `register_charge_origin`) e `origin_key` fazem a mesma origem devolver a mesma conta.
 - `cancel_charge` exige motivo e nenhum pagamento ativo (estorne antes); grava quando e quem cancelou (#214), cancela o título e publica `charge_cancelled`. A conta cancelada mostra "Cancelada em", "Cancelada por" e o motivo.
-- `patient_balance` soma o que o paciente deve nas contas em aberto que o ator lê.
+- `patient_balance` soma o que o paciente deve nas contas em aberto que o ator lê. A conta de uma origem registrada com `third_party=True` (#450) é devida por outra pessoa, como a operadora do convênio: ela é um recebível da clínica e fica fora do saldo.
 - Eventos `charge_confirmed`, `charge_paid`, `charge_cancelled`: `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key`.
 
 ### Pagamentos

@@ -31,8 +31,15 @@ _PLUMBING = ("applications.med_finance.extension", "applications.med_finance.ser
 
 @dataclass(frozen=True)
 class ChargeOrigin:
+    """An app that creates charges through ``FinanceService.create_charge(origin_app=...)``.
+
+    ``third_party`` (#450) says its charges are owed by someone else, such as a health plan
+    operator: they are the clinic's receivables, but never the patient's balance.
+    """
+
     app_label: str
     label: Any
+    third_party: bool = False
 
 
 _origins: dict[str, ChargeOrigin] = {}
@@ -50,6 +57,11 @@ def register_charge_origin(origin: ChargeOrigin) -> ChargeOrigin:
 
 def charge_origin(app_label: str) -> ChargeOrigin | None:
     return _origins.get(app_label)
+
+
+def third_party_origins() -> tuple[str, ...]:
+    """The origins whose charges someone other than the patient owes (#450)."""
+    return tuple(sorted(label for label, origin in _origins.items() if origin.third_party))
 
 
 @dataclass(frozen=True)

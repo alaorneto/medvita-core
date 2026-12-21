@@ -98,6 +98,14 @@ Whether a notice of ``purpose`` may go to the patient, and by which channel and 
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível; InvalidInput para finalidade não registrada ou de app desativada.
 - **Efeitos:** nenhum.
 
+#### `coverage(*, actor, coverage_id) -> CoverageInfo`
+
+One health plan card by its id: the card an appointment was booked by (#450).
+
+- **Autorização:** leitura do cadastro do paciente; ``actor=None`` em ``system_context``.
+- **Erros:** NotFound para carteirinha inexistente, removida, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `coverages(*, actor, patient_id) -> tuple[CoverageInfo, ...]`
 
 Health plan cards of a patient, the primary one first.
@@ -1006,3 +1014,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.24.0 | Recorte do portal (#423): `portal_patients(scope="")` e `PORTAL_SCOPES` (`appointments`, `documents`, `receipts` e `act`, agir pelo paciente); o resolvedor de `register_portal_patients` pode devolver `(sysid, escopos)`, e o `sysid` sozinho segue com tudo; `consents_in_portal` e `grant_consent_in_portal` pedem `act`; `portal_guardians` (`PortalGuardian`): os responsáveis do paciente por nome, sem contato, a quem age por ele |
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
+| 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |

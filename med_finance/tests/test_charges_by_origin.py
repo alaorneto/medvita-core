@@ -4,7 +4,8 @@ import pytest
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 
-from ..service_api import ChargeItemInput, FinanceService
+from ..extension import isolated_origins
+from ..service_api import ChargeItemInput, ChargeOrigin, FinanceService, register_charge_origin
 from .helpers import add_price, book, new_patient, prepare
 
 # A registered charge origin (the agenda's) stands for the app that creates charges by its jobs.
@@ -117,3 +118,30 @@ def test_the_origin_cancels_its_charge_without_a_person(ready):
             service().cancel_charge_by_origin(actor=actor, origin_app="med_patients", origin_key="k", reason="x")
         with pytest.raises(InvalidInput):
             service().cancel_charge_by_origin(actor=actor, origin_app=ORIGIN, origin_key="prepay:1", reason=" ")
+
+
+def test_the_charge_keeps_who_pays_when_it_is_not_the_patient(ready):
+    """#450: a health plan's operator pays the charge the consumer creates."""
+    patient = new_patient(ready)
+    charge = create(ready, patient, "guide:1", payer_name=" Operadora Boa ", payer_document="11.222.333/0001-81")
+    assert (charge.payer_name, charge.payer_document) == ("Operadora Boa", "11222333000181")
+    with pytest.raises(InvalidInput) as refused:
+        create(ready, patient, "guide:2", payer_name="Operadora", payer_document="11222333000182")
+    assert set(refused.value.errors) == {"payer_document"} and "11222333000182" not in str(refused.value.errors)
+
+
+def test_what_a_third_party_owes_is_not_the_patients_balance(ready):
+    """#450: the charge of an origin registered with ``third_party`` stays out of the patient's balance."""
+    patient = new_patient(ready)
+    with isolated_origins() as origins:
+        origins.clear()
+        register_charge_origin(ChargeOrigin(ORIGIN, "Convênios", third_party=True))
+        owed_by_operator = create(ready, patient, "guide:1")
+        with ready.as_user(ready.a.reception) as actor:
+            assert service().patient_balance(actor=actor, patient_id=patient.sysid) == 0
+            own = service().create_charge(
+                actor=actor, patient_id=patient.sysid, items=(ChargeItemInput(code="C1"),), idempotency_key="own"
+            )
+            assert service().patient_balance(actor=actor, patient_id=patient.sysid) == own.charge.total
+            # Still the clinic's receivable: the charge is open and listed.
+            assert service().charge(actor=actor, charge_id=owed_by_operator.sysid).charge.status == "open"

@@ -309,3 +309,27 @@ def test_who_only_reads_the_patient_neither_sees_nor_sends_the_edits(ready, subt
     with ready.as_user(ready.a.reception) as actor:
         assert service().coverages(actor=actor, patient_id=patient.sysid)[0].insurer_name == "Plano Bom"
         assert service().guardians(actor=actor, patient_id=patient.sysid)[0].name == "Mae"
+
+
+def test_one_coverage_is_read_by_its_id(ready, subtests):
+    """#450: by who reads the patient, and by a consumer in the system context of the organization."""
+    patient = new_patient(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        card = service().add_coverage(
+            actor=actor, patient_id=patient.sysid, data=CoverageInput(insurer_name="Plano", card_number="123")
+        )
+        assert service().coverage(actor=actor, coverage_id=card.sysid) == card
+    with subtests.test("without an actor"), ready.as_system() as system:
+        assert service().coverage(actor=system, coverage_id=card.sysid) == card
+        with pytest.raises(NotFound):
+            service().coverage(actor=system, coverage_id=patient.sysid)
+    with subtests.test("another organization"):
+        with ready.as_system(ready.b.organization) as system, pytest.raises(NotFound):
+            service().coverage(actor=system, coverage_id=card.sysid)
+        with ready.as_user(ready.b.reception, ready.b.organization) as other, pytest.raises(NotFound):
+            service().coverage(actor=other, coverage_id=card.sysid)
+    with subtests.test("removed"):
+        with ready.as_user(ready.a.reception) as actor:
+            service().remove_coverage(actor=actor, coverage_id=card.sysid, expected_revision=card.revision)
+        with ready.as_system() as system, pytest.raises(NotFound):
+            service().coverage(actor=system, coverage_id=card.sysid)
