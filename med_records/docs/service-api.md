@@ -1772,6 +1772,25 @@ A section with its content; ``data_json`` is the structured data as canonical JS
 | `data_json` | `str` |
 | `text` | `str` |
 
+### `SectionLine`
+
+One filled field of a section as a person reads it: its label and its value in text, with the unit.
+
+| Campo | Tipo |
+|---|---|
+| `label` | `str` |
+| `value` | `str` |
+
+### `SectionReading`
+
+A section as the page of the encounter shows it: its label, the filled fields in order and the free text.
+
+| Campo | Tipo |
+|---|---|
+| `label` | `str` |
+| `lines` | `tuple[SectionLine, ...]` |
+| `text` | `str` |
+
 ### `SectionType`
 
 A structured section of an encounter: its fields, version and whether it takes free text.
@@ -1831,6 +1850,8 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 `register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-do-prontuário) `med_records.encounter_panels` e `med_records.document_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_encounter` ou `<code>_document` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., encounter_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. Um painel de link (`url_name`) vira um painel desenhado por `med_records/templates/med_records/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
 
 `record_read(actor=..., chart_id=..., target_app=..., target_table=..., target_id=..., action="read", via="")` (#183) grava na trilha de leitura do prontuário a leitura de conteúdo clínico da própria app (uma avaliação nutricional, um plano alimentar, o que uma contribuição de encaixe mostra), com a mesma origem e a mesma janela de 5 minutos das leituras do prontuário. A app autoriza a própria leitura e chama em seguida; o método autoriza pela leitura do prontuário (`NotFound` para prontuário ilegível, sem gravar), não devolve conteúdo e não lê nada da app. `target_app` é conferida pela pilha de chamadas, como nos registries: uma app não grava em nome de outra nem do prontuário (`Forbidden("foreign_app")`) e precisa estar ativa (`Unavailable`). `target_table` é uma tabela da própria app com `TableSpec` que autoriza as linhas; `action` é `read`, `print` ou `export`; `via` é um código interno curto (`slot:med_patients.header_highlights`), letras minúsculas, `_`, `:` e `.`, sem dado pessoal. Como as leituras deste serviço, grava mesmo com a organização só para leitura. A trilha mostra o nome da app e o rótulo da tabela (o `verbose_name` do modelo).
+
+**Leitura das seções (#457).** `section_reading(section)` dá a seção que a app já leu (`SectionInfo`, de `encounter` ou `encounter_timeline`) como a página do atendimento a mostra: o rótulo da seção, as linhas preenchidas (`SectionLine(label, value)`, com a unidade, a opção escolhida, o CID-10, sim ou não e a data em dd/mm/aaaa), pela versão com que a seção foi gravada, e o texto livre. `record_kind_label(kind)` dá o rótulo do tipo de atendimento ou de documento. Um tipo que não está mais registrado sai com o próprio código. As duas só formatam: não consultam o banco, não autorizam e não gravam na trilha, o que fica com o método que entregou a seção.
 
 **Catálogo de exames (#186).** `lab_markers`, `lab_panels` e `lab_ranges` dão o catálogo de referência (versão corrente) e o do arquivo clínico, autorizados pela leitura do arquivo; `lab_reference_range` escolhe a faixa de uma pessoa (gestação vence idade, que vence sexo; a faixa ativa do laboratório da clínica vence a do catálogo; regra completa em `docs/spec.md`, seção "Catálogo de exames"). O pedido e o resultado de exames (#187, #188) guardam o `marker_ref` e fotografam nome, unidade e faixa; um add-on que pede ou interpreta exames lê o catálogo por esses métodos, nunca pelas tabelas.
 
@@ -1897,4 +1918,5 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.24.0 | Documentos no portal (#424): `portal_documents` e `portal_document_url` (`allow_external`, escopo `documents` do vínculo), o DTO `PortalDocument` (sem o texto), o leitor externo da tabela `med_records.clinicaldocument` (o documento emitido e não substituído de paciente ligado, perguntado a cada download) e a origem `portal` da trilha (`AccessLog.Origin.PORTAL`) |
 | 0.25.0 | Equipamentos (#433): `consumption_notice` e `ConsumptionNotice`, só em `system_context`, para o consumidor de `items_consumed`: o atendimento, a consulta, o profissional dela, o autor e a data, nunca o paciente nem o rótulo |
 | 0.28.0 | Nota da app no documento emitido (#445): `register_document_note` |
+| 0.29.0 | Leitura pronta das seções (#457): `section_reading`, `record_kind_label` e os DTOs `SectionReading` e `SectionLine` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
