@@ -2,6 +2,29 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.24.0](https://github.com/alaorneto/medvita-core/compare/v0.23.0...v0.24.0) — 2026-12-21
+
+### ⚠ Mudanças incompatíveis
+
+- **portal:** give the patient portal of the Business what it needs, on Skeleton v0.35.0 (PR [#431](https://github.com/alaorneto/medvita-core/pull/431)) — `!` em 7cba530: move to Skeleton v0.35.0; BREAKING CHANGE em 7cba530: Upgrade Skeleton to 0.35.x together with the suite.; `!` em título do PR: give the patient portal of the Business what it needs, on Skeleton v0.35.0; label `breaking-change`; A suíte passa a exigir o Skeleton >=0.35.0,<0.36.0 (quebra para quem fica no 0.34); acrescenta ao portal escopos por paciente, documentos do prontuário, recibo com o paciente, reconhecimento da inscrição e o aviso de consulta marcada no portal; cancelar a conta pela origem.
+
+### Funcionalidades
+
+- Recortar no portal o que a pessoa vê de cada paciente ([#423](https://github.com/alaorneto/medvita-core/issues/423)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+- Listar e entregar no portal os documentos emitidos do paciente ([#424](https://github.com/alaorneto/medvita-core/issues/424)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+- Cancelar pela origem a conta que uma app criou ([#426](https://github.com/alaorneto/medvita-core/issues/426)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+
+### Melhorias
+
+- Dizer no aviso da consulta se ela foi marcada no portal ([#422](https://github.com/alaorneto/medvita-core/issues/422)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+- Dizer ao consumidor do recibo de quem ele é ([#428](https://github.com/alaorneto/medvita-core/issues/428)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+- Reconhecer o paciente na inscrição do portal ([#429](https://github.com/alaorneto/medvita-core/issues/429)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+
+### Manutenção
+
+- Ler o saldo do pagamento online num dia que não dependa do fuso da máquina ([#427](https://github.com/alaorneto/medvita-core/issues/427)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+- Atualizar a suíte para o Skeleton 0.35 ([#430](https://github.com/alaorneto/medvita-core/issues/430)) — PR [#431](https://github.com/alaorneto/medvita-core/pull/431)
+
 ## [0.23.0](https://github.com/alaorneto/medvita-core/compare/v0.22.0...v0.23.0) — 2026-12-20
 
 ### Funcionalidades
