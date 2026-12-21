@@ -98,6 +98,16 @@ O núcleo exige `apps.manage` só na entrada de cada app; as abas mantêm a auto
 
 Os pacotes, os preços e os limites são dados da plataforma, nunca código ([pacotes](https://github.com/alaorneto/skeleton/blob/v0.40.0/docs/product-instances.md) e [limites da organização](https://github.com/alaorneto/skeleton/blob/v0.40.0/docs/organization-limits.md)). Sugestão de pacotes base, todos com as quatro apps: **Solo** (1 profissional ativo), **Consultório** (até 5) e **Clínica** (até 15), cada um com a franquia de usuários e MB que fizer sentido. O medidor `med_scheduling.active_professionals` conta os profissionais ativos e limita o cadastro e a reativação pelo limite da organização: o padrão da instância, o acréscimo da agenda em `/platform/apps/med_scheduling/availability/` e o ajuste por organização em `/platform/organizations/<id>/limits/`. Sem nenhum desses valores, não há limite. `med_patients.active_patients` só mede.
 
+### Landing page e contratação
+
+Quem abre o endereço da instância sem ter entrado vê a landing page do Medvita, escolhe o Core ou o Business, com ou sem o Nutri, cria a conta e entra (#452). Instalar a suíte não publica nada; o administrador da plataforma faz uma vez:
+
+1. **Pacotes.** Em `/platform/packages/`, crie os pacotes base `core` (as quatro apps do Core) e `business` (as do Core e as do Medvita Business) e o add-on `nutri` (Alimentos e Nutrição clínica), com **Oferecido no cadastro** marcado e, com a cobrança ligada, o preço de cada um. Se os códigos forem outros, informe-os no passo 3.
+2. **Cadastro.** Ligue `SKELETON_ORGANIZATION_SIGNUP_ENABLED` (a pessoa cria a clínica) e `SKELETON_PUBLIC_SIGNUP` (quem não tem conta cria uma). Antes de vender em produção, siga o [guia de abertura com cobrança](https://github.com/alaorneto/skeleton/blob/v0.40.0/docs/billing-launch.md).
+3. **Página.** Em `/platform/appearance/home/`, no cartão "Modelo da página", escolha "Medvita". Preencha WhatsApp, e-mail, privacidade e termos, confira em "Pré-visualizar" e publique.
+
+A página nunca guarda preço: ela lê o catálogo, com até 30 segundos de atraso, e o cadastro calcula o valor de novo. Um pacote que não existe ou não está à venda perde o botão de contratar. Com o cadastro fechado, os botões levam ao WhatsApp ou ao e-mail informado e, sem os dois, ao login.
+
 ## 5. Dados de demonstração
 
 Num ambiente de desenvolvimento, com as quatro apps configuradas numa organização sem pacientes:
@@ -274,4 +284,4 @@ O núcleo `0.38` deixa uma app emitir o próprio link público pela pessoa do po
 
 A suíte 0.28.x exige Skeleton abaixo de 0.39.0. A nova faixa é `>=0.40.0,<0.41.0` (#451); nenhuma versão da suíte usa o núcleo `0.39`. Em `/platform/updates/`, selecione a versão 0.40.0 e atualize o núcleo e a suíte no mesmo plano.
 
-O núcleo `0.40` traz as landing pages em pacote e leva o plano escolhido nelas até o cadastro. A suíte não tem migrations novas nem muda serviços.
+O núcleo `0.40` traz as landing pages em pacote e leva o plano escolhido nelas até o cadastro. A suíte passa a trazer a landing page do Medvita, que só aparece depois de publicada ([landing page e contratação](#landing-page-e-contratação)). A suíte não tem migrations novas nem muda serviços.

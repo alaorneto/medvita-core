@@ -144,6 +144,12 @@
         "slug": "medvita"
       }
     ],
+    "landing_pages": [
+      {
+        "path": "landings/medvita",
+        "slug": "medvita"
+      }
+    ],
     "model_ui": [],
     "navigation": [
       {

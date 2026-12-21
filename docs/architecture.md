@@ -20,6 +20,7 @@ medvita-core/                     <- raiz do repositório git; não é pacote Py
     migrations/  templates/med_patients/  static/med_patients/
     icons/menu.svg                <- ícone da app no menu do núcleo (`icon_svg` de `navigation`)
     themes/medvita/               <- o tema Medvita da instância (pacote de tema do núcleo)
+    landings/medvita/             <- a landing page do Medvita (pacote de landing page do núcleo)
     docs/spec.md  docs/adr.md  docs/service-api.md
     tests/
   med_scheduling/  med_records/  med_finance/      <- mesma forma, sem themes/
@@ -29,6 +30,7 @@ medvita-core/                     <- raiz do repositório git; não é pacote Py
 - Nenhum arquivo de `config/` nem cópia do núcleo entra no repositório.
 - `extension.py` guarda os registries de regra que a app oferece; `service_api.py` os reexporta, porque é o único módulo que outra app pode importar. `slots.py` declara os encaixes de interface das telas da app (na agenda, `interface_slots.py`, porque o `slots.py` dela é a conta dos horários livres) e converte os registries de tela depreciados nas contribuições equivalentes ([pontos de extensão](extension-points.md#encaixes-de-interface)).
 - `policies.py` guarda os atalhos de autorização da app, sempre sobre `authorized_queryset` e `require_record_action`.
+- **Landing page da instância (#452):** a página que apresenta o Medvita vive em `med_patients/landings/medvita/`, no formato de [landing page do núcleo](https://github.com/alaorneto/skeleton/blob/v0.40.0/docs/landing-pages.md), declarada em `runtime.landing_pages` do `med_patients`. Ela chega com a app e só aparece quando o administrador da plataforma a escolhe. O script dela roda num documento sem origem própria: não lê o cookie nem chama a API. Preço, nome e limite de cada plano vêm do catálogo da instância.
 - **Tema da instância:** a marca Medvita (neutros em ardósia e estados nos dois modos, IBM Plex Sans em tudo, logo, logo escuro, ícone, nome do produto e rodapé) vive em `med_patients/themes/medvita/`, no formato do pacote de tema do Skeleton, declarada em `runtime.instance_themes` do manifesto do `med_patients`, a app que toda instalação da suíte tem. Ela chega à instância com a app, nunca se ativa sozinha e sai quando a app é desinstalada. Para mudar a marca, edite o diretório e confira com `python -m django appearance check-package med_patients/themes/medvita`; a versão do `theme.json` acompanha a da suíte. Nenhum template do núcleo é sobrescrito: o núcleo serve o tema pelas rotas `/brand/` e a marca da clínica vence por cima. O `README.md` do diretório diz de onde veio cada arquivo.
 
 ## Identidade das apps

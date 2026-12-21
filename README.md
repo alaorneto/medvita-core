@@ -23,7 +23,7 @@ Veja `docs/development.md` (ambiente, variáveis, banco de teste e comandos). As
 
 ## Produto e sistema de design
 
-O [`PRODUCT.md`](PRODUCT.md) registra para quem é o produto, o que o diferencia e os compromissos de marca; o [`DESIGN.md`](DESIGN.md) registra o sistema visual (cores nos dois modos, tipografia, estados, tabelas, impressão), que o tema Medvita (`med_patients/themes/medvita/`) aplica sobre os componentes do núcleo.
+O [`PRODUCT.md`](PRODUCT.md) registra para quem é o produto, o que o diferencia e os compromissos de marca; o [`DESIGN.md`](DESIGN.md) registra o sistema visual (cores nos dois modos, tipografia, estados, tabelas, impressão), que o tema Medvita (`med_patients/themes/medvita/`) aplica sobre os componentes do núcleo. A página que apresenta o Medvita e leva à contratação do Core, do Business e do Nutri é a landing page de `med_patients/landings/medvita/` ([como publicar](docs/deployment-guide.md#landing-page-e-contratação)).
 
 ## Licença
 

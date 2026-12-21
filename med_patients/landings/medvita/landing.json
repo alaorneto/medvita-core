@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "id": "io.medvita.patients.landing.medvita",
+  "version": "0.28.0",
+  "name": "Medvita",
+  "description": "Apresenta o Medvita e leva à contratação do Core ou do Business, com o Nutri como sugestão.",
+  "publisher": "katua-tech",
+  "compatibility": {
+    "skeleton": ">=0.40.0,<0.41.0"
+  },
+  "scopes": ["platform"],
+  "fields": [
+    {
+      "name": "headline",
+      "kind": "line",
+      "label": "Chamada",
+      "help": "A frase grande da abertura.",
+      "max_length": 80,
+      "default": "Da primeira ligação ao caixa fechado."
+    },
+    {
+      "name": "intro",
+      "kind": "text",
+      "label": "Texto da abertura",
+      "max_length": 300,
+      "default": "O Medvita cuida do dia inteiro do consultório: agenda, recepção, prontuário assinado e recebimento. Sem papel e sem digitar duas vezes."
+    },
+    {
+      "name": "core",
+      "kind": "package",
+      "label": "Pacote do plano Core",
+      "help": "Código do pacote base oferecido no cadastro. O nome, o preço e os limites vêm do catálogo.",
+      "default": "core"
+    },
+    {
+      "name": "business",
+      "kind": "package",
+      "label": "Pacote do plano Business",
+      "help": "Código do pacote base oferecido no cadastro.",
+      "default": "business"
+    },
+    {
+      "name": "nutri",
+      "kind": "package",
+      "label": "Add-on Nutri",
+      "help": "Código do add-on sugerido nos dois planos.",
+      "default": "nutri"
+    },
+    {
+      "name": "whatsapp",
+      "kind": "phone",
+      "label": "WhatsApp",
+      "help": "Com o código do país: +55 11 90000-0000. Vazio, o botão não aparece."
+    },
+    {
+      "name": "email",
+      "kind": "email",
+      "label": "E-mail de contato"
+    },
+    {
+      "name": "privacy_url",
+      "kind": "url",
+      "label": "Política de privacidade"
+    },
+    {
+      "name": "terms_url",
+      "kind": "url",
+      "label": "Termos de uso"
+    }
+  ]
+}

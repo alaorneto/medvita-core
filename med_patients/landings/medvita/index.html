@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ site_name }} · {{ headline }}</title>
+  <meta name="description" content="{{ intro }}">
+  <meta name="theme-color" content="#035258">
+  <meta name="color-scheme" content="light dark">
+  <link rel="preload" href="fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/medvita.css">
+  <script src="js/medvita.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+
+  <header class="top">
+    <div class="wrap top-in">
+      <a class="logo" href="/" aria-label="Medvita, início"><img src="img/logo-dark.svg" alt="Medvita" width="117" height="36"></a>
+      <nav aria-label="Principal">
+        <a href="#dia">Um dia</a>
+        <a href="#business">Business</a>
+        <a href="#nutri">Nutri</a>
+        <a href="#planos">Planos</a>
+      </nav>
+      <div class="top-end">
+        <a class="enter" href="{{ login_url }}">Entrar</a>
+        {{#signup}}<a class="btn btn-light btn-sm" href="#planos">Contratar</a>{{/signup}}
+      </div>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <section class="hero" aria-labelledby="chamada">
+      <svg class="mark" viewBox="8 6 96 100" aria-hidden="true" focusable="false">
+        <path class="mark-green" d="M60.138 25.056A20 20 0 0 1 95.915 42.944L73.915 86.944A20 20 0 0 1 38.138 69.056Z"/>
+        <path class="mark-blue" d="M51.915 25.056A20 20 0 0 0 16.138 42.944L38.138 86.944A20 20 0 0 0 73.915 69.056Z"/>
+        <path class="mark-teal" d="M56.027 33.279L73.915 69.056A20 20 0 1 1 38.138 69.056Z"/>
+      </svg>
+      <div class="wrap hero-in">
+        <div class="hero-copy">
+          <h1 id="chamada">{{ headline }}</h1>
+          <p class="lede">{{ intro }}</p>
+          <div class="actions">
+            {{#core}}<a class="btn btn-light" href="{{ signup_url }}">Contratar o {{ name }}</a>{{/core}}
+            {{#business}}<a class="btn btn-line" href="{{ signup_url }}">Contratar o {{ name }}</a>{{/business}}
+            {{#signup}}{{^core}}{{^business}}<a class="btn btn-light" href="{{ signup_url }}">Criar a conta da clínica</a>{{/business}}{{/core}}{{/signup}}
+            {{^signup}}
+            {{#whatsapp}}<a class="btn btn-light" href="https://wa.me/{{ whatsapp_digits }}">Falar no WhatsApp</a>{{/whatsapp}}
+            {{^whatsapp}}{{#email}}<a class="btn btn-light" href="mailto:{{ email }}">Pedir uma demonstração</a>{{/email}}{{^email}}<a class="btn btn-light" href="{{ login_url }}">Entrar</a>{{/email}}{{/whatsapp}}
+            <a class="btn btn-line" href="#dia">Ver um dia no Medvita</a>
+            {{/signup}}
+          </div>
+          <p class="hero-note">Atende nutrição? <a href="#nutri">Acrescente o Nutri</a> a qualquer um dos dois.</p>
+        </div>
+
+        <figure class="board" data-board>
+          <div class="board-head">
+            <div><strong>Recepção</strong><span>Consultas de hoje</span></div>
+            <div class="board-clock"><span data-board-clock>08:46</span><button type="button" class="pause" data-board-pause hidden>Pausar</button></div>
+          </div>
+          <dl class="counts">
+            <div><dt>Aguardando</dt><dd data-count="arrived">1</dd></div>
+            <div><dt>Em atendimento</dt><dd data-count="progress">1</dd></div>
+            <div><dt>Realizadas</dt><dd data-count="done">1</dd></div>
+          </dl>
+          <ul class="rows">
+            <li data-row data-steps="475,480,510,516"><time>08:00</time><i class="avatar" aria-hidden="true">AP</i><span class="who"><b>Ana Prado</b><small>Retorno</small></span><span class="pill done" data-pill>Realizada</span></li>
+            <li data-row data-steps="508,514,545,551"><time>08:30</time><i class="avatar" aria-hidden="true">BT</i><span class="who"><b>Bruno Teles</b><small>Primeira consulta</small></span><span class="pill progress" data-pill>Em atendimento</span></li>
+            <li data-row data-steps="524,548,574,580"><time>09:00</time><i class="avatar" aria-hidden="true">CM</i><span class="who"><b>Carla Moura</b><small>Consulta</small></span><span class="pill warn" data-pill>Paciente chegou</span></li>
+            <li data-row data-steps="566,577,606,611"><time>09:30</time><i class="avatar" aria-hidden="true">DR</i><span class="who"><b>Davi Rocha</b><small>Retorno</small></span><span class="pill" data-pill>Confirmada</span></li>
+            <li data-row data-steps="592,609,640,645"><time>10:00</time><i class="avatar" aria-hidden="true">EL</i><span class="who"><b>Elisa Lima</b><small>Consulta</small></span><span class="pill" data-pill>Confirmada</span></li>
+          </ul>
+          <p class="board-log"><span data-board-log>08:44 · Carla Moura chegou</span></p>
+          <figcaption>Demonstração com nomes fictícios.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="day" id="dia" aria-labelledby="dia-titulo">
+      <div class="wrap">
+        <div class="head">
+          <h2 id="dia-titulo">Um dia no Medvita</h2>
+          <p>O plano Core tem as quatro partes que um consultório usa todo dia: agenda médica, pacientes, prontuário e financeiro. O que uma registra, a outra já sabe.</p>
+        </div>
+        <div class="day-grid">
+          <div class="clock" data-clock hidden aria-hidden="true">
+            <p class="clock-time" data-clock-time>07:50</p>
+            <p class="clock-label" data-clock-label>Agenda médica</p>
+            <div class="ruler"><span class="ruler-fill" data-clock-fill></span></div>
+            <div class="ruler-hours"><span>8h</span><span>12h</span><span>18h</span></div>
+          </div>
+          <div class="scenes">
+            <article class="scene" data-scene="07:50" data-label="Agenda médica">
+              <div class="scene-copy">
+                <p class="scene-time">07:50 <span>Agenda médica</span></p>
+                <h3>O dia já está montado</h3>
+                <p>Cada profissional tem a própria grade, com hora marcada, ordem de chegada, encaixe e bloqueios. Quando abre uma vaga, a lista de espera mostra quem quer o horário.</p>
+              </div>
+              <div class="mock lanes" aria-hidden="true">
+                <div class="lane"><b>Dra. Helena</b><div class="track"><i class="busy" style="left:0;width:13%"></i><i class="busy" style="left:14%;width:9%"></i><i class="busy" style="left:24%;width:12%"></i><i class="block" style="left:40%;width:19%">Almoço</i><i class="busy" style="left:60%;width:12%"></i><i class="free" style="left:73%;width:9%"></i><i class="busy" style="left:83%;width:17%"></i></div></div>
+                <div class="lane"><b>Dr. Paulo</b><div class="track"><i class="busy" style="left:10%;width:10%"></i><i class="free" style="left:21%;width:9%"></i><i class="busy" style="left:31%;width:9%"></i><i class="block" style="left:41%;width:19%">Almoço</i><i class="busy" style="left:61%;width:18%"></i><i class="busy" style="left:80%;width:10%"></i></div></div>
+                <div class="lane-hours"><span>08</span><span>10</span><span>12</span><span>14</span><span>16</span><span>18</span></div>
+                <p class="mock-note"><i class="dot free"></i> Vaga às 10:10 <span>3 pessoas na lista de espera</span></p>
+              </div>
+            </article>
+
+            <article class="scene" data-scene="08:04" data-label="Recepção">
+              <div class="scene-copy">
+                <p class="scene-time">08:04 <span>Recepção</span></p>
+                <h3>A chegada leva um clique</h3>
+                <p>A recepção vê quem chegou, há quanto tempo espera e quem está atrasado. O profissional vê a mesma tela, sem ninguém levantar para avisar.</p>
+              </div>
+              <div class="mock arrive" aria-hidden="true">
+                <div class="mock-row"><i class="avatar">CM</i><span class="who"><b>Carla Moura</b><small>09:00 · Consulta</small></span><span class="pill warn">Paciente chegou</span></div>
+                <div class="mock-row"><i class="avatar">DR</i><span class="who"><b>Davi Rocha</b><small>09:30 · Retorno</small></span><span class="mock-btn">Registrar chegada</span></div>
+                <p class="mock-note">Maior espera <strong>4 min</strong></p>
+              </div>
+            </article>
+
+            <article class="scene" data-scene="08:20" data-label="Prontuário">
+              <div class="scene-copy">
+                <p class="scene-time">08:20 <span>Prontuário</span></p>
+                <h3>O que importa vem primeiro</h3>
+                <p>Alergias e remédios de uso contínuo ficam no alto da tela durante o atendimento inteiro. O histórico é uma linha do tempo só, e atestados e receitas simples saem dali.</p>
+              </div>
+              <div class="mock chart" aria-hidden="true">
+                <div class="chart-head"><i class="avatar big">CM</i><span class="who"><b>Carla Moura</b><small>52 anos</small></span></div>
+                <div class="tags"><span class="tag alert">Alergia: dipirona</span><span class="tag">Uso contínuo: losartana 50 mg</span></div>
+                <ol class="line"><li><b>Hoje</b> Atendimento em rascunho</li><li><b>12 mar</b> Exame anexado</li><li><b>4 fev</b> Atendimento assinado</li></ol>
+              </div>
+            </article>
+
+            <article class="scene" data-scene="08:45" data-label="Assinatura">
+              <div class="scene-copy">
+                <p class="scene-time">08:45 <span>Assinatura</span></p>
+                <h3>Assinou, ninguém muda</h3>
+                <p>O atendimento assinado fica selado: nem o sistema aceita uma alteração. A correção entra como adendo, ao lado do texto original. Assine este e tente mudar uma palavra.</p>
+              </div>
+              <div class="mock seal" data-seal>
+                <label for="evolucao">Evolução <small>demonstração, nada é enviado</small></label>
+                <textarea id="evolucao" rows="3" spellcheck="false" data-seal-text>Paciente refere melhora da dor. Mantida a conduta. Retorno em 30 dias.</textarea>
+                <p class="seal-line" data-seal-line hidden><b>Assinado às 08:45</b> <span>Dra. Helena Couto</span><code data-seal-hash></code></p>
+                <div data-addendum hidden>
+                  <label for="adendo">Adendo</label>
+                  <textarea id="adendo" rows="2" spellcheck="false" data-addendum-text></textarea>
+                  <p class="seal-line" data-addendum-line hidden><b>Adendo assinado às 08:47</b><code data-addendum-hash></code></p>
+                </div>
+                <p class="seal-say" role="status" data-seal-say></p>
+                <div class="seal-actions" data-seal-actions hidden>
+                  <button type="button" class="btn btn-primary btn-sm" data-seal-sign>Assinar atendimento</button>
+                  <button type="button" class="btn btn-plain btn-sm" data-seal-reset hidden>Recomeçar</button>
+                </div>
+              </div>
+            </article>
+
+            <article class="scene" data-scene="08:52" data-label="Recebimento">
+              <div class="scene-copy">
+                <p class="scene-time">08:52 <span>Recebimento</span></p>
+                <h3>O recibo sai pronto</h3>
+                <p>Dinheiro, Pix, cartão ou transferência. O recibo é numerado, traz o valor por extenso e os dados do profissional, e não pode ser alterado depois de emitido.</p>
+              </div>
+              <div class="mock paper" aria-hidden="true">
+                <div class="paper-head"><b>Recibo</b><span>nº 127</span></div>
+                <p>Recebi de <b>Carla Moura</b> a importância de <b>trezentos e cinquenta reais</b>, referente à consulta de hoje.</p>
+                <div class="paper-foot"><span>Pix</span><strong>R$ 350,00</strong></div>
+              </div>
+            </article>
+
+            <article class="scene" data-scene="18:10" data-label="Caixa do dia">
+              <div class="scene-copy">
+                <p class="scene-time">18:10 <span>Caixa do dia</span></p>
+                <h3>O caixa fecha antes de você sair</h3>
+                <p>O sistema já sabe quanto deveria ter entrado em cada forma de pagamento. Você confere com a gaveta, a maquininha e o extrato, e a diferença aparece na hora.</p>
+              </div>
+              <div class="mock till" aria-hidden="true">
+                <table>
+                  <thead><tr><th>Forma</th><th>Esperado</th><th>Contado</th></tr></thead>
+                  <tbody><tr><td>Pix</td><td>1.750,00</td><td>1.750,00</td></tr><tr><td>Cartão</td><td>1.050,00</td><td>1.050,00</td></tr><tr><td>Dinheiro</td><td>350,00</td><td>350,00</td></tr></tbody>
+                </table>
+                <p class="mock-note"><span class="pill done">Caixa fechado</span> <strong>Sem diferença</strong></p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="law" aria-labelledby="lei-titulo">
+      <div class="wrap law-in">
+        <h2 id="lei-titulo">Um prontuário que você consegue defender</h2>
+        <dl>
+          <div><dt>Guarda de 20 anos</dt><dd>A lei pede o prontuário por 20 anos a partir do último registro. O Medvita não apaga registro clínico, nem por engano.</dd></div>
+          <div><dt>Quem leu fica anotado</dt><dd>Cada leitura do conteúdo clínico registra a pessoa, o que foi aberto e a hora. O dono do prontuário consulta a lista.</dd></div>
+          <div><dt>Pedidos da LGPD na tela</dt><dd>A clínica registra o que o paciente pediu e responde por ali, com o relatório pronto para entregar.</dd></div>
+          <div><dt>Os dados são da clínica</dt><dd>O Medvita roda numa plataforma aberta, que a clínica pode instalar. Você não fica preso a um fornecedor.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="biz" id="business" aria-labelledby="biz-titulo">
+      <div class="wrap">
+        <div class="head">
+          <h2 id="biz-titulo">Business: quando a clínica quer parar de telefonar, digitar e conferir</h2>
+          <p>Tudo do Core, e as partes que tiram trabalho repetido da equipe.</p>
+        </div>
+        <div class="biz-grid">
+          <div class="chat" aria-hidden="true">
+            <p class="chat-day">Véspera da consulta</p>
+            <p class="msg out">Olá, Bruno. Sua consulta com a Dra. Helena é amanhã, às 8h30. Você confirma?</p>
+            <p class="msg in">Confirmo</p>
+            <p class="chat-result"><span class="pill done">Confirmada</span> A agenda mudou sozinha.</p>
+          </div>
+          <div class="groups">
+            <section><h3>Com o paciente</h3><ul><li><b>Mensagens</b> lembrete, confirmação e lista de espera por WhatsApp, SMS ou e-mail</li><li><b>Portal do paciente</b> ele marca a consulta e encontra recibos e documentos</li><li><b>Pré-consulta</b> o formulário chega respondido e a equipe revisa</li><li><b>Recepção</b> painel de chamada, check-in por QR code e totem</li></ul></section>
+            <section><h3>No atendimento</h3><ul><li><b>Prescrição</b> receita estruturada, com os medicamentos da Anvisa</li><li><b>Assinatura digital</b> documentos assinados com certificado ICP-Brasil</li><li><b>Telemedicina</b> sala de vídeo com termo e registro no prontuário</li><li><b>Equipamentos</b> manutenção, calibração e uso</li></ul></section>
+            <section><h3>No financeiro</h3><ul><li><b>Pagamento online</b> link por Pix ou cartão, baixado no caixa</li><li><b>NFS-e</b> a nota nacional a partir do pagamento</li><li><b>Receita Saúde</b> recibos preparados em lote para o Carnê-Leão Web</li><li><b>Repasse e rateio</b> a parte de cada profissional, com demonstrativo</li></ul></section>
+            <section><h3>Na gestão</h3><ul><li><b>Indicadores</b> ocupação, faltas, faturamento e metas</li><li><b>Pacotes</b> sessões pré-pagas, planos e orçamentos</li><li><b>Estoque</b> lote, validade, mínimo e baixa pelo atendimento</li></ul></section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="nutri" id="nutri" aria-labelledby="nutri-titulo">
+      <div class="wrap nutri-in">
+        <div class="nutri-copy">
+          <h2 id="nutri-titulo">Nutri: o prato entra no prontuário</h2>
+          <p class="lede">O add-on de nutrição clínica soma no Core e no Business. O plano alimentar é montado com as tabelas TACO e do IBGE, e a conta dos nutrientes se faz sozinha.</p>
+          <ul class="ticks">
+            <li>Avaliação antropométrica com as curvas da OMS</li>
+            <li>Gasto energético e inquérito alimentar</li>
+            <li>Plano alimentar com substituições</li>
+            <li>Gestação e prescrição de suplementos</li>
+          </ul>
+          <div class="actions">
+            {{#nutri}}{{#core}}<a class="btn btn-light" href="{{ signup_url }}&amp;addons={{ nutri_code }}">{{ name }} com o Nutri</a>{{/core}}
+            {{#business}}<a class="btn btn-line" href="{{ signup_url }}&amp;addons={{ nutri_code }}">{{ name }} com o Nutri</a>{{/business}}{{/nutri}}
+            {{^nutri}}<a class="btn btn-light" href="#planos">Ver os planos</a>{{/nutri}}
+            {{#nutri}}{{#price}}<p class="nutri-price">O Nutri acrescenta {{ price }} por mês.</p>{{/price}}{{/nutri}}
+          </div>
+        </div>
+        <div class="plate-box" data-plate>
+          <div class="plate-top">
+            <div class="plate" data-plate-dish style="background:conic-gradient(#f0e6cf 0 35.3%,#7b4a2d 35.3% 61.8%,#dba76c 61.8% 91.2%,#6fb75f 91.2% 100%)" aria-hidden="true"></div>
+            <dl class="nutrients">
+              <div class="kcal"><dt>Energia</dt><dd><span data-sum="kcal">384</span> kcal</dd></div>
+              <div><dt>Proteína</dt><dd><span data-sum="p">40</span> g</dd></div>
+              <div><dt>Carboidrato</dt><dd><span data-sum="c">46</span> g</dd></div>
+              <div><dt>Gordura</dt><dd><span data-sum="f">3</span> g</dd></div>
+              <div><dt>Fibra</dt><dd><span data-sum="b">10</span> g</dd></div>
+            </dl>
+          </div>
+          <div class="foods" role="group" aria-label="Monte o prato">
+            <button type="button" aria-pressed="true" data-food="128,2.5,28.1,0.2,1.6" data-grams="120" data-color="#f0e6cf"><i style="background:#f0e6cf"></i>Arroz <small>120 g</small></button>
+            <button type="button" aria-pressed="true" data-food="76,4.8,13.6,0.5,8.5" data-grams="90" data-color="#7b4a2d"><i style="background:#7b4a2d"></i>Feijão <small>90 g</small></button>
+            <button type="button" aria-pressed="true" data-food="159,32,0,2.5,0" data-grams="100" data-color="#dba76c"><i style="background:#dba76c"></i>Frango grelhado <small>100 g</small></button>
+            <button type="button" aria-pressed="false" data-food="146,13.3,0.6,9.5,0" data-grams="50" data-color="#ffd75e"><i style="background:#ffd75e"></i>Ovo cozido <small>50 g</small></button>
+            <button type="button" aria-pressed="true" data-food="11,1.3,1.7,0.2,1.8" data-grams="30" data-color="#6fb75f"><i style="background:#6fb75f"></i>Alface <small>30 g</small></button>
+            <button type="button" aria-pressed="false" data-food="25,2.1,4.4,0.5,3.4" data-grams="60" data-color="#2f7d46"><i style="background:#2f7d46"></i>Brócolis <small>60 g</small></button>
+            <button type="button" aria-pressed="false" data-food="37,1,8.9,0.1,0.8" data-grams="150" data-color="#f08a24"><i style="background:#f08a24"></i>Laranja <small>150 g</small></button>
+          </div>
+          <p class="plate-note">Valores da TACO, 4ª edição, para a porção indicada.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="plans" id="planos" aria-labelledby="planos-titulo" data-plans>
+      <div class="wrap">
+        <div class="head">
+          <h2 id="planos-titulo">Escolha o plano da clínica</h2>
+          <p>{{#signup}}Você cria a conta, dá o nome da clínica e entra. O plano pode mudar depois.{{/signup}}{{^signup}}Fale com a gente para contratar.{{/signup}}</p>
+        </div>
+        {{#nutri}}<div class="switch-row" data-nutri-switch hidden>
+          <button type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="nutri-switch-label" data-nutri-toggle><i></i></button>
+          <p><b id="nutri-switch-label">Incluir o {{ name }}</b><span>Para quem atende nutrologia ou nutrição.{{#price}} Mais {{ price }} por mês.{{/price}}{{#free}} Sem custo.{{/free}}</span></p>
+        </div>{{/nutri}}
+        <div class="cards">
+          <article class="plan">
+            <h3>{{#core}}{{ name }}{{/core}}{{^core}}Medvita Core{{/core}}</h3>
+            <p class="plan-for">Para o consultório trabalhar sem papel.</p>
+            {{#core}}{{#price}}<p class="price"><small>{{ price_symbol }}</small><b>{{ price_amount }}</b><small>por mês</small></p>{{/price}}{{#free}}<p class="price"><b>Sem custo</b></p>{{/free}}{{/core}}
+            {{#nutri}}{{#price}}<p class="plus" data-nutri-price hidden>+ {{ price }} do {{ name }}</p>{{/price}}{{/nutri}}
+            <div class="plan-act">
+              {{#core}}<a class="btn btn-primary" data-plain href="{{ signup_url }}">Contratar o {{ name }}</a>{{/core}}
+              {{#nutri}}{{#core}}<a class="btn btn-soft" data-extra href="{{ signup_url }}&amp;addons={{ nutri_code }}">Contratar com o Nutri</a>{{/core}}{{/nutri}}
+              {{^core}}{{#signup}}<a class="btn btn-primary" href="{{ signup_url }}">Criar a conta da clínica</a>{{/signup}}{{^signup}}{{#whatsapp}}<a class="btn btn-primary" href="https://wa.me/{{ whatsapp_digits }}">Falar no WhatsApp</a>{{/whatsapp}}{{^whatsapp}}{{#email}}<a class="btn btn-primary" href="mailto:{{ email }}">Escrever para o Medvita</a>{{/email}}{{/whatsapp}}{{/signup}}{{/core}}
+            </div>
+            <ul class="ticks">
+              <li>Agenda médica com recepção e lista de espera</li>
+              <li>Cadastro de pacientes e pedidos da LGPD</li>
+              <li>Prontuário com atendimento selado</li>
+              <li>Caixa, contas a receber, contas a pagar e recibos</li>
+            </ul>
+            {{#core}}<p class="limits">{{#members}}{{ members }}{{/members}}{{#storage}} · {{ storage }} para arquivos{{/storage}}</p>{{/core}}
+          </article>
+          <article class="plan plan-strong">
+            <h3>{{#business}}{{ name }}{{/business}}{{^business}}Medvita Business{{/business}}</h3>
+            <p class="plan-for">Para a clínica que quer crescer sem aumentar a recepção.</p>
+            {{#business}}{{#price}}<p class="price"><small>{{ price_symbol }}</small><b>{{ price_amount }}</b><small>por mês</small></p>{{/price}}{{#free}}<p class="price"><b>Sem custo</b></p>{{/free}}{{/business}}
+            {{#nutri}}{{#price}}<p class="plus" data-nutri-price hidden>+ {{ price }} do {{ name }}</p>{{/price}}{{/nutri}}
+            <div class="plan-act">
+              {{#business}}<a class="btn btn-light" data-plain href="{{ signup_url }}">Contratar o {{ name }}</a>{{/business}}
+              {{#nutri}}{{#business}}<a class="btn btn-line" data-extra href="{{ signup_url }}&amp;addons={{ nutri_code }}">Contratar com o Nutri</a>{{/business}}{{/nutri}}
+              {{^business}}{{#signup}}<a class="btn btn-light" href="{{ signup_url }}">Criar a conta da clínica</a>{{/signup}}{{^signup}}{{#whatsapp}}<a class="btn btn-light" href="https://wa.me/{{ whatsapp_digits }}">Falar no WhatsApp</a>{{/whatsapp}}{{^whatsapp}}{{#email}}<a class="btn btn-light" href="mailto:{{ email }}">Escrever para o Medvita</a>{{/email}}{{/whatsapp}}{{/signup}}{{/business}}
+            </div>
+            <ul class="ticks">
+              <li>Tudo do Core</li>
+              <li>Mensagens, portal do paciente e pré-consulta</li>
+              <li>Prescrição, assinatura ICP-Brasil e telemedicina</li>
+              <li>Pagamento online, NFS-e, Receita Saúde e repasse</li>
+              <li>Indicadores, estoque e pacotes de sessões</li>
+            </ul>
+            {{#business}}<p class="limits">{{#members}}{{ members }}{{/members}}{{#storage}} · {{ storage }} para arquivos{{/storage}}</p>{{/business}}
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="faq" aria-labelledby="faq-titulo">
+      <div class="wrap faq-in">
+        <h2 id="faq-titulo">Antes de contratar</h2>
+        <div>
+          <details><summary>Preciso instalar alguma coisa?</summary><p>Não. O Medvita abre no navegador do computador da recepção, do consultório ou do celular.</p></details>
+          <details><summary>Posso começar no Core e passar para o Business?</summary><p>Pode. A troca é feita em Configurações, em Plano e aplicativos, e os dados continuam onde estão.</p></details>
+          <details><summary>Quem é da nutrição precisa do Nutri?</summary><p>O Core já traz agenda, prontuário e financeiro para qualquer profissional de saúde. O Nutri acrescenta a avaliação, o cálculo e o plano alimentar.</p></details>
+          <details><summary>A recepção vê o prontuário?</summary><p>Não. Cada pessoa entra com o próprio acesso, e o conteúdo clínico só abre para quem o profissional ou a clínica autorizou.</p></details>
+          <details><summary>O Core assina com certificado ICP-Brasil?</summary><p>Não. No Core o atendimento é selado e a autoria fica registrada. A assinatura com certificado ICP-Brasil faz parte do Business.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="last" aria-labelledby="fim-titulo">
+      <svg class="mark" viewBox="8 6 96 100" aria-hidden="true" focusable="false">
+        <path class="mark-green" d="M60.138 25.056A20 20 0 0 1 95.915 42.944L73.915 86.944A20 20 0 0 1 38.138 69.056Z"/>
+        <path class="mark-blue" d="M51.915 25.056A20 20 0 0 0 16.138 42.944L38.138 86.944A20 20 0 0 0 73.915 69.056Z"/>
+        <path class="mark-teal" d="M56.027 33.279L73.915 69.056A20 20 0 1 1 38.138 69.056Z"/>
+      </svg>
+      <div class="wrap">
+        <h2 id="fim-titulo">Amanhã às 7h50, sua agenda pode abrir aqui.</h2>
+        <div class="actions">
+          {{#signup}}<a class="btn btn-light" href="#planos">Escolher o plano</a>{{/signup}}
+          {{#whatsapp}}<a class="btn btn-line" href="https://wa.me/{{ whatsapp_digits }}">Falar no WhatsApp</a>{{/whatsapp}}
+          {{^signup}}{{^whatsapp}}<a class="btn btn-light" href="{{ login_url }}">Entrar</a>{{/whatsapp}}{{/signup}}
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <p>© {{ year }} Medvita</p>
+      <nav aria-label="Rodapé">
+        {{#email}}<a href="mailto:{{ email }}">{{ email }}</a>{{/email}}
+        {{#privacy_url}}<a href="{{ privacy_url }}">Privacidade</a>{{/privacy_url}}
+        {{#terms_url}}<a href="{{ terms_url }}">Termos de uso</a>{{/terms_url}}
+        <a href="{{ login_url }}">Entrar</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
