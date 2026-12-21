@@ -131,6 +131,7 @@ __all__ = [
     "DailySummary",
     "AgingRow",
     "ReceiptInfo",
+    "ReceiptNotice",
     "PaymentInfo",
     "PaymentFiscalData",
     "ChargeDetail",
@@ -841,6 +842,17 @@ def _publish_payment(actor: Any, suffix: str, row: Payment) -> None:
         record_id=row.pk,
         data=(("charge", str(row.charge_id)), ("method", row.method), ("amount", row.amount), ("status", row.status)),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptNotice:
+    """What a notice to the patient may say of a receipt (#428): whose it is and its number, never amounts or names."""
+
+    receipt_id: UUID
+    patient_id: UUID
+    number: str
+    issued_at: datetime
+    voided: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -3178,6 +3190,22 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         Efeitos: nenhum.
         """
         return _receipt_with_void(common.row(actor, Receipt, receipt_id, field="receipt_id", write=False))
+
+    @service_method(read_only=True, since="0.24.0", allow_system=True)
+    def receipt_notice(self, *, actor: Any, receipt_id: UUID) -> ReceiptNotice:
+        """For the consumer of ``receipt_issued`` of an app (#428): whose the receipt is, to tell the patient.
+
+        The portal's notice of a new receipt, say. Never the amount, the payer or a name.
+        Autorização: só em ``system_context`` (``actor=None``), com o recibo na organização do contexto.
+        Erros: Forbidden com um ator; NotFound para recibo inexistente ou de outra organização.
+        Efeitos: nenhum.
+        """
+        _system_only(actor)
+        row = Receipt.objects.select_related("charge").filter(pk=as_uuid(receipt_id, field="receipt_id")).first()
+        if row is None:
+            raise NotFound()
+        voided = ReceiptVoid.objects.filter(receipt=row).exists()
+        return ReceiptNotice(row.pk, row.charge.patient_id, row.number, as_utc(row.issued_at), voided)
 
     @service_method(read_only=True, since="0.23.0", allow_external=True)
     def portal_receipts(self, *, actor: Any) -> tuple[ReceiptInfo, ...]:

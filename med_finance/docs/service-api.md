@@ -528,6 +528,14 @@ One receipt, marked when voided.
 - **Erros:** NotFound para recibo inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `receipt_notice(*, actor, receipt_id) -> ReceiptNotice`
+
+For the consumer of ``receipt_issued`` of an app (#428): whose the receipt is, to tell the patient.
+
+- **Autorização:** só em ``system_context`` (``actor=None``), com o recibo na organização do contexto.
+- **Erros:** Forbidden com um ator; NotFound para recibo inexistente ou de outra organização.
+- **Efeitos:** nenhum.
+
 #### `receipt_panels(*, actor, receipt_id) -> tuple[PanelInfo, ...]`
 
 The panels other apps add to the receipt page, in order; only active apps.
@@ -1435,6 +1443,18 @@ An item of a price list with the amount in force today (#212).
 | `service_at` | `datetime | None` |
 | `patient_id` | `UUID | None` |
 
+### `ReceiptNotice`
+
+What a notice to the patient may say of a receipt (#428): whose it is and its number, never amounts or names.
+
+| Campo | Tipo |
+|---|---|
+| `receipt_id` | `UUID` |
+| `patient_id` | `UUID` |
+| `number` | `str` |
+| `issued_at` | `datetime` |
+| `voided` | `bool` |
+
 ### `ReceiptPanel`
 
 A panel on the receipt page, like ``ChargePanel`` with ``receipt_id`` in place of ``charge_id``.
@@ -1622,7 +1642,7 @@ The accounts payable of the clinic: a container; ``writable`` says the actor cre
 |---|---|---|
 | `med_finance.charge_confirmed`, `_paid`, `_cancelled` | confirmação, quitação e cancelamento da conta | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
 | `med_finance.payment_registered`, `_reversed` | `register_payment`, `reverse_payment`, `register_online_payment`, `reverse_online_payment` | `charge`, `method`, `amount`, `status` |
-| `med_finance.receipt_issued`, `_voided` | emissão e anulação do recibo | `number`, `charge`, `amount`, `seal_digest` |
+| `med_finance.receipt_issued`, `_voided` | emissão e anulação do recibo | `number`, `charge`, `amount`, `seal_digest` (o paciente, por `receipt_notice`) |
 | `med_finance.bill_created`, `_paid`, `_cancelled` | lançamento, quitação e cancelamento da conta a pagar (#231) | `code`, `wallet`, `supplier`, `status`, `amount`, `origin_app`, `origin_key` |
 | `med_finance.bill_payment_registered`, `_reversed` | `pay_bill`, `reverse_bill_payment` | `bill`, `method`, `amount`, `status` |
 
@@ -1676,4 +1696,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.12.0 | Sistema de design nas telas (#317): `open_due_total` no fim de `DailySummary`, com padrão (o saldo das contas `open_due`); a contribuição "A receber hoje" (`med_finance.receivable_today`) no encaixe `med_scheduling.reception_highlights`; o Caixa do dia e as Contas a pagar seguem o desenho novo |
 | 0.22.0 | Pagamento online (#413): `register_online_payment` e `reverse_online_payment`, só em `system_context`, e `enable_online_payments`; `origin` e `fee` no fim de `PaymentInfo`, com padrão, e `session_id` e `received_by_id` passam a poder ser `None` (no pagamento online); `online` no fim de `DeskInfo`, com padrão |
 | 0.23.0 | Portal e tarefas (#417, #418): `create_charge_by_origin`, só em `system_context`, para uma origem de conta registrada; `portal_receipts` e `portal_receipt` (`allow_external`) |
-| 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou |
+| 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou; `receipt_notice` (#428), só em `system_context`, para o consumidor de `receipt_issued` saber o paciente |

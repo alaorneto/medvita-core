@@ -288,3 +288,24 @@ def test_receipts_and_charges_are_found_by_number_patient_and_period(ready):
     with ready.as_user(ready.b.reception, ready.org_b) as outsider:
         assert service().receipts(actor=outsider, number=mine[0].number).items == ()
         assert service().charges(actor=outsider, patient_ids=(first.sysid,)).items == ()
+
+
+def test_the_consumer_of_a_receipt_learns_whose_it_is(ready):
+    """``receipt_notice`` (#428): in system context, the patient and the number; never for a person."""
+    from skeleton.service_api import Forbidden, NotFound
+
+    patient = new_patient(ready, full_name="Maria Aviso")
+    paid(ready, "notice", patient=patient)
+    (receipt,) = receipts(ready)
+    with ready.as_system() as actor:
+        notice = service().receipt_notice(actor=actor, receipt_id=receipt.sysid)
+        with pytest.raises(NotFound):
+            service().receipt_notice(actor=actor, receipt_id=patient.sysid)
+    assert (notice.patient_id, notice.number, notice.voided) == (patient.sysid, receipt.number, False)
+    assert "Maria Aviso" not in repr(notice)
+    with ready.as_user(ready.a.reception) as actor:
+        with pytest.raises(Forbidden):
+            service().receipt_notice(actor=actor, receipt_id=receipt.sysid)
+        service().void_receipt(actor=actor, receipt_id=receipt.sysid, reason="Emitido errado", idempotency_key="v")
+    with ready.as_system() as actor:
+        assert service().receipt_notice(actor=actor, receipt_id=receipt.sysid).voided
