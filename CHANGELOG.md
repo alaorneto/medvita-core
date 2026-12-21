@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.28.0](https://github.com/alaorneto/medvita-core/compare/v0.27.0...v0.28.0) — 2026-12-21
+
+### Funcionalidades
+
+- Deixar uma app acrescentar uma nota ao documento emitido ([#445](https://github.com/alaorneto/medvita-core/issues/445)) — PR [#446](https://github.com/alaorneto/medvita-core/pull/446)
+
 ## [0.27.0](https://github.com/alaorneto/medvita-core/compare/v0.26.0...v0.27.0) — 2026-12-21
 
 ### ⚠ Mudanças incompatíveis
