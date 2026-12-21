@@ -288,3 +288,28 @@ def test_an_active_room_never_takes_the_name_of_another(ready, subtests):
                 service().update_room(
                     actor=admin, room_id=first.sysid, changes=(("is_active", True),), expected_revision=off.revision
                 )
+
+
+def test_the_professional_keeps_the_cns_the_rnds_asks_for(ready):
+    """#447: optional, checked by its digit, read with the professional."""
+    with as_admin(ready) as admin:
+        plain = service().register_professional(actor=admin, display_name="Dr. Sem CNS")
+        assert plain.cns == ""
+        with pytest.raises(InvalidInput) as error:
+            service().register_professional(actor=admin, display_name="Dr. Errado", cns="700000000000004")
+        assert set(error.value.errors) == {"cns"}
+        with_card = service().register_professional(actor=admin, display_name="Dra. Ana", cns="700 0000 0000 0005")
+        assert with_card.cns == "700000000000005"
+        changed = service().update_professional(
+            actor=admin,
+            professional_id=plain.sysid,
+            changes=(("cns", "900000000000008"),),
+            expected_revision=plain.revision,
+        )
+        assert changed.cns == "900000000000008"
+        with pytest.raises(InvalidInput):
+            service().update_professional(
+                actor=admin, professional_id=plain.sysid, changes=(("cns", "1"),), expected_revision=changed.revision
+            )
+    with ready.as_user(ready.a.reception) as actor:
+        assert service().professional(actor=actor, professional_id=with_card.sysid).cns == "700000000000005"

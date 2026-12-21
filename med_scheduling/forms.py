@@ -340,6 +340,21 @@ class ProfessionalForm(forms.Form):
         help_text=_("Para CRN, CREFITO, CRP e CRFa, o número da região: 3 em CRN-3. Os demais conselhos usam a UF."),
     )
     specialty = forms.CharField(label=_("Especialidade"), max_length=120, required=False)
+    # The RNDS asks for it (#447); never in the browser's form history.
+    cns = forms.CharField(
+        label=_("CNS"),
+        max_length=18,
+        required=False,
+        help_text=_("Cartão Nacional de Saúde do profissional, 15 dígitos. Só números."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "numeric",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "placeholder": "000 0000 0000 0000",
+            }
+        ),
+    )
     member = forms.ChoiceField(label=_("Pessoa da organização"), required=False)
     create_schedule = forms.BooleanField(
         label=_("Criar a agenda deste profissional"),
@@ -353,7 +368,7 @@ class ProfessionalForm(forms.Form):
     )
 
     sections = (
-        (_("Identificação"), (("display_name", 6), ("specialty", 6))),
+        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("cns", 6))),
         (_("Conselho"), (("council", 6), ("council_number", 6), ("council_state", 6), ("council_region", 6))),
         (_("Pessoa e agenda"), (("member", 12), ("create_schedule", 12))),
     )
@@ -385,6 +400,7 @@ class ProfessionalEditForm(forms.Form):
     council_state = ProfessionalForm.base_fields["council_state"]
     council_region = ProfessionalForm.base_fields["council_region"]
     specialty = ProfessionalForm.base_fields["specialty"]
+    cns = ProfessionalForm.base_fields["cns"]
     is_active = forms.BooleanField(
         label=_("Ativo"),
         required=False,
@@ -394,7 +410,7 @@ class ProfessionalEditForm(forms.Form):
     )
 
     sections = (
-        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("is_active", 12))),
+        (_("Identificação"), (("display_name", 6), ("specialty", 6), ("cns", 6), ("is_active", 12))),
         ProfessionalForm.sections[1],
     )
 

@@ -22,6 +22,7 @@ PROFESSIONAL_FIELDS = (
     "specialty",
     "rqe",
     "tax_id",
+    "cns",
 )
 COUNCIL_FIELDS = ("council", "council_number", "council_state", "council_region")
 ROOM_FIELDS = ("name", "kind", "is_active")
@@ -133,6 +134,10 @@ def clean_professional(
                     if len(clean[name]) != 11
                     else gettext("Os dígitos verificadores não batem. Confira o número.")
                 ]
+        elif name == "cns":
+            clean[name] = validators.digits(raw)
+            if clean[name] and not validators.valid_cns(clean[name]):
+                errors[name] = [gettext("O CNS tem 15 dígitos e começa com 1, 2, 7, 8 ou 9. Confira o número.")]
         elif name == "council":
             clean[name] = _text(raw) or Professional.Council.CRM
             if clean[name] not in Professional.Council.values:

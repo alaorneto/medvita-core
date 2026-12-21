@@ -193,6 +193,7 @@ class ProfessionalInfo:
     revision: int
     council_region: int | None = None
     council_needs_region: bool = False
+    cns: str = ""
 
 
 def professional_info(row: Professional) -> ProfessionalInfo:
@@ -212,6 +213,7 @@ def professional_info(row: Professional) -> ProfessionalInfo:
         row.revision,
         row.council_region,
         row.council_needs_region,
+        row.cns,
     )
 
 
@@ -3137,11 +3139,13 @@ class SchedulingService(ServiceAPI):
         membership_user_id: UUID | None = None,
         idempotency_key: str | None = None,
         council_region: int | None = None,
+        cns: str = "",
     ) -> ProfessionalInfo:
         """Register a professional of the practice, optionally linked to a member of the organization.
 
         A council by UF takes ``council_state``; a council by region (CRN, CREFITO, CRP, CRFa)
-        takes ``council_region`` (1 to 99) and leaves the UF empty: "CRN-3 54321" (#210).
+        takes ``council_region`` (1 to 99) and leaves the UF empty: "CRN-3 54321" (#210). The
+        ``cns`` (Cartão Nacional de Saúde, 15 digits, optional) is checked by its digit (#447).
 
         Autorização: alteração no consultório.
         Erros: NotFound sem consultório; Forbidden se só lê; InvalidInput com o nome do campo ou
@@ -3163,6 +3167,7 @@ class SchedulingService(ServiceAPI):
                 "specialty": specialty,
                 "rqe": rqe,
                 "tax_id": tax_id,
+                "cns": cns,
             },
             partial=False,
         )
