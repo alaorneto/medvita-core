@@ -430,7 +430,7 @@ Queue the PDF of an issued document (#402), rendered by the core's job.
 
 - **Autorização:** leitura do arquivo do prontuário.
 - **Erros:** NotFound; Conflict("not_issued") para rascunho.
-- **Efeitos:** registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave devolve o mesmo documento.
+- **Efeitos:** registra a impressão na trilha, grava o documento pendente do núcleo e publica ``med_records.document_pdf_requested`` (código, prontuário e paciente). A mesma chave devolve o mesmo documento, sem publicar de novo.
 
 #### `issue_encounter_pdf(*, actor, encounter_id, idempotency_key) -> PdfInfo`
 
@@ -1897,11 +1897,19 @@ One section of an encounter template: ``data`` are ``(field, value)`` pairs.
 |---|---|---|
 | `med_records.encounter_signed` | `sign_encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `issue_document` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
+| `med_records.document_pdf_requested` | `issue_document_pdf`, só no pedido novo (a chave repetida não publica) | `code`, `chart`, `patient` |
 | `med_records.items_consumed` | `sign_encounter`, um por item consumido | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
 | `med_records.lab_order_issued` | `issue_lab_order` (depois do `document_issued` do pedido de exame) | `code`, `chart`, `patient`, `document`, `seal_digest` |
 | `med_records.lab_results_confirmed` | `confirm_lab_results` | `code`, `chart`, `patient`, `status`, `supersedes` (o `sysid` do conjunto corrigido, vazio no primeiro), `seal_digest` |
 
 Nunca conteúdo clínico, título de documento, indicação clínica, marcador pedido, resultado, faixa nem nome do paciente. O `kind` de `document_issued` é o código registrado do tipo de documento (`<app_label>.<nome>`): `med_records.certificate`, `med_records.simple_prescription` e os outros básicos, ou o de outra app, que assim sabe o que foi emitido sem ler o prontuário.
+
+**Quando o PDF existe (#464).** `document_pdf_requested` diz que o PDF foi pedido, não que ficou pronto: o núcleo o gera depois, num job. Quem só pode agir com o PDF pronto (avisar o paciente, por exemplo) espera por ele num job próprio com limite de tentativas:
+
+1. O consumidor enfileira um job da app com `run_as="actor"`, pelo `enqueue` do próprio `JobType`, com `actor=envelope.actor_id` (quem pediu o PDF), `organization_id=envelope.organization_id` e o `sysid` do documento no payload.
+2. O job chama `document_pdfs(actor=actor, document_id=...)`. Com um PDF `available`, age; com `pending` ou `rendering`, lança uma exceção para tentar de novo; só com `failed`, ou com `NotFound` (quem pediu perdeu a leitura do prontuário), termina sem agir.
+
+O job roda como a pessoa porque os PDFs do núcleo só são lidos por quem lê o registro: `document_pdfs` recusa `actor=None`. Quem pede o PDF duas vezes com chaves diferentes publica dois eventos; o consumidor que avisa uma vez só guarda isso pelo documento.
 
 ## Pontos de extensão
 
@@ -1986,4 +1994,4 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.28.0 | Nota da app no documento emitido (#445): `register_document_note` |
 | 0.29.0 | Leitura pronta das seções (#457): `section_reading`, `record_kind_label` e os DTOs `SectionReading` e `SectionLine` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
-| 0.32.0 | Exames que chegaram (#464): `new_lab_results`, `ordered_lab_results`, `mark_lab_results_seen`, `lab_previous_results` e `lab_order_results`, os DTOs `NewLabResults`, `OrderedLabResults` e `LabOrderResult`; `order_code`, `ordered_by_actor` e `seen_at` no fim de `LabResultSetInfo`, com padrão; a notificação `med_records.lab_results_ready` a quem pediu o exame. Rotina: `previous_encounter` (o atendimento assinado anterior), `access_log_people` e os filtros `person_id` e `since` de `access_log`, `updated_at` no fim de `EncounterHeader`, com padrão. Encaixes `med_records.work_tabs`, `med_records.drafts`, `med_records.template_tabs`, `med_records.chart_actions`, `med_records.encounter_draft_panels` e `med_records.sign_review` |
+| 0.32.0 | Exames que chegaram (#464): `new_lab_results`, `ordered_lab_results`, `mark_lab_results_seen`, `lab_previous_results` e `lab_order_results`, os DTOs `NewLabResults`, `OrderedLabResults` e `LabOrderResult`; `order_code`, `ordered_by_actor` e `seen_at` no fim de `LabResultSetInfo`, com padrão; a notificação `med_records.lab_results_ready` a quem pediu o exame. Rotina: `previous_encounter` (o atendimento assinado anterior), `access_log_people` e os filtros `person_id` e `since` de `access_log`, `updated_at` no fim de `EncounterHeader`, com padrão. Encaixes `med_records.work_tabs`, `med_records.drafts`, `med_records.template_tabs`, `med_records.chart_actions`, `med_records.encounter_draft_panels` e `med_records.sign_review`. Evento `med_records.document_pdf_requested`, para quem espera o PDF do documento |

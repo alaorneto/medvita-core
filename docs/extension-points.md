@@ -34,6 +34,7 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 | `med_scheduling.return_requested` | `med_scheduling.returnrequest` | `schedule`, `origin`, `patient`, `appointment_type`, `target_date`, `status` |
 | `med_records.encounter_signed` | `med_records.encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `med_records.clinicaldocument` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
+| `med_records.document_pdf_requested` | `med_records.clinicaldocument` | `code`, `chart`, `patient`; o PDF foi pedido e ainda não existe: espere por ele num job `run_as="actor"` que lê `document_pdfs` ([como](../med_records/docs/service-api.md#eventos-publicados), #464) |
 | `med_records.items_consumed` | `med_records.encounterconsumption` | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
 | `med_records.lab_order_issued` | `med_records.laborder` | `code`, `chart`, `patient`, `document`, `seal_digest` |
 | `med_records.lab_results_confirmed` | `med_records.labresultset` | `code`, `chart`, `patient`, `status`, `supersedes`, `seal_digest` |

@@ -7362,10 +7362,12 @@ class RecordsService(ServiceAPI):
         dele vence); o título do PDF é o do documento.
         Autorização: leitura do arquivo do prontuário.
         Erros: NotFound; Conflict("not_issued") para rascunho.
-        Efeitos: registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave
-        devolve o mesmo documento.
+        Efeitos: registra a impressão na trilha, grava o documento pendente do núcleo e publica
+        ``med_records.document_pdf_requested`` (código, prontuário e paciente). A mesma chave devolve o
+        mesmo documento, sem publicar de novo.
         """
         from applications.med_patients.service_api import PatientService
+        from skeleton.service_api.events import EventService
 
         from .clinical_pdfs import DOCUMENT_TEMPLATE, document_markdown
         from .trail import record_access
@@ -7374,6 +7376,9 @@ class RecordsService(ServiceAPI):
         document = _document(actor, document_id)
         if document.sealed_at is None:
             raise Conflict("not_issued", gettext("Só um documento emitido gera PDF."))
+        # Two clicks with the same key wait for each other here, so only the first one is a new request.
+        ClinicalDocument.objects.select_for_update().values_list("pk").get(pk=document.pk)
+        started = timezone.now()
         info = _document_info(actor, document)
         patient = PatientService().summary(actor=actor, patient_id=document.patient_id)
         pdf = _issue_pdf(
@@ -7386,6 +7391,17 @@ class RecordsService(ServiceAPI):
             number=document.code,
             key=key,
         )
+        if pdf.created_at >= started:  # A repeated key gives back the PDF of the request before.
+            EventService().publish(
+                actor=actor,
+                event_type="med_records.document_pdf_requested",
+                record_id=document.pk,
+                data=(
+                    ("code", document.code),
+                    ("chart", str(document.chart_id)),
+                    ("patient", str(document.patient_id)),
+                ),
+            )
         record_access(actor, document.chart, "print_document", document)
         return pdf
 
@@ -7393,6 +7409,9 @@ class RecordsService(ServiceAPI):
     def document_pdfs(self, *, actor: Any, document_id: UUID) -> tuple[PdfInfo, ...]:
         """The PDFs of a document (#402), newest first (up to 20); a draft has none.
 
+        ``state`` diz se o PDF já existe: ``available``; ``pending`` e ``rendering`` enquanto é feito e
+        ``failed`` quando não foi. Quem consome ``document_pdf_requested`` pergunta aqui num job
+        ``run_as="actor"`` de quem pediu o PDF (#464).
         Autorização: leitura do arquivo do prontuário.
         Erros: NotFound para documento inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.

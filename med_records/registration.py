@@ -457,6 +457,15 @@ def register_documents() -> None:
             owner_app=APP_LABEL,
         )
     )
+    # The PDF was asked for and is still being made (#464): who tells the patient waits for it.
+    register_event_type(
+        EventType(
+            code="med_records.document_pdf_requested",
+            table_key="med_records.clinicaldocument",
+            payload_fields=("code", "chart", "patient"),
+            owner_app=APP_LABEL,
+        )
+    )
 
 
 LAB_ORDER_SEQUENCE = "med_records.lab_order"
