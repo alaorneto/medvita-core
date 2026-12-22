@@ -2333,7 +2333,9 @@ def _editor_page(
         raise Http404 from None
     side = side or _side_forms(None)
     side["consumption"].offer(consumables)
-    returns = _return_section(request, info.header, side.get("return"))
+    # #464: the agenda is read by the deferred region; here only for the form a refusal gives back.
+    refused = side.get("return")
+    returns = _return_section(request, info.header, refused) if refused is not None else {}
     groups = [(card["kind"].label, card["form"]) for card in cards]
     groups += [
         (gettext("Itens consumidos"), side["consumption"]),
@@ -2365,6 +2367,14 @@ def _editor_page(
         idempotency_key=uuid.uuid4().hex,
         consumables=consumables,
         return_section=returns,
+        return_region=deferred_region_html(
+            reverse("med_records:encounter_return_section", args=(organization_id, encounter_id)),
+            request=request,
+            label=gettext("Carregando o retorno…"),
+            title=gettext("Retorno"),
+        )
+        if refused is None and _asks_return(info.header)
+        else "",
         outputs=_encounter_outputs(request, organization_id, info.header),
         document_kinds=_editor_documents(request, info.header),
         saved_today=info.header.updated_at is not None and _waiting_days(request, info.header.updated_at) == 0,
@@ -2395,6 +2405,10 @@ def _editor_documents(request: HttpRequest, header: Any) -> dict[str, Any]:
     }
 
 
+def _asks_return(header: Any) -> bool:
+    return header.kind != "addendum" and header.appointment_id is not None
+
+
 def _return_section(request: HttpRequest, header: Any, form: Any = None) -> dict[str, Any]:
     """ "Pedir retorno" in the editor (#203): only for an encounter of an appointment the actor books in.
 
@@ -2403,7 +2417,7 @@ def _return_section(request: HttpRequest, header: Any, form: Any = None) -> dict
     """
     from applications.med_scheduling.service_api import SchedulingService
 
-    if header.kind == "addendum" or header.appointment_id is None:
+    if not _asks_return(header):
         return {}
     scheduling = SchedulingService()
     try:
@@ -2548,6 +2562,32 @@ def encounter_attach(request: HttpRequest, organization_id: UUID, encounter_id: 
     types = {item.code: item for item in active_section_types(request.user)}
     side = {**_side_forms(None), "attach": form}
     return _editor_page(request, organization_id, encounter_id, context, types, side=side, general=general, status=400)
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def encounter_return_section(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """ "Retorno" beside the draft (#203), a deferred region (#464): what the agenda has, for who writes the draft."""
+    from django.urls import reverse
+
+    from skeleton.web.fragments import render_fragment
+
+    context = _encounter_context(request, organization_id, encounter_id)
+    if not context["info"].writable:
+        raise Http404
+    return render_fragment(
+        request,
+        "med_records/_return_section.html",
+        {
+            "organization_id": organization_id,
+            "header": context["header"],
+            "return_section": _return_section(request, context["header"]),
+            "idempotency_key": uuid.uuid4().hex,
+        },
+        title=gettext("Retorno"),
+        back_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
+    )
 
 
 @require_POST
