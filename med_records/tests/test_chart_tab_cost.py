@@ -78,7 +78,7 @@ def test_the_tab_builds_no_rule_for_an_empty_list(ready, chart, monkeypatch):
     assert builds["med_records.encounter"] == 2, builds
     assert max(builds.values()) <= 2, builds
     assert sum(builds.values()) <= 12, builds
-    # The patient's row is read once, for the header, the tabs and the "Exames" tab's rule.
+    # The patient's row is read once, for the header and the tabs.
     assert len([item for item in sql if item.startswith('SELECT "med_patients_patient"."sysid"')]) == 1
     assert "Tosse seca" in html
 

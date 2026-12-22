@@ -61,7 +61,6 @@ def test_the_suite_contributes_its_panels_and_tabs_in_the_same_places():
     assert [row for row in by_slot[TABS] if row[2] in suite] == [
         ("med_scheduling.appointments", 20, "med_scheduling"),
         ("med_records.chart", 30, "med_records"),
-        ("med_records.labs", 34, "med_records"),
         ("med_finance.account", 40, "med_finance"),
     ]
     assert [row for row in by_slot[ACTIONS] if row[2] in suite] == [

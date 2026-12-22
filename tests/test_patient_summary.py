@@ -208,7 +208,7 @@ def test_the_summary_closes_with_the_suite(ready):
 def test_tabs_go_by_use(ready):
     with ready.as_user(ready.a.admin) as actor:
         tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
-    # The administrator reads no chart without a grant (#218): no "Prontuário" nor "Exames".
+    # The administrator reads no chart without a grant (#218): no "Prontuário".
     assert tabs == [
         "summary",
         "med_scheduling.appointments",
@@ -217,7 +217,8 @@ def test_tabs_go_by_use(ready):
     ]
     with ready.as_user(ready.a.doctor) as actor:
         tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
-    assert tabs[:4] == ["summary", "med_scheduling.appointments", "med_records.chart", "med_records.labs"]
+    # #464: the exams are a view of "Prontuário", not a tab of the patient.
+    assert tabs == ["summary", "med_scheduling.appointments", "med_records.chart", "registration"]
 
 
 def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, subtests):
@@ -289,7 +290,7 @@ def test_every_patient_tab_and_panel_title_shows_the_icon_of_its_concept(ready):
     html = page(ready.a.doctor, summary_url(ready)).content.decode()
     nav = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
     tabs = re.findall(r"<a [^>]*>(.*?)</a>", nav, re.S)
-    assert len(tabs) >= 5
+    assert len(tabs) >= 4
     assert all(re.match(r'<svg aria-hidden="true"[^>]*>.*</svg>[^<\s]', tab, re.S) for tab in tabs), tabs
     titles = re.findall(r'<h2 [^>]*class="section-heading patient-summary-heading">(.*?)</h2>', html, re.S)
     assert titles and all(title.startswith('<svg aria-hidden="true"') for title in titles)

@@ -146,12 +146,14 @@ def test_the_entry_page_tells_each_profile_why_it_reads_no_chart(ready):
     # The archive exists: nothing to set up again; the link leads to Configurações › Prontuário (#240).
     assert reverse("med_records:setup", args=(ready.org_a.pk,)) not in html
     assert reverse("med_records:settings_archives", args=(ready.org_a.pk,)) in html
-    doctor = client_for(ready.a.doctor).get(records)
+    # Who reads an archive is taken to the drafts (#464); the search says which archives the person reads.
+    assert client_for(ready.a.doctor).get(records)["Location"] == reverse("med_records:drafts", args=(ready.org_a.pk,))
+    doctor = client_for(ready.a.doctor).get(reverse("med_records:search", args=(ready.org_a.pk,)))
     assert "Arquivos clínicos que você lê" in doctor.content.decode() and len(doctor.context["archives"]) == 1
     # Organization B's doctor reads B's archive only.
     with ready.as_user(ready.a.doctor) as actor:
         (archive_a,) = RecordsService().archives(actor=actor)
-    other = client_for(ready.b.doctor).get(reverse("med_records:home", args=(ready.org_b.pk,)))
+    other = client_for(ready.b.doctor).get(reverse("med_records:search", args=(ready.org_b.pk,)))
     assert archive_a.sysid not in [item.sysid for item in other.context["archives"]]
 
 

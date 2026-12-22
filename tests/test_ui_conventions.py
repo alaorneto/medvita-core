@@ -195,7 +195,7 @@ def test_a_row_of_tabs_says_there_are_more_past_the_edge(app):
 def test_the_column_that_matters_comes_before_the_ones_that_can_scroll():
     """At ~800 px the situation of a result and the balance of a charge are never the columns cut off."""
     results = (ROOT / "med_records/templates/med_records/_lab_results_rows.html").read_text(encoding="utf-8")
-    assert header_order(results) == ["Marcador", "Resultado", "Situação", "Faixa de referência"]
+    assert header_order(results) == ["Marcador", "Resultado", "Situação", "Anterior", "Faixa de referência"]
     entry = (ROOT / "med_records/templates/med_records/lab_results_edit.html").read_text(encoding="utf-8")
     assert header_order(entry) == ["Marcador", "Valor", "Qualitativo ou observação", "Situação", "Faixa de referência"]
     charges = (ROOT / "med_finance/templates/med_finance/_charge_rows.html").read_text(encoding="utf-8")

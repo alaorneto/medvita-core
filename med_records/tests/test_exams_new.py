@@ -299,7 +299,7 @@ def test_the_results_page_says_whether_it_was_seen_and_puts_the_previous_value_b
     html = client.get(page).content.decode()
     assert "Por ver" in html and "Marcar como visto" in html
     assert "Marcar retorno" not in html, "no schedule of the doctor's to book in"
-    assert f"Em {ago(40):%d/%m/%Y}" in text_of(html) and "8 ng/mL" in html
+    assert "Anterior" in html and f"{ago(40):%d/%m/%Y}" in text_of(html) and "8 ng/mL" in html
     assert html.index("Ferritina") < html.index("TSH")
     colleague = client_of(ready.a.admin).get(page).content.decode()
     assert "Marcar como visto" not in colleague and "Por ver" not in colleague

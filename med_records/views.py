@@ -3986,14 +3986,11 @@ def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id:
     return render(request, "med_records/lab_results_edit.html", context, status=status)
 
 
-def _reading_rows(request: HttpRequest, info: Any) -> tuple[list[dict[str, Any]], Any]:
-    """The results out of their range first, each with the value of the collection before (#464).
-
-    The second value is the day of the collection before when every previous value is of the same one.
-    """
+def _reading_rows(request: HttpRequest, info: Any) -> list[dict[str, Any]]:
+    """The results out of their range first, each with the value of the collection before (#464)."""
     rows = _result_rows(info)
     if info.header.status != "confirmed":
-        return rows, None
+        return rows
     before = dict(_service().lab_previous_results(actor=request.user, result_set_id=info.header.sysid))
     for row in rows:
         point = before.get(row["ref"])
@@ -4001,8 +3998,7 @@ def _reading_rows(request: HttpRequest, info: Any) -> tuple[list[dict[str, Any]]
             value = f"{_decimal_shown(point.value)} {point.unit}".strip() if point.value else point.value_text
             row["previous"] = {"value": value, "on": point.collected_on, "out": point.flag in OUT_OF_RANGE}
     rows.sort(key=lambda row: "result" not in row or row["result"].flag not in OUT_OF_RANGE)
-    days = {point.collected_on for point in before.values()}
-    return rows, next(iter(days)) if len(days) == 1 else None
+    return rows
 
 
 def _return_url(request: HttpRequest, organization_id: UUID, header: Any) -> str:
@@ -4029,10 +4025,9 @@ def lab_results_view(request: HttpRequest, organization_id: UUID, result_set_id:
     header = info.header
     context["strip_allergies"] = _strip_allergies(request, header.chart_id)
     chart = _service().chart(actor=request.user, chart_id=header.chart_id)
-    rows, previous_on = _reading_rows(request, info)
+    rows = _reading_rows(request, info)
     context.update(
         rows=rows,
-        previous_on=previous_on,
         show_previous=any(row.get("previous") for row in rows),
         return_url=_return_url(request, organization_id, header) if header.status == "confirmed" else "",
         # #464: "Marcar como visto" is of who ordered the exams, once.
