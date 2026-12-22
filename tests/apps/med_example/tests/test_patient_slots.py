@@ -155,6 +155,8 @@ def test_a_panel_and_a_tab_of_the_slots_take_their_place_by_order(ready, subtest
             html = page(clinic.a.reception, summary).content.decode()
             assert re.findall(r'data-panel="([a-z_.]+)"', html) == [
                 "med_scheduling.appointments",
+                "med_patients.contact",
+                "med_scheduling.history",
                 "med_finance.balance",
                 "med_example.slot_notes",
                 "med_patients.coverage",

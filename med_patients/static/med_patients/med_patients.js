@@ -91,88 +91,18 @@ if (region && region.id && window.fetch && window.DOMParser) {
   setTimeout(poll, every);
 }
 
-// Enhance the original POST in place. Server errors and duplicate checks keep the full form.
-function patientSteps(steps) {
-  const form = steps.closest("form");
-  const sections = [...form.querySelectorAll(":scope > .form-section")];
-  const review = form.querySelector("[data-patient-review]");
-  const back = form.querySelector("[data-patient-back]");
-  const next = form.querySelector("[data-patient-next]");
-  const save = form.querySelector('[type="submit"]');
-  if (sections.length !== 4 || !review || !next || !back || !save) return;
-  const pages = [sections.slice(0, 1), sections.slice(1), [review]];
-  let current = 0;
+// A folded part of the form opens when the browser refuses a field inside it, which could not be focused (#461).
+document.addEventListener(
+  "invalid",
+  (event) => {
+    const fold = event.target.closest?.("details.patient-fold");
+    if (fold) fold.open = true;
+  },
+  true,
+);
 
-  function summary() {
-    const fields = review.querySelector("[data-review-fields]");
-    fields.replaceChildren();
-    for (const section of sections) {
-      const list = document.createElement("dl");
-      for (const field of section.querySelectorAll(".form-grid > .form-field")) {
-        const input = field.querySelector("input:checked, input:not([type=radio],[type=hidden],[type=checkbox]), select, textarea");
-        if (!input || !input.value.trim()) continue;
-        const label = field.querySelector("legend, .field-label, label");
-        const term = document.createElement("dt");
-        term.textContent = label?.firstChild?.textContent.trim() || input.name;
-        const value = document.createElement("dd");
-        if (input.type === "radio") value.textContent = input.labels[0].textContent;
-        else if (input.tagName === "SELECT") value.textContent = input.selectedOptions[0].textContent;
-        else value.textContent = input.value;
-        list.append(term, value);
-      }
-      if (!list.childElementCount) continue;
-      const heading = document.createElement("h3");
-      heading.textContent = section.querySelector("legend").textContent;
-      const edit = review.querySelector("template").content.firstElementChild.cloneNode(true);
-      edit.setAttribute("aria-label", edit.textContent.trim() + " " + heading.textContent);
-      edit.addEventListener("click", () => show(section === sections[0] ? 0 : 1, section));
-      heading.append(edit);
-      fields.append(heading, list);
-    }
-  }
-
-  function show(index, focus = pages[index][0]) {
-    current = index;
-    pages.forEach((group, i) => {
-      for (const panel of group) panel.hidden = i !== index;
-      if (i === index) steps.children[i].setAttribute("aria-current", "step");
-      else steps.children[i].removeAttribute("aria-current");
-    });
-    if (index === 2) summary();
-    else review.querySelector("[data-review-fields]").replaceChildren();
-    back.hidden = index === 0;
-    next.hidden = index === 2;
-    save.hidden = index !== 2;
-    if (focus) {
-      const heading = focus.querySelector("legend, h2");
-      heading.tabIndex = -1;
-      heading.focus();
-    }
-  }
-
-  function advance() {
-    for (const section of pages[current]) {
-      for (const field of section.querySelectorAll("input, select, textarea")) {
-        if (!field.reportValidity()) return;
-      }
-    }
-    show(current + 1);
-  }
-  back.addEventListener("click", () => show(current - 1));
-  next.addEventListener("click", advance);
-  form.addEventListener("invalid", (event) => {
-    const index = pages.findIndex((group) => group.some((section) => section.contains(event.target)));
-    if (index >= 0 && index !== current) show(index, null);
-  }, true);
-  // Intercept Enter before the core marks the POST as submitted.
-  form.addEventListener("submit", (event) => {
-    if (current < 2) {
-      event.preventDefault();
-      advance();
-    }
-  }, true);
-  steps.hidden = false;
-  show(0, null);
+// The print button only exists with the script; without it, the page says to use the browser's print.
+for (const button of document.querySelectorAll("button[data-print]")) {
+  button.hidden = false;
+  button.addEventListener("click", () => window.print());
 }
-
-for (const steps of document.querySelectorAll("[data-patient-steps]")) patientSteps(steps);

@@ -104,28 +104,50 @@ def panel_codes(clinic, user, organization=None):
 
 
 def test_the_patient_opens_on_the_summary_with_the_panels_of_each_role(ready, subtests):
-    with subtests.test("reception: appointments, balance and coverage; no allergies"):
+    with subtests.test("reception: the next appointment, the contact, the money and the coverage; no allergies"):
         response = page(ready.a.reception, summary_url(ready))
         html = without_icons(response.content.decode())
         assert response.status_code == 200
         current = re.search(r'<a href="([^"]+)" aria-current="page">([^<]+)</a>', html)
         assert current.group(2) == "Resumo" and current.group(1) == summary_url(ready)
-        assert panels(html) == ["med_scheduling.appointments", "med_finance.balance", "med_patients.coverage"]
+        assert panels(html) == [
+            "med_scheduling.appointments",
+            "med_patients.contact",
+            "med_scheduling.history",
+            "med_finance.balance",
+            "med_patients.coverage",
+        ]
         assert ready.appointment.code not in html  # The panel links the appointment by its date, not its code.
         assert reverse("med_scheduling:appointment", args=(ready.org_a.pk, ready.appointment.sysid)) in html
-        assert "Marcar consulta" in html and "Nova conta" in html
+        assert "Marcar consulta" in html and "Nova conta" in html and "Falta pagar" in html
+        # #461: the next appointment is changed from here.
+        for name in ("med_scheduling:reschedule", "med_scheduling:cancel"):
+            assert reverse(name, args=(ready.org_a.pk, ready.appointment.sysid)) in html
+        assert "Abrir o prontuário" not in html
         assert "R$" in html and "Plano Resumo" in html and "Vence em 10 dias" in html
         assert ALLERGY not in html and MEDICATION not in html and "Alergias" not in html
-    with subtests.test("doctor: appointments, allergies and coverage; no balance"):
+    with subtests.test("doctor: the allergies first, then the appointments; no balance"):
         html = without_icons(page(ready.a.doctor, summary_url(ready)).content.decode())
-        assert panels(html) == ["med_scheduling.appointments", "med_records.allergies", "med_patients.coverage"]
+        assert panels(html) == [
+            "med_records.allergies",
+            "med_scheduling.appointments",
+            "med_patients.contact",
+            "med_scheduling.history",
+            "med_patients.coverage",
+        ]
         assert ALLERGY in html and "Alergia grave" in html and MEDICATION in html
-        assert "Nova conta" not in html and "Saldo em aberto" not in html
+        assert "Nova conta" not in html and "Falta pagar" not in html and "Abrir o prontuário" in html
     with subtests.test("finance: balance and coverage; no schedule, no chart"):
-        assert panel_codes(ready, ready.a.finance) == ["med_finance.balance", "med_patients.coverage"]
+        assert panel_codes(ready, ready.a.finance) == [
+            "med_patients.contact",
+            "med_finance.balance",
+            "med_patients.coverage",
+        ]
     with subtests.test("admin reads everything but the chart (#218)"):
         assert panel_codes(ready, ready.a.admin) == [
             "med_scheduling.appointments",
+            "med_patients.contact",
+            "med_scheduling.history",
             "med_finance.balance",
             "med_patients.coverage",
         ]
@@ -192,8 +214,6 @@ def test_tabs_go_by_use(ready):
         "med_scheduling.appointments",
         "med_finance.account",
         "registration",
-        "timeline",
-        "privacy",
     ]
     with ready.as_user(ready.a.doctor) as actor:
         tabs = [tab.code for tab in PatientService().page_tabs(actor=actor, patient_id=ready.patient.sysid)]
@@ -208,6 +228,7 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
         "guardians": "Responsáveis",
         "coverages": "Convênios",
         "consents": "Consentimentos",
+        "privacy": "Privacidade",
     }
     for name, label in names.items():
         with subtests.test(page=name):
@@ -216,14 +237,28 @@ def test_the_registration_pages_mark_cadastro_and_show_their_sub_tabs(ready, sub
             )
             main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Cadastro"]
-            assert "Privacidade" in main and len(re.findall(r"<a ", main)) == 6  # No chart tabs (#218).
+            assert len(re.findall(r"<a ", main)) == 4  # No chart tabs (#218); the views are not tabs (#461).
             # The pages under Cadastro are a segmented control (#321), plain labels.
             sub = re.search(r'<nav class="segmented patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
             assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
             assert re.findall(r">([^<>]+)</a>", sub) == list(names.values())
-    # The other tabs have no sub-tabs; who does not manage access sees no Privacidade.
-    summary = page(ready.a.reception, reverse("med_patients:detail", args=(org, patient))).content.decode()
-    assert "patient-subtabs" not in summary and ">Privacidade<" not in without_icons(summary)
+    with subtests.test("who does not manage the access has no Privacidade"):
+        html = without_icons(
+            page(ready.a.reception, reverse("med_patients:registration", args=(org, patient))).content.decode()
+        )
+        assert "Consentimentos</a>" in html and "Privacidade</a>" not in html
+        privacy = page(ready.a.reception, reverse("med_patients:privacy", args=(org, patient)))
+        assert privacy.status_code == 404
+    with subtests.test("the timeline is a view of Resumo (#461)"):
+        for name, label in (("detail", "Resumo"), ("timeline", "Linha do tempo")):
+            html = without_icons(
+                page(ready.a.reception, reverse(f"med_patients:{name}", args=(org, patient))).content.decode()
+            )
+            main = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
+            assert re.findall(r'aria-current="page">([^<]+)</a>', main) == ["Resumo"]
+            sub = re.search(r'<nav class="segmented patient-subtabs"[^>]*>(.*?)</nav>', html, re.S).group(1)
+            assert re.findall(r'aria-current="page">([^<]+)</a>', sub) == [label]
+            assert re.findall(r">([^<>]+)</a>", sub) == ["Resumo", "Linha do tempo"]
 
 
 def test_the_four_apps_show_the_same_patient_header(ready, subtests):
@@ -276,12 +311,12 @@ def test_the_summary_and_the_timeline_open_before_their_content(ready, monkeypat
     client.force_login(ready.a.reception)
     with subtests.test("the summary: a region per panel, none of their content"):
         first = without_icons(client.get(summary_url(ready)).content.decode())
-        assert panels(first) == ["med_scheduling.appointments", "med_finance.balance", "med_patients.coverage"]
-        assert first.count("data-deferred-frame") == 3 and first.count('class="deferred-region"') == 3
-        assert "Plano Resumo" not in first and "Marcar consulta" not in first and "R$" not in first
+        assert len(panels(first)) == 5  # The contact is this app's own and comes with the page.
+        assert first.count("data-deferred-frame") == 4 and first.count('class="deferred-region"') == 4
+        assert "Plano Resumo" not in first and "Remarcar" not in first and "R$" not in first
         assert "Não foi possível carregar esta parte da página." in first  # The failure state waits in the page.
         full = without_icons(loaded(client, first))
-        assert "Plano Resumo" in full and "Marcar consulta" in full and "R$" in full
+        assert "Plano Resumo" in full and "Remarcar" in full and "R$" in full
     timeline = named("med_patients:timeline", args=(ready.org_a.pk, ready.patient.sysid))
     entries = named("med_patients:timeline-entries", args=(ready.org_a.pk, ready.patient.sysid))
     with subtests.test("the timeline: the region, not the entries"):

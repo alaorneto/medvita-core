@@ -408,6 +408,14 @@ The future live appointments of a patient (#439), earliest first, at most 20.
 - **Erros:** Forbidden com um ator; InvalidInput para identificador inválido.
 - **Efeitos:** nenhum.
 
+#### `patient_appointments_summary(*, actor, patient_id) -> PatientAppointmentsInfo`
+
+What the patient's summary says of the agenda, on the schedules the actor reads (#461).
+
+- **Autorização:** leitura do paciente e de cada agenda.
+- **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `patients_day(*, actor, patient_ids, on=None) -> tuple[PatientDayInfo, ...]`
 
 Most relevant scheduling situation on ``on`` (default: clinic's today) for up to 20 patients (#393).
@@ -1111,6 +1119,17 @@ The first free time of a day somebody on the waitlist wants (#460): how many fit
 | `ends_at` | `datetime` |
 | `waiting` | `int` |
 
+### `PatientAppointmentsInfo`
+
+The agenda of one patient in short (#461): the next appointment, the last three and the missed ones of a year.
+
+| Campo | Tipo |
+|---|---|
+| `upcoming` | `AppointmentInfo | None` |
+| `upcoming_writable` | `bool` |
+| `recent` | `tuple[AppointmentInfo, ...]` |
+| `no_shows` | `int` |
+
 ### `PatientDayInfo`
 
 Most relevant scheduling situation for one patient on a clinic day (#393).
@@ -1522,7 +1541,7 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 
 ## Contribuições à página do paciente
 
-Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) e o painel `med_scheduling.appointments` nos encaixes `med_patients.tabs` e `med_patients.summary`; pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, o passo de configuração `med_scheduling.practice` e o fuso do relógio da clínica `med_scheduling.practice` (`register_clinic_timezone`, #217: o fuso do consultório que o ator lê, ou `None`).
+Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) os painéis `med_scheduling.appointments` ("Próxima consulta") e `med_scheduling.history` ("Últimas consultas") e a ação `med_scheduling.book_action` ("Marcar consulta") nos encaixes `med_patients.tabs`, `med_patients.summary` e `med_patients.actions` (#461); pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, o passo de configuração `med_scheduling.practice` e o fuso do relógio da clínica `med_scheduling.practice` (`register_clinic_timezone`, #217: o fuso do consultório que o ator lê, ou `None`).
 
 ## API REST
 
@@ -1556,3 +1575,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.29.0 | CNS do profissional (#447): `cns` em `register_professional` (padrão vazio) e em `update_professional`, conferido pelo dígito (`InvalidInput` no campo `cns`); `cns` no fim de `ProfessionalInfo`, com padrão |
 | 0.29.0 | Faturar o convênio (#450): `coverage_id` no fim de `AppointmentNotice`, com padrão: a carteirinha pela qual a consulta foi marcada |
 | 0.31.0 | Início por perfil (#460): `agenda_use` (`AgendaUse`), `to_reschedule` (`BlockedAppointment`), `open_slot` (`OpenSlot`) e `period_counts` (`PeriodCounts`); o encaixe `med_scheduling.turn_highlights` |
+| 0.31.0 | Resumo do paciente (#461): `patient_appointments_summary` (`PatientAppointmentsInfo`): a próxima consulta, se o ator pode mudá-la, as últimas e as faltas em 12 meses |

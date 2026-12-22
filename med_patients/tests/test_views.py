@@ -128,12 +128,12 @@ def test_reception_flow(ready):
     status_url = url(ready, "status", summary.sysid)
     with ready.as_user(ready.a.reception) as actor:
         revision = PatientService().get(actor=actor, patient_id=summary.sysid).revision
-    # #158: the refused change comes back with the disclosure open and the error on the date.
+    # #158: the refused change comes back to its own page (#461) with the error on the date.
     refused = client.post(status_url, {"status": "deceased", "deceased_on": "", "revision": revision})
     assert refused.status_code == 400
     html = refused.content.decode()
     assert "Informe a data do óbito." in html and 'href="#id_deceased_on"' in html
-    assert 'med-patients-no-print" open>' in html and re.search(r'value="deceased"[^>]*checked', html)
+    assert re.search(r'value="deceased"[^>]*checked', html)
     asked = assert_safe(
         client.post(status_url, {"status": "deceased", "deceased_on": "2026-05-01", "revision": revision})
     )

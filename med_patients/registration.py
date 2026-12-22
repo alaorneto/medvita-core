@@ -335,12 +335,24 @@ def _has_registry(*, actor) -> bool:
 
 
 def register_slots() -> None:
-    """The four slots of the patient page (#175) and this app's own panel of the "Resumo" tab in one of them."""
+    """The slots of the patient page (#175) and this app's own panels of the "Resumo" tab in one of them."""
     from skeleton.system.slots import SlotContribution, contribute
 
     from .slots import SUMMARY, declare_slots
 
     declare_slots()
+    contribute(
+        SlotContribution(
+            slot=SUMMARY,
+            name="med_patients.contact",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Contato"),
+            # #461: after what the consultation asks for and the next appointment, before the money.
+            order=15,
+            context=contact_summary,
+            template="med_patients/_summary_contact.html",
+        )
+    )
     contribute(
         SlotContribution(
             slot=SUMMARY,
@@ -354,6 +366,26 @@ def register_slots() -> None:
             deferred=True,
         )
     )
+
+
+def contact_summary(*, actor, patient_id, request=None) -> dict:
+    """The phone, how the patient prefers to be reached and since when the clinic may write to them (#461)."""
+    from .service_api import PatientService
+
+    service = PatientService()
+    patient = service.get(actor=actor, patient_id=patient_id)
+    granted = [
+        consent.granted_at
+        for consent in service.consents(actor=actor, patient_id=patient_id)
+        if consent.purpose == "med_patients.contact" and consent.status == "granted"
+    ]
+    return {
+        "patient_id": patient_id,
+        "phone": patient.phone,
+        "preference": patient.contact_preference,
+        "granted_at": max(granted, default=None),
+        "can_change": patient.writable and patient.anonymized_at is None,
+    }
 
 
 def coverage_summary(*, actor, patient_id, request=None) -> dict:
