@@ -144,6 +144,14 @@ Give a price item a new amount from a day on (#212); the price before it keeps i
 - **Erros:** NotFound; Forbidden; InvalidInput para valor negativo ou acima do limite, ou para vigência que não é data ou que vem antes da última vigência do item.
 - **Efeitos:** grava a vigência no histórico do item. A mesma chave devolve o item sem gravar de novo.
 
+#### `change_prices(*, actor, changes, valid_from, idempotency_key) -> tuple[PriceItemInfo, ...]`
+
+Give several price items a new amount from the same day on (#463), all of them or none.
+
+- **Autorização:** alteração na tabela de preços de cada item.
+- **Erros:** NotFound; Forbidden; InvalidInput para lista vazia, repetida ou acima de 300 itens, valor inválido, ou data que não é data ou vem antes da última vigência de um item, com o nome dele; Conflict("stale_revision") quando um item mudou desde a leitura.
+- **Efeitos:** grava uma vigência por item. A mesma chave devolve os itens sem gravar de novo.
+
 #### `charge(*, actor, charge_id) -> ChargeDetail`
 
 One charge with its items.
@@ -1613,6 +1621,16 @@ One price of an item in its history (#212); ``valid_from`` ``None`` is the amoun
 | `recorded_at` | `datetime` |
 | `in_force` | `bool` |
 
+### `PriceChangeInput`
+
+The new amount of one item for ``change_prices`` (#463), with the revision the page showed.
+
+| Campo | Tipo |
+|---|---|
+| `item_id` | `UUID` |
+| `amount` | `int` |
+| `expected_revision` | `int` |
+
 ### `PriceItemInfo`
 
 An item of a price list with the amount in force today (#212).
@@ -1972,3 +1990,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.31.0 | Baixa do saldo que não será recebido (#468): `write_off_charge`, `reverse_write_off`, `write_offs` (`WriteOffInfo`) e `enable_write_offs`; `written_off_total` no fim de `ChargeInfo` e `write_offs` no fim de `DeskInfo`, com padrão; a situação de conta `written_off`; os eventos `charge_written_off` e `charge_write_off_reversed`; `cancel_charge` e `cancel_charge_by_origin` recusam a conta com baixa (`has_write_offs`) |
 | 0.32.0 | Início por perfil (#460): `finance_use` (`FinanceUse`) e `period_totals` (`PeriodTotals`: recebido e pago num período, líquidos de estorno) |
 | 0.32.0 | Receber, cobrar e conferir (#465): `charges_overview`, `charge_notices`, `reminder_draft`, `send_reminder`, `receipt_draft`, `send_receipt`, `reversal_check`, `day_appointments`, `insured_appointments` e `insured_count`, com os DTOs deles; `open_total` e `unbilled` no fim de `ClosingCheck`, `charges(oldest_due_first=)` e `receivables(ranges=)`, tudo com padrão; os encaixes `med_finance.charge_side_panels` e `med_finance.tabs`; `med_finance.charge_panels` passa a ficar logo depois de "Receber" e `med_finance.receipt_panels`, ao lado do recibo; `register_payment_link`, `register_charge_notices` e `register_payment_consequence` |
+| 0.32.0 | Reajustar vários preços (#463): `change_prices` (`PriceChangeInput`), vários itens a partir do mesmo dia, todos ou nenhum. O financeiro registra os preços dos tipos de atendimento em `register_type_pricing` da agenda |

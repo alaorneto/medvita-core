@@ -5,6 +5,8 @@ the measures of the chart, the lab values, the days of a return, the minutes of 
 reais of the finance. The other apps take it from ``service_api`` (it is shared UI, as
 ``clinic_page``), never from this module.
 
+``MoneyField`` (#463) is the field of every amount in reais: it cleans what was typed to integer centavos.
+
 What it draws: the ``<input>`` and, inside the same box, the unit after the number ("°C", "mmHg",
 "min") or the prefix before it ("R$"). Neither is typed nor sent: the unit is text beside the field,
 read by the screen reader as part of the field's description. The example of the format is the
@@ -17,13 +19,16 @@ the check of the range when the field is left, with the same message the server 
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from typing import Any
 
 from django import forms
+from django.core.exceptions import ValidationError
 from django.utils.translation import gettext
+from django.utils.translation import gettext_lazy as _
 
-__all__ = ["UnitInput", "range_hint", "range_message"]
+__all__ = ["MoneyField", "UnitInput", "range_hint", "range_message"]
 
 MASKS = ("integer", "decimal", "money", "pressure")
 
@@ -139,3 +144,62 @@ class UnitInput(forms.TextInput):
             described = widget_attrs.get("aria-describedby", "")
             widget_attrs["aria-describedby"] = f"{widget['affix_id']} {described}".strip()
         return context
+
+
+# The largest amount an amount field takes, in centavos (the bound of the finance service).
+MAX_AMOUNT = 10**11
+# "1.500" or "12.345.678": dots that group thousands, with no comma and no decimals (#154).
+THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+")
+
+
+class MoneyField(forms.CharField):
+    """Reais typed the Brazilian way, cleaned to integer centavos.
+
+    "1.500", "1.500,00", "1500" and "R$ 1.500,00" are all R$ 1.500,00: without a comma, dots
+    that group thousands are thousands, and any other dot is the decimal point ("1.50" is
+    R$ 1,50). ``min_amount`` and ``max_amount`` (centavos) bound it as the service does, so the
+    page says what to type instead of the service's message.
+    """
+
+    def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
+        kwargs.setdefault("max_length", 20)
+        kwargs.setdefault("help_text", _("Em reais, como 1.250,00."))
+        # #350: "R$" inside the box, the example, and a mask that groups the thousands as they are typed.
+        kwargs.setdefault("widget", UnitInput(prefix="R$", mask="money", decimals=2, example="0,00", range_text=""))
+        super().__init__(*args, **kwargs)
+        self.min_amount = min_amount
+        self.max_amount = max_amount
+
+    @staticmethod
+    def shown(amount: int) -> str:
+        """Centavos as the field shows them and as a person types them: 125000 is "1.250,00"."""
+        reais, cents = divmod(abs(amount), 100)
+        return ("-" if amount < 0 else "") + f"{reais:,}".replace(",", ".") + f",{cents:02d}"
+
+    def prepare_value(self, value: Any) -> Any:
+        # An initial amount comes in centavos; what was typed comes back as it was typed.
+        return self.shown(value) if type(value) is int else value
+
+    def clean(self, value: Any) -> int | None:
+        from skeleton.common.money import parse
+
+        text = super().clean(value)
+        if text in (None, ""):
+            return None
+        # "R$ 250,00" pasted from a page carries a non-breaking space since brl writes one (#122).
+        text = str(text).strip().replace("R$", "").replace(" ", "").replace("\u00a0", "")
+        if "," in text:
+            text = text.replace(".", "").replace(",", ".")
+        elif THOUSANDS.fullmatch(text.lstrip("-")):
+            text = text.replace(".", "")
+        try:
+            amount = parse(text, "BRL")
+        except ValidationError:
+            raise ValidationError(_("Informe um valor em reais, como 1.250,00.")) from None
+        if amount < 0:
+            raise ValidationError(_("O valor não pode ser negativo."))
+        if amount < self.min_amount:
+            raise ValidationError(_("Informe um valor maior que zero."))
+        if amount > self.max_amount:
+            raise ValidationError(_("Informe até R$ 1.000.000.000,00."))
+        return amount

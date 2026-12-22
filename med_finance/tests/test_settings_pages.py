@@ -97,7 +97,7 @@ def test_a_new_item_has_its_own_page(ready):  # noqa: F811
     page = main(assert_safe(finance.get(url(ready, "settings_price_new"))))
     assert (
         page.count('<form method="post"') - page.count('class="palette-form"')
-    ) == 1 and 'placeholder="consulta"' in page
+    ) == 1 and 'placeholder="curativo"' in page
     assert f'href="{url(ready, "settings_prices")}"' in page  # "Cancelar"
     saved = finance.post(
         url(ready, "settings_price_new"),

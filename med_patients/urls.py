@@ -22,6 +22,7 @@ urlpatterns = [
     path("settings/registry/", views.settings_registry, name="settings-registry"),
     path("settings/imports/", views.imports, name="settings-imports"),
     path("settings/imports/new/", views.import_new, name="settings-import-new"),
+    path("settings/imports/model.csv", views.import_model, name="settings-import-model"),
     path("settings/imports/<uuid:batch_id>/", views.import_detail, name="settings-import"),
     path("settings/imports/<uuid:batch_id>/apply/", views.import_apply, name="settings-import-apply"),
     path("settings/imports/<uuid:batch_id>/report.csv", views.import_report, name="settings-import-report"),

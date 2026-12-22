@@ -22,6 +22,7 @@ from skeleton.service_api import (
     NotFound,
     Page,
     ServiceAPI,
+    Unavailable,
     as_utc,
     as_uuid,
     paginate,
@@ -31,7 +32,16 @@ from skeleton.service_api import (
 from skeleton.tenancy.context import current_context
 
 from . import common
-from .extension import AppointmentAction, CompletionWarning, _caller_label
+from .extension import (
+    AppointmentAction,
+    BookingPortal,
+    BookingPortalStatus,
+    CompletionWarning,
+    TypePrice,
+    TypePrices,
+    TypePricing,
+    _caller_label,
+)
 from .interface_slots import APPOINTMENT_PANELS
 from .models import (
     Appointment,
@@ -115,6 +125,16 @@ __all__ = [
     "CompletionWarning",
     "CompletionWarningInfo",
     "register_completion_warning",
+    "BookingPortal",
+    "BookingPortalStatus",
+    "OnlineKind",
+    "OnlineReadiness",
+    "ProfessionalPending",
+    "TypePrice",
+    "TypePrices",
+    "TypePricing",
+    "register_booking_portal",
+    "register_type_pricing",
     "ReturnRequestInfo",
     "APPOINTMENT_PANELS",
     "AppointmentNotice",
@@ -451,6 +471,54 @@ def schedule_info(row: Schedule, *, writable: bool = False) -> ScheduleInfo:
         row.online_horizon_days,
         row.offer_waitlist,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class OnlineKind:
+    """A kind a schedule takes at a booked time, and whether the patient finds it on the portal (#463).
+
+    One that needs a room is never offered (the portal does not choose rooms), whatever ``published`` says.
+    """
+
+    sysid: UUID
+    name: str
+    minutes: int
+    published: bool
+    requires_room: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class OnlineReadiness:
+    """What a patient needs to book in a schedule (#463): the portal, a kind offered, the schedule published.
+
+    ``portal`` is ``None`` when no app says how the portal is; ``kinds_writable`` whether the actor
+    changes which kinds are offered, which hold for every published schedule.
+    """
+
+    published: bool
+    kinds: tuple[OnlineKind, ...]
+    kinds_writable: bool
+    portal: BookingPortalStatus | None = None
+
+    @property
+    def offered(self) -> int:
+        return sum(1 for kind in self.kinds if kind.published and not kind.requires_room)
+
+
+@dataclass(frozen=True, slots=True)
+class ProfessionalPending:
+    """What deactivating a professional leaves behind (#463): only what the actor reads.
+
+    ``appointments`` counts the open appointments from now on in the professional's schedules, the
+    first at ``first_at`` in ``first_schedule_id``; ``published`` are the active schedules in which
+    patients still book online.
+    """
+
+    appointments: int
+    first_at: datetime | None
+    first_schedule_id: UUID | None
+    published: tuple[ScheduleInfo, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1130,6 +1198,27 @@ def register_completion_warning(code: str, provider: Any) -> Any:
     return add_completion_warning(code, provider, _caller_label())
 
 
+def register_type_pricing(pricing: TypePricing) -> TypePricing:
+    """Give the prices of the appointment kinds (#463); call it in ``ready()`` of the app of the price list.
+
+    The settings of the agenda read and change the price through it, in the transaction of the kind.
+    The provider authorizes on its own: who may not change prices sees them and does not edit them.
+    """
+    from .extension import TYPE_PRICING, add_provider
+
+    return add_provider(TYPE_PRICING, TypePricing, pricing, _caller_label())
+
+
+def register_booking_portal(portal: BookingPortal) -> BookingPortal:
+    """Say how the patient portal of the clinic is (#463); call it in ``ready()`` of the app of the portal.
+
+    The page of a schedule's online booking checks it among what a patient needs to book.
+    """
+    from .extension import BOOKING_PORTALS, add_provider
+
+    return add_provider(BOOKING_PORTALS, BookingPortal, portal, _caller_label())
+
+
 # ------------------------------------------------------------------------------------ helpers
 
 
@@ -1169,6 +1258,57 @@ def _new_child(actor: Any, model: type, practice: Practice, idempotency_key: str
     if idempotency_key is not None:
         row.sysid = common.deterministic_id(kind, actor, common.key(idempotency_key))
     return row
+
+
+def _free_code(
+    actor: Any,
+    practice: Practice,
+    name: str,
+    *,
+    taken: tuple[str, ...] = (),
+    but: AppointmentType | None = None,
+) -> str:
+    """A code made from a name ("Consulta com ultrassom" is "consulta-com-ultrassom"), with a number when taken.
+
+    Free of the codes and billing codes of the other kinds of the practice and of the codes the price
+    list already has, so a new kind never takes the price of another by accident. The unique
+    constraint still decides between two people at once.
+    """
+    from django.utils.text import slugify
+
+    prices = _type_prices(actor)
+    used = set(taken) | ({item.code for item in prices.items}.union(prices.taken) if prices is not None else set())
+    others = AppointmentType.objects.filter(practice=practice)
+    if but is not None:
+        others = others.exclude(pk=but.pk)
+    for pair in others.values_list("code", "billing_code"):
+        used.update(pair)
+    base = slugify(name)[:34].strip("-_") or "tipo"
+    return next(code for code in (base, *(f"{base}-{number}" for number in range(2, 1000))) if code not in used)
+
+
+def _ask(what: str, call: Any, actor: Any) -> Any:
+    """What another app answers, ``None`` when it refuses or fails: a page of the agenda never breaks for it."""
+    import logging
+
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    try:
+        with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+            return call(actor=actor)
+    except (NotFound, Forbidden, PermissionDenied, Unavailable):
+        return None
+    except Exception:  # noqa: BLE001 - only what was asked goes to the log.
+        logging.getLogger(__name__).warning("extension.failed", extra={"code": what})
+        return None
+
+
+def _type_prices(actor: Any) -> TypePrices | None:
+    from .extension import TYPE_PRICING, active_provider
+
+    pricing = active_provider(TYPE_PRICING, actor)
+    return _ask("type_pricing", pricing.read, actor) if pricing is not None else None
 
 
 def _room_blocked(room: Room, start: datetime, end: datetime) -> bool:
@@ -3351,6 +3491,42 @@ class SchedulingService(ServiceAPI):
         common.apply_changes(row, {"is_active": bool(active)})
         return professional_info(row)
 
+    @service_method(read_only=True, since="0.32.0")
+    def professional_pending(self, *, actor: Any, professional_id: UUID) -> ProfessionalPending:
+        """What a professional still has ahead, to be read before deactivating one (#463).
+
+        Deactivating changes neither the appointments nor the schedules: this says how many
+        appointments are still open from now on and in which schedules patients still book online.
+        Autorização: leitura do profissional e de cada agenda; o que o ator não lê não é contado.
+        Erros: NotFound para profissional inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        row = common.row(actor, Professional, professional_id, field="professional_id", write=False)
+        schedules = tuple(
+            authorized_queryset(Schedule, user=actor, action="read").filter(professional=row).order_by("name", "sysid")
+        )
+        ahead = authorized_queryset(Appointment, user=actor, action="read").filter(
+            schedule__in=[item.pk for item in schedules],
+            starts_at__gte=timezone.now(),
+            status__in=("scheduled", "confirmed"),
+        )
+        first = ahead.order_by("starts_at", "sysid").first()
+        writable = _writable_schedule_ids(actor)
+        return ProfessionalPending(
+            appointments=ahead.count() if first is not None else 0,
+            first_at=first.starts_at if first is not None else None,
+            first_schedule_id=first.schedule_id if first is not None else None,
+            published=tuple(
+                schedule_info(item, writable=item.pk in writable)
+                for item in schedules
+                if item.online_booking and item.is_active
+            ),
+        )
+
     # ------------------------------------------------------------------ rooms and appointment types
 
     @service_method(read_only=True, since="0.1.0")
@@ -3443,7 +3619,7 @@ class SchedulingService(ServiceAPI):
         self,
         *,
         actor: Any,
-        code: str,
+        code: str = "",
         name: str,
         duration_minutes: int = 30,
         color: str = "blue",
@@ -3457,6 +3633,9 @@ class SchedulingService(ServiceAPI):
     ) -> AppointmentTypeInfo:
         """Add a kind of appointment; the code is unique in the practice.
 
+        Without a ``code`` (#463) the kind takes one made from its name, free in the practice, and
+        a private one takes the same as its billing code when none came: nobody types a code twice.
+
         ``discreet`` (since 0.10.0, #295) marks a kind whose name says something of the patient's
         health: a notice to the patient leaves the name out (``appointment_notice``).
 
@@ -3469,9 +3648,10 @@ class SchedulingService(ServiceAPI):
         """
         from .services import clean_type
 
+        named = code == ""
         values = clean_type(
             {
-                "code": code,
+                "code": "tipo" if named else code,
                 "name": name,
                 "duration_minutes": duration_minutes,
                 "payment_kind": payment_kind,
@@ -3489,6 +3669,10 @@ class SchedulingService(ServiceAPI):
         existing = AppointmentType.objects.filter(pk=row.sysid).first() if idempotency_key is not None else None
         if existing is not None:
             return type_info(existing)
+        if named:
+            values["code"] = _free_code(actor, practice, values["name"])
+            if values["payment_kind"] == "private":
+                values["billing_code"] = values["billing_code"] or values["code"]
         for field, value in values.items():
             setattr(row, field, value)
         row.save()
@@ -3513,6 +3697,65 @@ class SchedulingService(ServiceAPI):
         row = common.row(actor, AppointmentType, type_id, field="type_id", write=True, lock=True)
         common.check_revision(row, expected_revision)
         common.apply_changes(row, clean)
+        return type_info(row)
+
+    @service_method(read_only=True, since="0.32.0")
+    def type_prices(self, *, actor: Any) -> TypePrices | None:
+        """The prices the kinds of appointment charge, by billing code, as the app of the price list tells (#463).
+
+        ``None`` when no app of prices is active or the actor reads no price list: the pages then say
+        nothing about prices. ``writable`` says whether the actor changes them here.
+        Autorização: leitura do consultório; os preços pela app que os guarda (``register_type_pricing``).
+        Erros: NotFound sem consultório legível.
+        Efeitos: nenhum.
+        """
+        _practice(actor)
+        return _type_prices(actor)
+
+    @service_method(read_only=False, since="0.32.0")
+    def set_type_price(
+        self, *, actor: Any, type_id: UUID, amount: int, expected_revision: int | None, idempotency_key: str
+    ) -> AppointmentTypeInfo:
+        """Give a kind of appointment its price from today, in integer cents, in the price list (#463).
+
+        ``expected_revision`` is the revision of the price item the page showed (``TypePrice.revision``),
+        or ``None`` for a kind still without a price: the item is then created with the name of the
+        kind, under its billing code, or under a new one made from its name when that is not free.
+        The price holds for the next charges; every kind with the same billing code changes with it.
+        Autorização: alteração no consultório; a da tabela de preços, pela app que a guarda.
+        Erros: NotFound; Forbidden para quem só lê os preços; InvalidInput para valor inválido;
+        Unavailable sem app de preços ou sem tabela legível; Conflict("stale_revision") quando o preço
+        mudou desde a leitura.
+        Efeitos: grava o preço na tabela de preços e, se preciso, o código de cobrança do tipo. O mesmo
+        valor não grava nada; a mesma chave não grava duas vezes.
+        """
+        from .extension import TYPE_PRICING, active_provider
+
+        key = common.key(idempotency_key)
+        if type(amount) is not int or amount < 0:
+            raise InvalidInput({"amount": [gettext("Informe o preço em centavos inteiros, a partir de zero.")]})
+        row = common.row(actor, AppointmentType, type_id, field="type_id", write=True, lock=True)
+        pricing, prices = active_provider(TYPE_PRICING, actor), _type_prices(actor)
+        if pricing is None or prices is None:
+            raise Unavailable(gettext("Esta organização ainda não tem uma tabela de preços."))
+        if not prices.writable:
+            raise Forbidden()
+        item = next((item for item in prices.items if item.code == row.billing_code), None)
+        if item is not None and item.amount == amount:
+            return type_info(row)
+        if (item is None) != (expected_revision is None):
+            raise Conflict("stale_revision")
+        if item is None and (not row.billing_code or row.billing_code in prices.taken):
+            code = _free_code(actor, row.practice, row.name, taken=prices.taken, but=row)
+            common.apply_changes(row, {"billing_code": code})
+        pricing.save(
+            actor=actor,
+            code=row.billing_code,
+            label=item.label if item is not None else row.name,
+            amount=amount,
+            expected_revision=expected_revision,
+            idempotency_key=f"med_scheduling:type-price:{key}"[:200],
+        )
         return type_info(row)
 
     # ------------------------------------------------------------------ schedules
@@ -3859,6 +4102,41 @@ class SchedulingService(ServiceAPI):
             values["offer_waitlist"] = offer_waitlist
         common.apply_changes(schedule, values)
         return schedule_info(schedule, writable=True)
+
+    @service_method(read_only=True, since="0.32.0")
+    def online_readiness(self, *, actor: Any, schedule_id: UUID) -> OnlineReadiness:
+        """What a patient needs to book in a schedule on the portal, and what is still missing (#463).
+
+        Autorização: leitura da agenda; a situação do portal pela app dele (``register_booking_portal``).
+        Erros: NotFound para agenda inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .extension import BOOKING_PORTALS, active_provider
+
+        schedule = _schedule(actor, schedule_id)
+        kinds = authorized_queryset(AppointmentType, user=actor, action="read").filter(
+            practice_id=schedule.practice_id, is_active=True
+        )
+        chosen = _schedule_type_rows(actor, schedule)
+        taken = []
+        for kind in kinds.order_by("name", "sysid")[:200]:
+            row = chosen.get(kind.pk)
+            if chosen and (row is None or not row.allow_booked):
+                continue
+            minutes = (row.duration_minutes if row is not None else None) or kind.duration_minutes
+            taken.append(
+                OnlineKind(kind.pk, kind.name, minutes, kind.online_booking, kind.requires_room, kind.revision)
+            )
+        portal = active_provider(BOOKING_PORTALS, actor)
+        status = _ask("booking_portal", portal.status, actor) if portal is not None else None
+        return OnlineReadiness(
+            published=schedule.online_booking and schedule.is_active,
+            kinds=tuple(taken),
+            kinds_writable=_practice_writable(actor, schedule.practice),
+            portal=status if isinstance(status, BookingPortalStatus) else None,
+        )
 
     @service_method(read_only=True, since="0.5.0")
     def schedule_access(self, *, actor: Any, schedule_id: UUID) -> ScheduleAccess:
@@ -5846,7 +6124,6 @@ class SchedulingService(ServiceAPI):
 
         from django.core.exceptions import PermissionDenied
 
-        from skeleton.service_api import Unavailable
         from skeleton.service_api.applications import ApplicationService
 
         from .extension import COMPLETION_WARNINGS

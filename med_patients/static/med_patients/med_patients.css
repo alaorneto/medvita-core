@@ -1,10 +1,10 @@
 /* Patients app: only what the core components do not cover. */
 
 
-/* The clinic setup steps: the number, the step and its state on one line. */
+/* The steps of the clinic setup: the number and the name, and its state at the end of the line. */
 .setup-steps { list-style: none; padding: 0; margin: 0; }
-.setup-steps > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid var(--color-default); }
-.setup-step-number { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: 999px; border: 1px solid var(--color-default-medium); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-heading); }
+.setup-steps > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; padding: 0.25rem 0; border-bottom: 1px solid var(--color-default); }
+.setup-steps > li:last-child { border-bottom: 0; }
 
 /* Import progress: the native meter, the width of the card. */
 .import-progress { width: 100%; max-width: 32rem; height: 0.5rem; accent-color: var(--color-brand); }
@@ -43,7 +43,6 @@
 .patient-highlights .stat-grid { margin-bottom: 0; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
 .patient-highlights .stat { padding: 0.5rem 0.75rem; }
 .patient-highlights .stat-value { font-size: 1rem; line-height: 1.5rem; overflow-wrap: anywhere; }
-.setup-step-action { margin-inline-start: auto; }
 
 /* #221: a row of tabs wider than the screen says there is more: a shadow at the edge where a tab is
    hidden, on either side, and none when every tab fits. The covers scroll with the tabs (local) and
@@ -80,37 +79,26 @@
 .patient-title h1 { min-width: 0; overflow-wrap: anywhere; }
 .patient-breadcrumbs { margin-bottom: 0.25rem; }
 
-/* Core 08 · Configuração da clínica (#324): the steps by app in a panel with the progress, the step in a card. */
+/* The clinic setup (#242, #463): the step on the left, the list of every step beside it. */
 .setup-layout { display: grid; gap: 1.5rem; align-items: start; }
-@media (min-width: 64rem) { .setup-layout { grid-template-columns: 20rem minmax(0, 1fr); } }
-.setup-panel { display: grid; gap: 0.75rem; }
-.setup-progress { display: flex; justify-content: space-between; margin: 0; font-size: 0.875rem; font-weight: 600; }
-.setup-progress span:last-child { color: var(--color-body-subtle); font-weight: 500; }
-.setup-progress-meter { width: 100%; height: 0.5rem; }
-.setup-stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
-.setup-stage { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: center; column-gap: 0.75rem; padding: 0.5rem 0; }
-.setup-stage-mark { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 999px; border: 1px solid var(--color-default); font-size: 0.8125rem; font-weight: 600; color: var(--color-body-subtle); }
-.setup-stage.is-done .setup-stage-mark { border-color: transparent; background: var(--color-success-soft, var(--color-neutral-secondary-soft)); color: var(--color-success); }
-.setup-stage.is-current .setup-stage-mark { border-color: transparent; background: var(--color-brand); color: var(--color-white); }
-.setup-stage-label { font-weight: 600; color: var(--color-heading); }
-.setup-stage.is-current .setup-stage-label { color: var(--color-fg-brand); }
-.setup-stage-count { font-size: 0.75rem; color: var(--color-body-subtle); }
-.setup-stage.is-done .setup-stage-count { color: var(--color-success); }
-.setup-substeps { grid-column: 2 / -1; list-style: none; margin: 0.5rem 0 0; padding: 0 0 0 0.75rem; border-left: 2px solid var(--color-default); display: grid; gap: 0.125rem; }
-.setup-substeps li { font-size: 0.875rem; }
-.setup-substeps a, .setup-substeps span { display: block; padding: 0.375rem 0.625rem; border-radius: 0.5rem; color: var(--color-body-subtle); text-decoration: none; }
-.setup-substeps li.is-done a::before { content: "✓ "; color: var(--color-success); }
-.setup-substeps li.is-current a { background: var(--color-neutral-secondary-soft); color: var(--color-fg-brand); font-weight: 600; }
-.setup-substeps a:hover { color: var(--color-heading); }
-.setup-card { display: grid; gap: 0.75rem; }
-.setup-card > .page-eyebrow { margin: 0; }
-.setup-card-title { margin: 0; font-size: 1.375rem; }
-.setup-card .page-description { margin: 0; }
-.setup-card > .form-actions { margin-top: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--color-default); }
+@media (min-width: 64rem) { .setup-layout { grid-template-columns: minmax(0, 1fr) 20rem; } }
+.setup-layout > div > .form-actions { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--color-default); }
+.setup-steps a { color: var(--color-heading); text-decoration: none; }
+.setup-steps a:hover { text-decoration: underline; }
+.setup-steps a[aria-current="step"] { font-weight: 600; color: var(--color-fg-brand); }
+.setup-steps > li > span:first-child { padding: 0.5rem 0.75rem; color: var(--color-body-subtle); }
+.setup-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.25rem; }
+.setup-section-head > .section-heading { margin: 0; }
+.setup-join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.setup-join > .helptext { flex: 1 1 18rem; margin: 0; }
+.setup-optional { list-style: none; margin: 0; padding: 0; }
+.setup-optional > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem 0.75rem; padding: 0.75rem 0; }
+.setup-optional > li + li { border-top: 1px solid var(--color-default); }
+.setup-optional > li > a { grid-column: 3; }
 /* On a phone the steps fold into "Ver todos os passos" above the step (Core 08 mobile). */
 .setup-panel-phone > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; color: var(--color-fg-brand); font-weight: 600; }
 .setup-panel-phone[open] > summary { margin-bottom: 0.75rem; }
-@media (max-width: 63.99rem) { .setup-panel { display: none; } }
+@media (max-width: 63.99rem) { .setup-panel:not(.setup-panel-always) { display: none; } }
 @media (min-width: 64rem) { .setup-panel-phone { display: none; } }
 
 /* Core 04 (#321): on a wide screen, what is clinical and the appointments in the wide column, the money and the

@@ -618,9 +618,19 @@ The operator and the plan of a health plan card, for a list; never the card numb
 | `is_financial_responsible` | `bool` |
 | `notes` | `str` |
 
+### `ImportRefusal`
+
+A row left out of an import (#463): its number in the file, why, and the name the file gives the person.
+
+| Campo | Tipo |
+|---|---|
+| `row` | `int` |
+| `code` | `str` |
+| `name` | `str` |
+
 ### `ImportStatus`
 
-A CSV import: counts and a report of (row, error code); never the cells.
+A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in ``refused``; no other cell of the file. ``names_removed`` says the names were taken out, 30 days after the end.
 
 | Campo | Tipo |
 |---|---|
@@ -641,6 +651,8 @@ A CSV import: counts and a report of (row, error code); never the cells.
 | `revision` | `int` |
 | `created_at` | `datetime` |
 | `finished_at` | `datetime | None` |
+| `refused` | `tuple[ImportRefusal, ...]` |
+| `names_removed` | `bool` |
 
 ### `NoticeResult`
 
@@ -884,6 +896,7 @@ The clinic setup assistant seen from one step (#242).
 | `steps` | `tuple[SetupFlowStep, ...]` |
 | `current` | `SetupFlowStep | None` |
 | `pending` | `SetupFlowStep | None` |
+| `optional` | `tuple[SetupFlowStep, ...]` |
 
 ### `SetupFlowStep`
 
@@ -898,6 +911,8 @@ A step of the clinic setup assistant (#242), numbered from 1 in order.
 | `done` | `bool` |
 | `current` | `bool` |
 | `unlocked` | `bool` |
+| `optional` | `bool` |
+| `description` | `str` |
 
 ### `SetupProgress`
 
@@ -922,8 +937,11 @@ A step of the clinic setup list; ``is_done(actor=...)`` says whether it is compl
 | `url_name` | `str` |
 | `is_done` | `Callable[..., bool]` |
 | `order` | `int` |
+| `description` | `Any` |
 
 ### `SetupStepInfo`
+
+A step of the clinic setup; ``optional`` for the step of an add-on, which nothing waits for (#463).
 
 | Campo | Tipo |
 |---|---|
@@ -932,6 +950,8 @@ A step of the clinic setup list; ``is_done(actor=...)`` says whether it is compl
 | `url_name` | `str` |
 | `order` | `int` |
 | `done` | `bool` |
+| `optional` | `bool` |
+| `description` | `str` |
 
 ### `SummaryPanel`
 
@@ -997,7 +1017,7 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 | `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.summary`.** Ainda acrescenta o painel à aba Resumo, como a contribuição `<code>_panel` ao encaixe (rótulo, template, `order`, `visible` e ícone do DTO; o `context(actor=..., patient_id=...)` antigo roda sem a requisição, e um painel sem `context` desenha o template sem valores próprios; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. O template recebe o que o encaixe dá (`organization_id`, `patient_id`, `slot`, `contribution` e o mapeamento), não mais `panel` |
 | `register_timeline_provider(code, provider)` | Itens da linha do tempo: `provider(*, actor, patient_id, before, limit)` devolve até `limit` `TimelineEntry` com `at <= before` (ou os mais recentes, com `before=None`), já autorizados; o título nunca leva dado de saúde |
 | `register_patient_data_provider(code, provider)` | Seção do relatório do titular: `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
-| `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo do assistente "Configuração da clínica" (#242): `order` decide a posição, a página `url_name` estende `med_patients/templates/med_patients/setup_step.html` e só abre depois dos passos anteriores (`setup_flow`); `is_done(actor=...)` diz se está concluído |
+| `register_setup_step(SetupStep(code, label, url_name, is_done, order, description=""))` | Passo do assistente "Configuração da clínica" (#242): `order` decide a posição, a página `url_name` estende `med_patients/templates/med_patients/setup_step.html` e só abre depois dos passos anteriores (`setup_flow`); o de um add-on é opcional e mostra `description` (#463); `is_done(actor=...)` diz se está concluído |
 | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age. `resolver(*, actor, access_id)` roda no portal do núcleo e devolve os `sysid` que a app ligou àquele acesso, lidos pelo serviço dela (marcado `allow_external`, que fica indisponível com a app desligada). `portal_patients` só consulta os resolvers da app que admitiu a pessoa (`ExternalAccessInfo.app_label`); um que falha não acrescenta ninguém |
 | `register_clinic_timezone(code, provider)` | O fuso do relógio da clínica (#217): `provider(*, actor)` devolve o nome IANA do fuso da clínica, lido pelo serviço da app, ou `None` quando a organização não tem um (a agenda registra o do consultório). Vale o primeiro provedor de app ativa que der um fuso conhecido do servidor; um que falha ou dá nome desconhecido é pulado |
 
@@ -1099,3 +1119,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.32.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
 | 0.32.0 | Convênio na exportação do financeiro (#465): `coverage_names` lê a operadora e o plano de até 200 carteirinhas de uma vez, sem o número |
 | 0.32.0 | Telas do paciente (#461): encaixes `med_patients.actions` e `med_patients.privacy`; `page_actions` (`PatientActionInfo`), `manages_privacy` e `anonymization_holds` (`RetentionHold`, que uma guarda de retenção pode devolver no lugar do texto). `page_tabs` deixa de listar `timeline` e `privacy`, que viram vistas de Resumo e de Cadastro nas mesmas rotas |
+| 0.32.0 | Configuração da clínica (#463): `optional` no fim de `SetupFlow`, `optional` e `description` no fim de `SetupFlowStep` e de `SetupStepInfo` e `description` em `SetupStep`, com padrão: o passo de um add-on não é contado nem bloqueia; `ImportRefusal` e `refused` no fim de `ImportStatus`, com padrão: a linha, o código e o nome de quem ficou de fora da importação, e `names_removed`, quando os nomes já foram apagados (30 dias); `MoneyField`, o campo de reais das telas da suíte |

@@ -20,7 +20,7 @@ from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from applications.med_patients.service_api import PatientService, clinic_page
+from applications.med_patients.service_api import MoneyField, PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.web.confirm import Confirmation, confirmation_step
 
@@ -2067,6 +2067,82 @@ def settings_price_new(request: HttpRequest, organization_id: UUID) -> HttpRespo
         request,
         organization_id,
         "med_finance/settings_price_new.html",
+        "prices",
+        status=status,
+        form=form,
+        idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
+    )
+
+
+@clinic_page()
+def settings_prices_adjust(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """ "Reajustar vários preços" (#463): a percentage fills the new prices, which are reviewed and then saved.
+
+    ``step=calculate`` only shows the page again with the prices calculated; ``step=apply`` saves the
+    ticked ones, all or none. Who only reads the price list receives 404.
+    """
+    from django.utils import timezone
+
+    from .adjust import adjusted
+    from .service_api import MAX_PRICE_CHANGES, PriceChangeInput
+
+    if not _writable_prices(request):
+        raise Http404
+    try:
+        items = _service().price_items(actor=request.user)[:MAX_PRICE_CHANGES]
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    status, form = 200, finance_forms.PricesAdjustForm(items=items, initial={"valid_from": timezone.localdate()})
+    if request.method == "POST":
+        form = finance_forms.PricesAdjustForm(request.POST, items=items)
+        calculate = request.POST.get("step") == "calculate"
+        if form.is_valid():
+            percent = form.cleaned_data["percent"]
+            chosen = form.chosen()
+            if calculate and percent is None:
+                form.add_error("percent", gettext("Informe de quanto é o aumento."))
+            elif calculate:
+                data = request.POST.copy()
+                for item, _amount, _revision in chosen:
+                    data[f"amount_{item.sysid.hex}"] = MoneyField.shown(
+                        adjusted(item.amount, int(percent * 100), form.cleaned_data["rounding"])
+                    )
+                    # The new price was calculated over the price as it is now.
+                    data[f"revision_{item.sysid.hex}"] = str(item.revision)
+                form = finance_forms.PricesAdjustForm(data, items=items)
+                form.is_valid()
+                messages.info(request, gettext("Preços calculados. Confira, mude o que precisar e reajuste."))
+            else:
+                blank = [item for item, amount, revision in chosen if amount is None or revision is None]
+                for item in blank:
+                    form.add_error(f"amount_{item.sysid.hex}", gettext("Informe o preço novo, ou desmarque o item."))
+                changed = [row for row in chosen if row[1] != row[0].amount]
+                if not blank and not changed:
+                    form.add_error(None, gettext("Nenhum preço muda. Calcule o aumento ou digite os preços novos."))
+                elif not blank and _form_run(
+                    form,
+                    lambda: _service().change_prices(
+                        actor=request.user,
+                        changes=tuple(PriceChangeInput(item.sysid, amount, rev) for item, amount, rev in changed),
+                        valid_from=form.cleaned_data["valid_from"],
+                        idempotency_key=_key(request),
+                    ),
+                ):
+                    messages.success(
+                        request,
+                        ngettext(
+                            "%(count)d preço reajustado a partir de %(day)s.",
+                            "%(count)d preços reajustados a partir de %(day)s.",
+                            len(changed),
+                        )
+                        % {"count": len(changed), "day": form.cleaned_data["valid_from"].strftime("%d/%m/%Y")},
+                    )
+                    return redirect("med_finance:settings_prices", organization_id)
+        status = 400 if form.errors else 200
+    return _settings_page(
+        request,
+        organization_id,
+        "med_finance/settings_prices_adjust.html",
         "prices",
         status=status,
         form=form,

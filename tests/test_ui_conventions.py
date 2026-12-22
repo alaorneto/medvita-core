@@ -221,7 +221,7 @@ def test_the_closing_of_the_desk_keeps_whole_words_below_1024_px():
 
 def test_the_setup_steps_are_a_list_at_any_width():
     """At 375 px the steps of the clinic setup come one under the other, never a row that scrolls."""
-    page = (ROOT / "med_patients/templates/med_patients/clinic_setup.html").read_text(encoding="utf-8")
+    page = (ROOT / "med_patients/templates/med_patients/_setup_steps.html").read_text(encoding="utf-8")
     assert '<ol class="setup-steps' in page and "link-tabs" not in page
     css = (ROOT / "med_patients/static/med_patients/med_patients.css").read_text(encoding="utf-8")
     assert "list-style: none" in css_block(css, ".setup-steps")

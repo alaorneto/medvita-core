@@ -300,6 +300,7 @@ def pages(clinic):
             + f"&day={monday_at(9).date().isoformat()}",
         ),
         (reception, reverse("med_finance:charge_new", args=(org,))),
+        (clinic.a.finance, reverse("med_finance:settings_prices_adjust", args=(org,))),
     ]
 
 

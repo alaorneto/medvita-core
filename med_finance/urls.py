@@ -82,6 +82,7 @@ urlpatterns = [
     ),
     path("settings/prices/", views.settings_prices, name="settings_prices"),
     path("settings/prices/new/", views.settings_price_new, name="settings_price_new"),
+    path("settings/prices/adjust/", views.settings_prices_adjust, name="settings_prices_adjust"),
     path("settings/prices/<uuid:item_id>/", views.settings_price, name="settings_price"),
     path("settings/prices/<uuid:item_id>/change/", views.settings_price_change, name="settings_price_change"),
     path(
