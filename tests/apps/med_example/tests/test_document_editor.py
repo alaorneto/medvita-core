@@ -10,7 +10,7 @@ from django.test import Client
 from django.urls import reverse
 
 from applications.med_records.extension import isolated_registries
-from applications.med_records.models import AccessLog, ClinicalDocument, EntryTemplate
+from applications.med_records.models import AccessLog, ClinicalDocument, EntryTemplate, PatientChart
 from applications.med_records.service_api import DocumentKind, RecordsService, register_document_kind
 from skeleton.service_api import Conflict, NotFound
 from skeleton.service_api.records import RecordSealService
@@ -30,16 +30,21 @@ def ready(clinic):
         activate_app("med_example", organization.pk)
     patient = new_patient(clinic, clinic.a, full_name="Paciente do Protocolo")
     with clinic.as_user(clinic.a.doctor) as doctor:
-        clinic.chart = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
+        RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
     return clinic
 
 
+def chart_of(clinic):
+    with clinic.as_user(clinic.a.doctor):
+        return PatientChart.objects.get()
+
+
 def drafted(clinic, kind=PROTOCOL, *, key="draft", issue=False, **values):
-    records = RecordsService()
+    records, chart = RecordsService(), chart_of(clinic)
     with clinic.as_user(clinic.a.doctor) as doctor:
         info = records.draft_document(
             actor=doctor,
-            chart_id=clinic.chart.sysid,
+            chart_id=chart.sysid,
             kind=kind,
             body="Protocolo inicial.",
             idempotency_key=key,
@@ -102,7 +107,7 @@ def test_the_kind_leaves_the_new_document_and_the_templates(ready):
             RecordsService().create_template(
                 actor=doctor, name=f"Modelo {kind}", kind="document", document_kind=kind, body="x", idempotency_key=kind
             )
-    new = common(clinic, "document_new", clinic.chart.sysid)
+    new = common(clinic, "document_new", chart_of(clinic).sysid)
     for url, field in (
         (new, "document-kind"),
         (common(clinic, "template_new"), "document_kind"),
@@ -120,8 +125,9 @@ def test_the_kind_leaves_the_new_document_and_the_templates(ready):
 
 def test_the_encounter_does_not_offer_the_kind(ready):
     clinic, client = ready, client_of(ready.a.doctor)
+    chart = chart_of(clinic)
     with clinic.as_user(clinic.a.doctor) as doctor:
-        draft = RecordsService().start_encounter(actor=doctor, chart_id=clinic.chart.sysid, idempotency_key="e")
+        draft = RecordsService().start_encounter(actor=doctor, chart_id=chart.sysid, idempotency_key="e")
     url = common(clinic, "encounter_edit", draft.header.sysid)
     html = client.get(url).content.decode()
     assert f"document:{LETTER}" in html and f"document:{PROTOCOL}" not in html
@@ -177,10 +183,11 @@ def test_an_issued_document_is_replaced_only_in_its_editor(ready):
 
 def test_the_lists_lead_to_the_editor(ready):
     clinic, client = ready, client_of(ready.a.doctor)
+    chart = chart_of(clinic)
     with clinic.as_user(clinic.a.doctor) as doctor:
-        draft = RecordsService().start_encounter(actor=doctor, chart_id=clinic.chart.sysid, idempotency_key="e")
+        draft = RecordsService().start_encounter(actor=doctor, chart_id=chart.sysid, idempotency_key="e")
     header = drafted(clinic, encounter_id=draft.header.sysid)
-    patient = clinic.chart.patient_id
+    patient = chart.patient_id
     pages = (
         common(clinic, "drafts"),
         common(clinic, "patient_section", patient),
@@ -275,7 +282,8 @@ def test_an_editor_that_does_not_answer_leaves_the_draft_to_be_read(ready, caplo
         url = common(clinic, "document_edit", header.sysid)
         assert client.get(url)["Location"] == common(clinic, "document", header.sysid)
         assert client.post(url, payload(header, **CHANGED)).status_code == 409
-    assert "med_records.document_editor_unresolved" in caplog.text and str(header.sysid) not in caplog.text
+    told = [row for row in caplog.records if row.getMessage() == "med_records.document_editor_unresolved"]
+    assert told and all(str(header.sysid) not in repr(row.__dict__) for row in told)
 
 
 def test_who_may_not_read_the_document_gets_404_everywhere(ready):
@@ -288,7 +296,7 @@ def test_who_may_not_read_the_document_gets_404_everywhere(ready):
         for name in ("document_edit", "document_issue", "document_replace"):
             url = common(clinic, name, header.sysid, side=side)
             assert client.get(url).status_code == client.post(url, payload(header)).status_code == 404, (name, url)
-    with clinic.as_user(clinic.b.doctor) as other, pytest.raises(NotFound):
+    with clinic.as_user(clinic.b.doctor, clinic.org_b) as other, pytest.raises(NotFound):
         RecordsService().document_header(actor=other, document_id=header.sysid)
     assert stored(clinic) == before
 

@@ -170,7 +170,7 @@ def readable_row(actor: Any, model: type, row_id: object, *, field: str) -> Any:
     ``request_memo`` (never the model itself) and every call gets its own instance of them, so no
     caller sees another's changes. ``NotFound`` when unreadable is not kept. Only for reading: a
     write reads the row again through ``row(..., write=True)``, and after any record write the
-    request reads it again too.
+    request reads it again too. Not for a model with a JSON field: the memo refuses lists and mappings.
     """
     pk = as_uuid(row_id, field=field)
     names = tuple(item.attname for item in model._meta.concrete_fields)

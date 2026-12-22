@@ -5700,7 +5700,7 @@ class RecordsService(ServiceAPI):
         """
         from .trail import record_access
 
-        document = common.readable_row(actor, ClinicalDocument, document_id, field="document_id")
+        document = _document(actor, document_id)
         record_access(actor, document.chart, "print_document" if printing else "view_document", document)
         return _document_info(actor, document)
 
@@ -5713,7 +5713,7 @@ class RecordsService(ServiceAPI):
         Erros: NotFound para documento inexistente, de outra organização ou ilegível.
         Efeitos: nenhum (sem o texto, nada fica na trilha).
         """
-        document = common.readable_row(actor, ClinicalDocument, document_id, field="document_id")
+        document = _document(actor, document_id)
         return document_header(document, replaced_by_code=_replaced_by(actor, document))
 
     @service_method(read_only=True, since="0.2.0")
