@@ -4,7 +4,7 @@
   "suite_id": "io.medvita.core",
   "name": "Medvita Core",
   "description": "Suíte base para consultórios e pequenas clínicas: pacientes, agenda médica, prontuário e financeiro.",
-  "version": "0.31.0",
+  "version": "0.31.1",
   "publisher": "katua-tech",
   "compatibility": {
     "skeleton": ">=0.41.0,<0.42.0",

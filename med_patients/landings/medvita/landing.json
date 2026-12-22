@@ -1,7 +1,7 @@
 {
   "format": 1,
   "id": "io.medvita.patients.landing.medvita",
-  "version": "0.31.0",
+  "version": "0.31.1",
   "name": "Medvita",
   "description": "Apresenta o Medvita e leva à contratação do Core ou do Business, com o Nutri como sugestão.",
   "publisher": "katua-tech",

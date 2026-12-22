@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.31.1](https://github.com/alaorneto/medvita-core/compare/v0.31.0...v0.31.1) — 2026-12-22
+
+### Correções
+
+- Dar o fuso da clínica aos jobs, consumidores e links públicos ([#473](https://github.com/alaorneto/medvita-core/issues/473)) — PR [#474](https://github.com/alaorneto/medvita-core/pull/474)
+
 ## [0.31.0](https://github.com/alaorneto/medvita-core/compare/v0.30.0...v0.31.0) — 2026-12-22
 
 ### Melhorias
