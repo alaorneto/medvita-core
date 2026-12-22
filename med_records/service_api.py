@@ -1626,6 +1626,32 @@ def _encounter(actor: Any, encounter_id: object, *, write: bool = False, lock: b
     return common.row(actor, Encounter, encounter_id, field="encounter_id", write=write, lock=lock)
 
 
+# The most drafts a page asks for; with fewer, the ones read are all there are.
+MAX_OWN_DRAFTS = 100
+
+
+def _own_drafts(actor: Any, chart: PatientChart | None = None) -> tuple[DraftInfo, ...]:
+    """The actor's own drafts, latest change first, up to ``MAX_OWN_DRAFTS``; with ``chart``, that chart's."""
+    of_chart = {} if chart is None else {"chart": chart}
+    encounters, documents = (
+        common.authorized(model, user=actor, action="read")
+        .filter(author_id=actor.pk, sealed_at__isnull=True, **of_chart)
+        .order_by("-updated_at", "-sysid")[:MAX_OWN_DRAFTS]
+        for model in (Encounter, ClinicalDocument)
+    )
+    drafts = [
+        DraftInfo(row.pk, "encounter", row.chart_id, row.patient_id, row.code, row.kind, "", as_utc(row.updated_at))
+        for row in encounters
+    ] + [
+        DraftInfo(
+            row.pk, "document", row.chart_id, row.patient_id, row.code, row.kind, row.title, as_utc(row.updated_at)
+        )
+        for row in documents
+    ]
+    drafts.sort(key=lambda item: (item.updated_at, str(item.sysid)), reverse=True)
+    return tuple(drafts[:MAX_OWN_DRAFTS])
+
+
 def _own_draft(actor: Any, encounter_id: object, expected_revision: object) -> Encounter:
     """A draft the actor wrote, locked, at the expected revision."""
     encounter = _encounter(actor, encounter_id, write=True, lock=True)
@@ -4072,27 +4098,15 @@ class RecordsService(ServiceAPI):
 
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 100.")]})
-        encounters = common.authorized(Encounter, user=actor, action="read").filter(
-            author_id=actor.pk, sealed_at__isnull=True
-        )
-        documents = common.authorized(ClinicalDocument, user=actor, action="read").filter(
-            author_id=actor.pk, sealed_at__isnull=True
-        )
-        if chart_id is not None:
-            chart = _chart(actor, chart_id)
-            encounters = encounters.filter(chart=chart)
-            documents = documents.filter(chart=chart)
-        drafts = [
-            DraftInfo(row.pk, "encounter", row.chart_id, row.patient_id, row.code, row.kind, "", as_utc(row.updated_at))
-            for row in encounters.order_by("-updated_at", "-sysid")[:limit]
-        ] + [
-            DraftInfo(
-                row.pk, "document", row.chart_id, row.patient_id, row.code, row.kind, row.title, as_utc(row.updated_at)
-            )
-            for row in documents.order_by("-updated_at", "-sysid")[:limit]
-        ]
-        drafts.sort(key=lambda item: (item.updated_at, str(item.sysid)), reverse=True)
-        return tuple(drafts[:limit])
+        chart = _chart(actor, chart_id) if chart_id is not None else None
+        # Every page counts them in the menu (#460): one read of the request serves the count and the chart.
+        drafts = request_memo("med_records.own_drafts", actor.pk, lambda: _own_drafts(actor))
+        if chart is not None:
+            if len(drafts) < MAX_OWN_DRAFTS:
+                drafts = tuple(item for item in drafts if item.chart_id == chart.pk)
+            else:  # There may be more than the ones read: ask for the chart's.
+                drafts = _own_drafts(actor, chart)
+        return drafts[:limit]
 
     @service_method(read_only=False, since="0.1.0")
     def save_section(

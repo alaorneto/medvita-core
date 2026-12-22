@@ -31,11 +31,7 @@ def writes_an_archive(*, actor: Any, organization_id: Any = None) -> bool:
 
 
 def _drafts(actor: Any) -> tuple[Any, ...]:
-    from skeleton.service_api import request_memo
-
-    return request_memo(
-        "med_records.home_drafts", actor.pk, lambda: _service().my_drafts(actor=actor, limit=MAX_DRAFTS)
-    )
+    return _service().my_drafts(actor=actor, limit=MAX_DRAFTS)  # Read once per request, by the service.
 
 
 def draft_count(*, actor: Any) -> int:
