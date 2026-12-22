@@ -2,7 +2,13 @@
 
 from skeleton.service_api.inspection import app_slots
 
-from ...interface_slots import ACTION_ICONS, APPOINTMENT_ACTIONS, APPOINTMENT_PANELS, RECEPTION_HIGHLIGHTS
+from ...interface_slots import (
+    ACTION_ICONS,
+    APPOINTMENT_ACTIONS,
+    APPOINTMENT_PANELS,
+    RECEPTION_HIGHLIGHTS,
+    TURN_HIGHLIGHTS,
+)
 
 
 def test_the_appointment_declares_its_actions_slot():
@@ -25,6 +31,7 @@ def test_the_appointment_declares_its_panels_slot():
         APPOINTMENT_ACTIONS,
         APPOINTMENT_PANELS,
         RECEPTION_HIGHLIGHTS,
+        TURN_HIGHLIGHTS,
     }
     assert (slot.owner_app, slot.kind, slot.subject, slot.audience, slot.limit) == (
         "med_scheduling",

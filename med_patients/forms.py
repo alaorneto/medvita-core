@@ -119,8 +119,10 @@ class PatientForm(forms.Form):
         _not_after_today(self, "birth_date")
 
     # The fieldsets of the page (#134) on the core's 12-column grid (#162): every field in one of them,
-    # each row adding up to 12. The reading of the registration uses the same sections.
+    # each row adding up to 12. The reading of the registration uses the same sections. The contact comes
+    # first (#461): the phone is what the reception looks for and changes most.
     sections = (
+        (_("Contato"), (("phone", 4), ("email", 8), ("phone_secondary", 4), ("contact_preference", 8))),
         (
             _("Identificação"),
             (
@@ -134,7 +136,6 @@ class PatientForm(forms.Form):
                 ("mother_name", 12),
             ),
         ),
-        (_("Contato"), (("phone", 4), ("email", 8), ("phone_secondary", 4), ("contact_preference", 8))),
         (
             _("Endereço"),
             (
@@ -149,6 +150,69 @@ class PatientForm(forms.Form):
         ),
         (_("Observações"), (("notes", 12),)),
     )
+
+
+class NewPatientForm(PatientForm):
+    """The registration of a new patient (#461): the three data that book an appointment, the rest folded.
+
+    The same fields as ``PatientForm``; the first section is in sight and each of the others opens on demand,
+    already open when it came back with something typed or refused in it.
+    """
+
+    sections = (
+        (_("O essencial"), (("full_name", 12), ("phone", 6), ("birth_date", 6))),
+        (
+            _("Documentos e identificação"),
+            (
+                ("cpf", 4),
+                ("national_health_card", 4),
+                ("identity_document", 4),
+                ("social_name", 6),
+                ("mother_name", 6),
+                ("sex", 12),
+            ),
+        ),
+        (
+            _("Outros contatos e endereço"),
+            (
+                ("email", 8),
+                ("phone_secondary", 4),
+                ("contact_preference", 12),
+                ("postal_code", 3),
+                ("city", 7),
+                ("state", 2),
+                ("street", 10),
+                ("number", 2),
+                ("complement", 5),
+                ("district", 7),
+            ),
+        ),
+        (_("Observações da recepção"), (("notes", 12),)),
+    )
+    # What each folded section holds, below its title.
+    hints = (
+        _("CPF, Cartão do SUS, identidade, nome social, nome da mãe e sexo"),
+        _("E-mail, segundo telefone, preferência de contato e endereço"),
+        _("Nunca escreva informação clínica aqui"),
+    )
+
+    def folded(self) -> list[dict[str, object]]:
+        """The sections after the first: the group of the core's layout, its hint and whether it comes open."""
+        from skeleton.web.form_layout import form_layout
+
+        groups = form_layout(self)[1:]
+        return [
+            {
+                "group": group,
+                "hint": hint,
+                "open": any(item["bound"].errors or self._typed(item["bound"]) for item in group["fields"]),
+            }
+            for group, hint in zip(groups, self.hints, strict=True)
+        ]
+
+    def _typed(self, bound: forms.BoundField) -> bool:
+        """Whether the person filled the field: it was sent with something other than what the page offers."""
+        return self.is_bound and str(bound.value() or "").strip() != str(bound.field.initial or "")
 
 
 class StatusForm(forms.Form):
@@ -254,27 +318,6 @@ class TermForm(forms.Form):
         widget=forms.ClearableFileInput(attrs={"accept": "application/pdf,image/jpeg,image/png"}),
         error_messages={"required": _("Escolha o arquivo do termo.")},
     )
-
-
-class AnonymizeForm(forms.Form):
-    """The code of the patient typed again: anonymizing cannot be undone."""
-
-    confirm_code = forms.CharField(
-        max_length=20,
-        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
-        error_messages={"required": _("Digite o código do paciente para confirmar a anonimização.")},
-    )
-
-    def __init__(self, *args, code: str = "", **kwargs):
-        super().__init__(*args, **kwargs)
-        self.code = code
-        self.fields["confirm_code"].label = _("Digite %(code)s para confirmar") % {"code": code}
-
-    def clean_confirm_code(self) -> str:
-        typed = self.cleaned_data["confirm_code"].strip().upper()
-        if typed != self.code:
-            raise forms.ValidationError(_("O código não confere. Digite %(code)s.") % {"code": self.code})
-        return typed
 
 
 class SetupForm(forms.Form):

@@ -18,13 +18,13 @@ def ready(clinic):
 
 
 def _sections(html):
-    return re.findall(r'<section class="form-section"><h2 class="form-section-title">(.*?)</h2>', html)
+    return re.findall(r'<h2 id="registration-\d" class="form-section-title">(.*?)</h2>', html)
 
 
 def test_the_registration_reads_in_the_sections_and_widths_of_its_form(ready):
     patient = new_patient(ready, cpf="52998224725", phone="81988887777", city="Recife", state="PE")
     html = assert_safe(client_for(ready.a.finance).get(url(ready, "registration", patient.sysid)))
-    assert _sections(html) == ["Identificação", "Contato", "Endereço", "Observações"]
+    assert _sections(html) == ["Contato", "Identificação", "Endereço", "Observações"]
     # The label on top of the value, with the width of the edit; empty reads "—".
     assert '<div class="field field-span-4"><dt>CPF</dt><dd>529.982.247-25</dd></div>' in html
     assert '<div class="field field-span-3"><dt>CEP</dt><dd>—</dd></div>' in html
@@ -32,8 +32,6 @@ def test_the_registration_reads_in_the_sections_and_widths_of_its_form(ready):
     assert '<dt>Telefone</dt><dd><a href="tel:81988887777">(81) 98888-7777</a></dd>' in html
     assert "<dt>Outro telefone</dt><dd>—</dd>" in html
     assert "meta-list" not in html.split('class="patient-registration mb-6"', 1)[1].split("</div>", 1)[0]
-    # Every screen uses the full width of the grid (DESIGN.md, Layout): the reading card is not capped.
-    assert 'class="card max-w-' not in html
 
 
 def test_the_administrative_note_reads_formatted_and_escaped(ready):

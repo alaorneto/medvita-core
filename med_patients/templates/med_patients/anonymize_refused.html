@@ -1,0 +1,11 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons %}{% block title %}{% translate "Este cadastro não pode ser anonimizado" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
+{% block content %}{# #461: the anonymization a retention guard refuses: why, until when, and what can be done today. #}
+{% include "skeleton/web/components/breadcrumbs.html" %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Este cadastro não pode ser anonimizado" %}</h1><p class="page-description">{{ patient.display_name }} · <span translate="no">{{ patient.code }}</span></p></div></div>
+<div class="patient-narrow patient-stack" data-anonymization-vetoed>
+<section class="card" aria-labelledby="why-heading"><h2 id="why-heading">{% translate "Por quê" %}</h2><ul class="patient-rows">{% for hold in holds %}<li class="patient-row-item"><div class="min-w-0"><span>{{ hold.reason }}</span>{% if hold.until %}<span class="cell-secondary">{% translate "Pode mudar a partir de" %} {{ hold.until|moment:"date" }}, {% translate "se nada novo for registrado." %}</span>{% endif %}</div></li>{% endfor %}</ul></section>
+<section class="card" aria-labelledby="now-heading"><h2 id="now-heading">{% translate "O que dá para fazer agora" %}</h2>{% if patient.processing_restricted %}<p>{% translate "O tratamento já está restrito: o cadastro continua para consulta, mas nada sobre o paciente muda até a restrição ser retirada." %}</p>{% else %}<p>{% translate "Restringir o tratamento: o cadastro continua para consulta, mas nada sobre o paciente muda até a restrição ser retirada." %}</p>{% endif %}
+<div class="form-actions"><a class="btn btn-secondary" href="{{ back_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar" %}</a>{% if not patient.processing_restricted %}{% include "med_patients/_restrict_form.html" with primary=True %}{% endif %}</div></section>
+</div>
+{% endblock %}

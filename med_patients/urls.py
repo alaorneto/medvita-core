@@ -44,6 +44,7 @@ urlpatterns = [
     path("<uuid:patient_id>/timeline/", views.patient_timeline, name="timeline"),
     path("<uuid:patient_id>/timeline/entries/", views.patient_timeline_entries, name="timeline-entries"),
     path("<uuid:patient_id>/privacy/", views.patient_privacy, name="privacy"),
+    path("<uuid:patient_id>/privacy/report/", views.patient_privacy_report, name="privacy-report"),
     path("<uuid:patient_id>/privacy/restrict/", views.patient_restrict, name="restrict"),
     path("<uuid:patient_id>/privacy/anonymize/", views.patient_anonymize, name="anonymize"),
 ]

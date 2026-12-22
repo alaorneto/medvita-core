@@ -1,7 +1,7 @@
 """Configurações › Pacientes and the pages that add to the patient, each with its one form (#241).
 
 The configuration (the registry, the import) lives under ``settings/`` with the settings menu; the
-routine only leads there by "Configurar pacientes". Guardians, coverages and consents are lists whose
+routine only leads there by the "…" menu of the list (#461). Guardians, coverages and consents are lists whose
 "Incluir …" opens its own page: valid, back to the list; refused, the same page with 400.
 """
 
