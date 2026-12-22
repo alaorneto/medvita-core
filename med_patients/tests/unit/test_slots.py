@@ -17,7 +17,9 @@ from ...slots import (
 
 
 def test_the_patient_page_declares_its_six_slots():
-    declared = {slot.name: slot for slot in app_slots()["med_patients"].slots}
+    # The slots about a patient; those of the home (#460) are about the organization.
+    slots = app_slots()["med_patients"].slots
+    declared = {slot.name: slot for slot in slots if slot.subject == ("patient_id",)}
     assert {name: (slot.kind, slot.subject, slot.audience, slot.limit) for name, slot in declared.items()} == {
         HEADER_HIGHLIGHTS: ("highlight", ("patient_id",), "member", 6),
         NOTICES: ("notice", ("patient_id",), "member", 6),

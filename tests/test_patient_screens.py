@@ -248,7 +248,8 @@ def test_a_held_registration_explains_and_offers_the_restriction(ready, subtests
     admin = client_for(ready.a.admin)
     with subtests.test("the privacy page says until when and offers no anonymization"):
         html = admin.get(url(ready, "privacy", patient)).content.decode()
-        assert f"não pode ser anonimizado antes de {kept_until():%d/%m/%Y}" in html
+        text = re.sub(r"<[^>]+>", "", html)
+        assert f"não pode ser anonimizado antes de {kept_until():%d/%m/%Y}" in text
         assert "20 anos" in html and url(ready, "anonymize", patient) not in html
         assert "Restringir o tratamento" in html
     with subtests.test("asked directly, it explains; sent, it erases nothing"):

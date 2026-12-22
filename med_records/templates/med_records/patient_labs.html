@@ -1,5 +1,5 @@
 {% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons %}{% block title %}{% translate "Exames" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
-{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}"><link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
 {% block content %}{# #189: the "Exames" tab of the patient page. The markers by collection (confirmed sets in use, newest last), with the mark of a value out of its range written in text and the trend of the last two values; each exam opens its chart. Then the lab orders and the result sets of the chart. Health data, shown escaped. #}
 {% include "med_patients/_patient_header.html" with header_description=archive.name %}
 {% include "med_records/_archive_choice.html" %}
