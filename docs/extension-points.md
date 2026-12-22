@@ -62,6 +62,9 @@ Todos são `audience="member"` (telas da organização). O sujeito é só `sysid
 | `med_patients.notices` | `notice` | `patient_id` | 6 | Logo abaixo do cabeçalho do paciente, antes das abas, em todas as abas | `<app>.<nome>` | — |
 | `med_patients.summary` | `panel` | `patient_id` | 12 | Aba Resumo, por `order` | `<app>.<nome>_panel` (código na página: `<app>.<nome>`) | Consultas (`med_scheduling.appointments`, 10), Alergias e medicamentos (`med_records.allergies`, 20), Financeiro (`med_finance.balance`, 30), Convênio (`med_patients.coverage`, 40) |
 | `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas: Resumo primeiro; `order` até 49 fica antes de Cadastro (50), Linha do tempo (54) e Privacidade (55), acima de 55 depois delas | `<app>.<nome>_tab` (código na página: `<app>.<nome>`) | Consultas (`med_scheduling.appointments_tab`, 20), Prontuário (`med_records.chart`, 30), Exames (`med_records.labs`, 34), Financeiro (`med_finance.account`, 40) |
+| `med_patients.home_pending` | `panel` | `organization_id` | 20 | Início, "Precisa de você": linhas do que o trabalho do dia pede à pessoa ([menu e início](#menu-e-início)) | `<app>.<nome>` | Fatura do sistema (`med_patients.home_invoice`, 110), Confirmar amanhã (`med_scheduling.home_confirm`, 200), Remarcar (`med_scheduling.home_reschedule`, 210), Vaga aberta (`med_scheduling.home_open_slot`, 230), Contas a pagar (`med_finance.home_bills`, 300), Contas a receber (`med_finance.home_receivables`, 310), Diferença no caixa (`med_finance.home_difference`, 320) |
+| `med_patients.home_to_finish` | `panel` | `organization_id` | 12 | Início, "Para resolver": linhas do que a pessoa começou e não terminou | `<app>.<nome>` | Rascunhos e laudos (`med_records.home_to_finish`, 10) |
+| `med_patients.home_month` | `highlight` | `organization_id` | 8 | Início, "Mês até hoje": números do mês, sem paciente | `<app>.<nome>` | Consultas do mês (`med_scheduling.home_month`, 10), Dinheiro do mês (`med_finance.home_month`, 20) |
 | `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | 6 | Faixa clínica, depois das alergias: editor e página do atendimento, editor do documento, alergias e medicamentos; nunca na impressão | `<app>.<nome>` | Fora da faixa (`med_records.labs_out_of_range`, 50: quantos exames têm o valor confirmado mais recente, de qualquer conjunto em uso, fora da faixa (#197), sem nomear exame nem valor) |
 | `med_records.chart_overview` | `panel` | `patient_id`, `chart_id` | 6 | Aba Prontuário, acima da lista de atendimentos, com o prontuário aberto no arquivo escolhido | `<app>.<nome>` | — |
 | `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | 6 | Barra do editor do atendimento em rascunho, só para o autor | `<app>.<nome>` | — |
@@ -71,6 +74,7 @@ Todos são `audience="member"` (telas da organização). O sujeito é só `sysid
 | `med_scheduling.appointment_panels` | `panel` | `appointment_id` | 4 | Página da consulta, depois dos dados da marcação (#302) | `<app>.<nome>` | — |
 | `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra da página da consulta (a primeira habilitada é a principal) e linha da consulta no quadro da Recepção, da chegada até realizada | `<app>.<nome>` | Atender (`med_records.attend`, 10: chegou e em atendimento, sem rascunho do ator), Continuar atendimento (`med_records.resume`, 10: o mesmo, com o rascunho do ator, #199), Receber (`med_finance.collect`, 20: da chegada até realizada) |
 | `med_scheduling.reception_highlights` | `highlight` | `practice_id` | 1 | Recepção do dia, um cartão depois das contagens da agenda (#319) | `<app>.<nome>` | A receber hoje (`med_finance.receivable_today`, 10: o saldo das contas do dia nos caixas que o ator lê) |
+| `med_scheduling.turn_highlights` | `highlight` | `appointment_id`, `patient_id` | 6 | Início de quem atende, no destaque do paciente da vez, só depois da chegada (#460): tom `neutral` entra na linha de detalhe, outro tom vira etiqueta (até 4) | `<app>.<nome>` | Alergias e último atendimento (`med_records.turn_chart`, 10), Exames fora da faixa (`med_records.turn_labs`, 20) |
 | `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Fim da página da conta | `<app>.<nome>` | — |
 | `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Fim da página do recibo; nunca na impressão | `<app>.<nome>` | — |
 
@@ -407,16 +411,88 @@ Quando uma consulta é na agenda do próprio profissional, `med_scheduling` soma
 - Cada sinal autoriza pelo `service_api` da própria app em lote (até 20 `ref` por chamada, com `request_memo`), nunca em `system_context`. Recusa ou erro tira só a pílula daquele sinal.
 - Nunca leve conteúdo clínico (`sensitive_fields`), tipo ou motivo da consulta, nem valor em dinheiro numa pílula. `tests/apps/med_example/search.py` registra `med_example.patient_notes` sobre `med_patients.patient` como exemplo de add-on.
 
+## Menu e início
+
+Um add-on entra no menu e no Início pelos registros do núcleo, na mesma ordem das quatro apps e sem que este repositório o conheça ([#460](https://github.com/alaorneto/medvita-core/issues/460)). Os números abaixo são o contrato: um item novo usa um número livre entre os vizinhos, e mudar um número publicado muda o menu de todas as clínicas. Item e quadro só aparecem com a app ativa na organização.
+
+### Ordem do menu
+
+Declare em `runtime.navigation[]` o `subject` e o `order` da tabela. O menu mostra a cada pessoa o que ela usa, decidido por permissão, nunca pelo nome do papel: `capability` ou `permission` no manifesto, ou um predicado em `register_navigation_visibility("<rota>", visible)` quando a regra depende dos registros da pessoa (a agenda que ela altera, o caixa em que recebe).
+
+| Assunto | Item (`order`) |
+|---|---|
+| **Atendimento** | Agenda 110 · Recepção 115 · Pacientes 120 · Prontuário 130 · Mensagens de quem atende o balcão 135 · Pré-consulta 140 · Teleconsulta 145 · Nutrição 150 · Alimentos 155 · Mensagens de quem só acompanha 160 |
+| **Meu trabalho** | Mensagens de quem atende pacientes 210 · Meu repasse 220 |
+| **Balcão** | Financeiro de quem só recebe 310 · Pacotes 320 · Estoque 330 |
+| **Financeiro** | Financeiro 410 · Notas e recibos 420 · Pacotes 430 · Repasse 440 · Conciliação 450 |
+| **Gestão** | Indicadores 510 · Estoque 520 · Equipamentos 530 · Pacientes de quem só consulta 540 |
+
+Um item com mais de um lugar (Pacientes, Financeiro, Mensagens, Pacotes, Estoque) é uma entrada por lugar, cada uma com a sua rota, que abre a mesma tela, e um predicado que nunca aceita a mesma pessoa em duas: `med_patients:list` e `med_patients:consult`, `med_finance:home` e `med_finance:counter`. `variants` do núcleo não serve a esse caso: ele decide por permissão de tabela, que é igual para todos os membros. Notas e recibos é **uma** entrada, da app que emite a nota.
+
+O número ao lado de um item vem de `register_navigation_count("<rota>", count)`. A suíte registra dois: `med_records:home` (os rascunhos da própria pessoa) e `med_finance:home` (as contas a pagar vencidas ou de hoje, para quem paga). As contagens de uma página dividem 100 ms: conte com uma consulta.
+
+### Quadros do início
+
+Registre um `DashboardWidget` com `region` e `order` desta tabela. A região `now` tem um destaque por pessoa e usa `skeleton/web/components/now-panel.html`; `main` e `side` já vêm num cartão com o título.
+
+| Região | Quadro (`order`) | De quem |
+|---|---|---|
+| `now` | Agora 10 (`med_scheduling.now`: paciente da vez ou sala de espera) · Próximo passo da configuração 30 (`med_patients.clinic_setup`) | quem atende, quem fica na recepção; quem gere o acesso, enquanto falta um passo |
+| `main` | Meu dia 10 (`med_scheduling.my_day`) · Precisa de você 20 (`med_patients.home_pending_box`) · A pagar nos próximos 7 dias 30 (`med_finance.payables_week`) · Hoje na clínica 40 (`med_scheduling.clinic_today`) | quem atende · quem tem linha para ele · quem paga · quem gere |
+| `side` | Para resolver 10 (`med_patients.home_to_finish_box`) · Mensagens 15 (livre para o add-on) · Amanhã 20 (`med_scheduling.tomorrow`) · Primeiro horário livre 30 (`med_scheduling.first_free`) · No caixa 40 (`med_finance.cash_today`) · Mês até hoje 50 (`med_patients.home_month_box`) | conforme o acesso de cada app |
+
+Prefira uma **linha** num quadro que já existe a um quadro novo. "Precisa de você" e "Para resolver" juntam as linhas de todas as apps pela ordem da contribuição:
+
+- **`med_patients.home_pending`:** 100 equipe e sistema · 200 confirmar amanhã · 210 remarcar · 220 conversas sem resposta · 230 vaga aberta · 240 pré-consultas · 300 contas · 350 notas fiscais · 400 pacotes e repasse · 500 equipamentos · 600 estoque.
+- **`med_patients.home_to_finish`:** 10 rascunhos e laudos · 20 exames novos · 30 renovações · 40 planos alimentares.
+- **`med_patients.home_month`:** 10 consultas · 20 dinheiro · 30 pacotes · 40 satisfação.
+
+```python
+# <sua_app>/apps.py, em ready()
+contribute(
+    SlotContribution(
+        slot="med_patients.home_pending",
+        name="<sua_app>.home_waiting",
+        owner_app="<sua_app>",
+        label=_("Conversas sem resposta"),
+        order=220,
+        visible=answers_patients,  # (*, actor, organization_id): para quem é, lido uma vez por requisição
+        context=waiting_rows,  # {"rows": [{"title": ..., "detail": ..., "icon": "email", "action": {...}}]} ou None
+        template="skeleton/web/components/action-list.html",
+    )
+)
+```
+
+- **`visible` diz para quem é, `context` diz o que há.** O `visible` roda com a página, então lê só o que já fica guardado na requisição (`request_memo`), sem consulta por item; o `context` roda na requisição adiada do quadro. O quadro aparece se alguma contribuição é para a pessoa e diz "Nada precisa de você agora." quando nenhuma tem linha.
+- **Uma linha, uma ação.** A ação leva à tela que resolve ou é um `POST` com CSRF para uma rota da própria app, que confere a revisão; nunca pula um passo da tela completa. Sem nome de paciente numa linha que só conta.
+- **O destaque do paciente da vez** mostra as duas primeiras ações habilitadas de `med_scheduling.appointment_actions` com `order` abaixo de 20: Atender 10, Chamar 15, Ver evolução 16. As do balcão (Receber 20) ficam de fora. O que o profissional precisa saber entra por `med_scheduling.turn_highlights`: peso anterior e plano que vence, por exemplo. Contribuição com dado do prontuário lê pelo `RecordsService`, que registra a leitura.
+- **A saudação** vem de `register_home_heading`, uma por app; a primeira que responde vale: `med_scheduling` 10 (quem atende e a recepção), `med_finance` 20 (quem paga as contas), `med_patients` 30 (os demais). Um add-on não registra a dele.
+
+`tests/test_suite_menu.py` confere os números publicados e o menu de cada perfil, e `tests/test_home.py`, o Início.
+
 ## Configurações
 
-As páginas de configuração das apps aparecem como cartões no grupo **Apps** da área de configuração da organização (`/o/<org>/admin/`), enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
+As páginas de configuração das apps aparecem na seção **Clínica** da área de configuração da organização (`/o/<org>/admin/`), um cartão por assunto, enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
 
-- Declare em `runtime.administration.screens` **uma** tela `scope: "organization"`, `kind: "custom"`, `organization_admin_only: true`, com `section_id`, `label` (o nome do add-on), `order` e `url_name` = `<sua_app>:settings` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/application-admin-ui-plan.md)).
+- A seção é `med_patients.clinic` e o manifesto dos pacientes a declara com as áreas dela. Uma tela de add-on entra numa área pelo nome, em `settings_area`, sem declarar nada nem depender da app de pacientes no manifesto; área sem tela não aparece:
+
+| Área (`settings_area`) | Cartão | Ordem das telas na área |
+|---|---|---|
+| `med_patients.clinic_data` | Dados da clínica | Pacientes 10 · Configuração da clínica 90 |
+| `med_patients.agenda` | Agenda | Agenda 10 · Painel e totem da recepção 20 |
+| `med_patients.records` | Prontuário | Prontuário 10 · Pré-consulta 20 · Assinatura digital 30 |
+| `med_patients.finance` | Financeiro e notas | Caixas e preços 10 · Pagamento online 20 · Notas fiscais 30 · Recibos de saúde 40 |
+| `med_patients.messages` | Mensagens e portal | Lembretes 10 · Pesquisa 20 · Modelos de mensagem 30 · WhatsApp 40 · Portal 50 · Termos 60 · Teleconsulta 70 |
+| `med_patients.nutrition` | Nutrição | Nutrição 10 · Lista de substituição 20 · Validação 30 · Alimentos 40 · Quem usa 50 |
+| `med_patients.assets` | Equipamentos e estoque | Equipamentos 10 · Estoque 20 |
+
+- As telas de uma área são as abas dela. `med_patients/templates/med_patients/_settings_tabs.html` desenha a linha de abas: inclua-o no `settings_page.html` do add-on com `own_tabs` (o template com os links da própria app, sem `<nav>`) e `own_label`. Quem administra vê as telas da área com as abas da app no lugar da tela atual; quem só configura o que é dele vê as abas da app.
+- Declare em `runtime.administration.screens` **uma** tela `scope: "organization"`, `kind: "custom"`, `organization_admin_only: true`, com `section_id`, `settings_area`, `label`, `order` (os da tabela) e `url_name` = `<sua_app>:settings` ([telas nas áreas de configuração do núcleo](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/application-admin-ui-plan.md)).
 - O núcleo exige `apps.manage` na rota declarada como tela; ela só redireciona para a primeira aba. As abas ficam em `settings/<conceito>/…`, com nomes de rota que começam com `settings`, e mantêm a autorização própria: quem configura sem administrar a organização (como a Recepção na agenda e o Financeiro na tabela de preços) chega a elas pelo link explícito "Configurar …" da rotina.
 - Cada página de configuração estende um `settings_page.html` do add-on, que estende `med_patients/templates/med_patients/settings_base.html`: o menu lateral fica o de configuração do começo ao fim. Lista com "Novo …" no cabeçalho, criar e editar em página própria, um formulário por página, e nada de configuração no menu de rotina do add-on ([interface](interface.md)).
 - Um passo do assistente "Configuração da clínica" (#242) vai por `register_setup_step` ([registries de regra](#registries-de-regra)): `order` decide a posição (equipe 5, pacientes 10, agenda 20–26, prontuário 30, caixa 40, preços 42, contas a pagar 45), `is_done(actor=...)` diz se está concluído. A página do passo estende `med_patients/templates/med_patients/setup_step.html` (trilha, cabeçalho "Passo N de M" e `_setup_actions.html`), pede `PatientService.setup_flow(actor=..., current=<código>)`, leva ao `pending` quando o fluxo está `blocked`, mostra o que já existe quando o passo está feito e, salvo o formulário, volta a `med_patients:clinic_setup`, que abre o próximo passo pendente.
 
-`tests/test_settings_screens.py` confere as telas da suíte: cartão para o administrador, nada para quem não tem `apps.manage` nem para outra organização, e as abas abertas aos leitores delas. `tests/test_settings_area.py` confere o menu de configuração em toda rota `settings…`, os menus de rotina sem rota de configuração e o limite de um formulário com campos por página.
+`tests/test_settings_screens.py` confere as telas da suíte: a seção Clínica para o administrador, nada para quem não tem `apps.manage` nem para outra organização, e as abas abertas aos leitores delas. `tests/test_settings_area.py` confere o menu de configuração em toda rota `settings…`, os menus de rotina sem rota de configuração e o limite de um formulário com campos por página.
 
 ## Leitura clínica na trilha do prontuário
 
@@ -450,10 +526,11 @@ RecordsService().record_read(
 1. Crie a app no repositório dela com `skeleton_startapp` e declare em `dependencies` do manifesto as apps da suíte cujo serviço ela chama, com a faixa da versão corrente; as que ela só preenche por encaixe ou perfil não precisam estar lá.
 2. Importe das apps da suíte só o `service_api` e do núcleo só as superfícies públicas.
 3. No `ready()`, contribua nos encaixes das telas ([encaixes](#encaixes-de-interface)) e chame os registries de regra de que precisar ([registries](#registries-de-regra)), com nomes `<sua_app>.<nome>` (e `_tab`/`_panel` na página do paciente). Não use os registries de tela depreciados.
-4. Esconda abas e ações pelo `visible`, autorize todo `context` pelo serviço da própria app e grave na trilha toda leitura de conteúdo clínico (`record_read`).
-5. Registre os conceitos principais do add-on na busca global ([busca global](#busca-global)), um provedor por conceito, pelo serviço da própria app.
-6. No manifesto, dê as permissões das suas tabelas aos perfis da suíte (`runtime.access_profile_contributions`) e declare as telas de configuração (`runtime.administration.screens`); no `setup`, marque os grupos dos perfis com `AccessService.profile_group`.
-7. Consumidores de evento rodam em contexto de sistema e são idempotentes ([eventos](#eventos-de-domínio)).
-8. Teste com a fixture `clinic` e os serviços públicos, prove cada contribuição com `assert_slot_contract` e confira `skeleton_slots` com `SKELETON_SLOTS_STRICT = True`.
+4. Ponha o item de menu, as linhas do Início e as telas de configuração nos lugares e números publicados ([menu e início](#menu-e-início), [configurações](#configurações)).
+5. Esconda abas e ações pelo `visible`, autorize todo `context` pelo serviço da própria app e grave na trilha toda leitura de conteúdo clínico (`record_read`).
+6. Registre os conceitos principais do add-on na busca global ([busca global](#busca-global)), um provedor por conceito, pelo serviço da própria app.
+7. No manifesto, dê as permissões das suas tabelas aos perfis da suíte (`runtime.access_profile_contributions`) e declare as telas de configuração (`runtime.administration.screens`); no `setup`, marque os grupos dos perfis com `AccessService.profile_group`.
+8. Consumidores de evento rodam em contexto de sistema e são idempotentes ([eventos](#eventos-de-domínio)).
+9. Teste com a fixture `clinic` e os serviços públicos, prove cada contribuição com `assert_slot_contract` e confira `skeleton_slots` com `SKELETON_SLOTS_STRICT = True`.
 
 A app de referência executável é [`tests/apps/med_example/`](../tests/apps/med_example/): uma contribuição em cada encaixe (`slots.py`), todos os registries de regra, consumidores de `appointment_completed` e `encounter_signed`, a leitura na trilha e a conferência do selo, sem alterar as quatro apps. Os testes dela (`tests/apps/med_example/tests/`) provam cada ponto com a app ativa e desativada, passam cada contribuição no kit do núcleo (`test_extension_points.py`), cobrem os encaixes por tela (`test_patient_slots.py`, `test_records_slots.py`, `test_scheduling_finance_slots.py`), os registries depreciados (`test_deprecated_registries.py`) e a trilha (`test_record_read.py`). Ela entra em `SKELETON_DEV_APPS` nos testes e nunca é empacotada.
