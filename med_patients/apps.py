@@ -41,6 +41,10 @@ class MedPatientsConfig(AppConfig):
         from .registration import register_token_scopes
 
         register_token_scopes()
+        from .home import declare_home_slots, register_home
+
+        declare_home_slots()
+        register_home()
         from .widgets import register_widgets
 
         register_widgets()

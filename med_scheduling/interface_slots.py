@@ -11,6 +11,7 @@ not ``slots.py``: that one holds the free time slots of a schedule.)
 | ``med_scheduling.appointment_actions`` | action | ``appointment_id`` | Appointment page toolbar; the reception board row of an appointment that arrived, is in progress or is over |
 | ``med_scheduling.appointment_panels`` | panel | ``appointment_id`` | Appointment page, below the details (#302); drawn by the core |
 | ``med_scheduling.reception_highlights`` | highlight | ``practice_id`` | Reception counts, after the app's own three (#319): the first highlight of the first contribution |
+| ``med_scheduling.turn_highlights`` | highlight | ``appointment_id``, ``patient_id`` | The patient in turn on the professional's home (#460), once arrived: a neutral highlight is text of the detail line, any other tone is a chip |
 
 The subject is only the appointment's ``sysid``. A contribution says in which states of the
 appointment it fits through ``visible(*, actor, appointment_id)``, reading the state by
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 APPOINTMENT_ACTIONS = "med_scheduling.appointment_actions"
 APPOINTMENT_PANELS = "med_scheduling.appointment_panels"
 RECEPTION_HIGHLIGHTS = "med_scheduling.reception_highlights"
+TURN_HIGHLIGHTS = "med_scheduling.turn_highlights"
 
 SLOTS = (
     Slot(
@@ -85,6 +87,22 @@ SLOTS = (
         ),
         audience="member",
         limit=1,
+    ),
+    # What the professional needs to know before calling the patient in turn (#460): an allergy, an
+    # exam out of range, the plan that expires. Only of a patient who arrived, so opening the home
+    # reads nobody's record before there is an encounter to prepare; what a contribution reads of a
+    # record leaves its trail through the service of that app.
+    Slot(
+        name=TURN_HIGHLIGHTS,
+        owner_app="med_scheduling",
+        kind="highlight",
+        subject=("appointment_id", "patient_id"),
+        label=gettext_lazy("Paciente da vez"),
+        description=gettext_lazy(
+            "O que o profissional precisa saber do paciente da vez, no destaque do início, depois da chegada."
+        ),
+        audience="member",
+        limit=6,
     ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
