@@ -1917,8 +1917,17 @@ def _own_document_draft(actor: Any, document_id: object, expected_revision: obje
         raise Conflict("issued", gettext("O documento já foi emitido e não muda."))
     if document.author_id != actor.pk:
         raise Forbidden(gettext("Só o autor altera o rascunho."))
+    _require_document_app(actor, document)
     common.check_revision(document, expected_revision)
     return document
+
+
+def _require_document_app(actor: Any, document: ClinicalDocument) -> None:
+    """Refuse to write a document whose kind has its own editor while its app is off (#477)."""
+    from .extension import document_editor
+
+    if document_editor(actor, document.kind) == "":
+        raise Conflict("app_inactive", gettext("O aplicativo que escreve este documento está desativado."))
 
 
 def _cited_allergies(actor: Any, document: ClinicalDocument) -> list[Allergy]:
@@ -2008,16 +2017,23 @@ def _may_replace(actor: Any, document: ClinicalDocument, writable_archives: set[
 
 
 def _document_info(actor: Any, document: ClinicalDocument) -> DocumentInfo:
-    from .extension import DOCUMENT_KINDS
+    from .extension import DOCUMENT_KINDS, document_editor
 
     kind = DOCUMENT_KINDS.get(document.kind)
     writable_archives = _writable_ids(actor, Archive)
+    written = document_editor(actor, document.kind) != ""  # #477: with the app of the kind off, only read.
     writable = (
-        document.sealed_at is None and document.author_id == actor.pk and document.chart.archive_id in writable_archives
+        written
+        and document.sealed_at is None
+        and document.author_id == actor.pk
+        and document.chart.archive_id in writable_archives
     )
     replaced_by = _replaced_by(actor, document)
     can_replace = (
-        document.sealed_at is not None and not replaced_by and _may_replace(actor, document, writable_archives)
+        written
+        and document.sealed_at is not None
+        and not replaced_by
+        and _may_replace(actor, document, writable_archives)
     )
     return DocumentInfo(
         document_header(document, replaced_by_code=replaced_by),
@@ -5559,7 +5575,8 @@ class RecordsService(ServiceAPI):
         """Change the title and text of the actor's draft document, with CAS.
 
         Autorização: alteração no arquivo; só o autor do rascunho.
-        Erros: NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision").
+        Erros: NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision");
+        Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477).
         Efeitos: grava o que mudou.
         """
         if not isinstance(title, str) or not title.strip() or len(title) > 200:
@@ -5588,7 +5605,8 @@ class RecordsService(ServiceAPI):
         texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa,
         #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca
         a substância; Conflict("professional_required") sem ficha de profissional com conselho;
-        Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que
+        Conflict("issued") ou Conflict("stale_revision"); Conflict("app_inactive") para um tipo com
+        editor próprio cuja app está desativada (#477); InvalidInput para ``confirmed_allergy_ids`` que
         não são identificadores.
         Efeitos: grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela
         e publica o evento (sem título, texto nem alergia).
@@ -5634,7 +5652,8 @@ class RecordsService(ServiceAPI):
         O documento antigo não muda; depois de emitido o novo, ele aparece como substituído.
         Autorização: alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do
         arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
-        Erros: NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
+        Erros: NotFound; Forbidden; Conflict("not_issued") para documento em rascunho;
+        Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477).
         Efeitos: cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
         """
         from skeleton.service_api.sequences import SequenceService
@@ -5651,6 +5670,7 @@ class RecordsService(ServiceAPI):
             raise Conflict("not_issued", gettext("Só um documento emitido é substituído."))
         if not _may_replace(actor, original, _writable_ids(actor, Archive)):
             raise Forbidden()
+        _require_document_app(actor, original)
         common.require_parent(ClinicalDocument, original.chart, user=actor, action="create")
         number = SequenceService().next_number(actor=actor, key=DOCUMENT_SEQUENCE)
         document = ClinicalDocument(
@@ -5680,9 +5700,21 @@ class RecordsService(ServiceAPI):
         """
         from .trail import record_access
 
-        document = _document(actor, document_id)
+        document = common.readable_row(actor, ClinicalDocument, document_id, field="document_id")
         record_access(actor, document.chart, "print_document" if printing else "view_document", document)
         return _document_info(actor, document)
+
+    @service_method(read_only=True, since="0.32.0")
+    def document_header(self, *, actor: Any, document_id: UUID) -> DocumentHeader:
+        """The header of one document, without its text, as ``documents`` gives it (#477).
+
+        Para a tela que só precisa do tipo e da situação, antes de abrir o documento.
+        Autorização: leitura do arquivo do prontuário.
+        Erros: NotFound para documento inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum (sem o texto, nada fica na trilha).
+        """
+        document = common.readable_row(actor, ClinicalDocument, document_id, field="document_id")
+        return document_header(document, replaced_by_code=_replaced_by(actor, document))
 
     @service_method(read_only=True, since="0.2.0")
     def encounter_panels(self, *, actor: Any, encounter_id: UUID) -> tuple[PanelInfo, ...]:

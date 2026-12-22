@@ -11,6 +11,8 @@ import json
 import logging
 import posixpath
 import uuid
+from collections.abc import Callable
+from functools import wraps
 from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
@@ -31,12 +33,12 @@ from skeleton.web.confirm import Confirmation, confirmation_step
 from skeleton.web.live_search import live_search_response
 
 from . import forms as record_forms
-from .extension import SECTION_TYPES, active_document_kinds, active_section_types
+from .extension import SECTION_TYPES, active_section_types, common_document_kinds, document_editor
 from .pickers import LIVE_LIMIT, ExamsField, IcdChoice, loinc_field, search_icd_options, search_loinc_options
 from .pickers import live_exams as live_exams_search
 from .reading import sections as _sections
 from .sections import derived_rows
-from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput
+from .service_api import ARCHIVE_TABLE, ConsumptionInput, RecordsService, TemplateSectionInput, record_kind_label
 from .slots import DOCUMENT_PANELS, ENCOUNTER_PANELS
 
 logger = logging.getLogger(__name__)
@@ -89,6 +91,7 @@ def conflict_text(error: Conflict) -> str:
         "not_signed": gettext("Só um atendimento assinado recebe adendo."),
         "not_issued": gettext("Só um documento emitido é substituído."),
         "already_set_up": gettext("O prontuário já foi configurado nesta organização."),
+        "app_inactive": gettext("O aplicativo que escreve este documento está desativado; ele fica só para leitura."),
         "allergy": gettext("Marque a confirmação do aviso de alergia para emitir; o texto foi mantido."),
     }
     return texts.get(error.code, gettext("A operação conflita com o estado atual."))
@@ -223,15 +226,14 @@ def _draft_rows(request: HttpRequest, organization_id: UUID, drafts: tuple[Any, 
         except (Forbidden, InvalidInput):
             patients = ()
         names = {item.sysid: item for item in patients}
-    kinds = {kind.code: kind.label for kind in active_document_kinds(request.user)}
     rows = []
     for item in drafts:
         if item.kind == "encounter":
             label = ""  # The template names the kind of encounter (records_label "encounter_kind").
             url = reverse("med_records:encounter_edit", args=(organization_id, item.sysid))
         else:
-            label = item.title or str(kinds.get(item.subtype, item.subtype))
-            url = reverse("med_records:document_edit", args=(organization_id, item.sysid))
+            label = item.title or record_kind_label(item.subtype)
+            url = _document_draft_url(request, organization_id, item.subtype, item.sysid)
         days = _waiting_days(request, item.updated_at)
         rows.append(
             {
@@ -1098,8 +1100,12 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
         drafts = _service().my_drafts(actor=request.user, chart_id=chart.sysid, limit=1)
         resume_url = ""
         if drafts:
-            name = "med_records:encounter_edit" if drafts[0].kind == "encounter" else "med_records:document_edit"
-            resume_url = reverse(name, args=(organization_id, drafts[0].sysid))
+            draft = drafts[0]
+            resume_url = (
+                reverse("med_records:encounter_edit", args=(organization_id, draft.sysid))
+                if draft.kind == "encounter"
+                else _document_draft_url(request, organization_id, draft.subtype, draft.sysid)
+            )
         if resume_url:
             context["header_actions"].append(
                 {"label": gettext("Retomar rascunho"), "url": resume_url, "icon": "encounter", "primary": True}
@@ -1145,7 +1151,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
             resume_url=resume_url,
             lab_views=_lab_views(organization_id, chart, current=""),
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
-            **_timeline(request, chart),
+            **_timeline(request, organization_id, chart),
         )
     return render(request, "med_records/patient_section.html", context)
 
@@ -1210,7 +1216,7 @@ def _local_moment(value: Any) -> Any:
     return timezone.now()  # A draft document has no issue yet: it is the newest record.
 
 
-def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
+def _timeline(request: HttpRequest, organization_id: UUID, chart: Any) -> dict[str, Any]:
     """The "Prontuário" tab as one line of time (#354): encounters, documents, lab orders and results by month.
 
     "Tudo" and "Atendimentos" page by the encounters (20 at a time, their content in one read of the
@@ -1260,8 +1266,16 @@ def _timeline(request: HttpRequest, chart: Any) -> dict[str, Any]:
     others: list[dict[str, Any]] = []
     if show in ("all", "documents"):
         for item in service.documents(actor=request.user, chart_id=chart.sysid):
+            # #477: the own draft of a kind with its own editor goes on there; the rest opens its page.
+            mine = not item.issued and item.author_id == request.user.pk
             others.append(
-                {"kind": "document", "when": _local_moment(item.issued_at), "at": item.issued_at, "item": item}
+                {
+                    "kind": "document",
+                    "when": _local_moment(item.issued_at),
+                    "at": item.issued_at,
+                    "item": item,
+                    "url": (_own_editor(request, organization_id, item.kind, item.sysid) if mine else "") or "",
+                }
             )
     if show in ("all", "labs"):
         for item in service.lab_orders(actor=request.user, chart_id=chart.sysid):
@@ -1769,7 +1783,6 @@ def _encounter_outputs(request: HttpRequest, organization_id: UUID, header: Any)
         return reverse(f"med_records:{name}", args=(organization_id, sysid))
 
     service, actor = _service(), request.user
-    kinds = {kind.code: str(kind.label) for kind in active_document_kinds(actor)}
     orders = [item for item in service.lab_orders(actor=actor, chart_id=header.chart_id)]
     # The document an issued lab order makes is the order itself, already listed.
     of_orders = {item.document_id for item in orders if item.document_id}
@@ -1780,10 +1793,12 @@ def _encounter_outputs(request: HttpRequest, organization_id: UUID, header: Any)
             continue
         rows.append(
             {
-                "title": item.title or kinds.get(item.kind, item.kind),
+                "title": item.title or record_kind_label(item.kind),
                 "code": item.code,
                 "draft": not item.issued,
-                "url": url("document" if item.issued else "document_edit", item.sysid),
+                "url": url("document", item.sysid)
+                if item.issued
+                else _document_draft_url(request, organization_id, item.kind, item.sysid),
                 "print_url": url("document_print", item.sysid) if item.issued else "",
             }
         )
@@ -2252,7 +2267,7 @@ def _encounter_action(
         messages.success(request, gettext("Rascunho salvo."))
     elif kind == "document":
         # #464: what was typed is saved; the document of this encounter opens in its own editor.
-        if target not in {item.code for item in active_document_kinds(request.user)}:
+        if target not in {item.code for item in common_document_kinds(request.user)}:
             raise Http404
         header = _service().encounter(actor=request.user, encounter_id=encounter_id).header
         info = _service().draft_document(
@@ -2370,7 +2385,7 @@ def _editor_documents(request: HttpRequest, header: Any) -> dict[str, Any]:
     """The kinds of document the draft offers: the certificate by itself and the others in a list."""
     if header.kind == "addendum":
         return {}
-    kinds = [kind for kind in active_document_kinds(request.user) if kind.code not in NOT_OFFERED]
+    kinds = [kind for kind in common_document_kinds(request.user) if kind.code not in NOT_OFFERED]
     return {
         "main": next((kind for kind in kinds if kind.code == CERTIFICATE), None),
         "others": [kind for kind in kinds if kind.code != CERTIFICATE],
@@ -3037,11 +3052,14 @@ def document_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
     """Draft a document in the chart (#240): its own page with the kind and the template, then the editor."""
     context = _writable_chart_context(request, organization_id, chart_id)
     chart = context["chart"]
+    kinds = common_document_kinds(request.user)
+    codes = {kind.code for kind in kinds}
+    templates = _service().templates(actor=request.user, archive_id=chart.archive_id, kind="document")
     form = record_forms.NewDocumentForm(
         _posted(request),
         prefix="document",
-        kinds=active_document_kinds(request.user),
-        templates=_service().templates(actor=request.user, archive_id=chart.archive_id, kind="document"),
+        kinds=kinds,
+        templates=[item for item in templates if item.document_kind in codes],
     )
     status = 200
     if request.method == "POST":
@@ -3066,6 +3084,69 @@ def document_new(request: HttpRequest, organization_id: UUID, chart_id: UUID) ->
     return render(request, "med_records/document_new.html", {**context, "form": form}, status=status)
 
 
+def _own_editor(request: HttpRequest, organization_id: UUID, kind: str, document_id: UUID) -> str | None:
+    """The address of the editor of the app that owns the kind (#477).
+
+    ``None`` when the common editor writes the kind; ``""`` when nobody does now (the app is off, or
+    its route does not answer with the organization and the document): the document is only read.
+    """
+    from django.urls import NoReverseMatch, reverse
+
+    route = document_editor(request.user, kind)
+    if not route:
+        return route
+    try:
+        return reverse(route, args=(organization_id, document_id))
+    except NoReverseMatch:
+        logger.warning("med_records.document_editor_unresolved", extra={"contribution": kind})
+        return ""
+
+
+def _document_draft_url(request: HttpRequest, organization_id: UUID, kind: str, document_id: UUID) -> str:
+    """Where a draft document goes on: the editor of its kind, or its page to read when nobody writes it now."""
+    from django.urls import reverse
+
+    editor = _own_editor(request, organization_id, kind, document_id)
+    if editor:
+        return editor
+    name = "document_edit" if editor is None else "document"
+    return reverse(f"med_records:{name}", args=(organization_id, document_id))
+
+
+def _common_editor_only(*, draft: bool) -> Callable[..., Any]:
+    """A page that writes a document in the common editor never writes one of an app with its own (#477).
+
+    Opening it leads to the app's editor (for a ``draft`` of the actor, or for an issued document to
+    replace) or to the page of the document; a POST is refused, whatever it asks, and writes nothing.
+    """
+
+    def decorator(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
+        @wraps(view)
+        def wrapper(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+            try:
+                header = _service().document_header(actor=request.user, document_id=document_id)
+            except (NotFound, Forbidden):
+                raise Http404 from None
+            editor = _own_editor(request, organization_id, header.kind, document_id)
+            if editor is None:
+                return view(request, organization_id, document_id)
+            if request.method not in ("GET", "HEAD"):
+                error = (
+                    gettext("Nada foi gravado: este documento é escrito em uma tela própria. Continue por ela.")
+                    if editor
+                    else ""  # The page itself says that the app is off.
+                )
+                return _document_page(request, organization_id, document_id, error=error, status=409)
+            mine = header.author_id == request.user.pk and not header.issued
+            if editor and (mine if draft else header.issued):
+                return redirect(editor)
+            return redirect("med_records:document", organization_id, document_id)
+
+        return wrapper
+
+    return decorator
+
+
 def _document_context(
     request: HttpRequest, organization_id: UUID, document_id: UUID, *, printing: bool = False, strip: bool = False
 ) -> dict[str, Any]:
@@ -3073,12 +3154,11 @@ def _document_context(
         info = _service().document(actor=request.user, document_id=document_id, printing=printing)
     except (NotFound, Forbidden):
         raise Http404 from None
-    kind = next((item for item in active_document_kinds(request.user) if item.code == info.header.kind), None)
     return _context(
         organization_id,
         info=info,
         header=info.header,
-        kind_label=kind.label if kind else info.header.kind,
+        kind_label=record_kind_label(info.header.kind),
         patient=_patient(request, info.header.patient_id),
         strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else (),
         idempotency_key=uuid.uuid4().hex,
@@ -3100,8 +3180,22 @@ def _encounter_url(organization_id: UUID, header: Any) -> str:
 @never_cache
 @clinic_page()
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
+    return _document_page(request, organization_id, document_id)
+
+
+def _document_page(
+    request: HttpRequest, organization_id: UUID, document_id: UUID, *, error: str = "", status: int = 200
+) -> HttpResponse:
+    from django.urls import reverse
+
     context = _document_context(request, organization_id, document_id, strip=True)
     header = context["header"]
+    # #477: a kind with its own editor goes on, and is replaced, in the page of its app; with it off, only read.
+    editor = _own_editor(request, organization_id, header.kind, document_id)
+    context["error"] = error
+    context["app_off"] = editor == ""
+    context["edit_url"] = editor or reverse("med_records:document_edit", args=(organization_id, document_id))
+    context["replace_url"] = editor or reverse("med_records:document_replace", args=(organization_id, document_id))
     context["encounter_url"] = _encounter_url(organization_id, header)
     # A draft has no panel (#176) and no PDF (#402).
     context["panels"] = (
@@ -3109,7 +3203,7 @@ def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID
     )
     context["pdfs"] = _service().document_pdfs(actor=request.user, document_id=header.sysid) if header.issued else ()
     context["pdf_key"] = uuid.uuid4().hex
-    return render(request, "med_records/document.html", context)
+    return render(request, "med_records/document.html", context, status=status)
 
 
 @never_cache
@@ -3153,6 +3247,7 @@ def document_pdf_download(request: HttpRequest, organization_id: UUID, document_
 
 @never_cache
 @clinic_page()
+@_common_editor_only(draft=True)
 def document_edit(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
     context = _document_context(request, organization_id, document_id, strip=True)
     info = context["info"]
@@ -3235,6 +3330,7 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
 
 @never_cache
 @clinic_page()
+@_common_editor_only(draft=True)
 @confirmation_step(_describe_issue)
 @require_POST
 def document_issue(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
@@ -3285,6 +3381,7 @@ def _describe_replace(request: HttpRequest, organization_id: UUID, document_id: 
 
 @never_cache
 @clinic_page()
+@_common_editor_only(draft=False)
 @confirmation_step(_describe_replace)
 @require_POST
 def document_replace(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
@@ -4176,7 +4273,7 @@ def _template_new(request: HttpRequest, organization_id: UUID, *, personal: bool
     if not any(item.writable for item in archives):
         raise Http404
     back = "med_records:templates" if personal else "med_records:settings_templates"
-    form = record_forms.TemplateForm(_posted(request), kinds=active_document_kinds(request.user))
+    form = record_forms.TemplateForm(_posted(request), kinds=common_document_kinds(request.user))
     status = 200
     if request.method == "POST":
         status = 400

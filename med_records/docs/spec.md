@@ -223,6 +223,8 @@ Cada seção de um atendimento é de um tipo registrado (`register_section_type`
 
 Tipos de documento básicos (`register_document_kind`): atestado, declaração de comparecimento, receita simples (com o aviso de que não serve para medicamentos sujeitos a controle especial), pedido de exame e encaminhamento. O texto padrão aceita os marcadores `{{patient_name}}`, `{{date}}` e `{{professional_name}}`, trocados por `render_placeholders` sem motor de templates: qualquer outro texto fica literal.
 
+Um tipo com `editor` (#477) só é escrito, emitido e substituído na tela da app dona: as páginas comuns levam a ela e recusam qualquer gravação, e com a app desativada o rascunho fica só para leitura ([editor próprio](service-api.md#documento-com-editor-próprio)).
+
 ### Guarda legal
 
 O prontuário é guardado por 20 anos depois do último registro (Lei 13.787/2018, constante `RETENTION_YEARS` em `retention.py`). A guarda registrada em `med_patients` (`med_records.retention`) veta excluir ou anonimizar o paciente enquanto houver prontuário com registro nesse prazo; resta a restrição de tratamento. A guarda roda no contexto da organização de quem pediu, sem abrir outro.

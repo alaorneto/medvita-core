@@ -8,7 +8,8 @@ while its app is active in the current organization.
 - ``register_section_type``: a structured section of an encounter. A new ``version`` of a type lives
   next to the old ones: forms use the latest, stored sections keep the version they were saved with.
 - ``register_document_kind``: a kind of clinical document with its default text. The code of the
-  kind is the ``kind`` that ``med_records.document_issued`` publishes.
+  kind is the ``kind`` that ``med_records.document_issued`` publishes. A kind with ``editor`` is
+  written, issued and replaced only in the page of its app (#477).
 - ``register_consumable_provider``: an app that owns a catalog (stock, vaccines) offers the items
   the author of a draft may record as consumed in the encounter.
 - ``register_lab_scope``: a rule that limits the markers and panels an actor may order (#187);
@@ -37,6 +38,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _CODE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+_ROUTE = re.compile(r"^[a-z][a-z0-9_]*:[a-z][a-z0-9_-]*$")
 _PLUMBING = (
     "applications.med_records.extension",
     "applications.med_records.service_api",
@@ -135,12 +137,26 @@ class SectionType:
 
 @dataclass(frozen=True)
 class DocumentKind:
-    """A kind of clinical document. ``default_body`` may use {{patient_name}}, {{date}}, {{professional_name}}."""
+    """A kind of clinical document. ``default_body`` may use {{patient_name}}, {{date}}, {{professional_name}}.
+
+    ``editor`` (#477) is the route of the app's own editor, ``<app>:<route>``, with the organization
+    and the ``sysid`` of the document. The common pages never write a kind that has one: they lead there.
+    """
 
     code: str
     label: Any
     default_body: Any = ""
     notice: Any = ""
+    editor: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.editor:
+            return
+        app = str(self.code).split(".", 1)[0]
+        if not isinstance(self.editor, str) or not _ROUTE.fullmatch(self.editor):
+            raise ValueError(f"DocumentKind {self.code!r}: editor must be '<app>:<route>'.")
+        if self.editor.split(":", 1)[0] != app:
+            raise ValueError(f"DocumentKind {self.code!r}: editor must be a route of {app!r}, the app of the kind.")
 
 
 @dataclass(frozen=True)
@@ -567,6 +583,28 @@ def active_section_types(actor: Any) -> tuple[SectionType, ...]:
 
 def active_document_kinds(actor: Any) -> tuple[DocumentKind, ...]:
     return _active(actor, DOCUMENT_KINDS.all())
+
+
+def common_document_kinds(actor: Any) -> tuple[DocumentKind, ...]:
+    """The active kinds the text editor of the records writes: the ones without an editor of their own (#477)."""
+    return tuple(kind for kind in active_document_kinds(actor) if not kind.editor)
+
+
+def document_editor(actor: Any, code: str) -> str | None:
+    """Who writes a document of this kind (#477): ``None`` for the common editor, else the route of its app.
+
+    ``""`` when nobody does now: the app of the kind is off, or no app registers the kind any more, and
+    then nothing tells which rules the text had to follow. The document is only read.
+    """
+    kind = DOCUMENT_KINDS.get(code)
+    if kind is None:
+        return ""
+    if not kind.editor:
+        return None
+    from skeleton.service_api import request_memo
+
+    active = request_memo("med_records.document_editor", code, lambda: bool(_active(actor, (kind,))))
+    return kind.editor if active else ""
 
 
 def active_report_templates(actor: Any) -> tuple[ReportTemplate, ...]:
