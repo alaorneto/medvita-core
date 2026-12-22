@@ -1094,6 +1094,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
     from django.urls import reverse
 
     from skeleton.service_api.search import record_recent_access
+    from skeleton.web.fragments import deferred_region_html
 
     context = _patient_tab_context(request, organization_id, patient_id, "med_records.chart")
     chart = context["chart"]
@@ -1153,10 +1154,38 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
             },
             resume_url=resume_url,
             lab_views=_lab_views(organization_id, chart, current=""),
-            attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
+            attachments_region=deferred_region_html(
+                reverse("med_records:chart_attachments", args=(organization_id, chart.sysid)),
+                request=request,
+                label=gettext("Carregando os anexos…"),
+                title=gettext("Anexos do prontuário"),
+            ),
             **_timeline(request, organization_id, chart),
         )
     return render(request, "med_records/patient_section.html", context)
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def chart_attachments(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """The files of the chart beside its timeline, a deferred region (#464)."""
+    from django.urls import reverse
+
+    from skeleton.web.fragments import render_fragment
+
+    try:
+        chart = _service().chart(actor=request.user, chart_id=chart_id)
+        attachments = _service().attachments(actor=request.user, chart_id=chart_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render_fragment(
+        request,
+        "med_records/_chart_attachments.html",
+        {"organization_id": organization_id, "chart": chart, "attachments": attachments},
+        title=gettext("Anexos do prontuário"),
+        back_url=reverse("med_records:patient_section", args=(organization_id, chart.patient_id)),
+    )
 
 
 # ---------------------------------------------------------------------- the timeline of the chart (#354)
@@ -2139,17 +2168,57 @@ def _save_lab(request: HttpRequest, header: Any, form: Any, action: str, lab: di
         raise
 
 
-def _lab_page(request: HttpRequest, header: Any, lab: dict[str, Any], form: Any) -> dict[str, Any]:
-    """What the editor draws of the lab order: its items under their panels, the panels and the exam field."""
+def _lab_page(
+    request: HttpRequest, organization_id: UUID, header: Any, lab: dict[str, Any], form: Any
+) -> dict[str, Any]:
+    """What the editor draws of the lab order: its items under their panels, the region of the panels and the exam field."""
+    from django.urls import reverse
+
+    from skeleton.web.fragments import deferred_region_html
+
     order = lab.get("order")
-    present = {item.marker_ref for item in order.items} if order is not None else set()
-    options = _lab_options(request, header.chart_id, present, "") if lab else {"panels": [], "found": []}
     return {
         "lab": lab,
         "lab_form": form,
         "lab_groups": _item_groups(order.items) if order is not None else [],
-        "lab_panels": options["panels"],
+        "lab_panels_region": deferred_region_html(
+            reverse("med_records:encounter_lab_panels", args=(organization_id, header.sysid)),
+            request=request,
+            label=gettext("Carregando os painéis…"),
+            title=gettext("Painéis de exames"),
+        )
+        if lab
+        else "",
     }
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def encounter_lab_panels(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """ "Painéis" of the lab order in the editor, a deferred region (#464): the closed list reads every marker.
+
+    Each button belongs to the draft's form in the page, so the text is saved before the panel enters the order.
+    """
+    from django.urls import reverse
+
+    from skeleton.web.fragments import is_fragment_request, render_fragment
+
+    try:
+        info = _service().encounter(actor=request.user, encounter_id=encounter_id)
+        if not info.writable or info.header.kind == "addendum":
+            raise Http404
+        panels = _lab_options(request, info.header.chart_id, set(), "")["panels"]
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render_fragment(
+        request,
+        "med_records/_lab_panels.html",
+        # Opened by itself (no script), the page has no draft to send: only the names.
+        {"lab_panels": panels, "in_editor": is_fragment_request(request)},
+        title=gettext("Painéis de exames"),
+        back_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
+    )
 
 
 def _exams_field(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> ExamsField:
@@ -2356,7 +2425,7 @@ def _editor_page(
             exams=_exams_field(request, organization_id, info.header.chart_id),
         )
     groups.append((gettext("Pedido de exames"), lab_form))
-    context.update(**_lab_page(request, info.header, lab, lab_form))
+    context.update(**_lab_page(request, organization_id, info.header, lab, lab_form))
     context.update(
         editor_errors=record_forms.EditorErrors(groups, general),
         consumption_form=side["consumption"],
@@ -2431,6 +2500,19 @@ def _return_section(request: HttpRequest, header: Any, form: Any = None) -> dict
     if asked:
         return {"asked": asked[0]}
     return {"form": form or record_forms.ReturnForm(types=types, prefix="return")}
+
+
+def _asked_return(request: HttpRequest, header: Any) -> Any:
+    """The return already asked for from this encounter (#203), of an agenda the actor books in, or ``None``."""
+    from applications.med_scheduling.service_api import SchedulingService
+
+    if not _asks_return(header):
+        return None
+    try:
+        asked = SchedulingService().return_requests(actor=request.user, origin_id=header.appointment_id, page_size=1)
+    except (NotFound, Forbidden):
+        return None
+    return next(iter(asked.items), None)
 
 
 def _side_forms(request: HttpRequest | None) -> dict[str, Any]:
@@ -2692,7 +2774,7 @@ def _signed_together(request: HttpRequest, organization_id: UUID, header: Any) -
             )
             % {"code": order.header.code, "count": len(order.items)}
         )
-    asked = _return_section(request, header).get("asked")
+    asked = _asked_return(request, header)
     if asked is not None:
         rows.append(
             gettext("A recepção marca o retorno pedido, para %(day)s.")
