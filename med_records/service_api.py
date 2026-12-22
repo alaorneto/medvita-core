@@ -1679,6 +1679,8 @@ def _new_archive(actor: Any, *, sysid: UUID, name: str, kind: str, owner_id: Any
 
 
 def _encounter(actor: Any, encounter_id: object, *, write: bool = False, lock: bool = False) -> Encounter:
+    if not write:  # The editor asks for the same encounter for its sections, attachments and items (#464).
+        return common.readable_row(actor, Encounter, encounter_id, field="encounter_id")
     return common.row(actor, Encounter, encounter_id, field="encounter_id", write=write, lock=lock)
 
 
@@ -2102,8 +2104,12 @@ def _lab_ref(value: object, field: str) -> tuple[str, UUID]:
 
 
 def _catalog_version() -> str | None:
-    """The current catalog version: the one loaded last (``None`` before the first load)."""
-    return LabMarker.objects.order_by("-created_at", "-sysid").values_list("catalog_version", flat=True).first()
+    """The current catalog version: the one loaded last (``None`` before the first load); read once per request."""
+
+    def load() -> str | None:
+        return LabMarker.objects.order_by("-created_at", "-sysid").values_list("catalog_version", flat=True).first()
+
+    return request_memo("med_records.catalog_version", (), load)
 
 
 def _current_markers(codes: Any = None) -> dict[str, LabMarker]:
@@ -2139,6 +2145,28 @@ def _lab_marker(actor: Any, archive: Archive, marker_ref: object, *, field: str 
     if own is None:
         raise NotFound()
     return own
+
+
+def _lab_markers(actor: Any, archive: Archive, refs: Any) -> dict[str, Any]:
+    """What ``_lab_marker`` gives for each of ``refs``, in the same few reads for any number of them (#464).
+
+    A reference that is malformed, unknown or not readable is left out.
+    """
+    wanted: dict[str, tuple[str, UUID]] = {}
+    for ref in refs:
+        try:
+            wanted[ref] = _lab_ref(ref, "marker_refs")
+        except InvalidInput:
+            continue
+    ids = {kind: {pk for of_kind, pk in wanted.values() if of_kind == kind} for kind in ("g", "a")}
+    found: dict[tuple[str, UUID], Any] = {}
+    if ids["g"]:
+        rows = list(LabMarker.objects.filter(pk__in=ids["g"]))
+        currents = _current_markers({row.code for row in rows})
+        found.update({("g", row.pk): currents.get(row.code, row) for row in rows})
+    if ids["a"]:
+        found.update({("a", row.pk): row for row in _readable_own_markers(actor, archive).filter(pk__in=ids["a"])})
+    return {ref: found[key] for ref, key in wanted.items() if key in found}
 
 
 def _marker_ref(row: Any) -> str:
@@ -2317,10 +2345,12 @@ def _clean_panel_markers(actor: Any, archive: Archive, value: object) -> list[st
         raise InvalidInput({"marker_refs": [gettext("Escolha de 1 a 60 marcadores.")]})
     refs: list[str] = []
     for item in value:
-        try:
-            marker = _lab_marker(actor, archive, item, field="marker_refs")
-        except NotFound:
-            raise InvalidInput({"marker_refs": [gettext("Marcador desconhecido.")]}) from None
+        _lab_ref(item, "marker_refs")
+    markers = _lab_markers(actor, archive, value)
+    for item in value:
+        marker = markers.get(item)
+        if marker is None:
+            raise InvalidInput({"marker_refs": [gettext("Marcador desconhecido.")]})
         if isinstance(marker, ArchiveLabMarker) and not marker.is_active:
             raise InvalidInput({"marker_refs": [gettext("Marcador desativado.")]})
         refs.append(_marker_ref(marker))
@@ -2329,19 +2359,24 @@ def _clean_panel_markers(actor: Any, archive: Archive, value: object) -> list[st
     return refs
 
 
+def _own_panel_infos(actor: Any, archive: Archive, rows: Any) -> list[LabPanelInfo]:
+    """Own panels, each with its catalog markers in their current version; the markers are read once for all."""
+    rows = list(rows)
+    markers = _lab_markers(actor, archive, {ref for row in rows for ref in row.markers}) if rows else {}
+    return [_panel_info(row, markers) for row in rows]
+
+
 def _own_panel_info(actor: Any, archive: Archive, row: ArchiveLabPanel) -> LabPanelInfo:
-    """An own panel, with each catalog marker in its current version."""
-    refs = []
-    for ref in row.markers:
-        try:
-            refs.append(_marker_ref(_lab_marker(actor, archive, ref)))
-        except (NotFound, InvalidInput):
-            continue  # A marker no longer readable is left out of the panel.
+    return _own_panel_infos(actor, archive, [row])[0]
+
+
+def _panel_info(row: ArchiveLabPanel, markers: dict[str, Any]) -> LabPanelInfo:
     return LabPanelInfo(
         f"a:{row.pk}",
         row.code,
         row.name,
-        tuple(refs),
+        # A marker no longer readable is left out of the panel.
+        tuple(_marker_ref(markers[ref]) for ref in row.markers if ref in markers),
         "archive",
         "",
         row.archive_id,
@@ -2509,11 +2544,9 @@ def _order_panel(actor: Any, archive: Archive, code: object) -> tuple[str, str, 
     markers: list[Any] = []
     if own is not None:
         name = own.name
-        for ref in own.markers:
-            try:
-                markers.append(_usable_marker(actor, archive, ref))
-            except InvalidInput:
-                continue  # A marker gone from the archive or deactivated leaves the panel.
+        found = _lab_markers(actor, archive, own.markers)
+        # A marker gone from the archive or deactivated leaves the panel.
+        markers = [found[ref] for ref in own.markers if ref in found and getattr(found[ref], "is_active", True)]
     else:
         version = _catalog_version()
         row = LabPanel.objects.filter(catalog_version=version or "", code=code).first()
@@ -2664,10 +2697,11 @@ def _pending_markers(actor: Any, result_set: LabResultSet, results: list[LabResu
     }
     pending: list[LabMarkerInfo] = []
     items = common.authorized(LabOrderItem, user=actor, action="read").filter(order_id=result_set.order_id)
-    for item in items.order_by("position", "sysid"):
-        try:
-            marker = _lab_marker(actor, archive, item.marker_ref)
-        except (NotFound, InvalidInput):
+    refs = list(items.order_by("position", "sysid").values_list("marker_ref", flat=True))
+    markers = _lab_markers(actor, archive, refs)
+    for ref in refs:
+        marker = markers.get(ref)
+        if marker is None:
             continue  # A marker gone from the archive is no longer pending.
         if isinstance(marker, LabMarker):
             key, info = ("g", marker.code), _global_marker_info(marker)
@@ -5005,7 +5039,7 @@ class RecordsService(ServiceAPI):
         own = _visible_lab_panels(actor, archive)
         if not include_inactive:
             own = own.filter(is_active=True)
-        infos = [_own_panel_info(actor, archive, row) for row in own[:LAB_LIMIT]]
+        infos = _own_panel_infos(actor, archive, own[:LAB_LIMIT])
         if not own_only:
             infos += _global_panel_infos()
         return tuple(sorted(infos, key=lambda item: (fold(item.name), item.code, item.origin)))
@@ -6000,22 +6034,27 @@ class RecordsService(ServiceAPI):
         from django.db.models import Count
 
         chart = _chart(actor, chart_id)
-        rows = list(
-            common.authorized(LabOrder, user=actor, action="read")
-            .filter(chart=chart)
-            .exclude(status=LabOrder.Status.DISCARDED)
-            .order_by("-requested_at", "-sysid")[:200]
-        )
-        counts: dict[UUID, int] = {}
-        if rows:  # #372: without orders there is no item to count, nor an authorized queryset to build.
-            counts = dict(
-                common.authorized(LabOrderItem, user=actor, action="read")
-                .filter(order_id__in=[row.pk for row in rows])
-                .values("order_id")
-                .annotate(total=Count("sysid"))
-                .values_list("order_id", "total")
+
+        def load() -> tuple[LabOrderHeader, ...]:
+            rows = list(
+                common.authorized(LabOrder, user=actor, action="read")
+                .filter(chart=chart)
+                .exclude(status=LabOrder.Status.DISCARDED)
+                .order_by("-requested_at", "-sysid")[:200]
             )
-        return tuple(lab_order_header(row, item_count=counts.get(row.pk, 0)) for row in rows)
+            counts: dict[UUID, int] = {}
+            if rows:  # #372: without orders there is no item to count, nor an authorized queryset to build.
+                counts = dict(
+                    common.authorized(LabOrderItem, user=actor, action="read")
+                    .filter(order_id__in=[row.pk for row in rows])
+                    .values("order_id")
+                    .annotate(total=Count("sysid"))
+                    .values_list("order_id", "total")
+                )
+            return tuple(lab_order_header(row, item_count=counts.get(row.pk, 0)) for row in rows)
+
+        # The editor asks for them for its lab order and for "Para o paciente" (#464).
+        return request_memo("med_records.lab_orders", chart.pk, load)
 
     @service_method(read_only=True, since="0.4.0")
     def lab_order(self, *, actor: Any, order_id: UUID, printing: bool = False) -> LabOrderInfo:
