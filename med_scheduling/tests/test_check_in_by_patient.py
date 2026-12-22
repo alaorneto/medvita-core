@@ -81,13 +81,17 @@ def test_a_walk_in_arrival_takes_the_next_number_of_the_session(ready):
     grid(ready, walk_in(), AFTERNOON)
     first = book(ready, 9, key="first", mode="walk_in")
     second = book(ready, 9, key="second", mode="walk_in", patient_id=new_patient(ready, full_name="Segundo").sysid)
-    check_in(ready, at(ready, 8, 30), appointment_id=second.sysid)
-    check_in(ready, at(ready, 8, 31), patient_id=ready.patient.sysid)
+    with ready.as_system() as actor:
+        assert service().appointment_notice(actor=actor, appointment_id=first.sysid).arrival_number is None
+    told = (
+        check_in(ready, at(ready, 8, 30), appointment_id=second.sysid).arrival_number,
+        check_in(ready, at(ready, 8, 31), patient_id=ready.patient.sysid).arrival_number,
+    )
     numbers = (
         detail(ready, second.sysid).appointment.arrival_number,
         detail(ready, first.sysid).appointment.arrival_number,
     )
-    assert numbers == (1, 2)
+    assert numbers == told == (1, 2)  # The page of the arrival says by which number the patient is called.
 
 
 def test_what_the_patient_cannot_arrive_for(ready, subtests):

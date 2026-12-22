@@ -162,6 +162,24 @@ A contribuição do núcleo não tem ícone. As abas e os painéis da suíte na 
 - `python -m django skeleton_slots [--app <label>] [--json]` lista cada encaixe com dono, tipo, sujeito e limite e as contribuições em ordem de desenho, com as inertes marcadas. Não roda `context` nem `visible`.
 - Prove cada contribuição com o kit do núcleo, `skeleton.testing.slots.assert_slot_contract` ([testar contribuições em encaixes](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/testing.md#testar-contribuições-em-encaixes)): checks, quem vê, default deny, apps desativadas, isolamento A/B, `context` que falha e links só com `sysid`. Ele pede uma pessoa que veja a contribuição nas organizações A e B, como a `shared_person` do `clinic` (`tests/support.py`). Como as abas e as ações são montadas pela suíte, prove-as também na página que as desenha, como `test_the_tab_keeps_the_slot_contract_on_the_patient_page` e `test_the_action_keeps_the_slot_contract_on_the_appointment_page` em `tests/apps/med_example/tests/test_extension_points.py`.
 
+## Pé das páginas do paciente
+
+Toda página que o paciente abre, no portal ou por um link público, termina com "Falar com a clínica" (#462): nome, telefone com "Ligar", endereço e "Como chegar". O bloco é um só para todas as apps; não o copie. A view lê o contato pelo serviço e a página inclui o template:
+
+```python
+# Portal: actor é a pessoa externa. Link público: actor=None, no system_context que o núcleo abriu.
+context["clinics"] = SchedulingService().clinic_contacts(actor=actor)
+```
+
+```django
+{% include "med_scheduling/_clinic_contact.html" with clinics=clinics %}
+```
+
+- **Um ou vários consultórios:** sem `practice_id`, vêm todos os da organização e o bloco lista cada um. Passe `practice_id` quando a página é de uma agenda conhecida.
+- **Sem telefone e sem endereço, nada é desenhado**, nem o título: a página inclui o bloco sem condição.
+- O bloco usa só classes do núcleo, sem folha de estilo da app, e funciona fora do shell da organização. A app declara a dependência de `io.medvita.scheduling` (`>=0.32.0`).
+- O telefone de WhatsApp da clínica não aparece: o sistema não guarda esse número.
+
 ## Registries de regra
 
 Funções exportadas pelo `service_api` da app dona, chamadas no `ready()` do add-on, que por isso declara a dona em `dependencies`. Todas recusam (`ValueError`) código duplicado com outro conteúdo ou fora do formato `<app_label>.<nome>` da app que chama, e só valem com a app que registra ativa na organização.
