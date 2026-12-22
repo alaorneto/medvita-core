@@ -489,7 +489,7 @@ As páginas de configuração das apps aparecem na seção **Clínica** da área
 | `med_patients.records` | Prontuário | Prontuário 10 · Pré-consulta 20 · Assinatura digital 30 |
 | `med_patients.finance` | Financeiro e notas | Caixas e preços 10 · Pagamento online 20 · Notas fiscais 30 · Recibos de saúde 40 |
 | `med_patients.messages` | Mensagens e portal | Lembretes 10 · Pesquisa 20 · Modelos de mensagem 30 · WhatsApp 40 · Portal 50 · Termos 60 · Teleconsulta 70 |
-| `med_patients.nutrition` | Nutrição | Nutrição 10 · Lista de substituição 20 · Validação 30 · Alimentos 40 · Quem usa 50 |
+| `med_patients.nutrition` | Nutrição | Nutrição 10 · Lista do nutricionista 20 · Validação 30 · Alimentos 40 · Quem usa 50 |
 | `med_patients.assets` | Equipamentos e estoque | Equipamentos 10 · Estoque 20 |
 
 - As telas de uma área são as abas dela. `med_patients/templates/med_patients/_settings_tabs.html` desenha a linha de abas: inclua-o no `settings_page.html` do add-on com `own_tabs` (o template com os links da própria app, sem `<nav>`) e `own_label`. Quem administra vê as telas da área com as abas da app no lugar da tela atual; quem só configura o que é dele vê as abas da app.
