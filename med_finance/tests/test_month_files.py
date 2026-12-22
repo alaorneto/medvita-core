@@ -123,12 +123,17 @@ def test_other_apps_add_checks_and_files_and_a_failure_stops_the_download(month)
     with mock.patch.object(extension, "check_code"):
         register_month_checks(
             "med_records.month",
-            lambda *, actor, start, end: [MonthCheck("2 notas por enviar", "/o/x/", action="Enviar")],
+            lambda *, actor, start, end: [
+                MonthCheck("2 notas por enviar", "/o/x/", action="Enviar"),
+                MonthCheck("Outro site", "https://example.test/x/"),
+                MonthCheck("Outro host", "//example.test/x/"),
+            ],
         )
         register_month_files("med_records.month", lambda *, actor, start, end: answers["files"])
     finance = client_for(clinic.a.finance)
     html = text(finance.get(url(clinic, "accounting_income_statement"), period(clinic)))
     assert "2 notas por enviar" in html and "Notas fiscais" in html
+    assert "Outro site" not in html and "Outro host" not in html  # Only paths of this site are linked.
     archive = finance.get(url(clinic, "accounting_files"), period(clinic))
     with zipfile.ZipFile(io.BytesIO(archive.content)) as files:
         assert files.read("notas-fiscais.xml") == b"<notas/>"
