@@ -11,7 +11,7 @@ Frente de caixa do consultório: tabela de preços, caixa com abertura e fechame
 ## Tabelas
 
 - Contêineres `PriceList` (tabela de preços), `CashDesk` (um caixa) e `PayableWallet` (as contas a pagar; só o Financeiro por padrão, ADR-006).
-- Derivadas: `PriceItem` (da tabela); `CashSession`, `Charge` (do caixa); `CashMovement` (da sessão); `ChargeItem`, `Payment`, `Receipt` (da conta); `ReceiptVoid` (do recibo); `Supplier`, `Bill`, `BillRecurrence` (da carteira); `BillPayment` (da conta a pagar).
+- Derivadas: `PriceItem` (da tabela); `CashSession`, `Charge` (do caixa); `CashMovement` (da sessão); `ChargeItem`, `Payment`, `ChargeWriteOff`, `Receipt` (da conta); `ReceiptVoid` (do recibo); `Supplier`, `Bill`, `BillRecurrence` (da carteira); `BillPayment` (da conta a pagar).
 - Selada: `Receipt`.
 - Pagador, documento e nomes fotografados no recibo são `personal_fields`; do fornecedor, nome, documento, chave Pix, telefone e e-mail.
 - A lógica das contas a pagar fica em `payables.py` (`PayablesService`, mesclado no `FinanceService`); as páginas em `views_payables.py`. A consulta contábil somente leitura fica em `accounting.py` (`AccountingService`, mesclado no `FinanceService`); as páginas em `views_accounting.py` (#246).
@@ -19,7 +19,7 @@ Frente de caixa do consultório: tabela de preços, caixa com abertura e fechame
 ## Serviços e pontos de extensão
 
 - Oferece `FinanceService`, os registries `register_charge_origin` e `register_bill_origin` e os encaixes da conta e do recibo (`slots.py`, #177); `register_charge_panel` e `register_receipt_panel` são envelopes depreciados dos encaixes até a 0.5.0 (#178).
-- Publica `charge_confirmed`, `charge_paid`, `charge_cancelled`, `payment_registered`, `payment_reversed`, `receipt_issued`, `receipt_voided`, `bill_created`, `bill_paid`, `bill_cancelled`, `bill_payment_registered` e `bill_payment_reversed`.
+- Publica `charge_confirmed`, `charge_paid`, `charge_cancelled`, `charge_written_off`, `charge_write_off_reversed`, `payment_registered`, `payment_reversed`, `receipt_issued`, `receipt_voided`, `bill_created`, `bill_paid`, `bill_cancelled`, `bill_payment_registered` e `bill_payment_reversed`.
 - Consome `PatientService`, `SchedulingService` e o `LedgerService` do núcleo. Não consome os eventos da agenda: um consumidor roda em contexto de sistema, onde o núcleo não numera nem lê o título (alaorneto/skeleton#577); a conta da consulta nasce por "Receber" (`charge_for_appointment`).
 - `ledger_bridge.py` é o único módulo que chama o livro. O livro autoriza título, baixa e lançamento de regra pelo registro de origem desta app; o caixa guarda as contas do livro de cada forma de pagamento (`payment_accounts`), resolvidas no `setup`.
 - Contribui em `integration.py`: origem de conta `med_scheduling`, ação "Receber", aba "Financeiro" (só para quem lê um caixa), linha do tempo, relatório do titular e a guarda de retenção de 5 anos.

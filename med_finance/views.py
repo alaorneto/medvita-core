@@ -91,6 +91,11 @@ def conflict_text(error: Conflict) -> str:
         "no_open_session": gettext("Abra o caixa antes de receber."),
         "not_open": gettext("Só uma conta em aberto recebe pagamento."),
         "has_payments": gettext("Estorne os pagamentos antes de cancelar a conta."),
+        "has_write_offs": gettext("Estorne as baixas antes de cancelar a conta."),
+        "write_offs_not_enabled": gettext(
+            "O caixa ainda não tem a conta de baixas no livro. Peça a quem administra a clínica para ativá-la em "
+            "Configurações › Financeiro › Caixas."
+        ),
         "receipt_not_voided": gettext("Anule o recibo antes de estornar o pagamento."),
         "ledger_rejected": gettext("O livro contábil recusou o lançamento (período travado ou conta não vinculada)."),
         "already_set_up": gettext("O financeiro já foi configurado nesta organização."),
@@ -877,6 +882,7 @@ def charge_view(
         detail = _service().charge(actor=request.user, charge_id=charge_id)
         payments = _service().payments(actor=request.user, charge_id=charge_id)
         receipts = _service().receipts(actor=request.user, charge_id=charge_id).items
+        write_offs = _service().write_offs(actor=request.user, charge_id=charge_id)
     except (NotFound, Forbidden):
         raise Http404 from None
     charge = detail.charge
@@ -905,6 +911,7 @@ def charge_view(
                 initial={"payer_name": charge.payer_name, "payer_document": charge.payer_document}
             ),
             payments=[{"payment": item, "receipt": receipt_of.get(item.sysid)} for item in payments],
+            write_offs=write_offs,
             payment_form=payment_form
             or finance_forms.PaymentForm(initial={"amount": f"{charge.balance // 100},{charge.balance % 100:02d}"}),
             reason_form=finance_forms.ReasonForm(),
@@ -913,8 +920,15 @@ def charge_view(
             desk_closed=receiving and session is None,
             can_open_desk=desk is not None and desk.writable,
             open_form=open_form or finance_forms.OpenSessionForm(),
-            # Who cancelled the charge (#214), beside when and why.
-            people=_people(request, (charge.cancelled_by_id,)) if charge.status == "cancelled" else {},
+            # Who cancelled the charge (#214) or wrote its balance off (#468), beside when and why.
+            people=_people(
+                request,
+                (
+                    charge.cancelled_by_id,
+                    *(item.written_off_by_id for item in write_offs),
+                    *(item.reversed_by_id for item in write_offs),
+                ),
+            ),
         ),
         status=status,
     )
@@ -929,7 +943,7 @@ def _describe_charge_action(request: HttpRequest, organization_id: UUID, charge_
         charge = _service().charge(actor=request.user, charge_id=charge_id).charge
     except (NotFound, Forbidden):
         raise Http404 from None
-    if charge.status in ("cancelled", "paid") or charge.balance != charge.total:
+    if charge.status in ("cancelled", "paid", "written_off") or charge.balance != charge.total:
         raise Http404
     patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
     return Confirmation(
@@ -1098,6 +1112,111 @@ def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUI
             void_receipt=True,
         ),
         gettext("Pagamento estornado."),
+    )
+    return redirect("med_finance:charge", organization_id, charge_id)
+
+
+@clinic_page()
+def charge_write_off(request: HttpRequest, organization_id: UUID, charge_id: UUID) -> HttpResponse:
+    """ "Baixar o saldo" on its own page (#468): how much will not be received and why; saved, back to the charge."""
+    from .templatetags.med_finance_format import brl
+
+    try:
+        detail = _service().charge(actor=request.user, charge_id=charge_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    charge = detail.charge
+    if not detail.writable:
+        raise Http404
+    if charge.status not in ("open", "partially_paid"):
+        messages.info(request, gettext("Esta conta não tem saldo a baixar."))
+        return redirect("med_finance:charge", organization_id, charge_id)
+    form = finance_forms.WriteOffForm(
+        request.POST if request.method == "POST" else None,
+        initial={"amount": f"{charge.balance // 100},{charge.balance % 100:02d}"},
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid() and _form_run(
+            form,
+            lambda: _service().write_off_charge(
+                actor=request.user,
+                charge_id=charge_id,
+                amount=form.cleaned_data["amount"],
+                reason=form.cleaned_data["reason"],
+                expected_revision=_revision(request),
+                idempotency_key=_key(request),
+            ),
+        ):
+            messages.success(
+                request, gettext("Baixa de %(amount)s registrada.") % {"amount": brl(form.cleaned_data["amount"])}
+            )
+            return redirect("med_finance:charge", organization_id, charge_id)
+    return render(
+        request,
+        "med_finance/charge_write_off.html",
+        _context(
+            organization_id,
+            charge=charge,
+            patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
+            form=form,
+            # A refused page keeps the revision it was opened with: changed since, it is refused again.
+            revision=_revision(request) if request.method == "POST" else charge.revision,
+            idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
+def _describe_write_off_reverse(request: HttpRequest, organization_id: UUID, write_off_id: UUID) -> Confirmation:
+    from django.urls import reverse
+
+    from .templatetags.med_finance_format import brl
+
+    charge_id = _uuid(request.GET.get("charge") or request.POST.get("charge", ""))
+    try:
+        charge = _service().charge(actor=request.user, charge_id=charge_id).charge
+        write_offs = _service().write_offs(actor=request.user, charge_id=charge_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    row = next((item for item in write_offs if item.sysid == write_off_id), None)
+    if row is None or row.status != "registered":
+        raise Http404
+    patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
+    return Confirmation(
+        title=gettext("Estornar a baixa"),
+        eyebrow=gettext("Conta a receber %(code)s") % {"code": charge.code},
+        subject=f"{patient.display_name} · {brl(row.amount)}" if patient else brl(row.amount),
+        message=gettext("O valor volta a ficar em aberto na conta. A baixa continua guardada, marcada como estornada."),
+        submit_label=gettext("Estornar a baixa"),
+        cancel_url=reverse("med_finance:charge", args=(organization_id, charge_id)),
+        hidden={"revision": row.revision, "charge": charge_id},
+        reason_label=gettext("Motivo do estorno"),
+        reason_required=True,
+        template=CONFIRM_TEMPLATE,
+    )
+
+
+@clinic_page()
+@confirmation_step(_describe_write_off_reverse)
+@require_POST
+def write_off_reverse(request: HttpRequest, organization_id: UUID, write_off_id: UUID) -> HttpResponse:
+    """Reverse a write-off from its line on the charge (#468)."""
+    form = finance_forms.ReasonForm(request.POST, limit=200)
+    charge_id = _uuid(request.POST.get("charge", ""))
+    if not form.is_valid():
+        confirmation = _describe_write_off_reverse(request, organization_id, write_off_id)
+        return confirmation_page(request, confirmation, error=form.error(), status=400)
+    _run(
+        request,
+        lambda: _service().reverse_write_off(
+            actor=request.user,
+            write_off_id=write_off_id,
+            reason=form.cleaned_data["reason"],
+            expected_revision=_revision(request),
+        ),
+        gettext("Baixa estornada."),
     )
     return redirect("med_finance:charge", organization_id, charge_id)
 
@@ -1827,6 +1946,20 @@ def settings_desks(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return _settings_page(
         request, organization_id, "med_finance/settings_desks.html", "desks", desks=desk_rows, price_lists=list_rows
     )
+
+
+@require_POST
+@clinic_page()
+def settings_desk_write_offs(request: HttpRequest, organization_id: UUID, desk_id: UUID) -> HttpResponse:
+    """Give a desk set up before 0.31.0 the book account of the write-offs (#468); back to Caixas."""
+    if desk_id not in {desk.sysid for desk in _managed_desks(request)}:
+        raise Http404
+    _run(
+        request,
+        lambda: _service().enable_write_offs(actor=request.user, desk_id=desk_id),
+        gettext("O caixa já pode baixar o saldo de contas."),
+    )
+    return redirect("med_finance:settings_desks", organization_id)
 
 
 @never_cache

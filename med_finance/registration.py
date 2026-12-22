@@ -81,6 +81,7 @@ ACCOUNT_KEYS = (
     ("cards", "Cartões a receber", "asset"),
     ("bank", "Banco", "asset"),
     ("owner_transfers", "Aportes e retiradas do titular", "equity"),
+    ("write_offs", "Valores não recebidos (baixas)", "revenue"),
     ("company_card", "Cartão de crédito da clínica", "liability"),
     # Online payments (#413): the balance at the provider and its fees.
     ("online", "Contas de pagamento online", "asset"),
@@ -198,7 +199,7 @@ def register_cash_tables() -> None:
 
 
 CHARGE_SEQUENCE = "med_finance.charge"
-CHARGE_EVENTS = ("confirmed", "paid", "cancelled")
+CHARGE_EVENTS = ("confirmed", "paid", "cancelled", "written_off", "write_off_reversed")
 
 
 def register_charges() -> None:
@@ -206,7 +207,7 @@ def register_charges() -> None:
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.registry import TableSpec, register
 
-    from .models import Charge, ChargeItem
+    from .models import Charge, ChargeItem, ChargeWriteOff
 
     register(
         TableSpec(
@@ -223,6 +224,7 @@ def register_charges() -> None:
                 "status",
                 "total",
                 "paid_total",
+                "written_off_total",
                 "due_date",
                 "origin_app",
                 "origin_key",
@@ -256,6 +258,30 @@ def register_charges() -> None:
                 "unit_amount",
                 "discount_amount",
                 "total",
+            ),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="charge",
+        )
+    )
+    register(
+        TableSpec(
+            model=ChargeWriteOff,
+            description=_("Baixas do saldo de uma conta que não será recebido, com o motivo."),
+            label=_("Baixas de saldo"),
+            scope="organization",
+            read_fields=(
+                "charge",
+                "amount",
+                "reason",
+                "written_off_at",
+                "written_off_by",
+                "status",
+                "reversed_at",
+                "reversed_by",
+                "reverse_reason",
+                "ledger_settlement",
             ),
             write_fields=(),
             sensitive_fields=(),
