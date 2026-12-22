@@ -2,8 +2,8 @@
 
 Each app declares in ``runtime.administration`` one ``custom`` screen whose route is the hub of its
 configuration (``<app>:settings``, under ``<app>/settings/``), plus the clinic setup assistant of the
-patients app: the core shows them in Configurações, in the group of the suite, to whom holds ``apps.manage`` and guards
-the hub with that capability. The tabs below the hub keep their own authorization, so who configures
+patients app: the core shows them in Configurações, in the section "Clínica" that the patients app declares (#460),
+one card for each area, to whom holds ``apps.manage``, and guards the hub with that capability. The tabs below the hub keep their own authorization, so who configures
 without ``apps.manage`` (the reception the agenda, the finance the prices) reaches them by the
 explicit link of the routine.
 """
@@ -17,16 +17,23 @@ from skeleton.system.app_registry import get_app
 
 from .journey import set_up
 
-# (app, screen, label, the page the entry is), in the order the core lists them: the apps in the order of
-# the suite's members (suite.json: the schedule first, #312), then each app's screens by ``order``, so the clinic
-# setup assistant of the patients app comes after Agenda médica. Since core v0.19.0 (#247), the core libraries
-# (skeleton_calendar and skeleton_ledger) also appear in Configurações → Apps while a suite app depends on them.
+# (app, screen, label, the page the entry is), by area of the section "Clínica" and then by ``order`` (#460).
+# Since core v0.19.0 (#247), the core libraries (skeleton_calendar and skeleton_ledger) also appear in
+# Configurações → Apps while a suite app depends on them.
 SCREENS = (
-    ("med_scheduling", "settings", "Agenda médica", "med_scheduling:settings"),
-    ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
     ("med_patients", "settings", "Pacientes", "med_patients:settings"),
+    ("med_patients", "clinic_setup", "Configuração da clínica", "med_patients:clinic_setup"),
+    ("med_scheduling", "settings", "Agenda", "med_scheduling:settings"),
     ("med_records", "settings", "Prontuário", "med_records:settings"),
-    ("med_finance", "settings", "Financeiro", "med_finance:settings"),
+    ("med_finance", "settings", "Caixas e preços", "med_finance:settings"),
+)
+# The areas of the section with a screen of the core apps, and the app screen each opens on. The others
+# (Mensagens e portal, Nutrição, Equipamentos e estoque) show once an add-on puts a screen there.
+AREAS = (
+    ("Dados da clínica", "med_patients:settings"),
+    ("Agenda", "med_scheduling:settings"),
+    ("Prontuário", "med_records:settings"),
+    ("Financeiro e notas", "med_finance:settings"),
 )
 LIBRARY_SCREENS = (
     ("skeleton_calendar", "settings", "Calendário"),
@@ -55,14 +62,10 @@ def entry_url(app, screen_id, organization_id):
     return tenant_screen_url(manifest, screen, organization_id)
 
 
-# The apps of an installed suite have their own group, named after the suite (skeleton#1141), which the
-# tests see since core v0.22.0 (skeleton#1192); the "Apps" group keeps the rest, here the core libraries.
-SUITE_GROUP = "suite-io-medvita-core"
-
-
-def apps_group(response, group_id="apps"):
+def section_of(response, label):
+    """The cards of the hub under this heading: "Clínica" of the suite, "Apps" with the core libraries."""
     assert response.status_code == 200
-    return next((group for group in response.context["groups"] if group["id"] == group_id), None)
+    return next((section["cards"] for section in response.context["sections"] if str(section["label"]) == label), None)
 
 
 def hub(user, organization_id):
@@ -73,7 +76,7 @@ def test_each_app_declares_one_configuration_screen(skeleton_db):
     for app in ("med_patients", "med_scheduling", "med_records", "med_finance"):
         declared = [
             (screen.id, screen.label, screen.scope, screen.kind, screen.organization_admin_only, screen.url_name)
-            for screen in get_app(app).administration.screens
+            for screen in sorted(get_app(app).administration.screens, key=lambda item: item.order)
         ]
         expected = [
             (screen, label, "organization", "custom", True, page)
@@ -86,24 +89,24 @@ def test_each_app_declares_one_configuration_screen(skeleton_db):
 def test_the_administrator_sees_the_cards_and_each_opens_in_the_settings_area(clinic):
     set_up(clinic, clinic.a)
     page_of_hub = hub(clinic.a.admin, clinic.org_a.pk)
-    suite, libraries = apps_group(page_of_hub, SUITE_GROUP), apps_group(page_of_hub)
-    assert suite is not None and libraries is not None
-    assert suite["label"] == "Medvita Core"
-    expected = [
-        (label, get_app(app).label, entry_url(app, screen, clinic.org_a.pk)) for app, screen, label, _ in SCREENS
+    section, libraries = section_of(page_of_hub, "Clínica"), section_of(page_of_hub, "Apps")
+    assert section is not None and libraries is not None
+    assert [(str(item["label"]), item["url"]) for item in section] == [
+        (label, reverse(page, args=(clinic.org_a.pk,))) for label, page in AREAS
     ]
-    assert [(item["label"], item["description"], item["url"]) for item in suite["items"]] == expected
+    assert all(item["text"] for item in section)
     expected = [
         (label, get_app(app).label, entry_url(app, screen, clinic.org_a.pk)) for app, screen, label in LIBRARY_SCREENS
     ]
-    assert [(item["label"], item["description"], item["url"]) for item in libraries["items"]] == expected
+    assert [(item["label"], item["text"], item["url"]) for item in libraries] == expected
     html = page_of_hub.content.decode()
     admin = client_for(clinic.a.admin)
     for app, screen, _label, page in SCREENS:
         url = entry_url(app, screen, clinic.org_a.pk)
         # The entry is the app's own page: nothing in between that leaves the settings area.
         assert url == reverse(page, args=(clinic.org_a.pk,)), page
-        assert f'<a class="link-card" href="{url}">' in html, screen
+        if screen == "settings":
+            assert f'<a class="link-card" href="{url}">' in html, screen
         response = admin.get(url, follow=True)
         assert response.status_code == 200, page
         if page in FIRST_TABS:
@@ -120,10 +123,10 @@ def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clini
     with clinic.app_disabled("med_finance"):
         # The four apps go off together (skeleton#1150), and the libraries with the apps that use them.
         page_of_hub = hub(clinic.a.admin, clinic.org_a.pk)
-        assert apps_group(page_of_hub, SUITE_GROUP) is None and apps_group(page_of_hub) is None
+        assert section_of(page_of_hub, "Clínica") is None and section_of(page_of_hub, "Apps") is None
         assert client_for(clinic.a.finance).get(prices).status_code == 403
-    labels = [item["label"] for item in apps_group(hub(clinic.a.admin, clinic.org_a.pk), SUITE_GROUP)["items"]]
-    assert labels == [label for _app, _screen, label, _page in SCREENS]
+    labels = [str(item["label"]) for item in section_of(hub(clinic.a.admin, clinic.org_a.pk), "Clínica")]
+    assert labels == [label for label, _page in AREAS]
 
 
 @pytest.mark.parametrize("role", ["reception", "doctor", "finance"])

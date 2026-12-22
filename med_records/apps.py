@@ -32,9 +32,10 @@ class MedRecordsConfig(AppConfig):
         registration.register_access_log()
         registration.register_token_scopes()
         registration.register_slots()
-        from . import integration
+        from . import home, integration
 
         integration.register()
+        home.register()
         from . import search
 
         search.register()

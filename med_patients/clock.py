@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from functools import wraps
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -27,6 +27,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.utils import timezone
+from django.utils.dateformat import format as date_format
+from django.utils.text import capfirst
+from django.utils.translation import gettext
 
 from skeleton.service_api import ServiceError, request_memo
 from skeleton.web.views import tenant_page
@@ -112,6 +115,12 @@ def clinic_today(*, actor: Any) -> date:
     return timezone.now().astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).date()
 
 
+def clinic_local(moment: datetime, *, actor: Any) -> datetime:
+    """``moment`` on the clinic's clock, for a text written outside a ``clinic_page``: a box of the
+    home, whose request is the core's, runs in the person's zone (#460)."""
+    return moment.astimezone(ZoneInfo(clinic_timezone(actor=actor).name))
+
+
 def on_clinic_clock(view: Callable[..., Any]) -> Callable[..., Any]:
     """Run ``view`` with the clinic's zone active, rendering a lazy response inside it too."""
 
@@ -138,3 +147,27 @@ def clinic_page(*, admin: bool = False, capability: Any = None) -> Callable[[Cal
         return tenant_page(admin=admin, capability=capability)(on_clinic_clock(view))
 
     return decorator
+
+
+def clinic_greeting(*, actor: Any) -> str:
+    """ "Bom dia", "Boa tarde" or "Boa noite" on the clinic's clock, for the heading of the home (#460)."""
+    hour = timezone.now().astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).hour
+    if 5 <= hour < 12:
+        return gettext("Bom dia")
+    return gettext("Boa tarde") if 12 <= hour < 18 else gettext("Boa noite")
+
+
+def day_text(day: date) -> str:
+    """A day as the home writes it (#460): "Segunda, 21/12"."""
+    weekday = date_format(day, "l").split("-")[0]
+    return f"{capfirst(weekday)}, {day:%d/%m}"
+
+
+def person_greeting(*, actor: Any) -> str:
+    """ "Bom dia, Ana": the greeting of the clinic's hour with the person's first name (#460)."""
+    from skeleton.service_api.identity import IdentityService
+
+    me = IdentityService().me(actor=actor)
+    names = (me.first_name or me.profile_display_name or "").split()
+    hello = clinic_greeting(actor=actor)
+    return f"{hello}, {names[0]}" if names else hello

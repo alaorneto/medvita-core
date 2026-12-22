@@ -964,6 +964,22 @@ Uma app que avisa o paciente (lembrete, campanha, pesquisa) roda num job ou num 
 
 Os métodos "pelo paciente" e as listas recusam uma pessoa (`Forbidden`), até o administrador: são de tarefas do sistema. `contact_for` e `notice_candidates` aceitam também um ator, com a leitura do cadastro.
 
+## Encaixes do Início (#460)
+
+`home.py` declara três encaixes, todos com o sujeito `organization_id` e audiência `member`, que juntam no Início as linhas e os números de qualquer app, sem que ela importe esta:
+
+| Encaixe | Tipo | Limite | Onde aparece |
+|---|---|---|---|
+| `med_patients.home_pending` | `panel` | 20 | "Precisa de você": o que o trabalho do dia pede à pessoa |
+| `med_patients.home_to_finish` | `panel` | 12 | "Para resolver": o que a pessoa começou e não terminou |
+| `med_patients.home_month` | `highlight` | 8 | "Mês até hoje": rótulo, valor e detalhe, sem paciente |
+
+- **Linhas:** o `context` de um painel devolve `{"rows": [...]}` com as linhas do `action-list.html` do núcleo (`title`, `detail`, `icon`, `tone`, `badge` e **uma** `action`), ou `None`. O `template` da contribuição é o próprio `skeleton/web/components/action-list.html`; a lista desenhada é uma só, na ordem das contribuições. Um dado fora dessa forma sai da lista e vai para o log (`med_patients.home_rows_invalid`), sem o conteúdo.
+- **Quem vê o quadro:** quem passa no `visible(*, actor, organization_id)` e na porta de alguma contribuição. O `visible` roda com a página; o `context`, na requisição adiada do quadro.
+- Ordens publicadas, regras e exemplo: [menu e início](../../docs/extension-points.md#menu-e-início).
+
+`person_greeting(actor=...)` ("Bom dia, Ana"), `clinic_greeting(actor=...)` ("Bom dia") e `day_text(dia)` ("Segunda, 21/12") dão às apps da suíte o texto da saudação no relógio da clínica; `clinic_local(instante, actor=...)` põe um instante nesse relógio fora de uma `clinic_page`, como num quadro do Início, cuja requisição é do núcleo.
+
 ## Encaixes da página do paciente
 
 A página do paciente declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
@@ -1015,3 +1031,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
+| 0.31.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
