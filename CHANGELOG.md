@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.31.0](https://github.com/alaorneto/medvita-core/compare/v0.30.0...v0.31.0) — 2026-12-22
+
+### Melhorias
+
+- Baixar o saldo de uma conta que não será recebido, com motivo ([#468](https://github.com/alaorneto/medvita-core/issues/468)) — PR [#472](https://github.com/alaorneto/medvita-core/pull/472)
+
 ## [0.30.0](https://github.com/alaorneto/medvita-core/compare/v0.29.0...v0.30.0) — 2026-12-22
 
 ### ⚠ Mudanças incompatíveis

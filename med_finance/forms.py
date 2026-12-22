@@ -537,6 +537,19 @@ class ReasonForm(forms.Form):
         return " ".join(self.errors.get("reason", ()))
 
 
+class WriteOffForm(forms.Form):
+    """What will not be received of a charge and why (#468); it comes with the whole balance."""
+
+    amount = MoneyField(label=_("Valor a baixar"), min_amount=1)
+    reason = forms.CharField(
+        label=_("Motivo"),
+        max_length=200,
+        help_text=_("Não escreva dados de saúde."),
+        error_messages={"required": _("Informe o motivo."), "max_length": _("Use até 200 caracteres.")},
+    )
+    sections = ((None, (("amount", 4), ("reason", 8))),)
+
+
 class PriceForm(forms.Form):
     code = forms.CharField(
         label=_("Código"),

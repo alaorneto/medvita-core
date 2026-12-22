@@ -23,6 +23,8 @@ EXTRA_ACCOUNTS = (
     # Online payments (#413): the clinic's balance at the payment provider.
     ("1.6", "Contas de pagamento online", "asset", "1"),
     ("3.2", "Aportes e retiradas do titular", "equity", "3"),
+    # Write-offs (#468): a deduction of the revenue, so the income statement ends in what was received.
+    ("4.9", "Valores não recebidos (baixas)", "revenue", "4"),
     # Accounts payable (#230): the clinic's credit card and the expense categories of the bills.
     ("2.2", "Cartão de crédito da clínica", "liability", "2"),
     ("5.5", "Aluguel e condomínio", "expense", "5"),
@@ -43,6 +45,7 @@ BINDINGS = {
     "med_finance.online": "1.6",
     "med_finance.payment_fees": "5.4",
     "med_finance.owner_transfers": "3.2",
+    "med_finance.write_offs": "4.9",
     "med_finance.company_card": "2.2",
     "med_finance.expense_rent": "5.5",
     "med_finance.expense_payroll": "5.6",
@@ -52,6 +55,8 @@ BINDINGS = {
     "med_finance.expense_taxes": "5.10",
     "med_finance.expense_other": "5.11",
 }
+# The book accounts a desk keeps: where each method is received and where a balance is written off (#468).
+DESK_ACCOUNTS = ("cash", "pix", "cards", "bank", "online", "write_offs")
 # Payment method of a bill payment -> (book account: "wallet:<key>" or "desk:cash", ledger settlement method).
 BILL_METHODS = {
     "pix": ("wallet:bank", "pix"),
@@ -97,7 +102,7 @@ def setup_book(actor: Any) -> tuple[UUID, dict[str, str]]:
         if bound.get(key) is None:
             ledger.bind_key(actor=actor, key=key, account_id=accounts[code].sysid, book_id=book.sysid)
             bound[key] = accounts[code].sysid
-    desk_accounts = {name: str(bound[f"med_finance.{name}"]) for name in ("cash", "pix", "cards", "bank", "online")}
+    desk_accounts = {name: str(bound[f"med_finance.{name}"]) for name in DESK_ACCOUNTS}
     return book.sysid, desk_accounts
 
 
@@ -227,6 +232,20 @@ def settle(
         idempotency_key=idempotency_key,
     )
     return settlement.sysid
+
+
+def write_off(actor: Any, *, title_id: UUID, desk: Any, amount: int, on: date, idempotency_key: str) -> UUID:
+    """Settle part of the title without money (#468): against the deduction account, never a cash account."""
+    return settle(
+        actor,
+        title_id=title_id,
+        desk=desk,
+        method="other",
+        amount=amount,
+        on=on,
+        idempotency_key=idempotency_key,
+        account_key="write_offs",
+    )
 
 
 def reverse_settlement(actor: Any, *, title_id: UUID, settlement_id: UUID, on: date, reason: str) -> None:

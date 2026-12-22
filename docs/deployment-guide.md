@@ -294,6 +294,6 @@ O núcleo `0.41` deixa uma app aceitar um corpo maior no webhook que recebe docu
 
 ## 31. Ao atualizar para o núcleo `v0.42.0`
 
-A suíte 0.30.x exige Skeleton abaixo de 0.42.0. A nova faixa é `>=0.42.0,<0.43.0` (#459). Em `/platform/updates/`, selecione a versão 0.42.0 e atualize o núcleo e a suíte no mesmo plano.
+As suítes 0.30.x e 0.31.x exigem Skeleton abaixo de 0.42.0. A nova faixa é `>=0.42.0,<0.43.0` (#459). Em `/platform/updates/`, selecione a versão 0.42.0 e atualize o núcleo e a suíte no mesmo plano.
 
 O núcleo `0.42` deixa cada app dizer o que entra no menu, no Início e na Configuração de cada pessoa. A suíte usa isso para mostrar a cada perfil só o que é dele. O menu passa a ser por assunto e na ordem do trabalho de cada pessoa, o **Início** abre com o que ela tem a fazer agora ([#460](https://github.com/alaorneto/medvita-core/issues/460), [início por perfil](interface.md#início-por-perfil)) e as telas de configuração passam do grupo **Medvita Core** para a seção **Clínica**. Quem decide é o acesso que a pessoa já tem: nenhum grupo nem concessão muda, e não há o que reconfigurar. O núcleo tem migrations próprias, aplicadas na atualização, e os endereços de tela que mudaram de lugar continuam respondendo.

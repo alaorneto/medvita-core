@@ -125,7 +125,7 @@ Cancel a bill with no active payment (reverse them first); its title is cancelle
 Cancel a charge without registered payments (reverse them first); its title is cancelled.
 
 - **Autorização:** alteração no caixa.
-- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"), Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"), Conflict("has_write_offs"), Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
 - **Efeitos:** grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica ``charge_cancelled``.
 
 #### `cancel_charge_by_origin(*, actor, origin_app, origin_key, reason) -> ChargeInfo`
@@ -133,7 +133,7 @@ Cancel a charge without registered payments (reverse them first); its title is c
 Cancel, for the job or consumer of an app, the charge it created by its origin (#426).
 
 - **Autorização:** só em ``system_context`` (``actor=None``), pela app da origem.
-- **Erros:** Forbidden com um ator; NotFound para conta inexistente daquela origem; InvalidInput sem motivo ou para origem não registrada; Conflict("has_payments"), Conflict("paid") ou Conflict("ledger_rejected").
+- **Erros:** Forbidden com um ator; NotFound para conta inexistente daquela origem; InvalidInput sem motivo ou para origem não registrada; Conflict("has_payments"), Conflict("has_write_offs"), Conflict("paid") ou Conflict("ledger_rejected").
 - **Efeitos:** grava a situação, o motivo e quando, sem pessoa, cancela o título no livro e publica ``charge_cancelled``.
 
 #### `change_price(*, actor, item_id, amount, valid_from, idempotency_key) -> PriceItemInfo`
@@ -311,6 +311,14 @@ Give a desk its online account (#413), for the desks set up before it; idempoten
 - **Autorização:** alteração do caixa e gestão do livro.
 - **Erros:** NotFound; Forbidden; Conflict("ledger_rejected").
 - **Efeitos:** cria a conta e as chaves que faltam no livro e grava a conta online no caixa.
+
+#### `enable_write_offs(*, actor, desk_id) -> DeskInfo`
+
+Give a desk the book account of the write-offs (#468), for the desks set up before it; idempotent.
+
+- **Autorização:** alteração do caixa e gestão do livro.
+- **Erros:** NotFound; Forbidden; Conflict("ledger_rejected").
+- **Efeitos:** cria a conta e a chave que faltam no livro e grava a conta de baixas no caixa.
 
 #### `end_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
 
@@ -728,6 +736,14 @@ Reverse a payment: the settlement is reversed in the ledger and the charge is op
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("receipt_not_voided") com recibo vivo e sem ``void_receipt``, Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected"). Recusado, nada muda.
 - **Efeitos:** grava o estorno (e, com ``void_receipt``, a anulação do recibo, publicando ``receipt_voided``), estorna a baixa, recalcula a conta e publica ``payment_reversed``. Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
 
+#### `reverse_write_off(*, actor, write_off_id, reason, expected_revision) -> WriteOffInfo`
+
+Reverse a write-off (#468): the charge has the balance again; the write-off stays, marked.
+
+- **Autorização:** alteração no caixa da conta.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"); Conflict("stale_revision") com a revisão da baixa; Conflict("ledger_rejected").
+- **Efeitos:** grava o estorno, com quem e quando, estorna a baixa no livro, recalcula a conta e publica ``charge_write_off_reversed``.
+
 #### `send_receipt(*, actor, receipt_id, idempotency_key) -> ChargeNoticeInfo`
 
 Send the receipt's number, amount and verification code on the channel the patient prefers (#465).
@@ -870,6 +886,22 @@ The accounts payable wallets the actor reads, the default first.
 
 - **Autorização:** leitura de cada carteira; sem a permissão na tabela (as contas a pagar ainda não configuradas), nenhuma.
 - **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
+#### `write_off_charge(*, actor, charge_id, reason, expected_revision, idempotency_key, amount=None) -> WriteOffInfo`
+
+Write off the balance of a charge that will not be received, or ``amount`` of it, with the reason (#468).
+
+- **Autorização:** alteração no caixa da conta.
+- **Erros:** NotFound; Forbidden; InvalidInput sem motivo ou para valor acima do saldo; Conflict("not_open") para conta em rascunho, encerrada ou cancelada; Conflict("write_offs_not_enabled") sem a conta de baixas no caixa (``enable_write_offs``); Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
+- **Efeitos:** grava a baixa, com quem e quando, a baixa no livro, o total baixado e a situação da conta; publica ``charge_written_off``. A mesma chave devolve a já registrada.
+
+#### `write_offs(*, actor, charge_id) -> tuple[WriteOffInfo, ...]`
+
+The write-offs of a charge, reversed ones included, oldest first (#468).
+
+- **Autorização:** leitura do caixa.
+- **Erros:** NotFound para conta ilegível.
 - **Efeitos:** nenhum.
 
 ## DTOs
@@ -1064,6 +1096,7 @@ The appointment a charge came from, read through the scheduling service as the a
 | `cancel_reason` | `str` |
 | `revision` | `int` |
 | `cancelled_by_id` | `UUID | None` |
+| `written_off_total` | `int` |
 
 ### `ChargeItemInfo`
 
@@ -1186,6 +1219,7 @@ One local day: ``received`` is the net (payments not reversed), ``gross`` all th
 | `writable` | `bool` |
 | `fiscal_issuer` | `str` |
 | `online` | `bool` |
+| `write_offs` | `bool` |
 
 ### `DueBucket`
 
@@ -1867,7 +1901,7 @@ The accounts payable of the clinic: a container; ``writable`` says the actor cre
 
 | Tipo | Quando | Payload |
 |---|---|---|
-| `med_finance.charge_confirmed`, `_paid`, `_cancelled` | confirmação, quitação e cancelamento da conta | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
+| `med_finance.charge_confirmed`, `_paid`, `_cancelled`, `_written_off`, `_write_off_reversed` | confirmação, quitação por pagamento, cancelamento, baixa do saldo e estorno da baixa (#468; nunca o motivo) | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
 | `med_finance.payment_registered`, `_reversed` | `register_payment`, `reverse_payment`, `register_online_payment`, `reverse_online_payment` | `charge`, `method`, `amount`, `status` |
 | `med_finance.receipt_issued`, `_voided` | emissão e anulação do recibo | `number`, `charge`, `amount`, `seal_digest` (o paciente, por `receipt_notice`) |
 | `med_finance.bill_created`, `_paid`, `_cancelled` | lançamento, quitação e cancelamento da conta a pagar (#231) | `code`, `wallet`, `supplier`, `status`, `amount`, `origin_app`, `origin_key` |
@@ -1935,5 +1969,6 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.23.0 | Portal e tarefas (#417, #418): `create_charge_by_origin`, só em `system_context`, para uma origem de conta registrada; `portal_receipts` e `portal_receipt` (`allow_external`) |
 | 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou; `receipt_notice` (#428), só em `system_context`, para o consumidor de `receipt_issued` saber o paciente |
 | 0.29.0 | Faturar o convênio (#450): `payer_name` e `payer_document` em `create_charge_by_origin`, com padrão; `third_party` no fim de `ChargeOrigin`, com padrão `False`: a conta de uma origem de terceiro fica fora de `patient_balance` |
+| 0.31.0 | Baixa do saldo que não será recebido (#468): `write_off_charge`, `reverse_write_off`, `write_offs` (`WriteOffInfo`) e `enable_write_offs`; `written_off_total` no fim de `ChargeInfo` e `write_offs` no fim de `DeskInfo`, com padrão; a situação de conta `written_off`; os eventos `charge_written_off` e `charge_write_off_reversed`; `cancel_charge` e `cancel_charge_by_origin` recusam a conta com baixa (`has_write_offs`) |
 | 0.31.0 | Início por perfil (#460): `finance_use` (`FinanceUse`) e `period_totals` (`PeriodTotals`: recebido e pago num período, líquidos de estorno) |
 | 0.31.0 | Receber, cobrar e conferir (#465): `charges_overview`, `charge_notices`, `reminder_draft`, `send_reminder`, `receipt_draft`, `send_receipt`, `reversal_check`, `day_appointments`, `insured_appointments` e `insured_count`, com os DTOs deles; `open_total` e `unbilled` no fim de `ClosingCheck`, `charges(oldest_due_first=)` e `receivables(ranges=)`, tudo com padrão; os encaixes `med_finance.charge_side_panels` e `med_finance.tabs`; `med_finance.charge_panels` passa a ficar logo depois de "Receber" e `med_finance.receipt_panels`, ao lado do recibo; `register_payment_link`, `register_charge_notices` e `register_payment_consequence` |

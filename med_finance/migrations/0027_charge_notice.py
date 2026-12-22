@@ -11,7 +11,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('med_finance', '0024_record_infrastructure'),
+        ('med_finance', '0026_record_infrastructure'),
         ('sk_tenancy', '0025_external_signup'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

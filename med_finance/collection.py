@@ -258,11 +258,11 @@ def _live_link(actor: Any, charge: Charge) -> extension.PaymentLink | None:
 
 
 def _reminder_text(actor: Any, charge: Charge, contact: Any) -> str:
-    from .service_api import _today, _zone
+    from .service_api import _today, _uncollected, _zone
 
     values = {
         "code": charge.code,
-        "amount": _reais(charge.total - charge.paid_total),
+        "amount": _reais(_uncollected(charge)),
         "day": _short_day(charge.due_date),
     }
     today = _today(actor)
@@ -348,15 +348,15 @@ class CollectionService:
         Erros: nenhum além do contrato.
         Efeitos: nenhum.
         """
-        from django.db.models import Count, F, Min, Q, Sum
+        from django.db.models import Count, Min, Q, Sum
 
         from skeleton.access.policies import authorized_queryset
 
-        from .service_api import _today, _zone
+        from .service_api import _today, _zone, uncollected_sql
 
         day = _today(actor)
         overdue, soon = Q(due_date__lt=day), Q(due_date__gte=day, due_date__lte=day + timedelta(days=SOON_DAYS))
-        balance = F("total") - F("paid_total")
+        balance = uncollected_sql()
         found = (
             authorized_queryset(Charge, user=actor, action="read")
             .filter(status__in=OUTSTANDING)

@@ -80,6 +80,7 @@ from .models import (
     CashSession,
     Charge,
     ChargeItem,
+    ChargeWriteOff,
     Payment,
     PriceChange,
     PriceItem,
@@ -217,6 +218,8 @@ class DeskInfo:
     fiscal_issuer: str = "practice"
     # Whether the desk has the online account (#413): an app registers online payments into it.
     online: bool = False
+    # Whether the desk has the book account of the write-offs (#468): see ``enable_write_offs``.
+    write_offs: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +280,7 @@ def desk_info(row: CashDesk, *, writable: bool = False) -> DeskInfo:
         writable,
         str(row.fiscal_issuer),
         bool((row.payment_accounts or {}).get("online")),
+        bool((row.payment_accounts or {}).get("write_offs")),
     )
 
 
@@ -570,13 +574,13 @@ def _counted_by_method(value: object) -> dict[str, int]:
 
 def _open_charges(desk_id: UUID, today: date) -> tuple[int, int]:
     """How many charges of the desk have a balance to receive due ``today`` or before, and what they add up to."""
-    from django.db.models import Count, F, Sum
+    from django.db.models import Count, Sum
 
     found = Charge.objects.filter(
         desk_id=desk_id,
         status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID),
         due_date__lte=today,
-    ).aggregate(count=Count("sysid"), total=Sum(F("total") - F("paid_total")))
+    ).aggregate(count=Count("sysid"), total=Sum(uncollected_sql()))
     return found["count"], int(found["total"] or 0)
 
 
@@ -669,6 +673,27 @@ class ChargeInfo:
     revision: int
     # Who cancelled the charge (#214); ``None`` before 0.5.0 or when it was not cancelled.
     cancelled_by_id: UUID | None = None
+    # What was written off (#468): out of ``paid_total`` and of ``balance``.
+    written_off_total: int = 0
+
+
+def _uncollected(charge: Charge) -> int:
+    """What is still to receive of the charge: neither paid nor written off (#468)."""
+    return charge.total - charge.paid_total - charge.written_off_total
+
+
+def uncollected_sql() -> Any:
+    """``_uncollected`` of a row, for the sums of the lists: the only place that says what a balance is in SQL."""
+    from django.db.models import F
+
+    return F("total") - F("paid_total") - F("written_off_total")
+
+
+def _settled_status(charge: Charge) -> str:
+    """The status of a confirmed charge from what was paid and written off (#468)."""
+    if _uncollected(charge) <= 0:
+        return Charge.Status.WRITTEN_OFF if charge.written_off_total else Charge.Status.PAID
+    return Charge.Status.PARTIALLY_PAID if charge.paid_total else Charge.Status.OPEN
 
 
 def charge_info(row: Charge) -> ChargeInfo:
@@ -682,7 +707,7 @@ def charge_info(row: Charge) -> ChargeInfo:
         row.status,
         row.total,
         row.paid_total,
-        row.total - row.paid_total if row.status in ("open", "partially_paid") else 0,
+        _uncollected(row) if row.status in ("open", "partially_paid") else 0,
         row.due_date,
         row.origin_app,
         row.origin_key,
@@ -694,6 +719,7 @@ def charge_info(row: Charge) -> ChargeInfo:
         row.cancel_reason,
         row.revision,
         row.cancelled_by_id,
+        row.written_off_total,
     )
 
 
@@ -816,6 +842,46 @@ def _publish_charge(actor: Any, suffix: str, row: Charge) -> None:
 def _has_active_payments(charge: Charge) -> bool:
     """Whether the charge has a registered (not reversed) payment."""
     return Payment.objects.filter(charge=charge, status="registered").exists()
+
+
+def _has_active_write_offs(charge: Charge) -> bool:
+    """Whether the charge has a registered (not reversed) write-off (#468)."""
+    return ChargeWriteOff.objects.filter(charge=charge, status="registered").exists()
+
+
+@dataclass(frozen=True, slots=True)
+class WriteOffInfo:
+    """Part of the balance of a charge that will not be received (#468), with the reason and who wrote it off."""
+
+    sysid: UUID
+    charge_id: UUID
+    amount: int
+    reason: str
+    written_off_at: datetime
+    written_off_by_id: UUID
+    status: str
+    reversed_at: datetime | None
+    reversed_by_id: UUID | None
+    reverse_reason: str
+    ledger_settlement_id: UUID | None
+    revision: int
+
+
+def write_off_info(row: ChargeWriteOff) -> WriteOffInfo:
+    return WriteOffInfo(
+        row.pk,
+        row.charge_id,
+        row.amount,
+        row.reason,
+        as_utc(row.written_off_at),
+        row.written_off_by_id,
+        row.status,
+        as_utc(row.reversed_at) if row.reversed_at else None,
+        row.reversed_by_id,
+        row.reverse_reason,
+        row.ledger_settlement,
+        row.revision,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1115,7 +1181,7 @@ def _issue_receipt(actor: Any, payment: Payment, *, key: str) -> Receipt:
         "issuer_phone": practice.phone if practice else "",
         "charge_code": charge.code,
         "charge_total": charge.total,
-        "balance": max(charge.total - charge.paid_total, 0),
+        "balance": max(_uncollected(charge), 0),
         "installments": payment.installments,
     }
     if charge.appointment_id is not None:
@@ -1646,6 +1712,12 @@ def _default(actor: Any, model: type, record_id: object, *, field: str, write: b
 def _name(value: object, field: str = "name") -> str:
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > 120:
         raise InvalidInput({field: [gettext("Informe um nome de até 120 caracteres.")]})
+    return value.strip()
+
+
+def _write_off_reason(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 200:
+        raise InvalidInput({"reason": [gettext("Informe o motivo (até 200 caracteres).")]})
     return value.strip()
 
 
@@ -2558,7 +2630,8 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
 
         Autorização: alteração no caixa.
         Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("has_payments"),
-        Conflict("cancelled"), Conflict("stale_revision") ou Conflict("ledger_rejected").
+        Conflict("has_write_offs"), Conflict("cancelled"), Conflict("stale_revision") ou
+        Conflict("ledger_rejected").
         Efeitos: grava a situação, o motivo, quando e quem cancelou, cancela o título no livro e publica
         ``charge_cancelled``.
         """
@@ -2572,6 +2645,8 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             raise Conflict("cancelled", gettext("A conta já foi cancelada ou paga."))
         if _has_active_payments(charge):
             raise Conflict("has_payments", gettext("Estorne os pagamentos antes de cancelar a conta."))
+        if _has_active_write_offs(charge):
+            raise Conflict("has_write_offs", gettext("Estorne as baixas antes de cancelar a conta."))
         if charge.ledger_title:
             with _ledger_errors():
                 ledger_bridge.cancel_title(actor, title_id=charge.ledger_title, reason=reason.strip())
@@ -2596,8 +2671,8 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         refused, as at the desk.
         Autorização: só em ``system_context`` (``actor=None``), pela app da origem.
         Erros: Forbidden com um ator; NotFound para conta inexistente daquela origem; InvalidInput
-        sem motivo ou para origem não registrada; Conflict("has_payments"), Conflict("paid") ou
-        Conflict("ledger_rejected").
+        sem motivo ou para origem não registrada; Conflict("has_payments"), Conflict("has_write_offs"),
+        Conflict("paid") ou Conflict("ledger_rejected").
         Efeitos: grava a situação, o motivo e quando, sem pessoa, cancela o título no livro e publica
         ``charge_cancelled``.
         """
@@ -2622,6 +2697,8 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             raise Conflict("paid", gettext("A conta já foi paga."))
         if _has_active_payments(charge):
             raise Conflict("has_payments", gettext("Estorne os pagamentos antes de cancelar a conta."))
+        if _has_active_write_offs(charge):
+            raise Conflict("has_write_offs", gettext("Estorne as baixas antes de cancelar a conta."))
         if charge.ledger_title:
             with _ledger_errors():
                 ledger_bridge.cancel_title(None, title_id=charge.ledger_title, reason=reason.strip())
@@ -2804,7 +2881,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         Erros: InvalidInput para identificador inválido.
         Efeitos: nenhum.
         """
-        from django.db.models import F, Sum
+        from django.db.models import Sum
 
         from skeleton.access.policies import authorized_queryset
 
@@ -2814,7 +2891,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             patient_id=as_uuid(patient_id, field="patient_id"), status__in=("open", "partially_paid")
         )
         rows = rows.exclude(origin_app__in=third_party_origins())
-        return int(rows.aggregate(total=Sum(F("total") - F("paid_total")))["total"] or 0)
+        return int(rows.aggregate(total=Sum(uncollected_sql()))["total"] or 0)
 
     # ------------------------------------------------------------------ payments
 
@@ -2876,7 +2953,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         common.check_revision(charge, expected_revision)
         if charge.status not in (Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID):
             raise Conflict("not_open", gettext("Só uma conta em aberto recebe pagamento."))
-        if value > charge.total - charge.paid_total:
+        if value > _uncollected(charge):
             raise InvalidInput({"amount": [gettext("O valor passa o saldo da conta.")]})
         session = CashSession.objects.filter(desk_id=charge.desk_id, status="open").select_for_update().first()
         if session is None:
@@ -2908,10 +2985,10 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             )
         payment.save(update_fields={"ledger_settlement"})
         charge.paid_total += value
-        charge.status = Charge.Status.PAID if charge.paid_total == charge.total else Charge.Status.PARTIALLY_PAID
+        charge.status = _settled_status(charge)
         charge.save(update_fields={"paid_total", "status"})
         _publish_payment(actor, "registered", payment)
-        if charge.status == Charge.Status.PAID:
+        if _uncollected(charge) == 0:
             _publish_charge(actor, "paid", charge)
         if issue_receipt:
             _issue_receipt(actor, payment, key=f"payment-{payment.pk}")
@@ -2961,7 +3038,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             {"status": Payment.Status.REVERSED, "reversed_at": timezone.now(), "reverse_reason": reason.strip()},
         )
         charge.paid_total -= payment.amount
-        charge.status = Charge.Status.PARTIALLY_PAID if charge.paid_total else Charge.Status.OPEN
+        charge.status = _settled_status(charge)
         charge.save(update_fields={"paid_total", "status"})
         _publish_payment(actor, "reversed", payment)
         return payment_info(payment)
@@ -3033,7 +3110,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             raise NotFound()
         if charge.status not in (Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID):
             raise Conflict("not_open", gettext("Só uma conta em aberto recebe pagamento."))
-        if value > charge.total - charge.paid_total:
+        if value > _uncollected(charge):
             raise InvalidInput({"amount": [gettext("O valor passa o saldo da conta.")]})
         if not (charge.desk.payment_accounts or {}).get("online"):
             raise Conflict("online_not_enabled", gettext("O caixa não recebe pagamento online."))
@@ -3066,10 +3143,10 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
                 payment.ledger_fee_entry = ledger_bridge.post_fee(None, payment=payment, desk=charge.desk, on=day)
         payment.save(update_fields={"ledger_settlement", "ledger_fee_entry"})
         charge.paid_total += value
-        charge.status = Charge.Status.PAID if charge.paid_total == charge.total else Charge.Status.PARTIALLY_PAID
+        charge.status = _settled_status(charge)
         charge.save(update_fields={"paid_total", "status"})
         _publish_payment(None, "registered", payment)
-        if charge.status == Charge.Status.PAID:
+        if _uncollected(charge) == 0:
             _publish_charge(None, "paid", charge)
         return payment_info(payment)
 
@@ -3212,7 +3289,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             payment, {"status": Payment.Status.REVERSED, "reversed_at": timezone.now(), "reverse_reason": text}
         )
         charge.paid_total -= payment.amount
-        charge.status = Charge.Status.PARTIALLY_PAID if charge.paid_total else Charge.Status.OPEN
+        charge.status = _settled_status(charge)
         charge.save(update_fields={"paid_total", "status"})
         _publish_payment(None, "reversed", payment)
         return payment_info(payment)
@@ -3229,17 +3306,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         Erros: NotFound; Forbidden; Conflict("ledger_rejected").
         Efeitos: cria a conta e as chaves que faltam no livro e grava a conta online no caixa.
         """
-        from . import ledger_bridge
-
-        desk = _container(actor, CashDesk, desk_id, field="desk_id", write=True)
-        if (desk.payment_accounts or {}).get("online"):
-            return desk_info(desk, writable=True)
-        with _ledger_errors():
-            _book, accounts = ledger_bridge.setup_book(actor)
-        common.apply_changes(
-            desk, {"payment_accounts": {**(desk.payment_accounts or {}), "online": accounts["online"]}}
-        )
-        return desk_info(desk, writable=True)
+        return self._enable_account(actor, desk_id, "online")
 
     @service_method(read_only=True, since="0.2.0")
     def fiscal_data(self, *, actor: Any, payment_id: UUID) -> PaymentFiscalData:
@@ -3308,6 +3375,161 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         charge = _charge(actor, charge_id)
         rows = authorized_queryset(Payment, user=actor, action="read").filter(charge=charge)
         return tuple(payment_info(row) for row in rows.order_by("received_at", "sysid"))
+
+    # ------------------------------------------------------------------ write-offs
+
+    @service_method(read_only=False, since="0.31.0")
+    def write_off_charge(
+        self,
+        *,
+        actor: Any,
+        charge_id: UUID,
+        reason: str,
+        expected_revision: int,
+        idempotency_key: str,
+        amount: int | None = None,
+    ) -> WriteOffInfo:
+        """Write off the balance of a charge that will not be received, or ``amount`` of it, with the reason (#468).
+
+        Nothing was received: there is no payment, cash session or receipt, and the reports of what was
+        received never count it. The title is settled in the ledger against a deduction of the revenue
+        ("Valores não recebidos"). With no balance left the charge is ``written_off``; with some, it
+        stays open with the rest. ``reverse_write_off`` gives the balance back.
+        Autorização: alteração no caixa da conta.
+        Erros: NotFound; Forbidden; InvalidInput sem motivo ou para valor acima do saldo;
+        Conflict("not_open") para conta em rascunho, encerrada ou cancelada;
+        Conflict("write_offs_not_enabled") sem a conta de baixas no caixa (``enable_write_offs``);
+        Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
+        Efeitos: grava a baixa, com quem e quando, a baixa no livro, o total baixado e a situação da
+        conta; publica ``charge_written_off``. A mesma chave devolve a já registrada.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        from . import ledger_bridge
+
+        key = common.key(idempotency_key)
+        text = _write_off_reason(reason)
+        value = None if amount is None else _amount(amount, positive=True)
+        sysid = common.deterministic_id("write-off", actor, key)
+        existing = ChargeWriteOff.objects.filter(pk=sysid).first()
+        if existing is not None:
+            return write_off_info(existing)
+        charge = _charge(actor, charge_id, write=True, lock=True)
+        common.check_revision(charge, expected_revision)
+        if charge.status not in (Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID):
+            raise Conflict("not_open", gettext("Só uma conta em aberto tem saldo a baixar."))
+        balance = _uncollected(charge)
+        if value is None:
+            value = balance
+        if value > balance:
+            raise InvalidInput({"amount": [gettext("O valor passa o saldo da conta.")]})
+        if not (charge.desk.payment_accounts or {}).get("write_offs"):
+            raise Conflict("write_offs_not_enabled", gettext("O caixa ainda não tem a conta de baixas no livro."))
+        require_parent_action(ChargeWriteOff, charge, user=actor, action="create")
+        row = ChargeWriteOff(
+            sysid=sysid,
+            organization_id=charge.organization_id,
+            charge=charge,
+            amount=value,
+            reason=text,
+            written_off_at=timezone.now(),
+            written_off_by_id=actor.pk,
+        )
+        row.save()
+        with _ledger_errors():
+            row.ledger_settlement = ledger_bridge.write_off(
+                actor,
+                title_id=charge.ledger_title,
+                desk=charge.desk,
+                amount=value,
+                on=_today(actor),
+                idempotency_key=f"med_finance:write_off:{row.pk}",
+            )
+        row.save(update_fields={"ledger_settlement"})
+        charge.written_off_total += value
+        charge.status = _settled_status(charge)
+        charge.save(update_fields={"written_off_total", "status"})
+        _publish_charge(actor, "written_off", charge)
+        return write_off_info(row)
+
+    @service_method(read_only=False, since="0.31.0")
+    def reverse_write_off(self, *, actor: Any, write_off_id: UUID, reason: str, expected_revision: int) -> WriteOffInfo:
+        """Reverse a write-off (#468): the charge has the balance again; the write-off stays, marked.
+
+        Autorização: alteração no caixa da conta.
+        Erros: NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed");
+        Conflict("stale_revision") com a revisão da baixa; Conflict("ledger_rejected").
+        Efeitos: grava o estorno, com quem e quando, estorna a baixa no livro, recalcula a conta e
+        publica ``charge_write_off_reversed``.
+        """
+        from . import ledger_bridge
+
+        text = _write_off_reason(reason)
+        row = common.row(actor, ChargeWriteOff, write_off_id, field="write_off_id", write=True, lock=True)
+        common.check_revision(row, expected_revision)
+        if row.status != ChargeWriteOff.Status.REGISTERED:
+            raise Conflict("reversed", gettext("A baixa já foi estornada."))
+        charge = Charge.objects.select_for_update().get(pk=row.charge_id)
+        with _ledger_errors():
+            ledger_bridge.reverse_settlement(
+                actor,
+                title_id=charge.ledger_title,
+                settlement_id=row.ledger_settlement,
+                on=_today(actor),
+                reason=text,
+            )
+        common.apply_changes(
+            row,
+            {
+                "status": ChargeWriteOff.Status.REVERSED,
+                "reversed_at": timezone.now(),
+                "reversed_by_id": actor.pk,
+                "reverse_reason": text,
+            },
+        )
+        charge.written_off_total -= row.amount
+        charge.status = _settled_status(charge)
+        charge.save(update_fields={"written_off_total", "status"})
+        _publish_charge(actor, "write_off_reversed", charge)
+        return write_off_info(row)
+
+    @service_method(read_only=True, since="0.31.0")
+    def write_offs(self, *, actor: Any, charge_id: UUID) -> tuple[WriteOffInfo, ...]:
+        """The write-offs of a charge, reversed ones included, oldest first (#468).
+
+        Autorização: leitura do caixa.
+        Erros: NotFound para conta ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        charge = _charge(actor, charge_id)
+        rows = authorized_queryset(ChargeWriteOff, user=actor, action="read").filter(charge=charge)
+        return tuple(write_off_info(row) for row in rows.order_by("written_off_at", "sysid"))
+
+    @service_method(read_only=False, since="0.31.0")
+    def enable_write_offs(self, *, actor: Any, desk_id: UUID) -> DeskInfo:
+        """Give a desk the book account of the write-offs (#468), for the desks set up before it; idempotent.
+
+        The desks set up from 0.31.0 already have it. Adds to the book, when missing, the account
+        "Valores não recebidos (baixas)" and its key, and keeps the account on the desk.
+        Autorização: alteração do caixa e gestão do livro.
+        Erros: NotFound; Forbidden; Conflict("ledger_rejected").
+        Efeitos: cria a conta e a chave que faltam no livro e grava a conta de baixas no caixa.
+        """
+        return self._enable_account(actor, desk_id, "write_offs")
+
+    def _enable_account(self, actor: Any, desk_id: UUID, name: str) -> DeskInfo:
+        """Set the book up again (idempotent) and keep on the desk its account ``name``, when missing."""
+        from . import ledger_bridge
+
+        desk = _container(actor, CashDesk, desk_id, field="desk_id", write=True)
+        if (desk.payment_accounts or {}).get(name):
+            return desk_info(desk, writable=True)
+        with _ledger_errors():
+            _book, accounts = ledger_bridge.setup_book(actor)
+        common.apply_changes(desk, {"payment_accounts": {**(desk.payment_accounts or {}), name: accounts[name]}})
+        return desk_info(desk, writable=True)
 
     # ------------------------------------------------------------------ receipts
 
@@ -3667,7 +3889,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         from datetime import datetime as moment
         from datetime import time, timedelta
 
-        from django.db.models import Count, F, Sum
+        from django.db.models import Count, Sum
 
         from skeleton.access.policies import authorized_queryset
 
@@ -3709,7 +3931,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             net + int(reversed_total),
             cancelled.count(),
             int(cancelled.aggregate(total=Sum("total"))["total"] or 0),
-            int(open_rows.aggregate(total=Sum(F("total") - F("paid_total")))["total"] or 0),
+            int(open_rows.aggregate(total=Sum(uncollected_sql()))["total"] or 0),
         )
 
     @service_method(read_only=True, since="0.5.0")
@@ -3834,7 +4056,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
         """
         from datetime import timedelta
 
-        from django.db.models import Case, CharField, Count, F, Sum, Value, When
+        from django.db.models import Case, CharField, Count, Sum, Value, When
 
         from skeleton.access.policies import authorized_queryset
 
@@ -3864,7 +4086,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             .filter(status__in=("open", "partially_paid"))
             .annotate(bucket=bucket)
             .values("bucket")
-            .annotate(total=Sum(F("total") - F("paid_total")), count=Count("sysid"))
+            .annotate(total=Sum(uncollected_sql()), count=Count("sysid"))
         )
         found = {row["bucket"]: (int(row["total"] or 0), row["count"]) for row in rows}
         buckets = tuple(AgingRow(name, *found.get(name, (0, 0)), first, last) for name, first, last in bounds)

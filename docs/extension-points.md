@@ -38,7 +38,7 @@ As apps publicam pelo `EventService` do núcleo; quem consome registra `register
 | `med_records.lab_order_issued` | `med_records.laborder` | `code`, `chart`, `patient`, `document`, `seal_digest` |
 | `med_records.lab_results_confirmed` | `med_records.labresultset` | `code`, `chart`, `patient`, `status`, `supersedes`, `seal_digest` |
 | `med_records.report_issued` | `med_records.examreport` | `code`, `chart`, `patient`, `status`, `replaces` (o laudo que a retificação corrige, ou vazio), `seal_digest`; nunca o exame nem o texto (#359) |
-| `med_finance.charge_confirmed`, `charge_paid`, `charge_cancelled` | `med_finance.charge` | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
+| `med_finance.charge_confirmed`, `charge_paid`, `charge_cancelled`, `charge_written_off`, `charge_write_off_reversed` | `med_finance.charge` | `code`, `desk`, `patient`, `status`, `total`, `origin_app`, `origin_key` |
 | `med_finance.payment_registered`, `payment_reversed` | `med_finance.payment` | `charge`, `method`, `amount`, `status` |
 | `med_finance.receipt_issued`, `receipt_voided` | `med_finance.receipt` | `number`, `charge`, `amount`, `seal_digest` |
 
