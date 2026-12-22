@@ -31,7 +31,7 @@ def test_who_only_reads_the_settings_sees_the_practice_on_the_grid_of_its_form(r
 def test_the_appointment_reads_in_the_sections_of_the_booking_with_the_priority(ready):
     appointment = book(ready, 9)
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "appointment", appointment.sysid)))
-    assert _sections(html) == ["Marcação", "Detalhes da consulta"]
+    assert _sections(html) == ["Paciente", "Marcação", "Detalhes da consulta"]
     # A booked appointment says its priority too, not only a walk-in one.
     assert "<dt>Prioridade</dt><dd>Sem prioridade</dd>" in html
     assert '<div class="field field-span-9"><dt>Tipo de atendimento</dt><dd>Consulta</dd></div>' in html
@@ -47,4 +47,4 @@ def test_the_waitlist_shows_the_kind_asked_for(ready):
             idempotency_key="wait",
         )
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "waitlist")))
-    assert '<td data-label="Tipo de atendimento">Consulta</td>' in html
+    assert re.search(r'<td data-label="Quer">[^<]*<span class="cell-secondary">Consulta</span>', html)

@@ -1,16 +1,18 @@
 from django.urls import path
 
-from . import views
+from . import booking_views, reception_views, reschedule_views, views
 
 app_name = "med_scheduling"
 urlpatterns = [
     path("", views.home, name="home"),
     path("day/", views.day_view, name="day"),
-    path("book/", views.book_view, name="book"),
-    path("reception/", views.reception_view, name="reception"),
+    path("day/now/", views.day_now, name="day-now"),
+    path("book/", booking_views.book_view, name="book"),
+    path("reception/", reception_views.reception_view, name="reception"),
     path("waitlist/", views.waitlist_view, name="waitlist"),
     path("waitlist/new/", views.waitlist_new_view, name="waitlist-new"),
     path("returns/", views.returns_view, name="returns"),
+    path("to-reschedule/", reschedule_views.to_reschedule_view, name="to-reschedule"),
     path("returns/<uuid:request_id>/dismiss/", views.return_dismiss, name="return-dismiss"),
     path("waitlist/<uuid:entry_id>/cancel/", views.waitlist_cancel, name="waitlist-cancel"),
     # Configurações › Agenda médica (#238, docs/interface.md): the manifest declares only "settings", which
@@ -57,20 +59,23 @@ urlpatterns = [
     path("setup/schedules/", views.setup_schedules_view, name="setup-schedules"),
     # The routine of the schedules: the list and calendars, and each schedule's blocks and changed days.
     path("schedules/", views.schedules_view, name="schedules"),
+    path("schedules/block/", reschedule_views.block_view, name="block"),
     path("calendars/<uuid:calendar_id>/ics/", views.calendar_ics, name="calendar-ics"),
     path("calendars/<uuid:calendar_id>/subscribe/", views.calendar_subscribe, name="calendar-subscribe"),
     path("schedules/<uuid:schedule_id>/", views.schedule_view, name="schedule"),
-    path("schedules/<uuid:schedule_id>/block/", views.schedule_block_view, name="schedule-block"),
+    path("schedules/<uuid:schedule_id>/block/", reschedule_views.block_view, name="schedule-block"),
     path("schedules/<uuid:schedule_id>/week/", views.week_view, name="week"),
     path("schedules/<uuid:schedule_id>/day/", views.day_exception_view, name="day-exception"),
-    path("schedules/<uuid:schedule_id>/queue/<str:day>/", views.queue_view, name="queue"),
+    path("schedules/<uuid:schedule_id>/queue/<str:day>/", reception_views.queue_view, name="queue"),
     path("schedules/<uuid:schedule_id>/blocks/<uuid:block_id>/remove/", views.block_remove, name="block-remove"),
     path("appointments/<uuid:appointment_id>/", views.appointment_view, name="appointment"),
-    path("appointments/<uuid:appointment_id>/reschedule/", views.appointment_reschedule, name="reschedule"),
+    path("appointments/<uuid:appointment_id>/reschedule/", booking_views.appointment_reschedule, name="reschedule"),
     path("appointments/<uuid:appointment_id>/cancel/", views.appointment_cancel, name="cancel"),
     # Before the transitions: the arrival takes the priority mark, and the mark has a page of its own.
     path("appointments/<uuid:appointment_id>/check_in/", views.appointment_check_in, name="check-in"),
+    path("appointments/<uuid:appointment_id>/before/", views.appointment_before, name="appointment-before"),
     path("appointments/<uuid:appointment_id>/undo_check_in/", views.appointment_undo_check_in, name="undo-check-in"),
+    path("appointments/<uuid:appointment_id>/contact/", reschedule_views.appointment_contact, name="contact"),
     path("appointments/<uuid:appointment_id>/priority/", views.appointment_priority, name="priority"),
     path("appointments/<uuid:appointment_id>/modality/", views.appointment_modality, name="modality"),
     path("appointments/<uuid:appointment_id>/<slug:name>/", views.appointment_transition, name="transition"),

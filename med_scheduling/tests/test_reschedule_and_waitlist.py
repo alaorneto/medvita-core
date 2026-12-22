@@ -5,7 +5,7 @@ days without a grid. B7: cancelling did not remind of who waited. B8: the waitli
 """
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -14,7 +14,6 @@ from django.urls import reverse
 
 from skeleton.service_api import Conflict
 
-from ..plan import nearest_open_day
 from ..service_api import AvailabilityRuleInput, ScheduleTypeInput, SchedulingService
 from .booking import at, book, prepare
 from .helpers import new_patient
@@ -88,19 +87,6 @@ def cancel(ready, appointment):
         return SchedulingService().cancel(
             actor=actor, appointment_id=appointment.sysid, reason="patient", expected_revision=appointment.revision
         )
-
-
-# ------------------------------------------------------------------ the next day with a grid, pure
-
-
-def test_the_next_and_the_previous_day_skip_the_days_without_a_period():
-    mondays = {date(2026, 12, 7), date(2026, 12, 14), date(2026, 12, 21)}
-    assert nearest_open_day(mondays, date(2026, 12, 7)) == date(2026, 12, 14)
-    assert nearest_open_day(mondays, date(2026, 12, 8)) == date(2026, 12, 14)
-    assert nearest_open_day(mondays, date(2026, 12, 21)) is None
-    assert nearest_open_day(mondays, date(2026, 12, 14), forward=False) == date(2026, 12, 7)
-    assert nearest_open_day(mondays, date(2026, 12, 14), forward=False, floor=date(2026, 12, 8)) is None
-    assert nearest_open_day(set(), date(2026, 12, 7)) is None
 
 
 # ------------------------------------------------------------------ the service
@@ -222,9 +208,9 @@ def test_cancelling_offers_the_time_to_who_waits(ready, subtests):
     cancel(ready, first)
     client = client_for(ready.a.reception)
 
-    with subtests.test("the cancelled appointment shows who waits for the kind, with “Marcar neste horário”"):
+    with subtests.test("the cancelled appointment shows who waits for the kind, with “Marcar”"):
         page = client.get(url(ready, "appointment", first.sysid)).content.decode()
-        assert "Paulo Henrique Esperando" in page and "Marcar neste horário" in page
+        assert "Paulo Henrique Esperando" in page and "ficou livre" in page
         assert "Quem Espera a Dra. Bia" not in page  # Waits for another schedule.
         links = [
             parse_qs(urlsplit(href.replace("&amp;", "&")).query)
@@ -247,7 +233,7 @@ def test_cancelling_offers_the_time_to_who_waits(ready, subtests):
         assert "Quem Espera a Dra. Bia" in page and str(elsewhere.sysid) in page
     with subtests.test("negative: who does not manage the waitlist is not offered the time"):
         page = client_for(ready.a.doctor).get(url(ready, "appointment", theirs.sysid)).content.decode()
-        assert "Quem Espera a Dra. Bia" not in page and "Marcar neste horário" not in page
+        assert "Quem Espera a Dra. Bia" not in page and "ficou livre" not in page
 
 
 def test_the_reschedule_goes_to_another_schedule_and_shows_where_it_came_from(ready, subtests):
@@ -263,7 +249,7 @@ def test_the_reschedule_goes_to_another_schedule_and_shows_where_it_came_from(re
         assert "Agenda da Dra. Ana" in select and "Agenda da Dra. Bia" in select
     with subtests.test("another schedule shows its free times"):
         html = client.get(page, {"schedule": other.sysid, "day": ready.monday.isoformat()}).content.decode()
-        assert f'name="schedule" value="{other.sysid}"' in html and at(ready, 11).isoformat() in html
+        assert f'name="schedule" value="{other.sysid}"' in html and at(ready, 11).astimezone(UTC).isoformat() in html
     with subtests.test("negative: a schedule that does not take the kind is refused, and nothing moves"):
         assessment = _kind(ready, "avaliacao", "Avaliação")
         third = other_schedule(ready, "Agenda da Nutri", kinds=(assessment,))
@@ -302,25 +288,22 @@ def test_the_reschedule_day_takes_a_typed_date_and_the_days_skip_the_ones_withou
 
     with subtests.test("the day typed as dd/mm/aaaa shows its free times"):
         html = client.get(page, {"day": f"{following:%d/%m/%Y}"}).content.decode()
-        offered = {value for value in re.findall(r'name="slot" value="([^"]+)"', html)}
-        assert offered and all(value.startswith(following.isoformat()) for value in offered)
-    with subtests.test("“Próximo dia” and “Dia anterior” of the reschedule go from Monday to Monday"):
-        html = client.get(page, {"day": following.isoformat()}).content.decode()
-        days = dict(re.findall(r'href="\?day=([\d-]+)">.*?(Dia anterior|Próximo dia)', html))
-        assert days == {
-            ready.monday.isoformat(): "Dia anterior",
-            (following + timedelta(days=7)).isoformat(): "Próximo dia",
-        }
-    with subtests.test("the booking's “Próximo dia” too"):
+        days = re.findall(r'<h3 id="offer-([\d-]+)">', html)
+        # The day asked comes first, and the next ones that have something free after it (#462).
+        assert days[0] == following.isoformat() and days == sorted(days)
+    with subtests.test("the reschedule and the booking offer the next days with something free, Monday to Monday"):
         query = {
             "patient": ready.patient.sysid,
             "schedule": ready.schedule.sysid,
             "appointment_type": ready.kind.sysid,
             "day": ready.monday.isoformat(),
         }
-        html = client.get(url(ready, "book"), query).content.decode()
-        link = re.search(r'href="(\?[^"]+)"[^>]*>Próximo dia', html).group(1).replace("&amp;", "&")
-        assert parse_qs(link[1:])["day"] == [following.isoformat()]
+        for html in (
+            client.get(page, {"day": ready.monday.isoformat()}).content.decode(),
+            client.get(url(ready, "book"), query).content.decode(),
+        ):
+            days = re.findall(r'<h3 id="offer-([\d-]+)">', html)
+            assert days[:2] == [ready.monday.isoformat(), following.isoformat()]
     with subtests.test("the history of a move in the same schedule"):
         current = detail(ready, appointment.sysid).appointment
         client.post(

@@ -199,10 +199,10 @@ def test_reschedule_through_the_page(ready, subtests):
         html = assert_safe(client.get(page, {"day": ready.monday.isoformat()}))
         offered = offered_slots(html)
         assert at(ready, 11) in offered and at(ready, 10) not in offered and at(ready, 9) not in offered
-        assert "Remarcar consulta" in html
-        assert "Remarcar para 11:00" in html and "data-slot-submit" in html
+        assert "Remarcar a consulta de Maria Paciente Secreta" in html
+        assert f"Remarcar para {ready.monday:%d/%m} às 11:00" in html and "data-slot-submit" in html
         following = (ready.monday + timedelta(days=7)).isoformat()
-        assert f"day={following}" in html  # The next day with a grid (Mondays, #206), in the same picker.
+        assert f'id="offer-{following}"' in html  # The next day with a grid (Mondays, #206), in the same picker.
     with subtests.test("a time already taken is refused"):
         response = client.post(
             url(ready, "reschedule", appointment.sysid),
@@ -378,8 +378,10 @@ def test_the_type_is_written_in_a_neutral_marker_never_a_colour(ready, subtests,
             assert "Retorno" in found[link(booked["monday"])] and "Retorno" not in found[link(plain)]
             assert "Encaixe" not in found[link(booked["monday"])]
     with subtests.test(page="reception"):
-        block = kinds_on(url(ready, "reception"))[link(booked["today"])]
-        assert "Retorno" in block and "Encaixe" in block and "<svg" in block
+        # The desk reads the kind in the line under the name (#462), as plain text.
+        html = client.get(url(ready, "reception")).content.decode()
+        row = next(row for row in re.findall(r"<tr>.*?</tr>", html, re.S) if link(booked["today"]) in row)
+        assert "Retorno" in row and "encaixe" in row
     with subtests.test("kinds the actor cannot read are left out; the page still opens"):
 
         def unreadable(self, **_arguments):
@@ -684,7 +686,7 @@ def test_booking_offers_the_kinds_of_the_schedule_with_the_suggested_duration(re
     with subtests.test("before any choice: the kinds of the schedule and the duration of the first"):
         html = assert_safe(client.get(url(ready, "book"), base))
         assert offered_kinds(html) == ["Unimed · 40 min"] and duration_shown(html) == "40"
-        assert 'name="slot"' not in html
+        assert at(ready, 11).astimezone(UTC).isoformat() in html and "Convênio" in html  # The times come with the page.
     with subtests.test("the free slots are the ones the suggested duration fits"):
         html = assert_safe(client.get(url(ready, "book"), query))
         slots = offered_slots(html)
@@ -1183,11 +1185,10 @@ def test_the_script_is_an_optional_static_file_bound_by_data_attributes(ready):
     assert 'control.closest("[data-period]")' in source
     assert source.startswith('"use strict";')
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|XMLHttpRequest", source)
-    # The requests of the script, on the same origin: the reception asks its own address again (#129) and
-    # the booking its own page with the schedule picked (#204).
-    assert source.count("fetch(") == 2 and source.count('credentials: "same-origin"') == 2 and "DOMParser" in source
-    assert "window.location.pathname" in source and 'query.set("step", "schedule")' in source
-    assert 'data-book-swap="kind"' in booking and "data-book-kinds" in booking
+    # The one request of the script, on the same origin: the reception asks its own address again (#129).
+    # The booking only sends its own form when the schedule or the kind changes (#204, #462).
+    assert source.count("fetch(") == 1 and source.count('credentials: "same-origin"') == 1 and "DOMParser" in source
+    assert "data-book-kinds" in booking and "requestSubmit" in source
 
 
 def test_day_page_query_count_does_not_grow_with_the_periods(ready):
@@ -1235,7 +1236,7 @@ def test_the_pages_follow_the_clock_of_the_practice_not_of_the_reader(ready, sub
         html = assert_safe(client.get(url(ready, "appointment", appointment.sysid)))
         described = re.search(r'<p class="page-description">(.*?)</p>', html, re.S).group(1)
         described = re.sub(r"<[^>]+>", "", described)  # The day and the hours are each in a <time>.
-        assert monday in described and "09:00–09:30" in described
+        assert f"{monday} às 09:00" in described and "30 min" in html
     with subtests.test("the day, with its free hours"):
         html = assert_safe(client.get(url(ready, "day"), {"date": ready.monday.isoformat()}))
         hours = set(re.findall(r">(\d\d:\d\d)</time>", html))
@@ -1251,7 +1252,7 @@ def test_the_pages_follow_the_clock_of_the_practice_not_of_the_reader(ready, sub
             "day": ready.monday.isoformat(),
         }
         html = assert_safe(client.get(url(ready, "book"), query))
-        offered = re.findall(r'name="slot" value="([^"]+)"[^>]*> <time[^>]*>(\d\d:\d\d)</time></label>', html)
+        offered = re.findall(r'name="slot" value="([^"]+)"[^>]*> (\d\d:\d\d)</label>', html)
         assert offered and all(
             f"{datetime.fromisoformat(value).astimezone(SP):%H:%M}" == label for value, label in offered
         )
@@ -1261,7 +1262,7 @@ def test_the_pages_follow_the_clock_of_the_practice_not_of_the_reader(ready, sub
         monkeypatch.setattr("django.utils.timezone.now", lambda: late)
         client = client_for(ready.a.reception)
         html = assert_safe(client.get(url(ready, "day")))
-        assert monday in html and ">09:00</time>" in html
+        assert f"{ready.monday:%d/%m}" in html and ">09:00</time>" in html
         html = assert_safe(client.get(url(ready, "reception")))
         assert ">09:00</time>" in html and "Maria Paciente Secreta" in html
 
@@ -1700,14 +1701,14 @@ def test_the_schedules_page_lists_the_calendars_the_person_reads(ready, subtests
     ics = url(ready, "calendar-ics", ready.schedule.calendar_id)
     with subtests.test("the schedules, with this app's download and subscription links only"):
         html = assert_safe(reception.get(url(ready, "schedules")))
-        section = html[html.index('id="calendars-heading"') :]
+        section = html[html.index('id="schedules-heading"') :]
         assert "Agendas de atendimento" in section and url(ready, "schedule", ready.schedule.sysid) in section
         assert ics in section
         assert url(ready, "calendar-subscribe", ready.schedule.calendar_id) in section
         assert "Abrir o calendário" not in section and "Calendários compartilhados" not in section
         assert "só daquele calendário" in section
         assert "Vincular à agenda médica" not in html
-        assert "valem só para as agendas de atendimento" in section
+        assert "valem só para as agendas de atendimento" not in section
         assert "Outros calendários" not in section and "Maria" not in html
     with subtests.test("the other calendars apart, when the person has a personal calendar"):
         with ready.as_user(ready.a.reception) as actor:
@@ -1715,6 +1716,7 @@ def test_the_schedules_page_lists_the_calendars_the_person_reads(ready, subtests
         section = assert_safe(reception.get(url(ready, "schedules")))
         section = section[section.index('id="calendars-heading"') :]
         assert "Outros calendários" in section and "Seu calendário" in section
+        assert "valem só para as agendas de atendimento" in section
     with subtests.test(
         "the download is of that calendar, matches core export, supports busy=1 and rejects invalid busy"
     ):
@@ -1738,7 +1740,7 @@ def test_the_schedules_page_lists_the_calendars_the_person_reads(ready, subtests
         )
     with subtests.test("who reads no schedule sees no calendar of one"):
         html = assert_safe(client_for(ready.a.finance).get(url(ready, "schedules")))
-        assert "Agenda da Dra. Ana" not in html and "Agendas de atendimento" not in html
+        assert "Agenda da Dra. Ana" not in html and "Nenhuma agenda." in html
     with subtests.test("organization B sees nothing of A"):
         html = assert_safe(client_for(ready.b.admin).get(url(ready, "schedules", organization=ready.org_b)))
         assert "Agenda da Dra. Ana" not in html and str(ready.schedule.calendar_id) not in html

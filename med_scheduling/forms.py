@@ -185,7 +185,7 @@ class BookForm(forms.Form):
         label=_("Tipo de atendimento"),
         error_messages={"invalid_choice": _("Esta agenda não atende este tipo de atendimento. Escolha outro.")},
     )
-    day = forms.DateField(label=_("Dia"), widget=_date())
+    day = forms.DateField(label=_("A partir de"), widget=_date())
     # The data-* names are the hooks of the optional script, which does on the page what the
     # "Atualizar horários" button does on the server: an untouched duration follows the kind.
     duration = forms.IntegerField(
@@ -202,16 +202,16 @@ class BookForm(forms.Form):
     slot = forms.CharField(label=_("Horário"), required=False, widget=forms.HiddenInput)
     # data-fit-in-toggle: the optional script shows the time of the fit-in only while this is ticked.
     fit_in = forms.BooleanField(
-        label=_("Encaixe (fora da grade)"), required=False, widget=forms.CheckboxInput(attrs={"data-fit-in-toggle": ""})
+        label=_("Encaixar fora da grade"),
+        required=False,
+        widget=forms.CheckboxInput(attrs={"data-fit-in-toggle": ""}),
+        help_text=_("Ao ligar, você escolhe a hora. A consulta fica marcada como encaixe."),
     )
     fit_in_time = forms.TimeField(
         label=_("Hora do encaixe"),
         required=False,
         widget=_time(),
-        help_text=_(
-            "Para encaixar com hora marcada. Para encaixar num período de ordem de chegada, "
-            "escolha o período acima e deixe a hora em branco."
-        ),
+        help_text=_("Em branco, o encaixe entra no período de ordem de chegada escolhido acima."),
     )
     arrived = forms.BooleanField(label=_("O paciente já está aqui: registrar a chegada agora"), required=False)
     priority = forms.BooleanField(
@@ -257,6 +257,21 @@ class BookForm(forms.Form):
         return f"{cls.WALK_IN_PREFIX}{starts_at.isoformat()}"
 
 
+class NewPatientForm(forms.Form):
+    """The short registration of the booking (#462): the name, and what the person says on the phone."""
+
+    full_name = forms.CharField(label=_("Nome completo"), max_length=200)
+    phone = forms.CharField(
+        label=_("Telefone"),
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"type": "tel", "inputmode": "tel", "data-mask": "phone", "placeholder": "(00) 00000-0000"}
+        ),
+    )
+    birth_date = forms.DateField(label=_("Data de nascimento"), required=False, widget=_date())
+
+
 class RescheduleForm(forms.Form):
     """The new time of an appointment: a choice of the slot picker of ``day`` (a free time or a walk-in period)."""
 
@@ -274,7 +289,8 @@ class RescheduleForm(forms.Form):
 class CancelForm(forms.Form):
     reason = forms.ChoiceField(
         label=_("Motivo do cancelamento"),
-        choices=Appointment.CancelReason.choices,
+        # "Remarcada" is what the system writes when the appointment moves, never a reason to choose (#462).
+        choices=[item for item in Appointment.CancelReason.choices if item[0] != Appointment.CancelReason.RESCHEDULED],
         initial=Appointment.CancelReason.PATIENT,
         widget=Radios,
     )
@@ -1187,16 +1203,18 @@ class DayPickForm(forms.Form):
 
 
 class BlockForm(forms.Form):
-    """A block of a schedule: hours of a day, or the whole day with both hours blank (#138)."""
+    """A block: hours of a day, a whole day or several days, in one schedule or in more (#138, #462).
 
-    day = forms.DateField(label=_("Dia"), widget=_date())
-    start = forms.TimeField(label=_("Início"), widget=_time(), required=False)
-    end = forms.TimeField(
-        label=_("Fim"),
-        widget=_time(),
-        required=False,
-        help_text=_("Início e fim em branco bloqueiam o dia inteiro. Fim às 00:00 vale o fim do dia."),
-    )
+    ``schedule`` is the one the page came from, ``own`` whether it is the person's own, ``schedules`` the
+    ones the person books in; with a single one there is nothing to choose.
+    """
+
+    day = forms.DateField(label=_("Do dia"), widget=_date())
+    start = forms.TimeField(label=_("Das"), widget=_time(), required=False)
+    end_day = forms.DateField(label=_("Até o dia"), widget=_date(), required=False)
+    end = forms.TimeField(label=_("Até as"), widget=_time(), required=False)
+    scope = forms.ChoiceField(label=_("Agendas"), widget=Radios)
+    schedules = forms.MultipleChoiceField(label=_("Quais agendas"), widget=Boxes, required=False)
     # No option checked: the page said "Férias" for every block nobody looked at (#161).
     reason = forms.ChoiceField(
         label=_("Motivo"),
@@ -1204,9 +1222,28 @@ class BlockForm(forms.Form):
         widget=Radios,
         error_messages={"required": _("Escolha o motivo do bloqueio.")},
     )
-    note = forms.CharField(label=_("Observação"), max_length=200, required=False)
+    note = forms.CharField(
+        label=_("Observação"), max_length=200, required=False, help_text=_("O motivo aparece só para a equipe.")
+    )
 
-    sections = ((_("Bloqueio"), (("day", 4), ("start", 4), ("end", 4), ("reason", 12), ("note", 12))),)
+    def __init__(self, *args, schedule=None, own=False, schedules=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.schedule = schedule
+        self.fields["schedules"].choices = [(str(item.sysid), item.name) for item in schedules]
+        rows: list[tuple[str, int]] = [("day", 3), ("start", 3), ("end_day", 3), ("end", 3)]
+        if len(schedules) < 2:
+            del self.fields["scope"], self.fields["schedules"]
+        else:
+            choices = [("all", gettext("Todas as agendas em que marco (%(count)d)") % {"count": len(schedules)})]
+            if schedule is not None:
+                only = gettext("Só a minha agenda") if own else gettext("Só %(name)s") % {"name": schedule.name}
+                choices.insert(0, ("only", only))
+            choices.append(("pick", gettext("Escolher as agendas")))
+            self.fields["scope"].choices = choices
+            self.fields["scope"].initial = choices[0][0] if schedule is not None else "pick"
+            show_when(self.fields["schedules"], self.add_prefix("scope"), "pick")
+            rows += [("scope", 12), ("schedules", 12)]
+        self.sections = ((_("Quando"), tuple(rows)), (_("Motivo"), (("reason", 12), ("note", 12))))
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
@@ -1214,17 +1251,54 @@ class BlockForm(forms.Form):
         if "start" not in self.errors and "end" not in self.errors and (start is None) != (end is None):
             self.add_error(
                 "end" if end is None else "start",
-                gettext("Informe o início e o fim, ou deixe os dois em branco para bloquear o dia inteiro."),
+                gettext("Informe as duas horas, ou deixe as duas em branco para bloquear o dia inteiro."),
             )
+        day = cleaned.get("day")
+        if day is not None and "end_day" not in self.errors:
+            cleaned["end_day"] = cleaned.get("end_day") or day
+            if cleaned["end_day"] < day:
+                self.add_error("end_day", gettext("O último dia precisa ser o primeiro ou um depois dele."))
+        if cleaned.get("scope") == "pick" and not cleaned.get("schedules"):
+            self.add_error("schedules", gettext("Escolha ao menos uma agenda."))
         return cleaned
 
+    def schedule_ids(self) -> tuple[UUID, ...]:
+        """The schedules chosen; the service checks that the person books in each."""
+        scope = self.cleaned_data.get("scope", "all")
+        if scope == "only" and self.schedule is not None:
+            return (self.schedule.sysid,)
+        values = self.cleaned_data["schedules"] if scope == "pick" else self._every
+        return tuple(UUID(value) for value in values)
+
+    @property
+    def _every(self) -> list[str]:
+        if "schedules" not in self.fields:
+            return [str(self.schedule.sysid)] if self.schedule is not None else []
+        return [value for value, _label in self.fields["schedules"].choices]
+
+    def days(self) -> int:
+        return (self.cleaned_data["end_day"] - self.cleaned_data["day"]).days + 1
+
     def bounds(self, zone) -> tuple[datetime, datetime]:
-        """The instants of the block on the practice's clock: the whole day without hours; an end at 00:00 is midnight."""
-        day, start, end = (self.cleaned_data[name] for name in ("day", "start", "end"))
+        """The instants of the block on the practice's clock: whole days without hours; an end at 00:00 is midnight."""
+        day, start, last, end = (self.cleaned_data[name] for name in ("day", "start", "end_day", "end"))
         first = datetime.combine(day, start or time(), tzinfo=zone)
         if end is None or end == time():
-            return first, datetime.combine(day + timedelta(days=1), time(), tzinfo=zone)
-        return first, datetime.combine(day, end, tzinfo=zone)
+            return first, datetime.combine(last + timedelta(days=1), time(), tzinfo=zone)
+        return first, datetime.combine(last, end, tzinfo=zone)
+
+
+class RescheduleAskForm(forms.Form):
+    """Who reschedules the patients booked in a period that is about to be blocked (#462)."""
+
+    who = forms.ChoiceField(
+        label=_("Quem remarca"),
+        choices=(
+            ("desk", _("Pedir à recepção: os pacientes entram em A remarcar e quem marca nestas agendas é avisado")),
+            ("self", _("Remarcar eu mesmo: a lista A remarcar abre assim que você bloquear")),
+        ),
+        widget=Radios,
+    )
 
 
 class PatientPickForm(forms.Form):

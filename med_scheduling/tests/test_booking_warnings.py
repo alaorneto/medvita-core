@@ -121,10 +121,10 @@ def test_the_booking_page_asks_before_a_fit_in_over_others_and_books_at_the_fit_
         assert "Encaixar mesmo assim" in html
     with subtests.test("the button says the time the fit-in is booked at"):
         assert re.search(
-            r"data-slot-submit[^>]*><svg.*?</svg><span data-slot-text>Marcar encaixe às 09:15</span></button>", html
+            r"data-slot-submit[^>]*><svg.*?</svg><span data-slot-text>Encaixar às 09:15</span></button>", html
         )
-        assert 'data-fit-in-label="Marcar encaixe às {time}"' in html
-        assert 'data-slot-label="Marcar consulta às 10:00"' in html
+        assert 'data-fit-in-label="Encaixar às {time}"' in html
+        assert f'data-slot-label="Marcar para {ready.monday:%d/%m} às 10:00"' in html
     with subtests.test("confirmed: booked at the fit-in time"):
         response = client.post(url(ready, "book"), {**sent, "acknowledged": "fit_in_overlap"})
         assert response.status_code == 302
@@ -216,7 +216,7 @@ def test_the_arrival_is_of_the_day_and_warns_of_a_patient_already_arrived(ready,
         response = client.post(url(ready, "check-in", second.sysid), {**sent, "acknowledged": "arrived_elsewhere"})
         assert response.status_code == 302 and current(ready, second).appointment.status == "arrived"
         reception = client.get(url(ready, "reception")).content.decode()
-        waiting = re.search(r'data-summary="(\d+) aguardando', reception)
+        waiting = re.search(r'data-summary="(\d+) esperando', reception)
         assert waiting and waiting.group(1) == "1"
     with subtests.test("a schedule named as its professional says the name once"):
         # The reception (#319) names each agenda by its professional, in the line of the day and in the table.
@@ -224,7 +224,7 @@ def test_the_arrival_is_of_the_day_and_warns_of_a_patient_already_arrived(ready,
 
 
 def test_the_desk_offers_the_arrival_only_on_the_day(ready, monkeypatch):
-    from ..views import desk_state
+    from ..reception_views import desk_state
 
     on_monday(monkeypatch, ready, 8)
     row = book(ready, 9)
@@ -260,4 +260,4 @@ def test_the_patient_panel_separates_the_state_from_the_schedule(ready):
     page = client.get(region.replace("&amp;", "&"), headers={"X-Skeleton-Fragment": "1"}).content.decode()
     # #461: the state beside the hour, the schedule in the fact below it.
     text = re.sub(r"<[^>]+>", "|", page)
-    assert re.search(r"\|Agendada\|", text) and re.search(r"\|Com quem\|+Dra\. Ana", text)
+    assert re.search(r"\|Falta confirmar\|", text) and re.search(r"\|Com quem\|+Dra\. Ana", text)

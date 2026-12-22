@@ -11,8 +11,8 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from ..reception_views import _waited, desk_state
 from ..service_api import CHECK_IN_UNDO_MINUTES, AppointmentActionInfo, SchedulingService
-from ..views import _waited, desk_state
 from .booking import SP, at, prepare, second_schedule
 from .helpers import arrival_clock
 
@@ -132,37 +132,26 @@ def test_the_reception_board_says_who_with_whom_and_since_when(ready, afternoon,
     afternoon.now = now
     client = client_for(ready.a.reception)
     reception = url(ready, "reception")
-    with subtests.test("one table: time, wait, patient, professional, kind and state"):
+    with subtests.test("one table: time, patient with the kind, wait, professional and state"):
         html = page(client, reception)
         assert 'http-equiv="refresh"' not in html
         board = content(html)
-        assert board.count("<table") == 1 and "Consultas de hoje" in board
-        assert '<nav class="breadcrumbs" aria-label="Caminho">' in html and "<h1>Recepção</h1>" in html
-        assert "Dra. Ana" in board and 'class="appt-kind"' in board and "Maria Paciente Secreta" in board
+        assert board.count("<table") == 1 and "Consultas de hoje" in board and "<h1>Recepção de hoje, " in html
+        assert "Dra. Ana" in board and "Maria Paciente Secreta" in board and "encaixe" in board
         assert 'class="cell-person"' in board and ">14:30</time>" in board and ">17:00</time>" in board
-        assert "3 de 3 consultas" in board
-    with subtests.test("the wait and the delay"):
-        assert (
-            re.search(r"Chegou às <time[^>]*>14:48</time>", board)
-            and "12 min" in board
-            and "desk-wait-long" not in board
-        )
-        assert board.count("Atrasado<") == 1  # The marker of who is still expected after the start.
-    with subtests.test("the counts are links that switch the filter on and off"):
-        counts = re.search(r'<dl class="stat-grid reception-counts">(.*?)</dl>', board, re.S).group(1)
-        values = dict(re.findall(r'data-count="([a-z_]+)">(\d+)<', counts))
-        assert {key: values[key] for key in ("waiting", "in_progress", "upcoming")} == {
-            "waiting": "1",
-            "in_progress": "0",
-            "upcoming": "2",
-        }
-        assert f'href="{reception}?show=waiting#board"' in counts and "Até 17:00" in counts
+    with subtests.test("the wait, the place in the line and the delay"):
+        assert "chegou às 14:48" in board and "12 min" in board and "desk-wait-long" not in board
+        assert "É a próxima" in board and "1 esperando · 2 ainda vêm" in board
+        assert board.count("Atrasada 30 min<") == 1  # Who is still expected after the start.
+    with subtests.test("the chips count and filter, each one a link"):
+        chips = re.search(r'<nav class="filter-chips"[^>]*>(.*?)</nav>', board, re.S).group(1)
+        said = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", chips))
+        for label in ("Todas 3", "Esperando 1", "Em atendimento 0", "Ainda vêm 2"):
+            assert label in said, said
+        assert f'href="{reception}?show=waiting#board"' in chips
         waiting_only = content(page(client, reception, show="waiting"))
         assert url(ready, "appointment", waiting.sysid) in waiting_only
         assert url(ready, "appointment", ahead.sysid) not in waiting_only
-        assert "Filtrando" in waiting_only and "Situação: Aguardando" in waiting_only
-        # The active count switches the filter off; "Limpar filtro" too.
-        assert f'href="{reception}#board" aria-current="true">Aguardando</a>' in waiting_only
         late_only = content(page(client, reception, show="late"))
         assert url(ready, "appointment", late.sysid) in late_only
         assert url(ready, "appointment", ahead.sysid) not in late_only
@@ -179,7 +168,7 @@ def test_the_reception_board_says_who_with_whom_and_since_when(ready, afternoon,
         assert "Ao vivo · atualizado às 15:00" in html and "data-live-on" in html
         assert re.search(r'<script src="[^"]*med_scheduling\.js" defer></script>', html)
         assert 'aria-live="polite"' in html and "data-reception-board" in html
-        assert "1 aguardando, 1 atrasados e 0 em atendimento, de 3 consultas hoje." in html
+        assert "1 esperando, 1 atrasados e 0 em atendimento, de 3 hoje." in html
     with subtests.test("the day line, closed"):
         assert '<details class="day-timeline" id="linha-do-dia">' in board and "Agora · 15:00" in board
     with subtests.test("confirm, arrive and no-show from the board"):
@@ -292,7 +281,7 @@ def test_the_professional_opens_the_desk_on_their_own_schedule(ready, afternoon,
     with subtests.test("who has no schedule of their own sees every schedule, with no choice"):
         html = content(page(client_for(ready.a.reception), reception))
         assert url(ready, "appointment", mine.sysid) in html and url(ready, "appointment", theirs.sysid) in html
-        assert 'class="segmented"' not in html
+        assert "Agendas mostradas" not in html
         html = content(page(client_for(ready.a.reception), reception, agendas="mine"))
         assert url(ready, "appointment", theirs.sysid) in html
 
@@ -308,8 +297,8 @@ def test_the_desk_says_whether_the_professional_was_told_of_the_arrival(ready, a
     rows = {match: board[board.index(url(ready, "appointment", match.sysid)) :] for match in (told, untold)}
     told_row = rows[told][: rows[told].index("</tr>")]
     untold_row = rows[untold][: rows[untold].index("</tr>")]
-    assert "Aviso enviado ao profissional" in told_row and "Sem aviso pelo sistema" not in told_row
-    assert "Sem aviso pelo sistema" in untold_row and "Aviso enviado" not in untold_row
+    assert "Profissional avisado" in told_row and "Avise o profissional" not in told_row
+    assert "Avise o profissional" in untold_row and "Profissional avisado" not in untold_row
 
 
 # ------------------------------------------------------------------------ booking (#130)
@@ -321,32 +310,38 @@ def test_the_booking_patient_is_searched_on_the_patients_route_and_chosen_by_sys
     query = {"schedule": ready.schedule.sysid, "day": ready.monday.isoformat(), "slot": at(ready, 10).isoformat()}
     html = without_icons(page(client, url(ready, "book"), **query, q="Maria"))
     live = reverse("med_patients:live-patients", args=(ready.org_a.pk,))
-    pick = re.search(r'<form method="get"[^>]*aria-label="Escolher paciente">(.*?)</form>', html, re.S).group(1)
+    pick = re.search(r'<form method="post"[^>]*data-book-form[^>]*>(.*?)</form>', html, re.S).group(1)
     assert f'data-combobox-source="{live}"' in pick and 'name="patient"' in pick
     # What the page carried goes back with the choice; a ``q`` in the address is ignored.
-    for name, value in query.items():
-        assert f'name="{name}" value="{value}"' in pick
+    for name in ("schedule", "day"):
+        assert f'name="{name}" value="{query[name]}"' in pick
+    assert re.search(r'name="slot" value="[^"]+" checked', pick)
     assert "Maria" not in html and 'value="Maria"' not in html
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().appointments(actor=actor, patient_id=ready.patient.sysid).items == ()
 
 
 def test_the_booking_without_a_patient_offers_to_register(ready):
+    """#462: the newcomer is registered on the booking page; the complete form stays one link away."""
     client = client_for(ready.a.reception)
     query = {"schedule": ready.schedule.sysid, "day": ready.monday.isoformat(), "slot": at(ready, 10).isoformat()}
-    html = without_icons(page(client, url(ready, "book"), **query))
+    assert "Paciente novo" in page(client, url(ready, "book"), **query)
+    asked = {**query, "appointment_type": ready.kind.sysid, "step": "new"}
+    html = without_icons(client.post(url(ready, "book"), asked).content.decode())
+    assert 'name="new-full_name"' in html and 'name="new-phone"' in html
     link = re.search(r'href="([^"]*/apps/med_patients/new/\?next=[^"]+)"', html).group(1).replace("&amp;", "&")
     (back,) = parse_qs(urlsplit(link).query)["next"]
     assert back.startswith(url(ready, "book") + "?")
-    assert parse_qs(urlsplit(back).query) == {key: [str(value)] for key, value in query.items()}
-    assert "Maria" not in link  # Nothing of the patient goes in the address.
+    carried = {name: values[0] for name, values in parse_qs(urlsplit(back).query).items()}
+    assert carried["schedule"] == str(ready.schedule.sysid) and carried["day"] == ready.monday.isoformat()
+    assert datetime.fromisoformat(carried["slot"]) == at(ready, 10)
     # The patients app sends the person back with the patient created: the booking opens on it.
     back_page = page(client, back + f"&patient={ready.patient.sysid}")
     assert re.search(r'name="slot" value="[^"]+" checked', back_page)
     assert f'<option value="{ready.schedule.sysid}" selected>' in back_page
 
 
-def test_the_slot_plan_moves_by_day_and_says_the_time_on_the_button(ready):
+def test_the_booking_shows_the_next_days_and_says_the_day_and_the_time_on_the_button(ready):
     client = client_for(ready.a.reception)
     query = {
         "patient": ready.patient.sysid,
@@ -355,16 +350,17 @@ def test_the_slot_plan_moves_by_day_and_says_the_time_on_the_button(ready):
         "day": ready.monday.isoformat(),
     }
     html = page(client, url(ready, "book"), **query)
-    # The grid is on Mondays: the day before and the day after are the Mondays around it (#206).
-    for day in (ready.monday - timedelta(days=7), ready.monday + timedelta(days=7)):
-        assert f"day={day.isoformat()}" in html
+    # The grid is on Mondays: the days without anything free are left out, not walked one by one (#462).
+    days = re.findall(r'<h3 id="offer-([\d-]+)">', html)
+    assert days[:2] == [ready.monday.isoformat(), (ready.monday + timedelta(days=7)).isoformat()]
     assert re.search(r"data-slot-submit[^>]*><span data-slot-text>Marcar consulta</span></button>", html)
-    assert 'data-submit-label="Marcar consulta às 10:00"' in html
+    said = f"Marcar para {ready.monday:%d/%m} às 10:00"
+    assert f'data-submit-label="{said}"' in html
     picked = page(client, url(ready, "book"), **query, slot=at(ready, 10).isoformat())
-    assert re.search(r"data-slot-submit[^>]*><span data-slot-text>Marcar consulta às 10:00</span></button>", picked)
+    assert re.search(rf"data-slot-submit[^>]*><span data-slot-text>{said}</span></button>", picked)
     # The time of a fit-in folds with the box (optional script); the server still checks it.
     assert "data-fit-in-toggle" in html and re.search(
-        r'<div class="field-span-3" data-fit-in-only>.*?name="fit_in_time"', html, re.S
+        r'<div class="field-span-4" data-fit-in-only>.*?name="fit_in_time"', html, re.S
     )
 
 
@@ -393,7 +389,7 @@ def attend_and_collect(*_args, **_kwargs):
     )
 
 
-def test_the_appointment_page_has_one_main_action_and_the_rest_under_alterar(ready, monkeypatch, subtests):
+def test_the_appointment_page_has_one_main_action_and_the_rest_under_more_actions(ready, monkeypatch, subtests):
     from .booking import book
 
     appointment = book(ready, 9)
@@ -404,13 +400,12 @@ def test_the_appointment_page_has_one_main_action_and_the_rest_under_alterar(rea
         assert "Dra. Ana" in html and "Agenda da Dra. Ana" in html and ">Consulta<" in html
         patient = reverse("med_patients:detail", args=(ready.org_a.pk, ready.patient.sysid))
         assert f'<a href="{patient}">Maria Paciente Secreta</a>' in html
-    with subtests.test("scheduled: confirming is the main action; the changes are folded"):
-        assert html.count("btn-primary") == 1
+    with subtests.test("scheduled for another day: confirming is the main action, the last one; the rest is folded"):
+        assert html.count("btn-primary") == 1 and "Registrar chegada" not in html
         assert re.search(r'class="btn btn-primary">Confirmar<', html)
-        assert re.search(
-            r'<details class="card mb-6 appointment-change">\s*<summary><h2 id="change-heading">Alterar', html
-        )
-        assert html.index("<details") < html.index("Mudar para teleconsulta") < html.index("reschedule-heading")
+        menu = re.search(r'<div class="more-menu-panel">(.*?)</div>', html, re.S).group(1)
+        assert "Mudar para teleconsulta" in menu and "Cancelar consulta" in menu and "Marcar falta" not in menu
+        assert html.index("Mais ações") < html.index(">Remarcar<") < html.index(">Confirmar<")
     step(ready, "check_in", appointment)
     with subtests.test("arrived, without the records app: starting the care is the main action"):
         monkeypatch.setattr(SchedulingService, "appointment_actions", lambda *a, **k: ())

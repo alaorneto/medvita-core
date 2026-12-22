@@ -114,7 +114,7 @@ def route(ready, name, state):
 def board_row(ready, html, state):
     """The reception board's row of the appointment in ``state``, found by the link to the appointment.
 
-    Since #319 the row of who arrived shows "Chegou às …" under the name, not the code.
+    The row of who arrived shows the time of the arrival under the name, not the code (#319, #462).
     """
     link = reverse("med_scheduling:appointment", args=(ready.org, ready.appointments[state].sysid))
     rows = [row for row in re.findall(r"<tr>.*?</tr>", html, re.S) if f'href="{link}"' in row]
@@ -155,12 +155,12 @@ def test_atender_and_receber_follow_the_state_of_the_appointment(solo, subtests)
     with subtests.test("scheduled: neither"):
         bar = toolbar(page_of(ready, solo, "scheduled"))
         assert "Atender" not in bar and "Receber" not in bar
-    with subtests.test("arrived: Atender is the main action, then Receber and the example app's action, all by POST"):
+    with subtests.test("arrived: Atender is the main action, after Receber and the example app's action, all by POST"):
         bar = toolbar(page_of(ready, solo, "arrived"))
         assert post_form(route(ready, attend, "arrived"), "Atender", primary=True).search(bar)
         assert post_form(route(ready, collect, "arrived"), "Receber").search(bar)
         assert post_form(route(ready, "med_example:look", "arrived"), "Ver notas").search(bar)
-        assert bar.index("Atender") < bar.index("Receber") < bar.index("Ver notas")
+        assert bar.index("Receber") < bar.index("Ver notas") < bar.index("Atender")  # The main one at the end (#462).
         assert bar.count("btn-primary") == 1 and "Iniciar atendimento" not in bar
     with subtests.test("in progress: Atender and Receber"):
         bar = toolbar(page_of(ready, solo, "in_progress"))
@@ -181,9 +181,9 @@ def test_the_reception_board_offers_them_from_the_arrival_on(solo, subtests):
     with subtests.test("scheduled: the desk's own steps only"):
         row = board_row(ready, html, "scheduled")
         assert "Atender" not in row and "Receber" not in row and "Registrar chegada" in row
-    with subtests.test("completed: off the board, which shows what still needs the desk (#319)"):
-        link = reverse("med_scheduling:appointment", args=(ready.org, ready.appointments["completed"].sysid))
-        assert f'href="{link}"' not in html
+    with subtests.test("completed with something to pay: still at the desk, which charges (#462)"):
+        row = board_row(ready, html, "completed")
+        assert "Falta pagar" in row and "Receber" in row and "Atender" not in row
     for state, labels in (
         ("arrived", ("Atender", "Receber", "Ver notas")),
         ("in_progress", ("Atender", "Receber")),
@@ -282,11 +282,11 @@ def test_an_action_of_another_app_by_the_slot_name_only(ready, subtests, caplog)
                 method="post",
             )
         )
-        with subtests.test("a get action is a link, after Receber, only with the sysid"):
+        with subtests.test("a get action is a link, before the main one, only with the sysid"):
             bar = toolbar(page_of(ready, reception, "arrived"))
             link = route(ready, "med_example:look", "arrived")
             assert f'<a class="btn btn-secondary" href="{link}">Espiar no exemplo</a>' in bar
-            assert bar.index("Receber") < bar.index("Espiar no exemplo") < bar.index("Ver notas")
+            assert bar.index("Espiar no exemplo") < bar.index("Ver notas") < bar.index("Receber")
             assert "Ação quebrada" not in bar
         with subtests.test("context False: drawn disabled"):
             bar = toolbar(page_of(ready, reception, "completed"))

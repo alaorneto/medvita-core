@@ -286,22 +286,38 @@ def _turn_actions(request: Any, actor: Any, row: Any, *, limit: int) -> list[dic
     ][:limit]
 
 
-def _turn_highlights(request: Any, row: Any) -> tuple[list[str], list[dict[str, Any]]]:
-    """What the other apps say of the patient in turn: neutral ones as text, the others as chips."""
-    from skeleton.system.search_providers import HitBadge
+def turn_rows(request: Any, row: Any) -> list[dict[str, Any]]:
+    """What the other apps say of a patient before the visit, one row each, with the page it leads to."""
     from skeleton.web.slots import resolve_slot
 
     from .interface_slots import TURN_HIGHLIGHTS
 
-    texts, chips = [], []
+    rows = []
     for item in resolve_slot(request, TURN_HIGHLIGHTS, appointment_id=row.sysid, patient_id=row.patient_id):
-        for highlight in item.data:
-            value = f"{highlight.value} {highlight.unit}".strip()
-            text = f"{highlight.label}: {value}" if str(highlight.label) else value
-            if highlight.tone == "neutral":
-                texts.append(text)
-            elif len(chips) < TURN_CHIPS:
-                chips.append({"code": HitBadge(text[:40], highlight.tone), "text": text})
+        for highlight, url in zip(item.data, item.urls, strict=True):
+            rows.append(
+                {
+                    "label": str(highlight.label),
+                    "value": f"{highlight.value} {highlight.unit}".strip(),
+                    "detail": str(highlight.detail),
+                    "tone": highlight.tone,
+                    "url": url,
+                }
+            )
+    return rows
+
+
+def _turn_highlights(request: Any, row: Any) -> tuple[list[str], list[dict[str, Any]]]:
+    """What the other apps say of the patient in turn: neutral ones as text, the others as chips."""
+    from skeleton.system.search_providers import HitBadge
+
+    texts, chips = [], []
+    for item in turn_rows(request, row):
+        text = f"{item['label']}: {item['value']}" if item["label"] else item["value"]
+        if item["tone"] == "neutral":
+            texts.append(text)
+        elif len(chips) < TURN_CHIPS:
+            chips.append({"code": HitBadge(text[:40], item["tone"]), "text": text})
     return texts, chips
 
 
@@ -355,7 +371,7 @@ def _attending_now(request: Any, actor: Any, use: Any) -> dict[str, Any] | None:
 
 
 def _desk_now(actor: Any, use: Any) -> dict[str, Any]:
-    from .views import WAIT_ALERT_MINUTES
+    from .reception_views import WAIT_ALERT_MINUTES
 
     today, now, zone = _today(actor), dj_timezone.now(), _zone(actor)
     agendas = _day(actor, today, use.desk_schedule_ids)
@@ -585,10 +601,10 @@ def confirm_context(*, request: Any, actor: Any, organization_id: Any) -> dict[s
 
 
 def reschedule_context(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
-    """The patients whose time a block took: they need another one."""
+    """The patients whose time a block took, or whose professional left: the page "A remarcar" has them all."""
     from applications.med_patients.service_api import day_text
 
-    found = _service().to_reschedule(actor=actor)
+    found = _service().rescheduling(actor=actor)
     if not found:
         return None
     zone = _zone(actor)
@@ -598,21 +614,19 @@ def reschedule_context(*, request: Any, actor: Any, organization_id: Any) -> dic
     title = ngettext("%(count)d paciente para remarcar", "%(count)d pacientes para remarcar", people) % {
         "count": people
     }
-    # One patient has its own page to move the appointment; more than one start on the first blocked day.
-    url = (
-        reverse("med_scheduling:reschedule", args=(organization_id, first.sysid))
-        if len(found) == 1
-        else _day_url(day, agendas="all")
-    )
     return {
         "rows": [
             {
                 "title": title,
-                "detail": gettext("Horário bloqueado: o primeiro é %(day)s, às %(time)s")
+                "detail": gettext("O primeiro era %(day)s, às %(time)s")
                 % {"day": day_text(day).lower(), "time": _clock(first.starts_at, zone)},
                 "icon": "calendar",
                 "tone": "warning",
-                "action": {"label": gettext("Remarcar"), "url": url, "subject": title},
+                "action": {
+                    "label": gettext("Remarcar"),
+                    "url": reverse("med_scheduling:to-reschedule", args=(organization_id,)),
+                    "subject": title,
+                },
             }
         ]
     }
