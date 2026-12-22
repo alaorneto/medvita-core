@@ -264,7 +264,7 @@ def test_a_wrong_period_on_the_page_is_told_on_the_field(ready):
 
 
 def test_a_cell_that_starts_like_a_formula_is_written_as_text():
-    from ..views import _cell, _reais
+    from ..month_files import cell, reais
 
-    assert _cell("=SOMA(A1)") == "'=SOMA(A1)" and _cell("C00000001") == "C00000001"
-    assert (_reais(65000), _reais(5), _reais(-2500)) == ("650,00", "0,05", "-25,00")
+    assert cell("=SOMA(A1)") == "'=SOMA(A1)" and cell("C00000001") == "C00000001"
+    assert (reais(65000), reais(5), reais(-2500)) == ("650,00", "0,05", "-25,00")

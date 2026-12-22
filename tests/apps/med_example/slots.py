@@ -34,6 +34,7 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_finance.charge_side_panels`` | ``med_example.fiscal_side`` | panel |
 | ``med_finance.receipt_panels`` | ``med_example.receipt`` | panel |
 | ``med_finance.tabs`` | ``med_example.finance_tab`` | tab |
+| ``med_finance.patient_views`` | ``med_example.patient_finance`` (page code ``med_example.notes``) | tab |
 | ``med_patients.home_pending`` | ``med_example.home_board`` | panel (rows of a list) |
 | ``med_patients.home_to_finish`` | ``med_example.home_to_finish`` | panel (rows of a list) |
 | ``med_patients.home_month`` | ``med_example.home_month`` | highlight |
@@ -425,6 +426,13 @@ def contributions() -> tuple[Any, ...]:
             "Conferência de exemplo",
             visible=_reads_a_desk,
             url_name="med_example:notes_home",
+        ),
+        made(
+            "med_finance.patient_views",
+            "med_example.patient_finance",
+            "Vista de exemplo",
+            visible=_reads_notes,
+            url_name="med_example:notes",
         ),
         made(
             "med_finance.receipt_panels",

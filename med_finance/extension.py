@@ -13,7 +13,10 @@ called in ``ready()`` of the app that plugs in.
 - ``register_payment_consequence`` says what reversing a payment does to what an app keeps of it
   (the invoice, the health receipt), before the person confirms (#465).
 
-The providers of the last three run only while their app is active in the organization, in a
+- ``register_month_checks`` says what of the app still needs a look before the month goes to the
+  accountant, and ``register_month_files`` adds its files to that download (#466).
+
+The providers of the last five run only while their app is active in the organization, in a
 savepoint: one that is refused or fails gives nothing, logged by code and error type.
 
 The panels of the charge and of the receipt go through the core's slots (``slots.py``, #177). The
@@ -134,8 +137,51 @@ class PaymentConsequence:
     follow_ups: tuple[Any, ...] = ()
 
 
+@dataclass(frozen=True)
+class MonthCheck:
+    """What still needs a look before the month goes to the accountant (#466), with where it is settled.
+
+    ``label`` says what and how many ("3 notas fiscais por enviar"), without a patient; ``url`` is a path of
+    the app's own page, which authorizes again, and ``action`` the text of its link.
+    """
+
+    label: Any
+    url: str
+    detail: Any = ""
+    action: Any = ""
+
+
+# The name of a file of the month: the subject and the period, never a person.
+_FILE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,60}\.(csv|pdf|zip|xml|txt)")
+
+
+@dataclass(frozen=True)
+class MonthFile:
+    """A file of the month for the accountant (#466): on its own, or with the others in one download.
+
+    ``read()`` gives the bytes and runs only when the file is downloaded, in the request of who downloads:
+    the provider already authorized the actor and ``read`` reads as the same actor. ``filename`` is lower
+    case, without spaces, and never carries a person's data.
+    """
+
+    filename: str
+    label: Any
+    read: Callable[[], bytes]
+    detail: Any = ""
+
+    def __post_init__(self) -> None:
+        if not _FILE_NAME.fullmatch(self.filename):
+            raise ValueError(f"MonthFile: {self.filename!r} is not a file name of the month.")
+
+
 # kind of provider -> code -> callable
-_providers: dict[str, dict[str, Callable[..., Any]]] = {"link": {}, "notices": {}, "consequence": {}}
+_providers: dict[str, dict[str, Callable[..., Any]]] = {
+    "link": {},
+    "notices": {},
+    "consequence": {},
+    "month_checks": {},
+    "month_files": {},
+}
 
 
 def _register(kind: str, code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
@@ -161,6 +207,19 @@ def register_charge_notices(code: str, provider: Callable[..., Any]) -> Callable
 def register_payment_consequence(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
     """``provider(*, actor, payment_id)`` gives a ``PaymentConsequence``, or ``None`` when there is nothing to say."""
     return _register("consequence", code, provider)
+
+
+def register_month_checks(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
+    """``provider(*, actor, start, end)`` gives the ``MonthCheck`` of a period, or none (#466).
+
+    It runs with the page Resultado: a count or two, never a call to the outside.
+    """
+    return _register("month_checks", code, provider)
+
+
+def register_month_files(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
+    """``provider(*, actor, start, end)`` gives the ``MonthFile`` of a period that the actor may read (#466)."""
+    return _register("month_files", code, provider)
 
 
 def has_providers(kind: str) -> bool:
