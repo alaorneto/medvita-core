@@ -41,12 +41,13 @@ def book_path(clinic, organization=None):
 # ------------------------------------------------------------------------------- the form
 
 
-def test_the_new_patient_page_has_four_groups_and_optional_masks(ready):
+def test_the_new_patient_page_asks_the_essential_folds_the_rest_and_has_optional_masks(ready):
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "create")))
     legends = re.findall(r'<fieldset class="form-section"><legend>(.*?)</legend>', html)
-    assert legends == ["Identificação", "Contato", "Endereço", "Observações"]
-    assert "data-patient-steps hidden" in html and "data-patient-review hidden" in html
-    assert html.index("data-patient-back") < html.index("data-patient-next") < html.index("Cadastrar paciente</button>")
+    assert legends == ["O essencial"]
+    folded = re.findall(r'<details class="patient-fold"><summary><span class="min-w-0"><span[^>]*>(.*?)</span>', html)
+    assert folded == ["Documentos e identificação", "Outros contatos e endereço", "Observações da recepção"]
+    assert "data-patient-steps" not in html  # #461: one page, no steps.
     assert re.search(
         r'<button type="submit" class="btn btn-primary"><svg[^>]*>.*?</svg>\s*Cadastrar paciente</button>', html, re.S
     )
@@ -195,15 +196,12 @@ def test_any_other_way_back_is_ignored(ready, back):
 # --------------------------------------------------------------------- detail and coverages
 
 
-def test_the_status_change_waits_behind_a_disclosure(ready):
+def test_the_status_change_waits_in_the_menu(ready):
     patient = new_patient(ready)
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "registration", patient.sysid)))
-    disclosure = re.search(
-        r'<details class="patient-disclosure[^"]*">\s*<summary>(.*?)</summary>(.*?)</details>', html, re.S
-    )
-    assert disclosure and disclosure.group(1) == "Alterar situação"
-    assert reverse("med_patients:status", args=(ready.org_a.pk, patient.sysid)) in disclosure.group(2)
-    assert " open" not in disclosure.group(0).split(">", 1)[0]
+    menu = re.search(r'<details class="more-menu"><summary[^>]*aria-label="Mais ações">.*?</details>', html, re.S)
+    assert menu and "Alterar situação" in menu.group(0)
+    assert reverse("med_patients:status", args=(ready.org_a.pk, patient.sysid)) in menu.group(0)
     reader = client_for(ready.a.finance).get(url(ready, "registration", patient.sysid)).content.decode()
     assert "Alterar situação" not in reader
 
@@ -222,12 +220,13 @@ def test_expired_and_expiring_coverages_are_marked(ready):
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "coverages", patient.sysid)))
     rows = {
         name: row
-        for row in re.findall(r"<tr>.*?</tr>", html, re.S)
-        for name in re.findall(r'<span class="cell-primary">(\w+)</span>', row)
+        for row in re.findall(r"<tr class=\"patient-row\">.*?</tr>", html, re.S)
+        for name in re.findall(r'<a class="cell-primary patient-row-link"[^>]*>(\w+)</a>', row)
     }
     assert "Vencido</span>" in rows["Vencida"] and "Vence em" not in rows["Vencida"]
     assert "Vence em 10 dias" in rows["Perto"] and "Vencido</span>" not in rows["Perto"]
-    assert "Vence" not in rows["Longe"] and "Vence" not in rows["Semdata"]
+    assert "Vence" not in rows["Longe"] and "Válido</span>" in rows["Longe"]
+    assert "Vence" not in rows["Semdata"] and "Sem validade</span>" in rows["Semdata"]
 
 
 # ---------------------------------------------------------------------------------- import
@@ -276,22 +275,20 @@ def test_import_shows_progress_and_the_real_count(ready, files):
 # --------------------------------------------------------------------------------- privacy
 
 
-def test_a_vetoed_anonymization_shows_the_reason_instead_of_the_form(ready):
+def test_a_vetoed_anonymization_shows_the_reason_instead_of_the_way_to_it(ready):
     patient = new_patient(ready, cpf=CPF)
     admin = client_for(ready.a.admin)
     page = url(ready, "privacy", patient.sysid)
-    assert 'name="confirm_code"' in admin.get(page).content.decode()
+    anonymize = reverse("med_patients:anonymize", args=(ready.org_a.pk, patient.sysid))
+    assert anonymize in admin.get(page).content.decode()
     RETENTION_GUARDS.add("med_patients.keep", lambda *, patient_id: "Prontuário dentro da guarda legal.", caller=None)
     html = assert_safe(admin.get(page))
     assert "data-anonymization-vetoed" in html and "Prontuário dentro da guarda legal." in html
-    assert 'name="confirm_code"' not in html
-    assert reverse("med_patients:anonymize", args=(ready.org_a.pk, patient.sysid)) not in html
+    # A guard that gives only its reason has no day to promise (#461).
+    assert anonymize not in html and "não pode ser anonimizado agora." in html and "antes de" not in html
     # The restriction is still offered, and the service still refuses a forged attempt.
     assert reverse("med_patients:restrict", args=(ready.org_a.pk, patient.sysid)) in html
-    forged = admin.post(
-        reverse("med_patients:anonymize", args=(ready.org_a.pk, patient.sysid)),
-        {"revision": 1, "confirm_code": patient.code},
-    )
+    forged = admin.post(anonymize, {"revision": 1, "confirm_word": patient.code})
     assert forged.status_code == 400 and "Prontuário dentro da guarda legal." in forged.content.decode()
     with ready.as_user(ready.a.admin) as actor:
         assert service().get(actor=actor, patient_id=patient.sysid).anonymized_at is None
@@ -307,10 +304,8 @@ def test_a_failing_guard_vetoes_too(ready):
     with ready.as_user(ready.a.admin) as actor:
         (reason,) = service().anonymization_vetoes(actor=actor, patient_id=patient.sysid)
     assert "med_patients.broken" in reason
-    assert (
-        'name="confirm_code"'
-        not in client_for(ready.a.admin).get(url(ready, "privacy", patient.sysid)).content.decode()
-    )
+    html = client_for(ready.a.admin).get(url(ready, "privacy", patient.sysid)).content.decode()
+    assert reverse("med_patients:anonymize", args=(ready.org_a.pk, patient.sysid)) not in html
 
 
 def test_the_vetoes_are_for_who_manages_the_registry(ready):
@@ -326,19 +321,20 @@ def test_the_vetoes_are_for_who_manages_the_registry(ready):
 # ----------------------------------------------------------------------- list and setup link
 
 
-def test_the_list_leads_to_the_settings_only_by_an_explicit_link(ready):
-    """#241: no "Configuração da clínica" nor "Importar CSV" in the routine; "Configurar pacientes" opens the
-    first tab of Configurações › Pacientes the person opens, and nothing for who only reads."""
+def test_the_list_leads_to_the_settings_only_by_explicit_links(ready):
+    """#241, #461: the "…" menu brings a list for who registers and configures the registry for who manages the
+    access; nothing for who only reads."""
+    new_patient(ready)
     setup = reverse("med_patients:clinic_setup", args=(ready.org_a.pk,))
-    imports = url(ready, "settings-imports")
+    imports = url(ready, "settings-import-new")
     admin_list = assert_safe(client_for(ready.a.admin).get(url(ready, "list")))
-    assert setup not in admin_list and imports not in admin_list and "Importar CSV" not in admin_list
-    assert f'href="{url(ready, "settings-registry")}"' in admin_list and "Configurar pacientes" in admin_list
+    assert setup not in admin_list
+    assert f'href="{url(ready, "settings-registry")}"' in admin_list and "Configurar o cadastro" in admin_list
     reception_list = assert_safe(client_for(ready.a.reception).get(url(ready, "list")))
-    assert setup not in reception_list and "Importar CSV" not in reception_list
+    assert setup not in reception_list and "Importar de outro sistema" in reception_list
     assert f'href="{imports}"' in reception_list and url(ready, "settings-registry") not in reception_list
     finance_list = assert_safe(client_for(ready.a.finance).get(url(ready, "list")))
-    assert "Configurar pacientes" not in finance_list
+    assert "Configurar o cadastro" not in finance_list and imports not in finance_list
     assert client_for(ready.a.reception).get(setup).status_code in (403, 404)
 
 

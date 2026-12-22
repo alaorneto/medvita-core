@@ -1,4 +1,4 @@
-"""The patient form in four groups, its optional masks and the way back to the booking page (no database)."""
+"""The patient form in its groups, its optional masks and the way back to the booking page (no database)."""
 
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -7,7 +7,7 @@ import pytest
 from django.test import RequestFactory
 from django.utils import timezone
 
-from ...forms import GuardianForm, PatientForm
+from ...forms import GuardianForm, NewPatientForm, PatientForm
 from ...templatetags.med_patients_labels import patient_coverage_due, patient_days_left
 from ...views import booking_return, with_patient
 
@@ -35,7 +35,7 @@ def _layout(form):
 def test_the_form_comes_in_four_sections_with_every_field_once():
     form = PatientForm()
     groups = _layout(form)
-    assert [title for title, _fields in groups] == ["Identificação", "Contato", "Endereço", "Observações"]
+    assert [title for title, _fields in groups] == ["Contato", "Identificação", "Endereço", "Observações"]
     names = [name for _title, fields in groups for name, _span in fields]
     assert sorted(names) == sorted(form.fields) and len(names) == len(set(names))
     assert [name for name, _span in groups[3][1]] == ["notes"]
@@ -50,6 +50,19 @@ def test_the_form_comes_in_four_sections_with_every_field_once():
         ("complement", 5),
         ("district", 7),
     ]
+
+
+def test_a_new_patient_has_the_same_fields_with_the_essential_first():
+    """#461: three data in sight; a folded part opens when it came back with something typed or refused."""
+    groups = _layout(NewPatientForm())
+    assert [name for name, _span in groups[0][1]] == ["full_name", "phone", "birth_date"]
+    names = [name for _title, fields in groups for name, _span in fields]
+    assert sorted(names) == sorted(PatientForm().fields) and len(names) == len(set(names))
+    assert [section["open"] for section in NewPatientForm().folded()] == [False, False, False]
+    sent = {"full_name": "Ana", "sex": "unknown", "contact_preference": "phone"}
+    assert [section["open"] for section in NewPatientForm(sent).folded()] == [False, False, False]
+    assert [section["open"] for section in NewPatientForm({**sent, "cpf": "1"}).folded()] == [True, False, False]
+    assert [section["open"] for section in NewPatientForm({**sent, "city": "Recife"}).folded()] == [False, True, False]
 
 
 def test_the_masks_are_only_marks_for_the_optional_script():

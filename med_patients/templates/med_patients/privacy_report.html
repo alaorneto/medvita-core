@@ -1,0 +1,32 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_patients_labels med_icons %}{% block title %}{% translate "Relatório do titular" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}"><script src="{% static 'med_patients/med_patients.js' %}" defer></script>{% endblock %}
+{% block content %}{# #461: everything the suite keeps about the patient, to print and hand over (LGPD art. 18). #}
+<p class="med-patients-no-print mb-4"><a href="{% url 'med_patients:privacy' organization_id patient.sysid %}">{% translate "Voltar à privacidade" %}</a> · {% translate "Use a impressão do navegador (Ctrl+P)." %} <button type="button" class="btn btn-primary btn-sm" data-print hidden>{% med_icon "documents" "size-4" %}{% translate "Imprimir" %}</button></p>
+<article class="patient-report">
+<h1>{% translate "Relatório do titular" %}</h1>
+<p class="helptext mb-3">{% blocktranslate with when=report.generated_at|moment %}Gerado em {{ when }}.{% endblocktranslate %}</p>
+<dl class="meta-list mb-4">
+  <dt>{% translate "Código" %}</dt><dd translate="no">{{ report.patient.code }}</dd>
+  <dt>{% translate "Nome completo" %}</dt><dd>{{ report.patient.full_name }}</dd>
+  <dt>{% translate "Nome social" %}</dt><dd>{{ report.patient.social_name|default:"—" }}</dd>
+  <dt>{% translate "Data de nascimento" %}</dt><dd>{{ report.patient.birth_date|moment:"date" }}</dd>
+  <dt>{% translate "CPF" %}</dt><dd translate="no">{{ report.patient.cpf|patient_cpf|default:"—" }}</dd>
+  <dt>{% translate "Cartão Nacional de Saúde" %}</dt><dd translate="no">{{ report.patient.national_health_card|default:"—" }}</dd>
+  <dt>{% translate "Contatos" %}</dt><dd>{{ report.patient|patient_contacts }}</dd>
+  <dt>{% translate "Endereço" %}</dt><dd>{{ report.patient|patient_address }}</dd>
+</dl>
+<h2 class="section-heading">{% translate "Responsáveis" %}</h2>
+{% if report.guardians %}<ul class="mb-4">{% for row in report.guardians %}<li>{{ row.name }} · {{ row.relationship|patient_label:"relationship" }}{% if row.phone %} · {{ row.phone|patient_phone }}{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="mb-4">{% translate "Nenhum responsável cadastrado." %}</p>{% endif %}
+<h2 class="section-heading">{% translate "Convênios" %}</h2>
+{% if report.coverages %}<ul class="mb-4">{% for row in report.coverages %}<li>{{ row.insurer_name }} · <span translate="no">{{ row.card_number }}</span>{% if row.valid_until %} · {% translate "validade" %} {{ row.valid_until|moment:"date" }}{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="mb-4">{% translate "Nenhum convênio cadastrado." %}</p>{% endif %}
+<h2 class="section-heading">{% translate "Consentimentos" %}</h2>
+{% if report.consents %}<ul class="mb-4">{% for row in report.consents %}<li>{{ row.purpose|patient_purpose:labels }} · {{ row.status|patient_label:"consent_status" }} · {% translate "concedido em" %} {{ row.granted_at|moment:"date" }}{% if row.revoked_at %} · {% translate "revogado em" %} {{ row.revoked_at|moment:"date" }}{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="mb-4">{% translate "Nenhum consentimento registrado." %}</p>{% endif %}
+{% for section in report.sections %}<h2 class="section-heading">{{ section.title|patient_section_title }}</h2>
+{% if not section.available %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Indisponível agora." %}</div></div>
+{% elif section.lines %}<dl class="meta-list mb-4">{% for label, value in section.lines %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+{% else %}<p class="mb-4">{% translate "Nada registrado nesta seção." %}</p>{% endif %}{% endfor %}
+</article>
+{% endblock %}

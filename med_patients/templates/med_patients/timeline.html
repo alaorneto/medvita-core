@@ -3,5 +3,6 @@
 {% block content %}
 {% include "med_patients/_patient_header.html" %}
 {# #311: the entries are read after the page, by med_patients:timeline-entries. #}
-{{ entries_region }}
+<section class="card patient-narrow" aria-labelledby="timeline-heading"><h2 id="timeline-heading" class="mb-4">{% translate "Linha do tempo" %}</h2>
+{{ entries_region }}</section>
 {% endblock %}

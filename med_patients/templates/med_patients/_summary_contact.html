@@ -1,0 +1,5 @@
+{% load i18n skeleton_format med_patients_labels med_icons %}{# #461: how to reach the patient, in the "Resumo" tab; registration.contact_summary gives the values. #}<dl class="patient-facts">
+<div><dt>{% translate "Telefone" %}</dt><dd>{% if phone %}<a href="tel:{{ phone }}">{{ phone|patient_phone }}</a>{% else %}{% translate "Não informado" %}{% endif %}</dd></div>
+<div><dt>{% translate "Prefere" %}</dt><dd>{{ preference|patient_label:"contact_preference" }}</dd></div>
+<div><dt>{% translate "Aceita mensagens" %}</dt><dd>{% if granted_at %}{% translate "Sim, desde" %} {{ granted_at|moment:"date" }}{% else %}{% translate "Sem consentimento registrado" %}{% endif %}</dd></div>
+</dl>{% if can_change %}<p class="patient-panel-actions patient-panel-actions-top"><a class="btn btn-soft btn-sm" href="{% url 'med_patients:edit' organization_id patient_id %}?part=contact&amp;back=summary">{% med_action_icon "pencil" "size-4" %}{% translate "Alterar contato" %}</a></p>{% endif %}
