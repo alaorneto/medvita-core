@@ -88,6 +88,17 @@ def test_the_result_has_the_checks_and_every_file(month):
         assert url(clinic, route) in html
 
 
+def test_the_lists_of_the_month_say_when_a_reversal_counts(month):
+    """The lists count a reversal on the day of the payment, the book on the day it was made (#465, #466)."""
+    clinic = month
+    said = "o estorno entra no dia em que foi feito"
+    finance = client_for(clinic.a.finance)
+    for route in ("receipts_report", "bill_payments_report"):
+        assert said in text(finance.get(url(clinic, route), period(clinic))), route
+    # Who does not open the book has no "Resultado" to compare with.
+    assert said not in text(client_for(clinic.a.reception).get(url(clinic, "receipts_report"), period(clinic)))
+
+
 def test_a_download_needs_the_book_and_a_month(month):
     clinic = month
     finance = client_for(clinic.a.finance)
