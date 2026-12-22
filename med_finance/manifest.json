@@ -125,11 +125,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "Financeiro",
+          "label": "Caixas e preços",
           "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.finance",
           "url_name": "med_finance:settings"
         }
       ],
@@ -151,9 +152,19 @@
         "action": "read",
         "icon_svg": "icons/menu.svg",
         "label": "Financeiro",
-        "subject": "Gestão",
+        "order": 410,
+        "subject": "Financeiro",
         "table_key": "med_finance.cashdesk",
         "url_name": "med_finance:home"
+      },
+      {
+        "action": "read",
+        "icon_svg": "icons/menu.svg",
+        "label": "Financeiro",
+        "order": 310,
+        "subject": "Balcão",
+        "table_key": "med_finance.cashdesk",
+        "url_name": "med_finance:counter"
       }
     ],
     "service_api": {

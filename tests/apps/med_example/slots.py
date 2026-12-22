@@ -26,6 +26,11 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_finance.charge_side_panels`` | ``med_example.fiscal_side`` | panel |
 | ``med_finance.receipt_panels`` | ``med_example.receipt`` | panel |
 | ``med_finance.tabs`` | ``med_example.finance_tab`` | tab |
+| ``med_patients.home_pending`` | ``med_example.home_board`` | panel (rows of a list) |
+| ``med_patients.home_to_finish`` | ``med_example.home_to_finish`` | panel (rows of a list) |
+| ``med_patients.home_month`` | ``med_example.home_month`` | highlight |
+| ``med_scheduling.reception_highlights`` | ``med_example.practice_boards`` | highlight |
+| ``med_scheduling.turn_highlights`` | ``med_example.turn_notes`` | highlight |
 """
 
 from __future__ import annotations
@@ -178,6 +183,56 @@ def _reads_a_desk(*, actor: Any, organization_id: UUID) -> bool:
     return bool(FinanceService().desks(actor=actor))
 
 
+# --------------------------------------------------------------------------- the home (#460)
+
+
+def _reads_a_board(*, actor: Any, organization_id: UUID) -> bool:
+    """``visible`` on the home: who reads a board of this organization; it says whom the box is for."""
+    from skeleton.tenancy.context import current_context
+
+    from .service_api import ExampleService
+
+    return organization_id == current_context().organization_id and bool(ExampleService().boards(actor=actor))
+
+
+def _home_rows(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """Rows of a list of the home: the shape of the core's ``action-list.html``, without a patient."""
+    from .service_api import ExampleService
+
+    boards = ExampleService().boards(actor=actor)
+    return {"rows": [{"title": f"Quadro de exemplo: {len(boards)}", "icon": "files"}]} if boards else None
+
+
+def _home_month(*, request: Any, actor: Any, organization_id: UUID) -> Any:
+    from skeleton.system.slots import Highlight
+
+    from .service_api import ExampleService
+
+    return Highlight(label="Quadros de exemplo", value=len(ExampleService().boards(actor=actor)))
+
+
+def _practice_boards(*, request: Any, actor: Any, practice_id: UUID) -> Any:
+    """Beside the counts of the reception (#319), after the practice is read: nothing for another practice."""
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.system.slots import Highlight
+
+    from .service_api import ExampleService
+
+    boards = ExampleService().boards(actor=actor)
+    if not boards or SchedulingService().practice(actor=actor).sysid != practice_id:
+        return None
+    return Highlight(label="Quadros de exemplo", value=len(boards))
+
+
+def _turn_notes(*, request: Any, actor: Any, appointment_id: UUID, patient_id: UUID) -> Any:
+    """The patient in turn: how many notes, after the appointment and the notes are read (NotFound hides it)."""
+    from applications.med_scheduling.service_api import SchedulingService
+    from skeleton.system.slots import Highlight
+
+    SchedulingService().appointment(actor=actor, appointment_id=appointment_id)
+    return Highlight(label="Notas de exemplo", value=len(_notes(actor, patient_id)))
+
+
 def contributions() -> tuple[Any, ...]:
     """The contribution of the example app to each slot of the four apps, in the table's order."""
     from skeleton.system.slots import SlotContribution
@@ -283,6 +338,42 @@ def contributions() -> tuple[Any, ...]:
             "Recibo de exemplo",
             context=_receipt,
             template="med_example/receipt_panel.html",
+        ),
+        made(
+            "med_patients.home_pending",
+            "med_example.home_board",
+            "Quadro de exemplo",
+            order=900,
+            visible=_reads_a_board,
+            context=_home_rows,
+            template="skeleton/web/components/action-list.html",
+        ),
+        made(
+            "med_patients.home_to_finish",
+            "med_example.home_to_finish",
+            "Quadro de exemplo",
+            visible=_reads_a_board,
+            context=_home_rows,
+            template="skeleton/web/components/action-list.html",
+        ),
+        made(
+            "med_patients.home_month",
+            "med_example.home_month",
+            "Quadros de exemplo",
+            visible=_reads_a_board,
+            context=_home_month,
+        ),
+        made(
+            "med_scheduling.reception_highlights",
+            "med_example.practice_boards",
+            "Quadros de exemplo",
+            context=_practice_boards,
+        ),
+        made(
+            "med_scheduling.turn_highlights",
+            "med_example.turn_notes",
+            "Notas de exemplo",
+            context=_turn_notes,
         ),
     )
 

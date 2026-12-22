@@ -171,7 +171,7 @@ def _passes_gate(contribution: SlotContribution, *, actor: Any, capabilities: li
     return True
 
 
-def _shown(contribution: SlotContribution, *, actor: Any, patient_id: UUID) -> bool:
+def _shown(contribution: SlotContribution, *, actor: Any, **subject: UUID) -> bool:
     """``visible`` in a savepoint: a refusal hides the contribution, any other error hides and is logged."""
     from django.core.exceptions import PermissionDenied
     from django.db import transaction
@@ -182,7 +182,7 @@ def _shown(contribution: SlotContribution, *, actor: Any, patient_id: UUID) -> b
         return True
     try:
         with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
-            return bool(contribution.visible(actor=actor, patient_id=patient_id))
+            return bool(contribution.visible(actor=actor, **subject))
     except (PermissionDenied, NotFound, Forbidden, Unavailable):
         return False
     except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the patient page
@@ -199,16 +199,21 @@ def listed(slot_name: str, *, actor: Any, patient_id: UUID | None) -> tuple[Slot
     true. Empty for a slot that is not declared (the tests that start without contributions).
     Requires the actor's tenant context; runs no ``context``.
     """
-    from skeleton.service_api.applications import ApplicationService
-
     slot = BY_NAME.get(slot_name)
     if slot is None or not _declared(slot_name):
         return ()
+    return offered(slot, actor=actor, **({} if patient_id is None else {"patient_id": patient_id}))
+
+
+def offered(slot: Slot, *, actor: Any, **subject: UUID) -> tuple[SlotContribution, ...]:
+    """``listed`` for any slot of this app (#460): with no ``subject``, ``visible`` is not asked."""
+    from skeleton.service_api.applications import ApplicationService
+
     applications = ApplicationService()
     enabled: dict[str, bool] = {}
     capabilities: list[tuple[str, ...]] = []
     shown = []
-    for contribution in _candidates(slot_name):
+    for contribution in _candidates(slot.name):
         if len(shown) >= slot.limit:
             break
         app = contribution.owner_app
@@ -218,7 +223,7 @@ def listed(slot_name: str, *, actor: Any, patient_id: UUID | None) -> tuple[Slot
             continue
         if not _passes_gate(contribution, actor=actor, capabilities=capabilities):
             continue
-        if patient_id is not None and not _shown(contribution, actor=actor, patient_id=patient_id):
+        if subject and not _shown(contribution, actor=actor, **subject):
             continue
         shown.append(contribution)
     return tuple(shown)

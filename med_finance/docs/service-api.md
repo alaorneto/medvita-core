@@ -328,6 +328,14 @@ The expense categories of the bills: the account keys of the finance app in the 
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
+#### `finance_use(*, actor) -> FinanceUse`
+
+What the finances are to the actor (#460): whether it receives, pays the bills or manages.
+
+- **Autorização:** vínculo ativo do ator; só os caixas e as carteiras que ele lê.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
 #### `fiscal_data(*, actor, payment_id) -> PaymentFiscalData`
 
 What a fiscal document of the payment needs: issuer, professional, payer, beneficiary and items.
@@ -502,6 +510,14 @@ How many bills of the active recurrences fall due up to ``until`` (30 days ahead
 
 - **Autorização:** leitura de cada carteira.
 - **Erros:** InvalidInput para data inválida.
+- **Efeitos:** nenhum.
+
+#### `period_totals(*, actor, start, end) -> PeriodTotals`
+
+What came in and went out between two local days, both included, up to 366 (#460).
+
+- **Autorização:** leitura de cada caixa e de cada carteira; sem nenhum, o valor é ``None``.
+- **Erros:** InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
 - **Efeitos:** nenhum.
 
 #### `portal_receipt(*, actor, receipt_id) -> ReceiptInfo`
@@ -1192,6 +1208,19 @@ An expense category of the bills: the account key of the ledger and its label.
 | `code` | `str` |
 | `label` | `str` |
 
+### `FinanceUse`
+
+What the finances are to the actor (#460): who receives at the counter, who pays the bills.
+
+| Campo | Tipo |
+|---|---|
+| `reads_desk` | `bool` |
+| `writes_desk` | `bool` |
+| `reads_wallet` | `bool` |
+| `writes_wallet` | `bool` |
+| `pays` | `bool` |
+| `manages` | `bool` |
+
 ### `InsuredAppointment`
 
 A completed appointment paid by a health plan: billed to the operator, never a charge here.
@@ -1524,6 +1553,17 @@ A live online payment link of a charge: its ``https://`` address and until when 
 |---|---|
 | `url` | `str` |
 | `expires_at` | `datetime | None` |
+
+### `PeriodTotals`
+
+What came in and went out in a period of days (#460), net of the reversals.
+
+| Campo | Tipo |
+|---|---|
+| `start` | `date` |
+| `end` | `date` |
+| `received` | `int | None` |
+| `paid` | `int | None` |
 
 ### `PriceChangeInfo`
 
@@ -1895,4 +1935,5 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.23.0 | Portal e tarefas (#417, #418): `create_charge_by_origin`, só em `system_context`, para uma origem de conta registrada; `portal_receipts` e `portal_receipt` (`allow_external`) |
 | 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou; `receipt_notice` (#428), só em `system_context`, para o consumidor de `receipt_issued` saber o paciente |
 | 0.29.0 | Faturar o convênio (#450): `payer_name` e `payer_document` em `create_charge_by_origin`, com padrão; `third_party` no fim de `ChargeOrigin`, com padrão `False`: a conta de uma origem de terceiro fica fora de `patient_balance` |
+| 0.31.0 | Início por perfil (#460): `finance_use` (`FinanceUse`) e `period_totals` (`PeriodTotals`: recebido e pago num período, líquidos de estorno) |
 | 0.31.0 | Receber, cobrar e conferir (#465): `charges_overview`, `charge_notices`, `reminder_draft`, `send_reminder`, `receipt_draft`, `send_receipt`, `reversal_check`, `day_appointments`, `insured_appointments` e `insured_count`, com os DTOs deles; `open_total` e `unbilled` no fim de `ClosingCheck`, `charges(oldest_due_first=)` e `receivables(ranges=)`, tudo com padrão; os encaixes `med_finance.charge_side_panels` e `med_finance.tabs`; `med_finance.charge_panels` passa a ficar logo depois de "Receber" e `med_finance.receipt_panels`, ao lado do recibo; `register_payment_link`, `register_charge_notices` e `register_payment_consequence` |

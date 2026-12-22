@@ -25,9 +25,11 @@ class MedSchedulingConfig(AppConfig):
         registration.register_quota_metrics()
         registration.register_token_scopes()
         registration.register_slots()
-        from . import integration
+        from . import home, integration
 
         integration.register()
+        home.register_menu()
+        home.register_home()
         from . import search
 
         search.register()

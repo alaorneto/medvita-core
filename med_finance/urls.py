@@ -6,6 +6,8 @@ app_name = "med_finance"
 urlpatterns = [
     path("", views.desk_view, name="desk"),
     path("", views.desk_view, name="home"),
+    # The same desk as the menu entry of the front desk ("Balcão"), who does not pay bills (#460).
+    path("counter/", views.desk_view, name="counter"),
     path("setup/", views.setup_view, name="setup"),
     path("setup/prices/", views.setup_prices_view, name="setup_prices"),
     path("insured/csv/", views.insured_csv, name="insured_csv"),

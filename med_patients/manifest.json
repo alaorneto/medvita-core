@@ -109,20 +109,22 @@
           "id": "clinic_setup",
           "kind": "custom",
           "label": "Configuração da clínica",
-          "order": 10,
+          "order": 90,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.clinic_data",
           "url_name": "med_patients:clinic_setup"
         },
         {
           "id": "settings",
           "kind": "custom",
           "label": "Pacientes",
-          "order": 20,
+          "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.clinic_data",
           "url_name": "med_patients:settings"
         }
       ],
@@ -130,6 +132,71 @@
         {
           "id": "settings",
           "label": "Configuração",
+          "order": 10
+        }
+      ],
+      "settings_areas": [
+        {
+          "description": "Configuração da clínica, cadastro e importação de pacientes.",
+          "icon": "organization",
+          "id": "clinic_data",
+          "label": "Dados da clínica",
+          "order": 10,
+          "section": "med_patients.clinic"
+        },
+        {
+          "description": "Consultório, profissionais, salas, tipos de atendimento e agendas.",
+          "icon": "calendar",
+          "id": "agenda",
+          "label": "Agenda",
+          "order": 20,
+          "section": "med_patients.clinic"
+        },
+        {
+          "description": "Arquivos clínicos, modelos e catálogo de exames.",
+          "icon": "files",
+          "id": "records",
+          "label": "Prontuário",
+          "order": 30,
+          "section": "med_patients.clinic"
+        },
+        {
+          "description": "Caixas, preços, pagamento online e notas fiscais.",
+          "icon": "billing",
+          "id": "finance",
+          "label": "Financeiro e notas",
+          "order": 40,
+          "section": "med_patients.clinic"
+        },
+        {
+          "description": "Lembretes, modelos, WhatsApp, portal e termos.",
+          "icon": "email",
+          "id": "messages",
+          "label": "Mensagens e portal",
+          "order": 50,
+          "section": "med_patients.clinic"
+        },
+        {
+          "description": "Validação, tabelas de alimentos e acesso.",
+          "icon": "documentation",
+          "id": "nutrition",
+          "label": "Nutrição",
+          "order": 60,
+          "section": "med_patients.clinic"
+        },
+        {
+          "description": "Equipamentos, locais e itens.",
+          "icon_svg": "icons/assets.svg",
+          "id": "assets",
+          "label": "Equipamentos e estoque",
+          "order": 70,
+          "section": "med_patients.clinic"
+        }
+      ],
+      "settings_sections": [
+        {
+          "id": "clinic",
+          "label": "Clínica",
           "order": 10
         }
       ]
@@ -156,9 +223,19 @@
         "action": "read",
         "icon_svg": "icons/menu.svg",
         "label": "Pacientes",
+        "order": 120,
         "subject": "Atendimento",
         "table_key": "med_patients.patientregistry",
         "url_name": "med_patients:list"
+      },
+      {
+        "action": "read",
+        "icon_svg": "icons/menu.svg",
+        "label": "Pacientes",
+        "order": 540,
+        "subject": "Gestão",
+        "table_key": "med_patients.patientregistry",
+        "url_name": "med_patients:consult"
       }
     ],
     "service_api": {
