@@ -95,6 +95,31 @@ def to_finish_context(*, request: Any, actor: Any, organization_id: Any) -> dict
     return {"rows": rows} if rows else None
 
 
+def reads_an_archive(*, actor: Any, organization_id: Any = None) -> bool:
+    return bool(_service().archives(actor=actor))
+
+
+def new_exams_context(*, request: Any, actor: Any, organization_id: UUID) -> Any:
+    """ "2 exames por ver": how many results of the own orders arrived, and since when; never which nor whose."""
+    from django.urls import reverse
+
+    new = _service().new_lab_results(actor=actor)
+    if not new.results:
+        return None
+    title = ngettext("%(count)d exame por ver", "%(count)d exames por ver", new.results) % {"count": new.results}
+    row = {
+        "title": title,
+        "detail": gettext("O mais antigo chegou %(age)s") % {"age": _age(new.since, actor)},
+        "icon": "files",
+        "action": {
+            "label": gettext("Ver"),
+            "url": reverse("med_records:exams_new", args=(organization_id,)),
+            "subject": title,
+        },
+    }
+    return {"rows": [row]}
+
+
 def reads_the_chart(*, actor: Any, appointment_id: UUID, patient_id: UUID) -> bool:
     return bool(_service().charts_for_patient(actor=actor, patient_id=patient_id))
 
@@ -153,6 +178,18 @@ def register() -> None:
             order=10,
             visible=writes_an_archive,
             context=to_finish_context,
+            template=ROWS_TEMPLATE,
+        )
+    )
+    contribute(
+        SlotContribution(
+            slot="med_patients.home_to_finish",
+            name="med_records.home_new_exams",
+            owner_app="med_records",
+            label=gettext_lazy("Exames novos"),
+            order=20,
+            visible=reads_an_archive,
+            context=new_exams_context,
             template=ROWS_TEMPLATE,
         )
     )

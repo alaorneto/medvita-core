@@ -121,9 +121,10 @@ class NewEncounterForm(forms.Form):
         label=_("Tipo"),
         choices=[(code, label) for code, label in Encounter.Kind.choices if code != "addendum"],
         initial=Encounter.Kind.CONSULTATION,
-        widget=Radios,
     )
     template = forms.ChoiceField(label=_("Modelo"), required=False)
+
+    sections = ((None, (("kind", 6), ("template", 6))),)
 
     def __init__(self, *args, templates=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -361,9 +362,9 @@ def section_data(section_type: Any, cleaned: dict[str, Any]) -> tuple[tuple[str,
 
 class AddendumForm(PrivateForm):
     text = forms.CharField(
-        label=_("Texto do adendo"),
+        label=_("O que corrigir"),
         widget=clinical_text(rows=4),
-        error_messages={"required": _("Escreva o texto do adendo.")},
+        error_messages={"required": _("Escreva o que corrigir.")},
     )
 
 
@@ -476,6 +477,8 @@ class ReturnForm(forms.Form):
             *((str(item.sysid), item.name) for item in types),
         ]
 
+    sections = ((None, (("days", 12), ("appointment_type", 12), ("note", 12))),)
+
 
 class AllergyForm(PrivateForm):
     """Category and severity are chosen, never taken by default: the severity guides a clinical decision (#155)."""
@@ -539,6 +542,8 @@ class NewDocumentForm(forms.Form):
     kind = forms.ChoiceField(label=_("Tipo de documento"))
     template = forms.ChoiceField(label=_("Modelo"), required=False)
 
+    sections = ((None, (("kind", 6), ("template", 6))),)
+
     def __init__(self, *args, kinds=(), templates=(), **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["kind"].choices = [(item.code, str(item.label)) for item in kinds]
@@ -561,6 +566,8 @@ class TemplateForm(PrivateForm):
         widget=MarkdownTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
         help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
     )
+
+    sections = ((None, (("name", 5), ("document_kind", 4), ("specialty", 3), ("body", 12))),)
 
     def __init__(self, *args, kinds=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -872,6 +879,8 @@ class NewReportForm(forms.Form):
     order = forms.ChoiceField(label=_("Pedido de exames"), required=False)
     service_aliases = {"template_ref": "template", "order_id": "order"}
 
+    sections = ((None, (("template", 6), ("order", 6))),)
+
     def __init__(self, *args: Any, templates: Any = (), orders: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["template"].choices = [(item.ref, item.name) for item in templates]
@@ -931,8 +940,8 @@ class ReportForm(PrivateForm):
                 label=_("Imagens do prontuário"),
                 choices=choices,
                 required=False,
-                widget=forms.CheckboxSelectMultiple,
-                help_text=_("As imagens anexadas ao prontuário que acompanham o laudo."),
+                # #464: the page draws each image as a row with its button; the choice travels hidden.
+                widget=forms.MultipleHiddenInput,
             )
             self.initial.setdefault("attachments", [str(item.sysid) for item in info.attachments])
         self.service_aliases = {
@@ -987,3 +996,28 @@ class ReportFilterForm(forms.Form):
         if value and not re.fullmatch(r"[0-9]{8}", value):
             raise forms.ValidationError(_("Informe os 8 dígitos do código TUSS."))
         return value
+
+
+class AccessLogFilterForm(forms.Form):
+    """The filters of a chart's read trail (#464): who read and since when, in the query."""
+
+    DEFAULT_DAYS = "60"
+
+    pessoa = forms.ChoiceField(label=_("Pessoa"), required=False)
+    periodo = forms.ChoiceField(
+        label=_("Período"),
+        required=False,
+        initial=DEFAULT_DAYS,
+        choices=[
+            ("7", _("Últimos 7 dias")),
+            ("60", _("Últimos 60 dias")),
+            ("365", _("Últimos 12 meses")),
+            ("all", _("Todo o período")),
+        ],
+    )
+
+    sections = ((None, (("pessoa", 6), ("periodo", 6))),)
+
+    def __init__(self, *args: Any, people: Any = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["pessoa"].choices = [("", _("Todas")), *people]

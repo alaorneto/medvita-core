@@ -7,6 +7,8 @@
 //   script (data-script-hides) is hidden.
 // - The ICD-10 and the exams are the core's live fields (#378), searched by its site.js; here only the
 //   radios of the principal diagnosis follow the codes chosen (select[data-diagnoses]).
+// - The print button of a printout (button[data-print], #464) shows only with the script; without it the
+//   page says to use the browser's own printing.
 (function () {
   "use strict";
 
@@ -89,6 +91,12 @@
   document.querySelectorAll("form[data-unsaved-warning]").forEach(warnBeforeLeaving);
   document.querySelectorAll("select[data-diagnoses]").forEach(principalFollows);
   document.querySelectorAll("[data-enter-action]").forEach(enterPressesTheBarButton);
+  document.querySelectorAll("button[data-print]").forEach(function (button) {
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      window.print();
+    });
+  });
   document.querySelectorAll("[data-script-hides]").forEach(function (hint) {
     hint.hidden = true;
     document.querySelectorAll('[aria-describedby="' + hint.id + '"]').forEach(function (field) {

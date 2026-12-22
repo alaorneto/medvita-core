@@ -658,7 +658,7 @@ def test_the_order_is_written_in_the_encounter_editor_and_issued_with_the_signat
     )
     assert review.status_code == 302
     confirm = doctor.get(review["Location"]).content.decode()
-    assert "com 6 exames, será emitido junto" in confirm
+    assert f"O pedido de exames {order.code}, com 6 exames, é emitido." in confirm
     with ready.as_user(ready.a.doctor) as actor:
         revision = service().encounter(actor=actor, encounter_id=encounter_id).header.revision
     signed = doctor.post(review["Location"], {"revision": revision}, follow=True)

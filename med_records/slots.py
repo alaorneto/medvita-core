@@ -1,6 +1,6 @@
 """The interface slots of the records screens (#176): what other apps put on them through the core.
 
-``med_records`` declares six slots of the core (``skeleton.system.slots``) in ``ready()``; any app
+``med_records`` declares twelve slots of the core (``skeleton.system.slots``) in ``ready()``; any app
 fills them with ``contribute(SlotContribution(slot="med_records.<slug>", ...))`` by name only,
 without importing this app. The names, kinds and subjects are the public contract of the app
 (``docs/service-api.md``): renaming one silently switches its contributions off.
@@ -13,6 +13,12 @@ without importing this app. The names, kinds and subjects are the public contrac
 | ``med_records.encounter_panels`` | panel | ``encounter_id`` | Signed encounter |
 | ``med_records.document_panels`` | panel | ``document_id`` | Issued document |
 | ``med_records.report_panels`` | panel | ``report_id`` | Issued exam report (#359) |
+| ``med_records.work_tabs`` | tab | ``organization_id`` | "Prontuário", between "Exames novos" and "Modelos" (#464) |
+| ``med_records.drafts`` | panel | ``organization_id`` | "Meus rascunhos", below the own drafts (#464) |
+| ``med_records.template_tabs`` | tab | ``organization_id`` | "Modelos", beside "Atendimentos e documentos" (#464) |
+| ``med_records.chart_actions`` | action | ``patient_id``, ``chart_id`` | Header of the "Prontuário" tab (#464) |
+| ``med_records.encounter_draft_panels`` | panel | ``patient_id``, ``chart_id``, ``encounter_id`` | Beside the draft (#464) |
+| ``med_records.sign_review`` | panel | ``encounter_id`` | Review before signing, what goes along with it (#464) |
 
 The subject is only ``sysid`` values. Highlights, the chart overview and the draft actions are drawn
 by the core (``{% render_slot %}``); the panels of the signed encounter, of the issued document and
@@ -52,6 +58,12 @@ ENCOUNTER_DRAFT_ACTIONS = "med_records.encounter_draft_actions"
 ENCOUNTER_PANELS = "med_records.encounter_panels"
 DOCUMENT_PANELS = "med_records.document_panels"
 REPORT_PANELS = "med_records.report_panels"
+WORK_TABS = "med_records.work_tabs"
+DRAFTS = "med_records.drafts"
+TEMPLATE_TABS = "med_records.template_tabs"
+CHART_ACTIONS = "med_records.chart_actions"
+ENCOUNTER_DRAFT_PANELS = "med_records.encounter_draft_panels"
+SIGN_REVIEW = "med_records.sign_review"
 
 SLOTS = (
     Slot(
@@ -119,6 +131,74 @@ SLOTS = (
         audience="member",
         limit=12,
     ),
+    Slot(
+        name=WORK_TABS,
+        owner_app="med_records",
+        kind="tab",
+        subject=("organization_id",),
+        label=gettext_lazy("Abas do Prontuário"),
+        description=gettext_lazy(
+            "Abas da rotina de quem atende, entre Exames novos e Modelos: o que mais espera por essa pessoa."
+        ),
+        audience="member",
+        limit=3,
+    ),
+    Slot(
+        name=DRAFTS,
+        owner_app="med_records",
+        kind="panel",
+        subject=("organization_id",),
+        label=gettext_lazy("Rascunhos de outras apps"),
+        description=gettext_lazy(
+            "Painéis em Meus rascunhos, depois dos atendimentos e documentos: o que a pessoa começou em outra app."
+        ),
+        audience="member",
+        limit=4,
+    ),
+    Slot(
+        name=TEMPLATE_TABS,
+        owner_app="med_records",
+        kind="tab",
+        subject=("organization_id",),
+        label=gettext_lazy("Vistas de Modelos"),
+        description=gettext_lazy("Vistas ao lado de Atendimentos e documentos na aba Modelos."),
+        audience="member",
+        limit=3,
+    ),
+    Slot(
+        name=CHART_ACTIONS,
+        owner_app="med_records",
+        kind="action",
+        subject=("patient_id", "chart_id"),
+        label=gettext_lazy("Ações do prontuário"),
+        description=gettext_lazy(
+            "Botões no cabeçalho da aba Prontuário, com o prontuário aberto num arquivo que a pessoa escreve."
+        ),
+        audience="member",
+        limit=4,
+    ),
+    Slot(
+        name=ENCOUNTER_DRAFT_PANELS,
+        owner_app="med_records",
+        kind="panel",
+        subject=("patient_id", "chart_id", "encounter_id"),
+        label=gettext_lazy("Painéis ao lado do rascunho"),
+        description=gettext_lazy("Painéis na coluna ao lado do editor do atendimento em rascunho, só para o autor."),
+        audience="member",
+        limit=6,
+    ),
+    Slot(
+        name=SIGN_REVIEW,
+        owner_app="med_records",
+        kind="panel",
+        subject=("encounter_id",),
+        label=gettext_lazy("O que vai junto com a assinatura"),
+        description=gettext_lazy(
+            "Painéis na conferência antes de assinar: o que a assinatura do atendimento leva junto em outra app."
+        ),
+        audience="member",
+        limit=6,
+    ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
 # The suffix a deprecated panel's contribution takes, by slot (#178).
@@ -128,7 +208,7 @@ LINK_TEMPLATE = "med_records/_panel_link.html"
 
 
 def declare_slots() -> None:
-    """Called in ``ready()``: the six slots of the records screens."""
+    """Called in ``ready()``: the slots of the records screens."""
     from skeleton.system.slots import declare_slot
 
     for slot in SLOTS:

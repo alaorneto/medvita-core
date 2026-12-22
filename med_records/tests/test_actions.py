@@ -13,7 +13,7 @@ from .helpers import book_arrived, register_doctor
 from .test_refused_forms import chart, doctor, ready  # noqa: F401 - fixtures
 
 
-def test_both_editors_put_the_primary_action_first_in_the_sticky_bar(ready, chart):  # noqa: F811
+def test_both_editors_put_the_primary_action_last_in_the_sticky_bar(ready, chart):  # noqa: F811
     with ready.as_user(ready.a.doctor) as actor:
         document = RecordsService().draft_document(
             actor=actor, chart_id=chart.sysid, kind="med_records.certificate", idempotency_key="d"
@@ -22,7 +22,8 @@ def test_both_editors_put_the_primary_action_first_in_the_sticky_bar(ready, char
     for name, sysid in (("document_edit", document.header.sysid), ("encounter_edit", encounter.header.sysid)):
         html = doctor(ready).get(reverse(f"med_records:{name}", args=(ready.org_a.pk, sysid))).content.decode()
         bar = re.search(r'<div class="form-actions editor-actions">(.*?)</div>', html, re.S).group(1)
-        assert bar.index("btn-primary") < bar.index("btn-secondary"), name
+        # #464: the main action at the right end, as on every page; Enter in a field saves the draft.
+        assert bar.index("btn-secondary") < bar.index("btn-primary"), name
         assert "data-unsaved-warning" in html and "med_records/med_records.js" in html, name
 
 
