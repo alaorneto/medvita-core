@@ -79,18 +79,31 @@ def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
 
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
-    """What the patient still owes on the desks the actor reads, and whether the actor opens a charge (#136)."""
+    """What the patient still owes on the desks the actor reads, and the charges it is in (#136, #461).
+
+    The three open charges the patient owes, newest first; with none, the last one settled, so the desk sees
+    what was paid. A charge owed by a third party (a health plan) is not the patient's (#450) and stays out.
+    """
     from applications.med_patients.service_api import PatientService
 
+    from .extension import third_party_origins
     from .service_api import FinanceService
 
     # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
     # not read answers NotFound, as one that does not exist (the core answers 404 for both).
     PatientService().summary(actor=actor, patient_id=patient_id)
     service = FinanceService()
+    apart = third_party_origins()
+
+    def charges(**filters: Any) -> list[Any]:
+        rows = service.charges(actor=actor, patient_id=patient_id, page_size=20, **filters).items
+        return [row for row in rows if row.origin_app not in apart]
+
+    open_charges = charges(outstanding=True)
     return {
         "patient_id": patient_id,
         "balance": service.patient_balance(actor=actor, patient_id=patient_id),
+        "charges": open_charges[:3] or charges(status="paid")[:1],
         "can_charge": any(desk.writable for desk in service.desks(actor=actor)),
     }
 
@@ -160,17 +173,28 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
     return tuple(lines)
 
 
-def retention_guard(*, patient_id: UUID) -> str | None:
-    """Veto deleting or anonymizing a patient with a charge or receipt from the last five years."""
+def retention_guard(*, patient_id: UUID) -> Any:
+    """Veto deleting or anonymizing a patient with a charge or receipt from the last five years, and until when (#461)."""
+    from applications.med_patients.service_api import RetentionHold
+
     from .models import Charge
 
-    limit = timezone.now() - timedelta(days=365 * RETENTION_YEARS + 2)
-    if Charge.objects.filter(patient_id=patient_id, created_at__gte=limit).exists():
-        return gettext(
+    kept = timedelta(days=365 * RETENTION_YEARS + 2)
+    newest = (
+        Charge.objects.filter(patient_id=patient_id, created_at__gte=timezone.now() - kept)
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    if newest is None:
+        return None
+    return RetentionHold(
+        gettext(
             "O paciente tem conta ou recibo dos últimos 5 anos: a guarda fiscal impede excluir ou anonimizar "
             "o cadastro."
-        )
-    return None
+        ),
+        until=timezone.localtime(newest + kept).date() + timedelta(days=1),
+    )
 
 
 def register() -> None:

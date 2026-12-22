@@ -75,4 +75,5 @@ urlpatterns = [
     path("appointments/<uuid:appointment_id>/modality/", views.appointment_modality, name="modality"),
     path("appointments/<uuid:appointment_id>/<slug:name>/", views.appointment_transition, name="transition"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
+    path("patients/<uuid:patient_id>/book/", views.patient_book, name="patient-book"),
 ]
