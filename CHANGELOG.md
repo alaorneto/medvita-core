@@ -2,6 +2,17 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.30.0](https://github.com/alaorneto/medvita-core/compare/v0.29.0...v0.30.0) — 2026-12-22
+
+### ⚠ Mudanças incompatíveis
+
+- **deps:** move to Skeleton v0.41.0 (PR [#470](https://github.com/alaorneto/medvita-core/pull/470)) — `!` em 25e10f8: move to Skeleton v0.41.0; BREAKING CHANGE em 25e10f8: Upgrade Skeleton to 0.41.x together with the suite.; `!` em título do PR: move to Skeleton v0.41.0; label `breaking-change`; A suíte passa a exigir o Skeleton 0.41.x; uma instalação no 0.40 precisa atualizar o núcleo no mesmo plano
+
+### Manutenção
+
+- Subir o núcleo para o Skeleton v0.41.0 ([#469](https://github.com/alaorneto/medvita-core/issues/469)) — PR [#470](https://github.com/alaorneto/medvita-core/pull/470)
+- Pedir o resumo do caixa pelo dia da clínica no teste de pagamento online ([#471](https://github.com/alaorneto/medvita-core/issues/471)) — PR [#470](https://github.com/alaorneto/medvita-core/pull/470)
+
 ## [0.29.0](https://github.com/alaorneto/medvita-core/compare/v0.28.0...v0.29.0) — 2026-12-21
 
 ### Funcionalidades
