@@ -67,9 +67,9 @@ FINANCE = (
 MEDVITA_SETTINGS = (
     (None, (("Visão geral", "grid"), ("Você", "user"))),
     (
-        "Clínica",
+        "Medvita",
         (
-            ("Dados da clínica", "building"),
+            ("Dados da clínica", "clinic"),
             ("Agenda", "calendar"),
             ("Prontuário", "document"),
             ("Financeiro e notas", "credit-card"),

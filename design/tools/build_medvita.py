@@ -96,8 +96,8 @@ APPOINTMENT_TYPES = (
 )
 
 
-def logo_paths() -> list[str]:
-    return re.findall(r'<path d="([^"]+)"', (ROOT / "icon.svg").read_text(encoding="utf-8"))
+def logo_paths(name: str = "icon.svg") -> list[str]:
+    return re.findall(r'<path d="([^"]+)"', (ROOT / name).read_text(encoding="utf-8"))
 
 
 def domain_page(s, lib, icons, pages, components) -> None:
@@ -281,7 +281,7 @@ def main() -> None:
         name="Medvita",
         colors=MEDVITA_COLORS,
         logo_icon="medvita",
-        extra_icons={"medvita": logo_paths()},
+        extra_icons={"medvita": logo_paths(), "clinic": logo_paths("med_patients/icons/clinic.svg")},
         description="Sistema de design do Medvita: a base do Skeleton no tema Medvita",
         generator="design/tools/build_medvita.py (Medvita) sobre design/tools/build_screens.py (Skeleton)",
     )

@@ -1,0 +1,9 @@
+{% load i18n skeleton_format %}{% comment %}
+The tabs of the area "Dados da clínica" on the setup assistant (#475), which opens it. They come from the
+core's own menu, so each one shows only to whom may open it, and not from ``settings_current``: the page of
+a step belongs to no area, and without the tabs the settings of the patients would have no way in until the
+setup is done. The optional steps go without them: they open once the assistant itself can be reached.
+The tab of the assistant takes the icon of the area: a screen of the manifest has only the one of its app.
+{% endcomment %}{% url 'med_patients:clinic_setup' organization_id as assistant_url %}{% for area in settings_navigation %}{% if area.id == "med_patients-clinic_data" and not setup_flow.current.optional %}<nav class="link-tabs" aria-label="{{ area.label }}">
+{% for tab in area.items %}<a href="{{ tab.url }}"{% if tab.url == assistant_url %} aria-current="page"{% endif %}>{% if tab.url == assistant_url %}{% include "skeleton/web/components/icon.html" with name="settings" class="size-4" app_icon_markup=area.icon_svg only %}{% else %}{% include "skeleton/web/components/icon.html" with name=tab.icon|concept_icon|default:"settings" class="size-4" app_icon_markup=tab.icon_svg only %}{% endif %}{{ tab.label }}</a>
+{% endfor %}</nav>{% endif %}{% endfor %}

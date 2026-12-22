@@ -2116,7 +2116,7 @@ def _settings_context(
 @require_GET
 @practice_page
 def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The entry of Configurações › Clínica › Agenda: the first tab, Consultório."""
+    """The entry of Configurações › Medvita › Agenda: the first tab, Consultório."""
     return redirect("med_scheduling:settings-practice", organization_id)
 
 
