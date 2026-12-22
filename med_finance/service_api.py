@@ -1924,7 +1924,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
 
         return request_memo("med_finance.desks", actor.pk, load)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def period_totals(self, *, actor: Any, start: date, end: date) -> PeriodTotals:
         """What came in and went out between two local days, both included, up to 366 (#460).
 
@@ -1960,7 +1960,7 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
             )
         return PeriodTotals(start, end, received, paid)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def finance_use(self, *, actor: Any) -> FinanceUse:
         """What the finances are to the actor (#460): whether it receives, pays the bills or manages.
 

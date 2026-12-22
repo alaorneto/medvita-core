@@ -1723,7 +1723,7 @@ class PatientService(ServiceAPI):
         _patient_for_notice(actor, row.patient_id)
         return coverage_info(row)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def coverage_names(self, *, actor: Any, coverage_ids: tuple[UUID, ...]) -> tuple[CoverageName, ...]:
         """The operator and the plan of up to 200 cards in one read, in the order asked (alaorneto/medvita-core#465).
 
@@ -2368,7 +2368,7 @@ class PatientService(ServiceAPI):
         rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
         return tuple(row for *_key, row in sorted(rows, key=lambda item: item[:3]))
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def page_actions(self, *, actor: Any, patient_id: UUID) -> tuple[PatientActionInfo, ...]:
         """What the apps offer to do next with the patient, in order (#461); the first is the main action.
 
@@ -2392,7 +2392,7 @@ class PatientService(ServiceAPI):
             for contribution in slots.listed(slots.ACTIONS, actor=actor, patient_id=patient.sysid)
         )
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def manages_privacy(self, *, actor: Any, patient_id: UUID) -> bool:
         """Whether the actor opens the privacy page of the patient: who manages the access to the registry (#461).
 
@@ -2775,7 +2775,7 @@ class PatientService(ServiceAPI):
         """
         return tuple(hold.reason for hold in self.anonymization_holds(actor=actor, patient_id=patient_id))
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def anonymization_holds(self, *, actor: Any, patient_id: UUID) -> tuple[RetentionHold, ...]:
         """``anonymization_vetoes`` with the day each guard stops vetoing (#461), the longest one first.
 

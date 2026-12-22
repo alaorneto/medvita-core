@@ -339,7 +339,7 @@ def _send(actor: Any, charge: Charge, *, sysid: UUID, kind: str, text: str, rece
 class CollectionService:
     """The methods of ``FinanceService`` about charging the patient (docs/service-api.md)."""
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def charges_overview(self, *, actor: Any) -> ChargesOverview:
         """What is overdue, what falls due in seven days and what came in this month (#465).
 
@@ -387,7 +387,7 @@ class CollectionService:
             received["count"],
         )
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def charge_notices(self, *, actor: Any, charge_ids: tuple[UUID, ...]) -> tuple[ChargeNoticeInfo, ...]:
         """The notices already sent about up to 50 charges, newest first (#465).
 
@@ -422,7 +422,7 @@ class CollectionService:
                 ]
         return tuple(sorted(notices, key=lambda item: item.sent_at, reverse=True))
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def reminder_draft(self, *, actor: Any, charge_id: UUID) -> NoticeDraft:
         """What "Cobrar" would send the patient of an open charge, and whether it can go (#465).
 
@@ -437,7 +437,7 @@ class CollectionService:
         contact = _contact(actor, charge.patient_id)
         return _notice_draft(contact, _reminder_text(actor, charge, contact))
 
-    @service_method(read_only=False, since="0.31.0")
+    @service_method(read_only=False, since="0.32.0")
     def send_reminder(
         self, *, actor: Any, charge_id: UUID, expected_revision: int, idempotency_key: str
     ) -> ChargeNoticeInfo:
@@ -472,7 +472,7 @@ class CollectionService:
             raise Conflict("third_party", gettext("Esta conta não é do paciente: ela é cobrada na operadora."))
         return charge
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def receipt_draft(self, *, actor: Any, receipt_id: UUID) -> NoticeDraft:
         """What "Enviar o recibo" would send the patient, and whether it can go (#465).
 
@@ -484,7 +484,7 @@ class CollectionService:
         contact = _contact(actor, charge.patient_id)
         return _notice_draft(contact, _receipt_text(actor, receipt, contact))
 
-    @service_method(read_only=False, since="0.31.0")
+    @service_method(read_only=False, since="0.32.0")
     def send_receipt(self, *, actor: Any, receipt_id: UUID, idempotency_key: str) -> ChargeNoticeInfo:
         """Send the receipt's number, amount and verification code on the channel the patient prefers (#465).
 
@@ -512,7 +512,7 @@ class CollectionService:
             raise Conflict("receipt_voided", gettext("O recibo foi anulado: não há o que enviar."))
         return receipt, charge
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def reversal_check(self, *, actor: Any, payment_id: UUID) -> ReversalCheck:
         """What reversing this payment does, before ``reverse_payment`` (#465): only what applies to it.
 
@@ -552,7 +552,7 @@ class CollectionService:
             tuple(follow_ups),
         )
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def day_appointments(self, *, actor: Any, date: date) -> tuple[ChargeAppointmentInfo, ...]:
         """The day's appointments as the origin of a charge says them, in one read (#465).
 
@@ -596,7 +596,7 @@ class CollectionService:
             for item in found
         )
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def insured_appointments(
         self, *, actor: Any, patient_id: UUID | None = None, start: datetime, end: datetime | None = None
     ) -> tuple[InsuredAppointment, ...]:
@@ -635,7 +635,7 @@ class CollectionService:
             )
         return tuple(sorted(found, key=lambda item: (item.insurer_name.casefold(), item.starts_at, item.code)))
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def insured_count(
         self, *, actor: Any, patient_id: UUID | None = None, start: datetime, end: datetime | None = None
     ) -> int:
