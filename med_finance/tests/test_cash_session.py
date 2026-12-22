@@ -193,8 +193,9 @@ def test_the_finance_team_closes_through_the_page_the_session_the_reception_open
     )
     page = client.get(session_url).content.decode()
     closer = page.split("e fechado em", 1)[1].split("</p>", 1)[0]
-    assert str(ready.a.finance.pk) in closer and "Pessoa indisponível" not in closer
-    assert str(ready.a.reception.pk) in page.split("aberto em", 1)[1].split("e fechado em", 1)[0]
+    # The core draws the name alone, without the person's identifier.
+    assert "finance-a" in closer and "Pessoa indisponível" not in closer
+    assert "reception-a" in page.split("aberto em", 1)[1].split("e fechado em", 1)[0]
 
 
 def test_a_closed_session_is_not_closed_again_and_the_page_says_so(ready):
