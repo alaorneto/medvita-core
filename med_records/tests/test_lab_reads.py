@@ -68,7 +68,12 @@ def test_the_own_panels_are_read_at_once_and_keep_their_order(ready):
     with ready.as_user(ready.a.doctor) as doctor:
         (archive,) = records.archives(actor=doctor)
         own = records.create_lab_marker(
-            actor=doctor, archive_id=archive.sysid, code="own_marker", name="Marcador da clínica", unit="mg", idempotency_key="own"
+            actor=doctor,
+            archive_id=archive.sysid,
+            code="own_marker",
+            name="Marcador da clínica",
+            unit="mg",
+            idempotency_key="own",
         )
         catalog = [
             item.ref for item in records.lab_markers(actor=doctor, archive_id=archive.sysid) if item.origin == "catalog"
