@@ -1,6 +1,6 @@
 """The interface slots of the finance screens (#177): the panels other apps put on them through the core.
 
-``med_finance`` declares four slots of the core (``skeleton.system.slots``) in ``ready()``; any app
+``med_finance`` declares five slots of the core (``skeleton.system.slots``) in ``ready()``; any app
 fills them with ``contribute(SlotContribution(slot="med_finance.<slug>", ...))`` by name only,
 without importing this app. The names, kinds and subjects are the public contract of the app
 (``docs/service-api.md``): renaming one silently switches its contributions off.
@@ -11,9 +11,13 @@ without importing this app. The names, kinds and subjects are the public contrac
 | ``med_finance.charge_side_panels`` | panel | ``charge_id`` | Side column of the charge page (#465) |
 | ``med_finance.receipt_panels`` | panel | ``receipt_id`` | Side column of the receipt page (never on the printout) |
 | ``med_finance.tabs`` | tab | ``organization_id`` | Tabs of the finance, after "Contas a pagar" (#465) |
+| ``med_finance.patient_views`` | tab | ``patient_id`` | Views of the tab "Financeiro" of the patient, after "Contas" (#466) |
 
 "Pagamento online", which receives, belongs beside "Receber"; what is only told of the charge (the
 invoice, the health receipt) belongs in the side column.
+
+The views of the patient's tab show, as a second level under it, only when an app fills them. The app draws
+its own page with the same header and includes ``med_finance/_patient_views.html``, the same second level.
 
 The subject is only the ``sysid``. The pages already require reading the cash desk (who does not
 read it gets 404), so a panel shows only to who reads it; each contribution still authorizes what
@@ -51,6 +55,7 @@ CHARGE_PANELS = "med_finance.charge_panels"
 CHARGE_SIDE_PANELS = "med_finance.charge_side_panels"
 RECEIPT_PANELS = "med_finance.receipt_panels"
 TABS = "med_finance.tabs"
+PATIENT_VIEWS = "med_finance.patient_views"
 
 SLOTS = (
     Slot(
@@ -92,6 +97,16 @@ SLOTS = (
         description=gettext_lazy("Abas depois de Contas a pagar: a conciliação, por exemplo."),
         audience="member",
         limit=2,
+    ),
+    Slot(
+        name=PATIENT_VIEWS,
+        owner_app="med_finance",
+        kind="tab",
+        subject=("patient_id",),
+        label=gettext_lazy("Vistas do financeiro do paciente"),
+        description=gettext_lazy("Vistas da aba Financeiro do paciente, depois de Contas: os pacotes, por exemplo."),
+        audience="member",
+        limit=3,
     ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
