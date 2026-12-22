@@ -161,7 +161,7 @@ def test_the_reception_books_in_the_schedule_created_with_the_professional(clini
         admin,
         reverse("med_scheduling:settings-type-new", args=(side.pk,)),
         "Cadastrar tipo de atendimento",
-        {"type-code": "consulta", "type-name": "Consulta", "type-duration_minutes": "30"},
+        {"type-name": "Consulta", "type-duration_minutes": "30"},
     )
     assert response.status_code == 302, response.status_code
     response = press(

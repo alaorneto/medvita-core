@@ -302,6 +302,7 @@ def pages(clinic):
         # Blocking a time (#462): the check of who is booked and the block, from one form.
         (reception, reverse("med_scheduling:schedule-block", args=(org, ready.schedule.sysid))),
         (reception, reverse("med_finance:charge_new", args=(org,))),
+        (clinic.a.finance, reverse("med_finance:settings_prices_adjust", args=(org,))),
     ]
 
 

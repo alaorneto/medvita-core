@@ -11,7 +11,7 @@ Cadastro do paciente como registro da organização (nunca um usuário): identif
 ## Tabelas
 
 - Contêiner `PatientRegistry` (o cadastro da clínica).
-- Derivadas: `Patient` (do cadastro), `PatientGuardian`, `PatientCoverage` e `Consent` (do paciente), `ImportBatch` (do cadastro).
+- Derivadas: `Patient` (do cadastro), `PatientGuardian`, `PatientCoverage` e `Consent` (do paciente), `ImportBatch` (do cadastro; os nomes do relatório saem 30 dias depois do fim, pelo job `med_patients.import_forget_names`, #463).
 - Todo campo de identificação, contato, endereço e observação é `personal_fields`. Nenhum campo é `sensitive_fields`: não há dado de saúde aqui.
 
 ## Serviços e pontos de extensão

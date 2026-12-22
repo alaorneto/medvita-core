@@ -1,0 +1,17 @@
+{% extends "med_finance/settings_page.html" %}{% load i18n med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Reajustar vários preços" %} · {% translate "Tabela de preços" %} · {{ site_name }}{% endblock %}
+{% comment %}"Reajustar vários preços" (#463): one form, the percentage fills "Preço novo" (step=calculate) and the ticked prices are saved together (step=apply).{% endcomment %}
+{% block eyebrow %} · <a href="{% url 'med_finance:settings_prices' organization_id %}">{% translate "Tabela de preços" %}</a>{% endblock %}
+{% block heading %}{% translate "Reajustar vários preços" %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "Calcule o aumento, confira cada preço e reajuste todos de uma vez. As contas já criadas não mudam." %}</p>{% endblock %}
+{% block body %}
+<form method="post">{% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+{% include "skeleton/web/components/form-errors.html" %}
+<section class="card mb-6" aria-labelledby="adjust-heading"><h2 class="card-heading" id="adjust-heading">{% translate "Aumento" %}</h2>
+<div class="form-stack form-grid">{% include "med_finance/_field.html" with field=form.percent span=4 %}{% include "med_finance/_field.html" with field=form.rounding span=4 %}{% include "med_finance/_field.html" with field=form.valid_from span=4 %}</div>
+<div class="form-actions"><button type="submit" name="step" value="calculate" class="btn btn-soft">{% med_icon "prices" "size-4" %}{% translate "Calcular preços novos" %}</button></div></section>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Preços a reajustar" %}</caption>
+<thead><tr><th scope="col">{% translate "Reajustar" %}</th><th scope="col">{% translate "Item" %}</th><th scope="col" class="amount col-num">{% translate "Preço de hoje" %}</th><th scope="col">{% translate "Preço novo" %}</th></tr></thead>
+<tbody>{% for row in form.rows %}<tr><td data-label="{% translate "Reajustar" %}">{{ row.revision }}{{ row.on }}<label class="sr-only" for="{{ row.on.id_for_label }}">{{ row.on.label }}</label></td><td data-label="{% translate "Item" %}"><span class="cell-primary">{{ row.item.description }}</span>{% if row.item.next_valid_from %}<span class="cell-secondary">{% blocktranslate with amount=row.item.next_amount|brl day=row.item.next_valid_from|moment:"date" %}Já marcado: {{ amount }} a partir de {{ day }}{% endblocktranslate %}</span>{% endif %}</td><td class="amount col-num" data-label="{% translate "Preço de hoje" %}">{{ row.item.amount|brl }}</td><td data-label="{% translate "Preço novo" %}"><label class="sr-only" for="{{ row.amount.id_for_label }}">{{ row.amount.label }}</label>{{ row.amount }}{{ row.amount.errors }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum item ativo.") hint=_("Inclua itens na tabela de preços para reajustá-los.") icon="prices"|concept_icon app_icon_markup="prices"|med_icon_shapes %}{% endfor %}</tbody></table></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'med_finance:settings_prices' organization_id %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a>{% if form.rows %}<button type="submit" name="step" value="apply" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Reajustar os preços marcados" %}</button>{% endif %}</div></form>
+{% endblock %}

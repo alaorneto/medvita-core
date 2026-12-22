@@ -289,7 +289,7 @@ def test_each_sub_tab_has_its_address_and_says_it_is_the_current_one(ready, subt
     contents = {
         "settings-schedule": "Grade semanal",
         "settings-schedule-types": "Tipos atendidos nesta agenda",
-        "settings-schedule-online": "Publicar esta agenda para agendamento online",
+        "settings-schedule-online": "Para o paciente conseguir marcar",
     }
     for name, label in TABS:
         with subtests.test(tab=name):

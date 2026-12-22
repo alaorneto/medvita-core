@@ -63,7 +63,7 @@ from .extension import (
     register_setup_step,
     register_timeline_provider,
 )
-from .fields import UnitInput, range_hint
+from .fields import MoneyField, UnitInput, range_hint
 from .models import Consent, ImportBatch, Patient, PatientCoverage, PatientGuardian, PatientRegistry
 from .pickers import PatientChoiceField
 from .policies import (
@@ -93,6 +93,7 @@ __all__ = [
     "CoverageInput",
     "GuardianInfo",
     "GuardianInput",
+    "ImportRefusal",
     "ImportStatus",
     "CONTACT_REASONS",
     "NOTICE_REASONS",
@@ -124,6 +125,7 @@ __all__ = [
     "TimelineEntry",
     "TimelinePage",
     "PatientChoiceField",
+    "MoneyField",
     "UnitInput",
     "clinic_page",
     "clinic_timezone",
@@ -572,17 +574,22 @@ class TimelinePage:
 
 @dataclass(frozen=True, slots=True)
 class SetupStepInfo:
+    """A step of the clinic setup; ``optional`` for the step of an add-on, which nothing waits for (#463)."""
+
     code: str
     label: str
     url_name: str
     order: int
     done: bool
+    optional: bool = False
+    description: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class SetupProgress:
     """How far the clinic setup is (#219): ``done`` of ``total`` steps and the first pending one.
 
+    Only the steps the clinic follows to open its doors: the optional ones (#463) are never pending.
     ``next_code``, ``next_label`` and ``next_url_name`` are empty once every step is done.
     """
 
@@ -602,7 +609,8 @@ class SetupFlowStep:
     """A step of the clinic setup assistant (#242), numbered from 1 in order.
 
     ``unlocked`` is true when every step before it is done: the assistant is followed in order, and
-    a step that is not unlocked yet is not opened.
+    a step that is not unlocked yet is not opened. An ``optional`` step (#463, of an add-on) has the
+    number 0 and is unlocked once the numbered ones are all done, in any order among the optional.
     """
 
     number: int
@@ -612,6 +620,8 @@ class SetupFlowStep:
     done: bool
     current: bool
     unlocked: bool
+    optional: bool = False
+    description: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -619,12 +629,14 @@ class SetupFlow:
     """The clinic setup assistant seen from one step (#242).
 
     ``current`` is the step asked (``None`` when the code is not a step of the active apps) and
-    ``pending`` the first step not done (``None`` once the clinic is set up).
+    ``pending`` the first step not done (``None`` once the clinic is set up). ``steps`` are the ones
+    to follow, numbered; ``optional`` those of the add-ons (#463), which ``current`` may also be.
     """
 
     steps: tuple[SetupFlowStep, ...]
     current: SetupFlowStep | None
     pending: SetupFlowStep | None
+    optional: tuple[SetupFlowStep, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -637,8 +649,19 @@ class SetupFlow:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportRefusal:
+    """A row left out of an import (#463): its number in the file, why, and the name the file gives the person."""
+
+    row: int
+    code: str
+    name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ImportStatus:
-    """A CSV import: counts and a report of (row, error code); never the cells."""
+    """A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in
+    ``refused``; no other cell of the file. ``names_removed`` says the names were taken out, 30 days after the end.
+    """
 
     sysid: UUID
     registry_id: UUID
@@ -657,6 +680,8 @@ class ImportStatus:
     revision: int
     created_at: datetime
     finished_at: datetime | None
+    refused: tuple[ImportRefusal, ...] = ()
+    names_removed: bool = False
 
 
 def import_status(batch: ImportBatch) -> ImportStatus:
@@ -673,11 +698,15 @@ def import_status(batch: ImportBatch) -> ImportStatus:
         created_rows=batch.created_rows,
         skipped_rows=batch.skipped_rows,
         error_rows=batch.error_rows,
-        report=tuple((int(row), str(code)) for row, code in batch.report),
+        report=tuple((int(row[0]), str(row[1])) for row in batch.report),
         error_code=batch.error_code,
         revision=batch.revision,
         created_at=as_utc(batch.created_at),
         finished_at=as_utc(batch.finished_at) if batch.finished_at else None,
+        refused=tuple(
+            ImportRefusal(int(row[0]), str(row[1]), str(row[2] or "") if len(row) > 2 else "") for row in batch.report
+        ),
+        names_removed=any(len(row) > 2 and row[2] is None for row in batch.report),
     )
 
 
@@ -2559,7 +2588,17 @@ class PatientService(ServiceAPI):
             result = []
             for step in steps:
                 ok, done = call_safely(step.code, step.is_done, actor=actor)
-                result.append(SetupStepInfo(step.code, str(step.label), step.url_name, step.order, bool(ok and done)))
+                result.append(
+                    SetupStepInfo(
+                        step.code,
+                        str(step.label),
+                        step.url_name,
+                        step.order,
+                        bool(ok and done),
+                        step.optional,
+                        str(step.description),
+                    )
+                )
             return tuple(result)
 
         # Each setup page asks it for its gate and again for its list: computed once per request (#283).
@@ -2569,12 +2608,13 @@ class PatientService(ServiceAPI):
     def setup_progress(self, *, actor: Any) -> SetupProgress:
         """How many steps of the clinic setup list are done, and the first pending one, in order (#219).
 
+        The steps of the add-ons are optional (#463): they are neither counted nor pending.
         For the card on the organization's home and the message after each step ("Próximo passo").
         Autorização: a capacidade ``access.manage`` (administrador da organização).
         Erros: Forbidden sem a capacidade.
         Efeitos: nenhum.
         """
-        steps = self.setup_steps(actor=actor)
+        steps = [step for step in self.setup_steps(actor=actor) if not step.optional]
         following = next((step for step in steps if not step.done), None)
         if following is None:
             return SetupProgress(len(steps), len(steps))
@@ -2586,23 +2626,38 @@ class PatientService(ServiceAPI):
         """The clinic setup assistant: its steps in order, which one is ``current`` and the first pending (#242).
 
         A step is unlocked once every step before it is done; the page of a step that is not
-        unlocked sends the person to ``pending``, so the assistant is followed in order.
+        unlocked sends the person to ``pending``, so the assistant is followed in order. The steps of
+        the add-ons come apart, in ``optional`` (#463): not numbered, open once the others are done.
         Autorização: a capacidade ``access.manage`` (administrador da organização).
         Erros: Forbidden sem a capacidade.
         Efeitos: nenhum.
         """
         steps = self.setup_steps(actor=actor)
+
+        def flow_step(number: int, step: SetupStepInfo, unlocked: bool) -> SetupFlowStep:
+            return SetupFlowStep(
+                number,
+                step.code,
+                step.label,
+                step.url_name,
+                step.done,
+                step.code == current,
+                unlocked,
+                step.optional,
+                step.description,
+            )
+
         flow = []
         unlocked = True
-        for number, step in enumerate(steps, start=1):
-            flow.append(
-                SetupFlowStep(number, step.code, step.label, step.url_name, step.done, step.code == current, unlocked)
-            )
+        for number, step in enumerate((step for step in steps if not step.optional), start=1):
+            flow.append(flow_step(number, step, unlocked))
             unlocked = unlocked and step.done
+        optional = tuple(flow_step(0, step, unlocked) for step in steps if step.optional)
         return SetupFlow(
             tuple(flow),
-            next((step for step in flow if step.current), None),
+            next((step for step in (*flow, *optional) if step.current), None),
             next((step for step in flow if not step.done), None),
+            optional,
         )
 
     # ------------------------------------------------------------------ CSV import
@@ -2892,6 +2947,12 @@ class PatientService(ServiceAPI):
         ):
             consent.evidence_note = ""
             consent.save(update_fields={"evidence_note"})
+        # An import that left this person out keeps the name in its report (#463).
+        for batch in authorized_queryset(ImportBatch, user=actor, action="update").filter(
+            report__contains=[[patient.full_name]]
+        ):
+            batch.report = [[*row[:2], ""] if row[2:] == [patient.full_name] else row for row in batch.report]
+            batch.save(update_fields={"report"})
         cleared = set()
         for name in PATIENT_PERSONAL_FIELDS:
             field = Patient._meta.get_field(name)

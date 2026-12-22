@@ -6,7 +6,7 @@ Regras do núcleo: `AGENTS.md` do Skeleton (link no [`AGENTS.md` da raiz](../AGE
 
 Configuração do consultório (profissionais, salas, tipos de atendimento), grade de horários com períodos de hora marcada e de ordem de chegada, bloqueios, consultas com situação, encaixe, fila de chegada, lista de espera e recepção. Projeta as consultas no `skeleton_calendar`.
 
-**Não faz:** dado clínico, valores (só guarda o `billing_code` opaco que o financeiro resolve), agendamento online pelo paciente, lembretes. O envio de avisos é de outra app; esta só dá o que eles leem e registra a resposta do paciente (#293).
+**Não faz:** dado clínico, valores (só guarda o `billing_code` opaco que o financeiro resolve; o preço digitado na página do tipo é lido e gravado pela app dos preços, por `register_type_pricing`, #463), agendamento online pelo paciente, lembretes. O envio de avisos é de outra app; esta só dá o que eles leem e registra a resposta do paciente (#293).
 
 ## Tabelas
 

@@ -13,57 +13,9 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from applications.med_patients.service_api import PatientChoiceField, UnitInput
+from applications.med_patients.service_api import MoneyField, PatientChoiceField, UnitInput
 
 from .models import BillPayment, CashMovement, Payment
-
-# The largest amount the service takes (MAX_AMOUNT of the service), in centavos.
-MAX_AMOUNT = 10**11
-# "1.500" or "12.345.678": dots that group thousands, with no comma and no decimals (#154).
-THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+")
-
-
-class MoneyField(forms.CharField):
-    """Reais typed the Brazilian way, cleaned to integer centavos.
-
-    "1.500", "1.500,00", "1500" and "R$ 1.500,00" are all R$ 1.500,00: without a comma, dots
-    that group thousands are thousands, and any other dot is the decimal point ("1.50" is
-    R$ 1,50). ``min_amount`` and ``max_amount`` (centavos) bound it as the service does, so the
-    page says what to type instead of the service's message.
-    """
-
-    def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
-        kwargs.setdefault("max_length", 20)
-        kwargs.setdefault("help_text", _("Em reais, como 1.250,00."))
-        # #350: "R$" inside the box, the example, and a mask that groups the thousands as they are typed.
-        kwargs.setdefault("widget", UnitInput(prefix="R$", mask="money", decimals=2, example="0,00", range_text=""))
-        super().__init__(*args, **kwargs)
-        self.min_amount = min_amount
-        self.max_amount = max_amount
-
-    def clean(self, value: Any) -> int | None:
-        from skeleton.common.money import parse
-
-        text = super().clean(value)
-        if text in (None, ""):
-            return None
-        # "R$ 250,00" pasted from a page carries a non-breaking space since brl writes one (#122).
-        text = str(text).strip().replace("R$", "").replace(" ", "").replace("\u00a0", "")
-        if "," in text:
-            text = text.replace(".", "").replace(",", ".")
-        elif THOUSANDS.fullmatch(text.lstrip("-")):
-            text = text.replace(".", "")
-        try:
-            amount = parse(text, "BRL")
-        except ValidationError:
-            raise ValidationError(_("Informe um valor em reais, como 1.250,00.")) from None
-        if amount < 0:
-            raise ValidationError(_("O valor não pode ser negativo."))
-        if amount < self.min_amount:
-            raise ValidationError(_("Informe um valor maior que zero."))
-        if amount > self.max_amount:
-            raise ValidationError(_("Informe até R$ 1.000.000.000,00."))
-        return amount
 
 
 class Radios(forms.RadioSelect):
@@ -520,11 +472,8 @@ class PriceForm(forms.Form):
     code = forms.CharField(
         label=_("Código"),
         max_length=40,
-        help_text=_(
-            "O código de cobrança do tipo de atendimento da agenda, como consulta. Não muda depois e não se repete "
-            "na tabela."
-        ),
-        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none", "placeholder": "consulta"}),
+        help_text=_("Um nome curto para o item, como curativo. Não muda depois e não se repete na tabela."),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none", "placeholder": "curativo"}),
     )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))
@@ -543,11 +492,11 @@ class SetupPricesForm(forms.Form):
     def __init__(self, *args: Any, codes: tuple[tuple[str, str], ...] = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.codes = {f"price_{index}": item for index, item in enumerate(codes)}
-        for name, (code, label) in self.codes.items():
+        for name, (_code, label) in self.codes.items():
             self.fields[name] = MoneyField(
                 label=label,
                 min_amount=1,
-                help_text=_("Código de cobrança %(code)s. Em reais, como 250,00.") % {"code": code},
+                help_text=_("Em reais, como 250,00."),
             )
         self.sections = ((None, tuple((name, 6) for name in self.codes)),)
 
@@ -568,6 +517,69 @@ class PriceChangeForm(forms.Form):
     )
 
     sections = ((None, (("amount", 6), ("valid_from", 6))),)
+
+
+class PricesAdjustForm(forms.Form):
+    """ "Reajustar vários preços" (#463): the percentage that fills the new prices, the day and a row per item.
+
+    ``items`` are the ``PriceItemInfo`` shown. A row has a box, the revision and the new price: the page
+    calculates it from the percentage, and it is typed over when the clinic wants another.
+    """
+
+    ROUNDING = ((1, _("Sem arredondar")), (100, _("R$ 1,00")), (500, _("R$ 5,00")), (1000, _("R$ 10,00")))
+
+    percent = forms.DecimalField(
+        label=_("Aumento"),
+        required=False,
+        localize=True,
+        min_value=-90,
+        max_value=500,
+        decimal_places=2,
+        widget=UnitInput(unit="%", mask="decimal", decimals=2, example="8,00", range_text=""),
+        help_text=_("Para baixar os preços, use o sinal de menos."),
+    )
+    rounding = forms.TypedChoiceField(label=_("Arredondar para"), choices=ROUNDING, coerce=int, initial=500)
+    valid_from = PriceChangeForm.base_fields["valid_from"]
+
+    sections = ((None, (("percent", 4), ("rounding", 4), ("valid_from", 4))),)
+
+    def __init__(self, *args: Any, items: tuple[Any, ...] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["valid_from"].help_text = ""  # The page says above the form that charges do not change.
+        self.items = {item.sysid.hex: item for item in items}
+        for key, item in self.items.items():
+            self.fields[f"on_{key}"] = forms.BooleanField(
+                label=_("Reajustar %(item)s") % {"item": item.description}, required=False, initial=True
+            )
+            self.fields[f"amount_{key}"] = MoneyField(
+                label=_("Preço novo de %(item)s") % {"item": item.description},
+                required=False,
+                help_text="",
+                initial=item.amount,
+            )
+            self.fields[f"revision_{key}"] = forms.IntegerField(
+                required=False, initial=item.revision, widget=forms.HiddenInput()
+            )
+
+    @property
+    def rows(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "item": item,
+                "on": self[f"on_{key}"],
+                "amount": self[f"amount_{key}"],
+                "revision": self[f"revision_{key}"],
+            }
+            for key, item in self.items.items()
+        ]
+
+    def chosen(self) -> list[tuple[Any, int | None, int | None]]:
+        """The ticked items with the new amount and the revision the page had."""
+        return [
+            (item, self.cleaned_data.get(f"amount_{key}"), self.cleaned_data.get(f"revision_{key}"))
+            for key, item in self.items.items()
+            if self.cleaned_data.get(f"on_{key}")
+        ]
 
 
 class DeskNameForm(forms.Form):

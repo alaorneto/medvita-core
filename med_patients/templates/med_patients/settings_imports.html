@@ -1,6 +1,6 @@
 {% extends "med_patients/patients_settings_page.html" %}{% load i18n skeleton_format med_patients_labels med_icons %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
 {% block heading %}{% translate "Importação de pacientes" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "Envie um CSV, escolha qual coluna vai para cada campo, confira o relatório e aplique. CPFs já cadastrados são pulados, nunca sobrescritos." %}</p>{% endblock %}
+{% block description %}<p class="page-description">{% translate "CPFs já cadastrados são pulados, nunca sobrescritos." %}</p>{% endblock %}
 {% block actions %}{% if can_import %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_patients:settings-import-new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Nova importação" %}</a></nav>{% endif %}{% endblock %}
 {% block body %}
 <div class="table-scroll table-stack"><table>

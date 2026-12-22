@@ -77,7 +77,7 @@ Cada app organiza sua configuração pelos conceitos próprios: Agenda médica t
 
 ## 3. A rotina não começa sem a configuração
 
-- Tudo que a rotina exige para funcionar faz parte do assistente **"Configuração da clínica"** (`Core · Configuração da clínica`, [#324](https://github.com/alaorneto/medvita-core/issues/324)), organizado em **4 etapas verticais com subetapas** (10 passos: equipe e pacientes, agenda, prontuário, financeiro), abrindo apenas a etapa atual, com progresso em duas escalas, tempo estimado por subetapa e barra segmentada compacta no celular.
+- Tudo que a rotina exige para funcionar faz parte do assistente **"Configuração da clínica"** (`Core · Configuração da clínica`, [#324](https://github.com/alaorneto/medvita-core/issues/324)), com **um contador só** ("Passo 3 de 10") e a mesma lista de passos ao lado em todas as páginas, fechada sob "Ver todos os passos" no celular ([#463](https://github.com/alaorneto/medvita-core/issues/463)). A ordem é equipe, pacientes, agenda, prontuário e financeiro. O passo de um add-on não entra na conta: fica em **Ligue quando quiser**, sem ordem, depois que os outros terminam. No fim, a página diz o que já dá para fazer. O assistente do núcleo ("Configurar a organização", com um passo "Equipe" próprio) só aparece quando uma app registra passo nele; as da suíte não registram, e por isso a clínica tem um assistente e um passo de equipe.
 - Uma tela de rotina sem o pré-requisito diz o que falta (estado vazio), nunca mostra um campo de escolha sem opção. Para quem configura, o estado vazio leva ao passo do assistente ou à página de configuração; para os demais, diz a quem pedir.
 
 ## 4. Toda tela abre dentro do orçamento de tempo

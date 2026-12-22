@@ -1,8 +1,8 @@
 {% extends "med_finance/settings_page.html" %}{% load i18n med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Tabela de preços" %} · {% translate "Financeiro" %} · {{ site_name }}{% endblock %}
 {% comment %}Configurações › Financeiro › Tabela de preços (#212, #239): the items; "Novo item" and "Alterar preço" open their own pages, deactivate and reactivate confirm.{% endcomment %}
 {% block heading %}{% translate "Tabela de preços" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "O código de cada item é o código de cobrança dos tipos de atendimento." %}</p>{% endblock %}
-{% block actions %}{% if writable %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'med_finance:settings_price_new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Novo item" %}</a></nav>{% endif %}{% endblock %}
+{% block description %}<p class="page-description">{% translate "O que a clínica cobra. O preço de cada tipo de atendimento também muda na página do tipo, em Agenda." %}</p>{% endblock %}
+{% block actions %}{% if writable %}<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if items %}<a class="btn btn-secondary" href="{% url 'med_finance:settings_prices_adjust' organization_id %}">{% med_action_icon "pencil" "size-4" %}{% translate "Reajustar vários" %}</a>{% endif %}<a class="btn btn-primary" href="{% url 'med_finance:settings_price_new' organization_id %}">{% med_action_icon "plus" "size-4" %}{% translate "Novo item" %}</a></nav>{% endif %}{% endblock %}
 {% block body %}
 <div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Itens" %}</caption>
 <thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th><th scope="col">{% translate "Situação" %}</th>{% if writable %}<th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th>{% endif %}</tr></thead>
