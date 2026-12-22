@@ -48,6 +48,9 @@ class MedPatientsConfig(AppConfig):
         from .widgets import register_widgets
 
         register_widgets()
+        from .menu import register_menu
+
+        register_menu()
         from . import search
 
         search.register()

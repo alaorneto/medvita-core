@@ -5,6 +5,8 @@ from . import views
 app_name = "med_patients"
 urlpatterns = [
     path("", views.patient_list, name="list"),
+    # The same list as the menu entry of who only consults the registry, under "Gestão" (#460).
+    path("consult/", views.patient_list, name="consult"),
     path("new/", views.patient_create, name="create"),
     # #378: the search of PatientChoiceField while the person types; only POST, the term never in the URL.
     path("live/patients/", views.live_patients, name="live-patients"),

@@ -44,7 +44,8 @@ def settings_page(response, tab):
     """A page of Configurações › Pacientes: the settings menu, the header and the tab marked."""
     html = assert_safe(response)
     assert SETTINGS_MENU in html and ROUTINE_MENU not in html
-    assert "Configuração · Pacientes" in html
+    # The place in the section "Clínica" (#460) for who administers; the app alone for who only configures it.
+    assert "Clínica · Dados da clínica" in html or "Configuração · Pacientes" in html
     assert re.search(rf'<a href="[^"]*/settings/{tab}/"[^>]* aria-current="page">', html), tab
     return html
 
@@ -135,7 +136,8 @@ def test_the_manifest_declares_the_settings_screen():
         "organization",
     )
     assert settings["organization_admin_only"] and settings["section_id"] == "settings"
-    assert settings["order"] > screens["clinic_setup"]["order"]
+    # The registry first, the setup assistant last in the area "Dados da clínica" (#460).
+    assert settings["order"] < screens["clinic_setup"]["order"]
 
 
 # --------------------------------------------------------------- the rows of the patient

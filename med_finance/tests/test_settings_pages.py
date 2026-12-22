@@ -55,7 +55,9 @@ def test_every_settings_page_has_the_settings_menu_and_the_tabs(ready):  # noqa:
     for client, address, tab in pages:
         html = assert_safe(client.get(address))
         assert SETTINGS_MENU in html, address
-        assert "Configuração · Financeiro" in html, address
+        # Whoever administers is in the area of the section "Clínica" (#460); the finance configures only its own.
+        place = "Clínica · Financeiro e notas" if client is admin else "Configuração · Financeiro"
+        assert place in html, address
         current = url(ready, f"settings_{tab}")
         assert f'href="{current}" aria-current="page"' in html, address
         # The routine tabs are never drawn on a settings page.
