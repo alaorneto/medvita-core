@@ -145,7 +145,14 @@ def turn_context(*, request: Any, actor: Any, appointment_id: UUID, patient_id: 
     last = next((item for item in summary.latest if item.signed and item.appointment_id != appointment_id), None)
     if last is not None:
         when = clinic_local(last.occurred_at, actor=actor)
-        found.append(Highlight(label=gettext("Último atendimento"), value=f"{when:%d/%m/%Y}"))
+        found.append(
+            Highlight(
+                label=gettext("Último atendimento"),
+                value=f"{when:%d/%m/%Y}",
+                href_name="med_records:patient_section",
+                href_args=("patient_id",),
+            )
+        )
     if summary.medications:
         found.append(Highlight(label=gettext("Em uso"), value=_names([item.name for item in summary.medications])))
     return tuple(found)
@@ -160,7 +167,12 @@ def turn_labs_context(*, request: Any, actor: Any, appointment_id: UUID, patient
         return None
     count = summary.out_of_range
     return Highlight(
-        label=gettext("Fora da faixa"), value=count, unit=ngettext("exame", "exames", count), tone="warning"
+        label=gettext("Fora da faixa"),
+        value=count,
+        unit=ngettext("exame", "exames", count),
+        tone="warning",
+        href_name="med_records:patient_labs",
+        href_args=("patient_id",),
     )
 
 

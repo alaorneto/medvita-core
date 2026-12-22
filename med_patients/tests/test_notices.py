@@ -16,7 +16,14 @@ from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.service_api import assert_rejects_other_actor, assert_unavailable_when_disabled
 
 from ..extension import isolated_registries
-from ..service_api import CONTACT_REASONS, GuardianInput, NoticeResult, PatientService, register_notice_sender
+from ..service_api import (
+    CONTACT_REASONS,
+    CoverageInput,
+    GuardianInput,
+    NoticeResult,
+    PatientService,
+    register_notice_sender,
+)
 from .helpers import new_patient, setup_registry
 
 PURPOSE = "med_patients.contact"
@@ -343,3 +350,60 @@ def test_birthdays_and_candidates_leave_out_who_a_notice_never_reaches(ready, su
         assert service().notice_candidates(actor=actor, patient_ids=ids) == (alive.sysid,)
     with subtests.test("candidates of another organization"), ready.as_system(ready.b.organization) as actor:
         assert service().notice_candidates(actor=actor, patient_ids=(alive.sysid,)) == ()
+
+
+# --------------------------------------------------------------- what the desk reads for its lists (#462)
+
+
+def test_notice_route_says_whether_a_notice_would_go_without_the_contact(ready):
+    reached = new_patient(ready, email="rota@example.test", contact_preference="email")
+    silent = new_patient(ready, email="muda@example.test", contact_preference="email")
+    phoned = new_patient(ready, phone="61999990009", contact_preference="phone")
+    for patient in (reached, phoned):
+        grant(ready, patient)
+
+    def route(actor, patient):
+        found = service().notice_route(actor=actor, patient_id=patient.sysid, purpose=PURPOSE)
+        assert "example.test" not in repr(found) and "61999990009" not in repr(found)
+        return found.allowed, found.reason, found.channel
+
+    with ready.as_user(ready.a.reception) as actor:
+        assert route(actor, reached) == (True, "", "email")
+        assert route(actor, silent) == (False, "no_consent", "")
+        assert route(actor, phoned) == (False, "no_sender", "phone")
+    with ready.as_user(ready.b.admin, ready.org_b) as actor, pytest.raises(NotFound):
+        route(actor, reached)
+
+
+def test_phones_of_a_list_leave_out_who_is_not_called(ready):
+    main = new_patient(ready, full_name="Ana Telefone", phone="61999990010", phone_secondary="6133330000")
+    second = new_patient(ready, full_name="Bia Recado", phone_secondary="6133330001")
+    none = new_patient(ready, full_name="Caio Mudo", email="caio@example.test")
+    restricted = new_patient(ready, full_name="Dora Restrita", phone="61999990011")
+    with ready.as_user(ready.a.admin) as admin:
+        service().restrict_processing(actor=admin, patient_id=restricted.sysid, restricted=True, expected_revision=1)
+    ids = tuple(patient.sysid for patient in (second, main, none, restricted))
+    with ready.as_user(ready.a.reception) as actor:
+        found = service().phones(actor=actor, patient_ids=ids)
+        assert [(item.patient_id, item.phone) for item in found] == [
+            (second.sysid, "6133330001"),
+            (main.sysid, "61999990010"),
+        ]
+        assert service().phones(actor=actor, patient_ids=()) == ()
+        with pytest.raises(InvalidInput):
+            service().phones(actor=actor, patient_ids=list(ids))
+    with ready.as_user(ready.b.admin, ready.org_b) as actor:
+        assert service().phones(actor=actor, patient_ids=ids) == ()
+
+
+def test_coverages_by_id_are_of_who_the_actor_reads(ready):
+    patient = new_patient(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        card = service().add_coverage(
+            actor=actor, patient_id=patient.sysid, data=CoverageInput("Plano Bom", "55667788", plan_name="Ouro")
+        )
+        assert service().coverages_by_id(actor=actor, coverage_ids=(card.sysid, patient.sysid)) == (card,)
+        with pytest.raises(InvalidInput):
+            service().coverages_by_id(actor=actor, coverage_ids=("x",))
+    with ready.as_user(ready.b.admin, ready.org_b) as actor:
+        assert service().coverages_by_id(actor=actor, coverage_ids=(card.sysid,)) == ()

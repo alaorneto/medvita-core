@@ -4,7 +4,8 @@ The actions of an appointment go through the core's slot ``med_scheduling.appoin
 (``interface_slots.py``, #177). ``AppointmentAction`` stays here for ``register_appointment_action``
 of ``service_api``, deprecated since 0.4.0, which turns it into the equivalent slot contribution
 (#178). ``register_completion_warning`` (#199) is a rule registry: what an app warns about before
-an appointment is concluded (an encounter still a draft). ``register_type_pricing`` and
+an appointment is concluded (an encounter still a draft). ``register_row_marks`` (#462) is another:
+what an app says of the rows of the desk, asked once for the whole list. ``register_type_pricing`` and
 ``register_booking_portal`` (#463) are what the settings of the agenda ask the app of the prices and
 the app of the patient portal, which this app never imports. A code is ``<app_label>.<name>`` of the
 calling app; registering it again with something else is a ``ValueError``.
@@ -90,6 +91,49 @@ def add_completion_warning(code: str, provider: Callable[..., Any], caller: str 
     if existing is not None and existing is not provider:
         raise ValueError(f"completion warning: {code!r} is already registered.")
     COMPLETION_WARNINGS[code] = provider
+    return provider
+
+
+MARK_KINDS = ("payment", "reminder", "info")
+MARK_ROWS = ("appointment", "waitlist")
+MARK_TONES = ("neutral", "info", "success", "warning", "danger")
+
+
+@dataclass(frozen=True)
+class RowMark:
+    """What another app says of one row of the desk (#462), in a few words and never clinical content.
+
+    ``kind`` says where the screens use it: ``payment`` keeps a completed appointment on the reception
+    ("Falta pagar", with the amount in ``detail``), ``reminder`` is the state of the message sent to the
+    patient ("Não entregue", tone ``danger``) and ``info`` anything else. ``text`` has up to 40 characters.
+    """
+
+    kind: str
+    text: Any
+    tone: str = "neutral"
+    detail: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in MARK_KINDS or self.tone not in MARK_TONES:
+            raise ValueError(f"RowMark: kind is one of {MARK_KINDS} and tone one of {MARK_TONES}.")
+
+
+ROW_MARKS: dict[str, tuple[str, Callable[..., Any]]] = {}
+
+
+def add_row_marks(code: str, provider: Callable[..., Any], rows: str, caller: str | None) -> Callable[..., Any]:
+    if not callable(provider):
+        raise TypeError("register_row_marks takes a callable.")
+    if rows not in MARK_ROWS:
+        raise ValueError(f"row marks: rows is one of {MARK_ROWS}.")
+    if not isinstance(code, str) or not _CODE.fullmatch(code):
+        raise ValueError(f"row marks: code must look like '<app_label>.<name>' (got {code!r}).")
+    owner = code.split(".", 1)[0]
+    if caller is not None and caller != owner:
+        raise ValueError(f"row marks: {caller} cannot register {code!r}.")
+    if ROW_MARKS.get(code, (rows, provider)) != (rows, provider):
+        raise ValueError(f"row marks: {code!r} is already registered.")
+    ROW_MARKS[code] = (rows, provider)
     return provider
 
 

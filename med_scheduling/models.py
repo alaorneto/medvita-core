@@ -461,6 +461,12 @@ class Appointment(OrganizationRecord):
         RESCHEDULED = "rescheduled", gettext_lazy("Remarcada")
         OTHER = "other", gettext_lazy("Outro")
 
+    class Contact(models.TextChoices):
+        """What came of telling the patient that the time has to change (#462)."""
+
+        TOLD = "told", gettext_lazy("Avisado")
+        NO_ANSWER = "no_answer", gettext_lazy("Não atendeu")
+
     class Via(models.TextChoices):
         """Who confirmed or cancelled (#296): the staff on the pages, or the patient through a link."""
 
@@ -513,6 +519,10 @@ class Appointment(OrganizationRecord):
     # says. Only the id, read by the patients app's service: a relation would keep the patient from
     # ever removing a card some appointment used.
     coverage_id = models.UUIDField(null=True, blank=True)
+    # The mark of the list "A remarcar" (#462): whether the patient was told that the time has to change,
+    # and when. Empty until somebody marks it, and again once the appointment moves.
+    contact_outcome = models.CharField(max_length=10, choices=Contact.choices, blank=True)
+    contacted_at = models.DateTimeField(null=True, blank=True)
     immutable_fields = ("schedule_id", "code", "patient_id", "rescheduled_from_id", "booked_online")
 
     class Meta(OrganizationRecord.Meta):

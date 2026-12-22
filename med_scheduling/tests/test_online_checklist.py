@@ -140,6 +140,16 @@ def test_deactivating_a_professional_shows_what_stays(ready, subtests):  # noqa:
         page = text_of(admin.get(edit).content.decode())
         assert "Antes de desativar" in page and "1 consulta futura" in page and "Tirar do portal" in page
         assert "Secreta" not in page and "Abrir Pessoas" in page
+    with subtests.test("once deactivated, the appointments are in the list of who needs another time (#462)"):
+        with ready.as_user(ready.a.admin) as actor:
+            current = SchedulingService().professional(actor=actor, professional_id=doctor)
+            SchedulingService().set_professional_active(
+                actor=actor, professional_id=doctor, active=False, expected_revision=current.revision
+            )
+        html = admin.get(edit).content.decode()
+        listed = url(ready, "to-reschedule")
+        assert "O que ficou pendente" in html and f'href="{listed}"><svg' in html and "Ver em A remarcar" in html
+        assert "Secreta" in admin.get(listed).content.decode()
     with subtests.test("who reads no schedule counts nothing; another organization reads no professional"):
         with ready.as_user(ready.b.admin, ready.org_b) as actor, pytest.raises(NotFound):
             SchedulingService().professional_pending(actor=actor, professional_id=doctor)

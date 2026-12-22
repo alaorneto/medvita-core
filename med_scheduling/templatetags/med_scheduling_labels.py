@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.dateformat import format as date_format
 from django.utils.html import format_html
 from django.utils.text import capfirst
+from django.utils.translation import gettext_lazy
 
 from ..models import Appointment, Modality, Mode, PaymentKind, Room, ScheduleBlock, WaitlistEntry
 
@@ -56,8 +57,19 @@ TONES = {
 }
 
 
+# The state of an appointment in the words of the desk (#462); the stored choices keep theirs for the REST and exports.
+STATUS_WORDS = {
+    "scheduled": gettext_lazy("Falta confirmar"),
+    "arrived": gettext_lazy("Esperando"),
+    "completed": gettext_lazy("Concluída"),
+    "no_show": gettext_lazy("Faltou"),
+}
+
+
 @register.filter
 def scheduling_label(value: object, kind: str) -> str:
+    if kind == "status" and str(value) in STATUS_WORDS:
+        return str(STATUS_WORDS[str(value)])
     choices = CHOICES.get(kind)
     if choices is None:
         return str(value)
@@ -82,6 +94,12 @@ def scheduling_state(value: object, kind: str) -> str:
 def scheduling_marker(tone: object) -> str:
     """The core marker code of a tone: {{ "warning"|scheduling_marker|marker:_("Encaixe") }}."""
     return MARKER_TONE_CODE.get(str(tone), "private")
+
+
+@register.filter
+def tone_state(tone: object) -> str:
+    """The core state code of the tone another app gave: {{ mark.tone|tone_state|status_badge:mark.text }} (#462)."""
+    return STATE_TONE_CODE.get({"info": "brand"}.get(str(tone), str(tone)), "withdrawn")
 
 
 def _day(value: date) -> date:
@@ -113,3 +131,21 @@ def scheduling_short_weekday(value: object) -> str:
         return "—"
     day = _day(value)
     return format_html('<time datetime="{}">{}</time>', day.isoformat(), capfirst(date_format(day, "D d/m")))
+
+
+@register.filter
+def phone_digits(value: object) -> str:
+    """The digits of a phone for a ``tel:`` link (#462), with the "+" of an international number."""
+    text = str(value or "")
+    digits = "".join(char for char in text if char.isdigit())
+    return f"+{digits}" if text.strip().startswith("+") else digits
+
+
+@register.filter
+def phone_text(value: object) -> str:
+    """A Brazilian phone as people read it, "(61) 99999-0000"; any other number as it was typed."""
+    text = str(value or "").strip()
+    digits = "".join(char for char in text if char.isdigit())
+    if text.startswith("+") or len(digits) not in (10, 11):
+        return text
+    return f"({digits[:2]}) {digits[2:-4]}-{digits[-4:]}"
