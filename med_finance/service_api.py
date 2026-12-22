@@ -94,6 +94,8 @@ DESK_TABLE = "med_finance.cashdesk"
 PRICE_LIST_TABLE = "med_finance.pricelist"
 # Container tables the built-in member role gets read and update on (the records decide the rest).
 MEMBER_TABLES = (PRICE_LIST_TABLE, DESK_TABLE)
+# At most this many prices in one adjustment (``change_prices``), and in its page.
+MAX_PRICE_CHANGES = 300
 MAX_AMOUNT = 10**11  # R$ 1 bilhão em centavos: a sanity bound, not a business rule.
 
 __all__ = [
@@ -160,6 +162,7 @@ __all__ = [
     "PeriodTotals",
     "FinanceService",
     "PriceChangeInfo",
+    "PriceChangeInput",
     "PriceItemInfo",
     "PriceListInfo",
 ]
@@ -284,6 +287,15 @@ class PriceItemInfo:
     valid_from: date | None = None
     next_amount: int | None = None
     next_valid_from: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PriceChangeInput:
+    """The new amount of one item for ``change_prices`` (#463), with the revision the page showed."""
+
+    item_id: UUID
+    amount: int
+    expected_revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -2124,6 +2136,67 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
         if not PriceChange.objects.filter(pk=sysid).exists():
             _add_price_change(actor, row, value, valid_from, sysid=sysid)
         return price_item_info(row, day=_today(actor))
+
+    @service_method(read_only=False, since="0.32.0")
+    def change_prices(
+        self, *, actor: Any, changes: tuple[PriceChangeInput, ...], valid_from: date, idempotency_key: str
+    ) -> tuple[PriceItemInfo, ...]:
+        """Give several price items a new amount from the same day on (#463), all of them or none.
+
+        The same rules as ``change_price`` for each item: a charge already created keeps its amount,
+        a day ahead schedules the change. Each item is checked by its revision. An item whose amount
+        today is already the new one is left as it is when the day is not ahead.
+        Autorização: alteração na tabela de preços de cada item.
+        Erros: NotFound; Forbidden; InvalidInput para lista vazia, repetida ou acima de 300 itens, valor
+        inválido, ou data que não é data ou vem antes da última vigência de um item, com o nome dele;
+        Conflict("stale_revision") quando um item mudou desde a leitura.
+        Efeitos: grava uma vigência por item. A mesma chave devolve os itens sem gravar de novo.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        key = common.key(idempotency_key)
+        if (
+            not isinstance(changes, tuple)
+            or not 1 <= len(changes) <= MAX_PRICE_CHANGES
+            or not all(isinstance(item, PriceChangeInput) for item in changes)
+        ):
+            raise InvalidInput({"changes": [gettext("Escolha de 1 a 300 itens.")]})
+        wanted = {as_uuid(item.item_id, field="item_id"): item for item in changes}
+        if len(wanted) != len(changes):
+            raise InvalidInput({"changes": [gettext("Informe cada item uma vez.")]})
+        if not isinstance(valid_from, date) or isinstance(valid_from, datetime):
+            raise InvalidInput({"valid_from": [gettext("Informe a data a partir da qual o preço vale.")]})
+        for item in changes:
+            _amount(item.amount)
+        # Always in the same order, so two people adjusting at once wait instead of blocking each other.
+        rows = list(
+            authorized_queryset(PriceItem, user=actor, action="update")
+            .filter(pk__in=wanted)
+            .select_related("price_list")
+            .select_for_update(of=("self",))
+            .order_by("sysid")
+        )
+        if len(rows) != len(wanted):
+            readable = authorized_queryset(PriceItem, user=actor, action="read").filter(pk__in=wanted).count()
+            raise Forbidden() if readable == len(wanted) else NotFound()
+        ids = {row.pk: common.deterministic_id("price-changes", actor, f"{key}:{row.pk}") for row in rows}
+        done = set(PriceChange.objects.filter(pk__in=ids.values()).values_list("pk", flat=True))
+        today = _today(actor)
+        before = {info.sysid: info.amount for info in _price_item_infos(rows, today)}
+        for row in rows:
+            change = wanted[row.pk]
+            if ids[row.pk] in done:
+                continue
+            common.check_revision(row, change.expected_revision)
+            if valid_from <= today and before[row.pk] == change.amount:
+                continue
+            try:
+                _add_price_change(actor, row, change.amount, valid_from, sysid=ids[row.pk])
+            except InvalidInput as error:
+                raise InvalidInput(
+                    {name: [f"{row.description}: {text}" for text in texts] for name, texts in error.errors.items()}
+                ) from None
+        return _price_item_infos(rows, today)
 
     # ------------------------------------------------------------------ cash sessions
 

@@ -3,7 +3,8 @@
 The file is UTF-8 (with or without BOM) or Windows-1252, separated by ``,`` or ``;`` (decided by
 the header line), at most 10 MB and 20,000 data rows. Columns are mapped to the fields of
 ``PatientInput``; ``full_name`` must be mapped. Every row is validated by the same rules as
-``PatientService.create``. The report keeps only the row number and an error code, never a cell.
+``PatientService.create``. The report keeps the row number, an error code and the name the file gives
+that person (#463), so whoever sent it knows whom to correct in the spreadsheet; no other cell.
 """
 
 from __future__ import annotations
@@ -17,6 +18,22 @@ from typing import Any
 MAX_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 20_000
 FORMULA_PREFIXES = ("=", "+", "-", "@")
+NAME_LIMIT = 200
+# The spreadsheet to fill before sending (#463): the headers ``suggested_mapping`` recognizes, each with
+# the field it goes to, and an example row with no real person's data.
+MODEL_COLUMNS = (
+    ("Nome completo", "full_name", "Pessoa Fictícia Um"),
+    ("CPF", "cpf", "529.982.247-25"),
+    ("Data de nascimento", "birth_date", "1980-03-15"),
+    ("Telefone", "phone", "(11) 98888-7777"),
+    ("E-mail", "email", "pessoa.um@exemplo.com.br"),
+    ("CEP", "postal_code", "01310-100"),
+    ("Rua", "street", "Avenida Exemplo"),
+    ("Número", "number", "100"),
+    ("Bairro", "district", "Centro"),
+    ("Cidade", "city", "São Paulo"),
+    ("UF", "state", "SP"),
+)
 
 
 class ImportFileError(ValueError):
@@ -106,6 +123,26 @@ def safe_cell(value: object) -> str:
     """A cell for a spreadsheet: a leading formula character is neutralized with a quote."""
     text = "" if value is None else str(value)
     return "'" + text if text.startswith(FORMULA_PREFIXES) else text
+
+
+def model_file() -> bytes:
+    """The model spreadsheet: ``;`` between the columns and a byte order mark, as Excel in pt-BR opens it."""
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, delimiter=";")
+    writer.writerow([column for column, _field, _example in MODEL_COLUMNS])
+    writer.writerow([example for _column, _field, example in MODEL_COLUMNS])
+    return out.getvalue().encode("utf-8-sig")
+
+
+def suggested_mapping(columns: tuple[str, ...]) -> dict[str, str]:
+    """The field of each column named as in the model, for the first look at the mapping; the person confirms it."""
+    known = {column.casefold(): field for column, field, _example in MODEL_COLUMNS}
+    return {column: known[column.casefold()] for column in columns if column.casefold() in known}
+
+
+def row_name(values: dict[str, Any]) -> str:
+    """The name the file gives the person of a row, for the report; "" when it has none."""
+    return " ".join(str(values.get("full_name") or "").split())[:NAME_LIMIT]
 
 
 def error_code(errors: dict[str, Any]) -> str:

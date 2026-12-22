@@ -1,24 +1,16 @@
-{% extends "med_patients/settings_base.html" %}{% load i18n static med_setup %}{% comment %}
-A step of the clinic setup assistant (#242, docs/interface.md; Core 08, #324): the settings menu on
-the side, the steps of ``setup_flow`` (from ``PatientService.setup_flow``) grouped by app in a panel
-with the progress, and the step's own form in a card. Each app's step extends this template and
-fills ``heading``, ``description`` and ``body``; ``_setup_actions.html`` draws "Voltar" and
-"Continuar" at the foot of the card.
+{% extends "med_patients/settings_base.html" %}{% load i18n static %}{% comment %}
+A step of the clinic setup assistant (#242, #463, docs/interface.md): the settings menu on the side, one
+counter ("Passo 3 de 10") over the title, the step's own form, and the list of every step beside it (closed
+under "Ver todos os passos" on a phone). Each app's step extends this template and fills ``heading``,
+``description`` and ``body``; ``_setup_actions.html`` draws the way back and on at the end of the body.
 {% endcomment %}
-{% block content %}{% with plan=setup_flow|setup_stages %}
+{% block content %}
 <link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">
-<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'web:organization-admin' organization_id %}">{% translate "Configurações" %}</a></li><li><span aria-current="page">{% translate "Configuração da clínica" %}</span></li></ol></nav>
-<div class="page-header"><div class="min-w-0"><h1>{% translate "Configuração da clínica" %}</h1><p class="page-description">{% translate "Os passos para a clínica marcar, atender e receber. Dá para parar e voltar quando quiser." %}</p></div></div>
+<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'web:organization-admin' organization_id %}">{% translate "Configurações" %}</a></li>{% if setup_flow.current %}<li><a href="{% url 'med_patients:clinic_setup' organization_id %}">{% translate "Configuração da clínica" %}</a></li><li><span aria-current="page">{{ setup_flow.current.label }}</span></li>{% else %}<li><span aria-current="page">{% translate "Configuração da clínica" %}</span></li>{% endif %}</ol></nav>
+<div class="page-header"><div class="min-w-0">{% if setup_flow.current.optional %}<p class="step-counter">{% translate "Opcional" %}</p>{% elif setup_flow.current %}{% include "skeleton/web/components/step-counter.html" with number=setup_flow.current.number total=setup_flow.steps|length only %}{% endif %}<h1>{% block heading %}{% endblock %}</h1>{% block description %}{% endblock %}</div>{% block actions %}{% endblock %}</div>
 <div class="setup-layout">
-{% if plan.stages %}<details class="card setup-panel-phone"><summary><span>{% translate "Ver todos os passos" %}</span><span class="setup-stage-count">{% blocktranslate with done=plan.done total=plan.total %}{{ done }} de {{ total }}{% endblocktranslate %}</span></summary><nav aria-label="{% translate "Passos da configuração" %}">{% include "med_patients/_setup_stages.html" %}</nav></details>
-<nav class="card setup-panel" aria-label="{% translate "Passos da configuração" %}">
-<p class="setup-progress"><span>{% blocktranslate with done=plan.done total=plan.total %}{{ done }} de {{ total }} passos{% endblocktranslate %}</span><span>{{ plan.percent }}%</span></p><meter class="setup-progress-meter" min="0" max="{{ plan.total }}" value="{{ plan.done }}" aria-hidden="true"></meter>
-{% include "med_patients/_setup_stages.html" %}
-</nav>{% endif %}
-<section class="card setup-card" aria-labelledby="setup-step-heading">
-{% if setup_flow.current %}<p class="page-eyebrow">{% blocktranslate with number=setup_flow.current.number total=setup_flow.steps|length %}Passo {{ number }} de {{ total }}{% endblocktranslate %}{% if plan.current %} · {% blocktranslate with number=plan.current.stage.number stage=plan.current.stage.label %}Etapa {{ number }} · {{ stage }}{% endblocktranslate %}{% endif %}</p>{% endif %}
-<h2 id="setup-step-heading" class="setup-card-title">{% block heading %}{% endblock %}</h2>{% block description %}{% endblock %}
-{% block body %}{% endblock %}
-</section>
+{% if setup_flow.steps and setup_flow.current %}<details class="card setup-panel-phone"><summary>{% translate "Ver todos os passos" %}</summary><nav aria-label="{% translate "Passos para começar a atender" %}">{% include "med_patients/_setup_steps.html" %}</nav></details>{% endif %}
+<div class="min-w-0">{% block body %}{% endblock %}</div>
+{% if setup_flow.steps %}<nav class="card setup-panel{% if not setup_flow.current %} setup-panel-always{% endif %}" aria-labelledby="setup-steps-heading"><h2 class="card-heading" id="setup-steps-heading">{% translate "Passos para começar a atender" %}</h2>{% include "med_patients/_setup_steps.html" %}</nav>{% endif %}
 </div>
-{% endwith %}{% endblock %}
+{% endblock %}

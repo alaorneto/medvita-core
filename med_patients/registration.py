@@ -233,8 +233,11 @@ IMPORT_MAX_BYTES = 10 * 1024 * 1024
 
 
 def register_imports() -> None:
+    from datetime import time
+
     from django.utils.translation import gettext_lazy as _
 
+    from skeleton.jobs.periodic import register_periodic
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.system.registry import AttachmentPolicy, TableSpec, register
 
@@ -265,8 +268,8 @@ def register_imports() -> None:
             ),
             write_fields=(),
             sensitive_fields=(),
-            # The decoded file carries the patients' data until the batch ends.
-            personal_fields=("content",),
+            # The decoded file carries the patients' data until the batch ends; the report, the names left out (30 days).
+            personal_fields=("content", "report"),
             expose_api=False,
             access_parent="registry",
             attachments=AttachmentPolicy(max_bytes=IMPORT_MAX_BYTES, types=IMPORT_TYPES),
@@ -287,6 +290,10 @@ def register_imports() -> None:
                 owner_app=APP_LABEL,
             )
         )
+    register_job_type(
+        JobType(code=jobs.FORGET_NAMES_JOB, handler=jobs.forget_import_names, run_as="system", owner_app=APP_LABEL)
+    )
+    register_periodic(jobs.FORGET_NAMES_JOB, jobs.FORGET_NAMES_JOB, daily_at=time(6, 27))
 
 
 def register_setup_steps() -> None:

@@ -9,6 +9,7 @@ created with a key derived from the batch and the row, so running a chunk again 
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +18,8 @@ from django.utils import timezone
 APP_LABEL = "med_patients"
 VALIDATE_JOB = "med_patients.import_validate"
 APPLY_JOB = "med_patients.import_apply"
+FORGET_NAMES_JOB = "med_patients.import_forget_names"
+NAMES_KEPT = timedelta(days=30)
 CHUNK = 200
 MAX_REPORT = 1000
 
@@ -60,11 +63,35 @@ def enqueue(actor: Any, job_type: str, batch: Any, *, step: int = 0) -> None:
     )
 
 
+def forget_import_names() -> int:
+    """Take the names out of the reports of the imports that ended more than 30 days ago (#463).
+
+    Runs in the system context of one organization, as the core periodic scheduler enqueues it: one
+    transaction per organization. The row number and the error code stay; ``None`` in the place of a
+    name tells the page it was taken out. An import checked and never applied has no end: its last
+    change counts. Idempotent: a report without names is not written again. Returns the batches changed.
+    """
+    from django.db.models import Q
+
+    from .models import ImportBatch
+
+    limit = timezone.now() - NAMES_KEPT
+    ended = Q(finished_at__lt=limit) | Q(finished_at__isnull=True, updated_at__lt=limit)
+    changed = 0
+    for batch in ImportBatch.objects.filter(ended).exclude(report=[]).select_for_update().order_by("sysid"):
+        report = [[*row[:2], None] if len(row) > 2 and row[2] else row for row in batch.report]
+        if report != batch.report:
+            batch.report = report
+            batch.save(update_fields={"report"})
+            changed += 1
+    return changed
+
+
 def validate_batch(*, actor: Any, batch_id: UUID) -> None:
     from skeleton.service_api import InvalidInput
 
     from .clock import clinic_today
-    from .importer import data_rows, error_code, mapped_values
+    from .importer import data_rows, error_code, mapped_values, row_name
     from .services import clean_patient_values
 
     batch = _batch(actor, batch_id)
@@ -81,16 +108,17 @@ def validate_batch(*, actor: Any, batch_id: UUID) -> None:
     report: list[list[Any]] = []
     valid = skipped = errors = 0
     for number, cells in data_rows(batch.content, batch.delimiter):
+        values = mapped_values(cells, mapping)
         try:
-            clean = clean_patient_values(mapped_values(cells, mapping), partial=False, today=today)
+            clean = clean_patient_values(values, partial=False, today=today)
         except InvalidInput as error:
             errors += 1
-            report.append([number, error_code(dict(error.errors))])
+            report.append([number, error_code(dict(error.errors)), row_name(values)])
             continue
         cpf = clean.get("cpf") or ""
         if cpf and (cpf in existing or cpf in seen):
             skipped += 1
-            report.append([number, "duplicate_cpf"])
+            report.append([number, "duplicate_cpf", row_name(values)])
             continue
         if cpf:
             seen.add(cpf)
