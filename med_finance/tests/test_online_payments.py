@@ -86,7 +86,7 @@ def test_registers_with_the_desk_closed_and_posts_the_fee(ready, monkeypatch):
     assert balance(ready, "med_finance.payment_fees") == 248
     assert published.count("med_finance.payment_registered") == 1 and published.count("med_finance.charge_paid") == 1
     with ready.as_user(ready.a.reception) as actor:
-        summary = service().daily_summary(actor=actor, date=datetime.now().date())
+        summary = service().daily_summary(actor=actor, date=ready.today())
     assert {(item.method, item.amount) for item in summary.by_method} == {("pix", 25000)}
 
 
