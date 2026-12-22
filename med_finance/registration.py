@@ -416,6 +416,27 @@ def register_receipts() -> None:
         )
 
 
+def register_charge_notices() -> None:
+    """That a reminder or a receipt left to the patient (#465): derived from the charge, never exposed."""
+    from skeleton.system.registry import TableSpec, register
+
+    from .models import ChargeNotice
+
+    register(
+        TableSpec(
+            model=ChargeNotice,
+            description=_("Avisos enviados ao paciente sobre uma conta: quando, por quem e o canal, sem o texto."),
+            label=_("Avisos de conta"),
+            scope="organization",
+            read_fields=("charge", "kind", "receipt", "channel", "sent_at", "sent_by"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="charge",
+        )
+    )
+
+
 def register_token_scopes() -> None:
     """Named scopes of the REST API (#61); a broad OIDC token carries them too, the role still decides."""
     from skeleton.integrations.tokens.scopes import register_token_scope
@@ -429,7 +450,7 @@ def register_token_scopes() -> None:
 
 
 def register_slots() -> None:
-    """The two slots of the finance screens (#177): the panels of the charge and of the receipt."""
+    """The slots of the finance screens (#177, #465): the panels of the charge and of the receipt, and the tabs."""
     from .slots import declare_slots
 
     declare_slots()

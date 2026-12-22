@@ -168,6 +168,14 @@ The charge of a private appointment, created on first use from its billing code 
 - **Erros:** NotFound; Forbidden; InvalidInput("not_private") para convênio ou cortesia, InvalidInput para consulta cancelada ou sem preço ativo para o código de cobrança.
 - **Efeitos:** os de ``create_charge``.
 
+#### `charge_notices(*, actor, charge_ids) -> tuple[ChargeNoticeInfo, ...]`
+
+The notices already sent about up to 50 charges, newest first (#465).
+
+- **Autorização:** leitura de cada caixa.
+- **Erros:** InvalidInput para mais de 50 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `charge_panels(*, actor, charge_id) -> tuple[PanelInfo, ...]`
 
 The panels other apps add to the charge page, in order; only active apps.
@@ -176,7 +184,7 @@ The panels other apps add to the charge page, in order; only active apps.
 - **Erros:** NotFound para conta inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
-#### `charges(*, actor, patient_id=None, status=None, desk_id=None, start=None, end=None, outstanding=False, cursor=None, page_size=50, patient_ids=None, code='') -> Page[ChargeInfo]`
+#### `charges(*, actor, patient_id=None, status=None, desk_id=None, start=None, end=None, outstanding=False, cursor=None, page_size=50, patient_ids=None, code='', oldest_due_first=False) -> Page[ChargeInfo]`
 
 Charges of the desks the actor reads, newest first, by patient, status, desk, due date or balance to receive.
 
@@ -200,6 +208,14 @@ The charge another app created for one of its records (an appointment, for examp
 - **Erros:** nenhum além do contrato.
 - **Efeitos:** nenhum.
 
+#### `charges_overview(*, actor) -> ChargesOverview`
+
+What is overdue, what falls due in seven days and what came in this month (#465).
+
+- **Autorização:** leitura de cada caixa.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
 #### `close_session(*, actor, session_id, counted_amount, expected_revision, note='', counted_by_method=()) -> SessionInfo`
 
 Close a session with the counted cash and the amounts of the other methods; the differences are recorded.
@@ -212,7 +228,7 @@ Close a session with the counted cash and the amounts of the other methods; the 
 
 What closing the session with these amounts would record, without closing it (#214).
 
-- **Autorização:** leitura do caixa.
+- **Autorização:** leitura do caixa e, de cada consulta, a da agenda dela.
 - **Erros:** NotFound para sessão ilegível; InvalidInput como em ``close_session``.
 - **Efeitos:** nenhum.
 
@@ -272,6 +288,14 @@ One local day of the desks the actor reads: received by method, reversals, charg
 - **Erros:** InvalidInput para data inválida; NotFound para caixa ilegível.
 - **Efeitos:** nenhum.
 
+#### `day_appointments(*, actor, date) -> tuple[ChargeAppointmentInfo, ...]`
+
+The day's appointments as the origin of a charge says them, in one read (#465).
+
+- **Autorização:** leitura de um caixa e, de cada consulta, a da agenda dela.
+- **Erros:** NotFound para quem não lê caixa nenhum.
+- **Efeitos:** nenhum.
+
 #### `desks(*, actor) -> tuple[DeskInfo, ...]`
 
 The cash desks the actor reads, the default first.
@@ -319,6 +343,22 @@ Generate the bills of the active recurrences due up to ``until`` (30 days ahead,
 - **Autorização:** alteração na carteira de cada recorrência (as que o ator só lê ficam de fora).
 - **Erros:** InvalidInput para data inválida ou mais de um ano à frente; Conflict("ledger_rejected").
 - **Efeitos:** cria as contas a pagar e os títulos, e publica ``bill_created`` por conta.
+
+#### `insured_appointments(*, actor, patient_id=None, start, end=None) -> tuple[InsuredAppointment, ...]`
+
+The completed health plan appointments of a period, by operator and time (#465).
+
+- **Autorização:** leitura de um caixa e, de cada consulta, a da agenda dela.
+- **Erros:** NotFound para quem não lê caixa nenhum; InvalidInput para datas sem fuso.
+- **Efeitos:** nenhum.
+
+#### `insured_count(*, actor, patient_id=None, start, end=None) -> int`
+
+How many appointments ``insured_appointments`` gives, without reading the operators (#465).
+
+- **Autorização:** leitura de um caixa e, de cada consulta, a da agenda dela.
+- **Erros:** os de ``insured_appointments``.
+- **Efeitos:** nenhum.
 
 #### `issue_receipt(*, actor, payment_id, idempotency_key) -> ReceiptInfo`
 
@@ -528,6 +568,14 @@ One receipt, marked when voided.
 - **Erros:** NotFound para recibo inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `receipt_draft(*, actor, receipt_id) -> NoticeDraft`
+
+What "Enviar o recibo" would send the patient, and whether it can go (#465).
+
+- **Autorização:** alteração no caixa do recibo e leitura do cadastro do paciente.
+- **Erros:** NotFound; Forbidden; Conflict("receipt_voided") para recibo anulado.
+- **Efeitos:** nenhum.
+
 #### `receipt_notice(*, actor, receipt_id) -> ReceiptNotice`
 
 For the consumer of ``receipt_issued`` of an app (#428): whose the receipt is, to tell the patient.
@@ -560,12 +608,12 @@ The payments received in a period of local days, with gross, reversed and net an
 - **Erros:** NotFound para quem não lê caixa nenhum ou caixa ilegível; InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
 - **Efeitos:** nenhum.
 
-#### `receivables(*, actor, as_of=None) -> ReceivablesReport`
+#### `receivables(*, actor, as_of=None, ranges=(30, 60, 90)) -> ReceivablesReport`
 
 Open balances of the charges by days overdue: to come, 1–30, 31–60, 61–90 and over 90.
 
 - **Autorização:** leitura de cada caixa.
-- **Erros:** InvalidInput para data inválida.
+- **Erros:** InvalidInput para data ou faixas inválidas.
 - **Efeitos:** nenhum.
 
 #### `recurrence(*, actor, recurrence_id) -> RecurrenceInfo`
@@ -600,6 +648,14 @@ Receive a payment of a charge in the open session of its desk and settle the tit
 - **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, parcelas (mais de uma só no crédito), código de autorização inválido, ou valor entregue em forma que não é dinheiro ou menor que o valor; Conflict("not_open") para conta em rascunho, paga ou cancelada; Conflict("no_open_session"); Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected").
 - **Efeitos:** grava o pagamento, a baixa no livro, o total pago e a situação da conta; publica ``payment_registered`` e, ao quitar, ``charge_paid``; com ``issue_receipt``, emite o recibo na mesma transação. A mesma chave devolve o já registrado.
 
+#### `reminder_draft(*, actor, charge_id) -> NoticeDraft`
+
+What "Cobrar" would send the patient of an open charge, and whether it can go (#465).
+
+- **Autorização:** alteração no caixa da conta e leitura do cadastro do paciente.
+- **Erros:** NotFound; Forbidden; Conflict("not_open") sem saldo a receber; Conflict("third_party") para conta que outra pessoa deve (a operadora de um convênio).
+- **Efeitos:** nenhum.
+
 #### `remove_item(*, actor, charge_id, item_id, expected_revision) -> ChargeDetail`
 
 Remove a line of a draft charge, with CAS on the charge.
@@ -624,6 +680,14 @@ Resume a paused recurring bill so it generates new bills again, with CAS (#232).
 - **Erros:** NotFound; Forbidden; Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
 - **Efeitos:** grava a situação "ativa".
 
+#### `reversal_check(*, actor, payment_id) -> ReversalCheck`
+
+What reversing this payment does, before ``reverse_payment`` (#465): only what applies to it.
+
+- **Autorização:** alteração no caixa da conta.
+- **Erros:** NotFound; Forbidden; Conflict("reversed") para pagamento já estornado.
+- **Efeitos:** nenhum.
+
 #### `reverse_bill_payment(*, actor, payment_id, reason, expected_revision) -> BillPaymentInfo`
 
 Reverse a bill payment: the settlement is reversed in the ledger and the bill is open again.
@@ -647,6 +711,22 @@ Reverse a payment: the settlement is reversed in the ledger and the charge is op
 - **Autorização:** alteração no caixa da conta.
 - **Erros:** NotFound; Forbidden; InvalidInput sem motivo; Conflict("reversed"), Conflict("receipt_not_voided") com recibo vivo e sem ``void_receipt``, Conflict("stale_revision") com a revisão do pagamento, Conflict("ledger_rejected"). Recusado, nada muda.
 - **Efeitos:** grava o estorno (e, com ``void_receipt``, a anulação do recibo, publicando ``receipt_voided``), estorna a baixa, recalcula a conta e publica ``payment_reversed``. Um estorno de sessão já fechada não muda o esperado gravado no fechamento.
+
+#### `send_receipt(*, actor, receipt_id, idempotency_key) -> ChargeNoticeInfo`
+
+Send the receipt's number, amount and verification code on the channel the patient prefers (#465).
+
+- **Autorização:** alteração no caixa do recibo e leitura do cadastro do paciente.
+- **Erros:** NotFound; Forbidden; Conflict("receipt_voided"); Conflict("cannot_notify"), com o motivo em ``detail``; Unavailable quando o envio falha.
+- **Efeitos:** enfileira o aviso e grava que ele saiu, sem o texto nem o contato. A mesma chave devolve o já enviado.
+
+#### `send_reminder(*, actor, charge_id, expected_revision, idempotency_key) -> ChargeNoticeInfo`
+
+Send the reminder of ``reminder_draft`` on the channel the patient prefers (#465).
+
+- **Autorização:** alteração no caixa da conta e leitura do cadastro do paciente.
+- **Erros:** NotFound; Forbidden; Conflict("not_open"), Conflict("third_party"), Conflict("stale_revision") com a revisão da conta; Conflict("cannot_notify"), com o motivo em ``detail`` (``NOTICE_REASONS`` ou ``phone``, quando o paciente prefere ligação); Unavailable quando o envio falha.
+- **Efeitos:** enfileira o aviso e grava que ele saiu, sem o texto nem o contato. A mesma chave devolve o já enviado, sem enviar de novo.
 
 #### `session_report(*, actor, session_id) -> SessionReport`
 
@@ -993,6 +1073,20 @@ A line to bill: with ``code`` and no ``unit_amount``, the price comes from the d
 | `unit_amount` | `int | None` |
 | `discount_amount` | `int` |
 
+### `ChargeNoticeInfo`
+
+A notice sent to the patient about a charge, by a person here or by another app on its own.
+
+| Campo | Tipo |
+|---|---|
+| `charge_id` | `UUID` |
+| `kind` | `str` |
+| `channel` | `str` |
+| `sent_at` | `datetime` |
+| `sent_by_id` | `UUID | None` |
+| `label` | `str` |
+| `receipt_id` | `UUID | None` |
+
 ### `ChargeOrigin`
 
 An app that creates charges through ``FinanceService.create_charge(origin_app=...)``.
@@ -1017,6 +1111,22 @@ A panel on the charge page, after the app's own content.
 | `visible` | `Callable[..., bool] | None` |
 | `context` | `Callable[..., Mapping[str, Any]] | None` |
 
+### `ChargesOverview`
+
+The receivables of the desks the actor reads on ``date``: overdue, due in seven days and received this month.
+
+| Campo | Tipo |
+|---|---|
+| `date` | `date` |
+| `overdue_total` | `int` |
+| `overdue_count` | `int` |
+| `oldest_due` | `date | None` |
+| `soon_total` | `int` |
+| `soon_count` | `int` |
+| `due_today` | `int` |
+| `received` | `int` |
+| `received_count` | `int` |
+
 ### `ClosingCheck`
 
 What closing the session would record (#214), before closing it.
@@ -1026,6 +1136,8 @@ What closing the session would record (#214), before closing it.
 | `session` | `SessionInfo` |
 | `conference` | `tuple[MethodCount, ...]` |
 | `open_charges` | `int` |
+| `open_total` | `int` |
+| `unbilled` | `tuple[UnbilledAppointment, ...]` |
 
 ### `DailySummary`
 
@@ -1079,6 +1191,20 @@ An expense category of the bills: the account key of the ledger and its label.
 |---|---|
 | `code` | `str` |
 | `label` | `str` |
+
+### `InsuredAppointment`
+
+A completed appointment paid by a health plan: billed to the operator, never a charge here.
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `code` | `str` |
+| `starts_at` | `datetime` |
+| `insurer_name` | `str` |
+| `plan_name` | `str` |
+| `professional_name` | `str` |
+| `billing_code` | `str` |
 
 ### `LedgerAccountInfo`
 
@@ -1271,6 +1397,18 @@ One line of the check of a cash session (#214): what the method should have, wha
 | `at` | `datetime` |
 | `ledger_entry_id` | `UUID | None` |
 
+### `NoticeDraft`
+
+What the patient would receive, and whether it can go: ``reason`` is empty or one of ``NOTICE_REASONS``.
+
+| Campo | Tipo |
+|---|---|
+| `allowed` | `bool` |
+| `reason` | `str` |
+| `channel` | `str` |
+| `phone` | `str` |
+| `text` | `str` |
+
 ### `PanelInfo`
 
 A panel another app adds to the charge or the receipt page, ready to show.
@@ -1314,6 +1452,15 @@ One row of a breakdown of the bill payments: a category, a method or a supplier,
 | `label` | `str` |
 | `amount` | `int` |
 | `count` | `int` |
+
+### `PaymentConsequence`
+
+What reversing a payment does to what an app keeps of it: ``effects``, and ``follow_ups`` left to the person.
+
+| Campo | Tipo |
+|---|---|
+| `effects` | `tuple[Any, ...]` |
+| `follow_ups` | `tuple[Any, ...]` |
 
 ### `PaymentFiscalData`
 
@@ -1368,6 +1515,15 @@ A payment; an online one (#413) has no ``session_id`` nor ``received_by_id``, an
 | `change` | `int` |
 | `origin` | `str` |
 | `fee` | `int` |
+
+### `PaymentLink`
+
+A live online payment link of a charge: its ``https://`` address and until when it takes a payment.
+
+| Campo | Tipo |
+|---|---|
+| `url` | `str` |
+| `expires_at` | `datetime | None` |
 
 ### `PriceChangeInfo`
 
@@ -1551,6 +1707,34 @@ One row of a breakdown of the receipts report (#216): the net received of a prof
 | `amount` | `int` |
 | `count` | `int` |
 
+### `ReversalCheck`
+
+What reversing the payment does (#465), before it is confirmed; only what applies to this payment.
+
+| Campo | Tipo |
+|---|---|
+| `payment_id` | `UUID` |
+| `charge_id` | `UUID` |
+| `charge_code` | `str` |
+| `amount` | `int` |
+| `method` | `str` |
+| `received_at` | `datetime` |
+| `receipt_number` | `str` |
+| `session_closed_on` | `date | None` |
+| `effects` | `tuple[str, ...]` |
+| `follow_ups` | `tuple[str, ...]` |
+
+### `SentNotice`
+
+A notice an app already sent of a charge (an automatic step, for example): when, how and what.
+
+| Campo | Tipo |
+|---|---|
+| `charge_id` | `UUID` |
+| `sent_at` | `datetime` |
+| `channel` | `str` |
+| `label` | `Any` |
+
 ### `SessionInfo`
 
 | Campo | Tipo |
@@ -1659,16 +1843,26 @@ Nunca nome nem documento do paciente, do pagador ou do fornecedor (o fornecedor 
 
 `register_charge_panel(ChargePanel(code, label, template | url_name, order, visible, context))` e `register_receipt_panel(ReceiptPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-da-conta-e-do-recibo) `med_finance.charge_panels` e `med_finance.receipt_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_charge` ou `<code>_receipt` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., charge_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. O código é `<app_label>.<nome>` da app que registra; código repetido com outro painel ou fora do formato é recusado (`ValueError`). Um painel de link (`url_name`) vira um painel desenhado por `med_finance/templates/med_finance/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`.
 
+`register_payment_link(code, provider)`, `register_charge_notices(code, provider)` e `register_payment_consequence(code, provider)` (#465), reexportadas e chamadas no `ready()` da app dona do dado. `code` é `<app>.<nome>`; o provedor só roda com a app ativa na organização, autoriza pelo serviço dela e lê, sem gravar. O que falha some e vai para o log pelo código e pelo tipo do erro.
+
+| Registro | Provedor | Devolve | Onde aparece |
+|---|---|---|---|
+| `register_payment_link` | `(*, actor, charge_id)` | `PaymentLink(url, expires_at)` ou `None` | O texto de "Cobrar" |
+| `register_charge_notices` | `(*, actor, charge_ids)`, as contas da página de uma vez | `SentNotice(charge_id, sent_at, channel, label)` | O último aviso na lista e o histórico em "Cobrar" |
+| `register_payment_consequence` | `(*, actor, payment_id)` | `PaymentConsequence(effects, follow_ups)` ou `None` | A confirmação do estorno: o que acontece e o que falta a pessoa fazer |
+
 `charge_panels` e `receipt_panels` autorizam pela leitura do caixa (quem não lê a conta recebe `NotFound`, e a página, 404) e listam as contribuições aos encaixes com o filtro do núcleo (apps ativas na organização, porta e `visible`), cada uma com os pares que o `context` dela devolve, rodado sem a requisição; um `visible` ou `context` que falha, ou um `context` sem nada a mostrar, deixa só aquele painel de fora e é registrado no log pelo código e pelo tipo do erro. Um painel de link de `register_receipt_panel` ou `register_charge_panel` sai com `url_name` e `template` vazio, como antes. As páginas não usam esses métodos: rodam os encaixes pelo núcleo.
 
 ## Encaixes da conta e do recibo
 
-A conta e o recibo declaram dois encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+O financeiro declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
-| `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Fim da página da conta, por `order` (substitui `register_charge_panel`) |
-| `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Fim da página do recibo, por `order`; nunca na impressão (substitui `register_receipt_panel`) |
+| `med_finance.charge_panels` | `panel` | `charge_id` | 12 | Página da conta, logo depois de "Receber" (até a 0.30.0, no fim da página), por `order` (substitui `register_charge_panel`) |
+| `med_finance.charge_side_panels` | `panel` | `charge_id` | 6 | Coluna ao lado da conta (#465): o que só informa, como a nota fiscal |
+| `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Coluna ao lado do recibo, por `order`; nunca na impressão (substitui `register_receipt_panel`) |
+| `med_finance.tabs` | `tab` | `organization_id` | 2 | Abas do Financeiro, entre "Contas a pagar" e "Recibos de pagamento" (#465) |
 
 - **Quem vê:** as páginas já exigem a leitura do caixa (quem não lê a conta ou o recibo recebe 404), então o painel só aparece para quem lê o caixa; a contribuição ainda autoriza o que mostra pelo serviço da própria app (default deny), com as duas apps ativas na organização.
 - **Moldura:** os painéis dos encaixes ficam na moldura da página (`data-panel` com o nome da contribuição, ou o código do DTO de um registry depreciado), por `order` e depois pelo nome; o template recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e o `charge_id` (ou `receipt_id`). Só o `sysid` chega ao painel.
@@ -1701,3 +1895,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.23.0 | Portal e tarefas (#417, #418): `create_charge_by_origin`, só em `system_context`, para uma origem de conta registrada; `portal_receipts` e `portal_receipt` (`allow_external`) |
 | 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou; `receipt_notice` (#428), só em `system_context`, para o consumidor de `receipt_issued` saber o paciente |
 | 0.29.0 | Faturar o convênio (#450): `payer_name` e `payer_document` em `create_charge_by_origin`, com padrão; `third_party` no fim de `ChargeOrigin`, com padrão `False`: a conta de uma origem de terceiro fica fora de `patient_balance` |
+| 0.31.0 | Receber, cobrar e conferir (#465): `charges_overview`, `charge_notices`, `reminder_draft`, `send_reminder`, `receipt_draft`, `send_receipt`, `reversal_check`, `day_appointments`, `insured_appointments` e `insured_count`, com os DTOs deles; `open_total` e `unbilled` no fim de `ClosingCheck`, `charges(oldest_due_first=)` e `receivables(ranges=)`, tudo com padrão; os encaixes `med_finance.charge_side_panels` e `med_finance.tabs`; `med_finance.charge_panels` passa a ficar logo depois de "Receber" e `med_finance.receipt_panels`, ao lado do recibo; `register_payment_link`, `register_charge_notices` e `register_payment_consequence` |
