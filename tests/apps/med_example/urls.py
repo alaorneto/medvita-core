@@ -30,6 +30,7 @@ urlpatterns = [
     path("boards/<uuid:board_id>/", board_view, name="board"),
     path("patients/<uuid:patient_id>/", notes, name="notes"),
     path("appointments/<uuid:appointment_id>/", notes, name="look"),
+    path("patients/<uuid:patient_id>/charts/<uuid:chart_id>/", notes, name="chart_look"),
     path("receipts/<uuid:receipt_id>/", notes, name="receipt_look"),
     path("documents/<uuid:document_id>/", notes, name="document_look"),
     path("patients/<uuid:patient_id>/charts/<uuid:chart_id>/encounters/<uuid:encounter_id>/", notes, name="draft_look"),
