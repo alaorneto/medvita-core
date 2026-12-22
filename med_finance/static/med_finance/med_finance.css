@@ -135,4 +135,5 @@
 /* A file per line with its download beside it: the month for the accountant, the boleto of a bill. */
 .month-files { display: grid; gap: 0.75rem; }
 .month-files li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.month-files .cell-secondary { display: block; }
 .pix-key { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
