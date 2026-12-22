@@ -11,6 +11,7 @@ import warnings
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID
 
 from django.utils.translation import gettext, ngettext
@@ -97,6 +98,7 @@ __all__ = [
     "CalendarEntry",
     "CalendarFeedLink",
     "CalendarPages",
+    "ClinicContact",
     "CoverageChoice",
     "DayAgenda",
     "DayException",
@@ -342,6 +344,53 @@ def practice_info(practice: Practice, *, writable: bool = False) -> PracticeInfo
         practice.timezone,
         practice.revision,
         writable,
+    )
+
+
+# "Como chegar": a search of the clinic's own name and address, opened only when the patient follows it.
+MAPS_URL = "https://www.google.com/maps/search/?"
+# The practices the foot of a patient's page lists, at most.
+CLINIC_CONTACTS = 20
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicContact:
+    """How a patient reaches the clinic (#462): what the practice already prints for them, and nothing else.
+
+    Never a professional, a member, the e-mail, the tax id nor anything of the settings. A text is
+    empty when the practice did not fill it: ``phone`` is as stored, ``phone_url`` is ``tel:`` and what
+    to dial, ``place`` is the address with the city in one line, and ``map_url`` ("Como chegar") an
+    ``https://`` search of the name and the ``place``, empty without an address.
+    """
+
+    practice_id: UUID
+    name: str
+    address: str
+    city: str
+    state: str
+    place: str
+    phone: str
+    phone_url: str
+    map_url: str
+
+
+def _clinic_contact(practice: Practice) -> ClinicContact:
+    name, address, city, state, phone = (
+        " ".join(text.split())
+        for text in (practice.name, practice.address, practice.city, practice.state, practice.phone)
+    )
+    place = ", ".join(part for part in (address, "/".join(part for part in (city, state) if part)) if part)
+    digits = common.dial_digits(phone)
+    return ClinicContact(
+        practice.pk,
+        name,
+        address,
+        city,
+        state,
+        place if address else "",
+        phone,
+        f"tel:{digits}" if digits else "",
+        MAPS_URL + urlencode({"api": "1", "query": f"{name}, {place}"}) if address else "",
     )
 
 
@@ -1195,6 +1244,9 @@ class AppointmentNotice:
     professional_id: UUID | None = None
     # The health plan card it was booked by (#450), for the app that bills the plan: only its id.
     coverage_id: UUID | None = None
+    # The number the patient is called by in an arrival-order session (#462); None before the arrival
+    # and in a booked time.
+    arrival_number: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3424,6 +3476,7 @@ def _notice(row: Appointment) -> AppointmentNotice:
         row.billing_code,
         row.professional_id,
         row.coverage_id,
+        row.arrival_number,
     )
 
 
@@ -3579,6 +3632,43 @@ class SchedulingService(ServiceAPI):
             return practice_info(practice, writable=_practice_writable(actor, practice))
 
         return request_memo("med_scheduling.practice", actor.pk, load)
+
+    @service_method(read_only=True, since="0.32.0", allow_external=True, allow_system=True)
+    def clinic_contacts(self, *, actor: Any, practice_id: UUID | None = None) -> tuple[ClinicContact, ...]:
+        """How the patient reaches the clinic (#462), for the foot of the pages a patient opens.
+
+        With ``practice_id``, that practice; without it, every practice of the organization (at most
+        20), the default one first: one item in the usual clinic, and the page lists them when there
+        are more. The include ``med_scheduling/_clinic_contact.html`` draws the result.
+        Autorização: leitura do consultório; no portal, o acesso externo ativo da pessoa; ou em
+        ``system_context`` (``actor=None``), o de um link público já conferido.
+        Erros: InvalidInput para um ``practice_id`` que não é identificador; NotFound para o inexistente, de
+        outra organização ou ilegível, e no portal sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        wanted = as_uuid(practice_id, field="practice_id") if practice_id is not None else None
+
+        def load() -> tuple[ClinicContact, ...]:
+            from skeleton.access.policies import authorized_queryset
+
+            if actor is None:
+                rows = Practice.objects.all()
+            elif current_context().external:
+                from skeleton.service_api.external import ExternalAccessService
+
+                ExternalAccessService().me(actor=actor)
+                rows = Practice.objects.all()  # The portal reads no member record by access.
+            else:
+                rows = authorized_queryset(Practice, user=actor, action="read")
+            if wanted is not None:
+                rows = rows.filter(pk=wanted)
+            found = rows.order_by("-is_default", "name", "sysid")[:CLINIC_CONTACTS]
+            return tuple(_clinic_contact(practice) for practice in found)
+
+        found = request_memo("med_scheduling.clinic_contacts", (getattr(actor, "pk", None), wanted), load)
+        if wanted is not None and not found:
+            raise NotFound()
+        return found
 
     @service_method(read_only=True, since="0.32.0")
     def agenda_use(self, *, actor: Any) -> AgendaUse:

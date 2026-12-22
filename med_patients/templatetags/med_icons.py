@@ -118,6 +118,7 @@ CORE_ACTION_ICONS: frozenset[str] = frozenset(
         "arrow-right",
         "arrow-up-tray",
         "close",
+        "external",
         "archive",
         "refresh",
         "clock",
