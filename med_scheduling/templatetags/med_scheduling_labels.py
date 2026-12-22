@@ -14,6 +14,7 @@ from django.utils.html import format_html
 from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy
 
+from ..common import dial_digits
 from ..models import Appointment, Modality, Mode, PaymentKind, Room, ScheduleBlock, WaitlistEntry
 
 register = template.Library()
@@ -136,9 +137,7 @@ def scheduling_short_weekday(value: object) -> str:
 @register.filter
 def phone_digits(value: object) -> str:
     """The digits of a phone for a ``tel:`` link (#462), with the "+" of an international number."""
-    text = str(value or "")
-    digits = "".join(char for char in text if char.isdigit())
-    return f"+{digits}" if text.strip().startswith("+") else digits
+    return dial_digits(value)
 
 
 @register.filter
@@ -149,3 +148,9 @@ def phone_text(value: object) -> str:
     if text.startswith("+") or len(digits) not in (10, 11):
         return text
     return f"({digits[:2]}) {digits[2:-4]}-{digits[-4:]}"
+
+
+@register.filter
+def reachable_clinics(clinics: object) -> list[object]:
+    """The ``ClinicContact`` items that say how to reach the clinic: a phone or an address (#462)."""
+    return [item for item in clinics or () if item.phone or item.place]

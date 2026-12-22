@@ -14,6 +14,13 @@ from skeleton.tenancy.context import current_context
 APP_LABEL = "med_scheduling"
 
 
+def dial_digits(value: object) -> str:
+    """What a ``tel:`` link dials: the digits of a phone, with the "+" of an international number."""
+    text = str(value or "").strip()
+    digits = "".join(char for char in text if char.isdigit())
+    return f"+{digits}" if digits and text.startswith("+") else digits
+
+
 def key(value: object, field: str = "idempotency_key") -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= 200:
         raise InvalidInput({field: [gettext("Use uma chave de 1 a 200 caracteres.")]})
