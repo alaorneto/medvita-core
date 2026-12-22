@@ -20,7 +20,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -132,9 +132,8 @@ class PatientSection:
     Deprecated since 0.4.0 with ``register_patient_section`` (#178): contribute to the slot
     ``med_patients.tabs`` instead.
 
-    The tabs go by use (#136): Resumo is 0 and the app's own tabs are 50 (Cadastro) to 55
-    (Privacidade); an ``order`` below 50 puts the section before Cadastro (the suite uses 20, 30
-    and 40), one above 55 after Privacidade.
+    The tabs go by use (#136): Resumo is 0 and Cadastro 50 (#461); an ``order`` below 50 puts the
+    section before Cadastro (the suite uses 20, 30 and 40), one above it after.
 
     ``visible(actor=..., patient_id=...)``, when given, hides the tab from who would only find an
     empty page (a clinical tab for the reception, for example); a failure hides it too.
@@ -284,11 +283,30 @@ def _queue_email(*, actor: Any, destination: str, text: str, idempotency_key: st
     return "duplicate" if receipt.duplicate else "queued"
 
 
-def register_retention_guard(code: str, guard: Callable[..., str | None]) -> Callable[..., str | None]:
+@dataclass(frozen=True, slots=True)
+class RetentionHold:
+    """Why a patient is kept, and until when (#461): what a retention guard returns to veto.
+
+    ``until`` is the first day the guard no longer vetoes, as the law counts it from the last record
+    known today (a new record moves it); ``None`` when the guard cannot tell. The page of the patient's
+    privacy shows both to who manages the registry, so ``reason`` says the rule, never a clinical datum.
+    """
+
+    reason: str
+    until: date | None = None
+
+    def __str__(self) -> str:
+        return self.reason
+
+
+def register_retention_guard(
+    code: str, guard: Callable[..., RetentionHold | str | None]
+) -> Callable[..., RetentionHold | str | None]:
     """Declare a guard that may veto deleting or anonymizing a patient.
 
-    ``guard(patient_id=...)`` returns the reason to keep the patient (shown to the administrator)
-    or ``None``. It runs inside the caller's organization context and must not open another one.
+    ``guard(patient_id=...)`` returns a ``RetentionHold`` (the reason to keep the patient, shown to the
+    administrator, and the day it ends), the reason alone as text, or ``None``. It runs inside the
+    caller's organization context and must not open another one.
     """
     if not callable(guard):
         raise TypeError("register_retention_guard takes a callable.")
@@ -363,20 +381,27 @@ def call_safely(code: str, function: Callable[..., Any], **arguments: Any) -> tu
 
 
 def retention_vetoes(*, actor: Any, patient: Any) -> list[str]:
-    """The reasons the guards of active apps give to keep the patient (empty: nothing vetoes).
+    """The reasons of ``retention_holds``, as text."""
+    return [hold.reason for hold in retention_holds(actor=actor, patient=patient)]
+
+
+def retention_holds(*, actor: Any, patient: Any) -> list[RetentionHold]:
+    """What the guards of active apps say to keep the patient (empty: nothing vetoes).
 
     A guard that fails vetoes too: keeping a patient by mistake is reversible, erasing it is not.
     """
     from django.utils.translation import gettext
 
-    reasons = []
+    holds = []
     for code, guard in RETENTION_GUARDS.active(actor):
-        ok, reason = call_safely(code, guard, patient_id=patient.pk)
+        ok, found = call_safely(code, guard, patient_id=patient.pk)
         if not ok:
-            reasons.append(gettext("Não foi possível confirmar a retenção ({code}).").format(code=code))
-        elif reason:
-            reasons.append(str(reason))
-    return reasons
+            holds.append(RetentionHold(gettext("Não foi possível confirmar a retenção ({code}).").format(code=code)))
+        elif isinstance(found, RetentionHold):
+            holds.append(found)
+        elif found:
+            holds.append(RetentionHold(str(found)))
+    return holds
 
 
 @contextmanager

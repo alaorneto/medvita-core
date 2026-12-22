@@ -459,6 +459,8 @@ CONTRACTS = {
     "med_example.notes_panel": (patient_subject, "reception"),
     "med_example.note_count": (patient_subject, "reception"),
     "med_example.keep_notice": (patient_subject, "reception"),
+    "med_example.notes_action": (patient_subject, "reception"),
+    "med_example.notes_kept": (patient_subject, "reception"),
     "med_example.chart_note_count": (chart_subject, "reception"),
     "med_example.chart_overview": (chart_subject, "reception"),
     "med_example.draft_look": (draft_subject, "reception"),

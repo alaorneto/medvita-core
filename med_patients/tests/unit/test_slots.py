@@ -1,24 +1,38 @@
-"""The four slots of the patient page (#175): their contract, and the suite's own contributions in them (no database)."""
+"""The six slots of the patient page (#175): their contract, and the suite's own contributions in them (no database)."""
 
 from skeleton.service_api.inspection import app_slots
 from skeleton.system.slots import SlotContribution
 
-from ...slots import CONTRIBUTION_ICONS, HEADER_HIGHLIGHTS, NOTICES, SUMMARY, TABS, icon_of, page_code
+from ...slots import (
+    ACTIONS,
+    CONTRIBUTION_ICONS,
+    HEADER_HIGHLIGHTS,
+    NOTICES,
+    PRIVACY,
+    SUMMARY,
+    TABS,
+    icon_of,
+    page_code,
+)
 
 
-def test_the_patient_page_declares_its_four_slots():
+def test_the_patient_page_declares_its_six_slots():
     declared = {slot.name: slot for slot in app_slots()["med_patients"].slots}
     assert {name: (slot.kind, slot.subject, slot.audience, slot.limit) for name, slot in declared.items()} == {
         HEADER_HIGHLIGHTS: ("highlight", ("patient_id",), "member", 6),
         NOTICES: ("notice", ("patient_id",), "member", 6),
         SUMMARY: ("panel", ("patient_id",), "member", 12),
         TABS: ("tab", ("patient_id",), "member", 12),
+        ACTIONS: ("action", ("patient_id",), "member", 4),
+        PRIVACY: ("panel", ("patient_id",), "member", 4),
     }
-    assert (HEADER_HIGHLIGHTS, NOTICES, SUMMARY, TABS) == (
+    assert (HEADER_HIGHLIGHTS, NOTICES, SUMMARY, TABS, ACTIONS, PRIVACY) == (
         "med_patients.header_highlights",
         "med_patients.notices",
         "med_patients.summary",
         "med_patients.tabs",
+        "med_patients.actions",
+        "med_patients.privacy",
     )
     assert all(str(slot.label) and str(slot.description) for slot in declared.values())
 
@@ -31,12 +45,14 @@ def test_the_suite_contributes_its_panels_and_tabs_in_the_same_places():
             for item in sorted(every, key=lambda c: (c.order, c.name))
             if item.slot == name
         ]
-        for name in (SUMMARY, TABS)
+        for name in (SUMMARY, TABS, ACTIONS, PRIVACY)
     }
     suite = ("med_patients", "med_scheduling", "med_records", "med_finance")
     assert [row for row in by_slot[SUMMARY] if row[2] in suite] == [
+        ("med_records.allergies", 5, "med_records"),
         ("med_scheduling.appointments", 10, "med_scheduling"),
-        ("med_records.allergies", 20, "med_records"),
+        ("med_patients.contact", 15, "med_patients"),
+        ("med_scheduling.history", 25, "med_scheduling"),
         ("med_finance.balance", 30, "med_finance"),
         ("med_patients.coverage", 40, "med_patients"),
     ]
@@ -46,6 +62,11 @@ def test_the_suite_contributes_its_panels_and_tabs_in_the_same_places():
         ("med_records.labs", 34, "med_records"),
         ("med_finance.account", 40, "med_finance"),
     ]
+    assert [row for row in by_slot[ACTIONS] if row[2] in suite] == [
+        ("med_scheduling.book", 10, "med_scheduling"),
+        ("med_records.open_chart", 20, "med_records"),
+    ]
+    assert [row for row in by_slot[PRIVACY] if row[2] in suite] == [("med_records.reads", 10, "med_records")]
     clinical = {item.name: item for item in every if item.owner_app == "med_records" and item.slot in (SUMMARY, TABS)}
     assert all(item.visible is not None for item in clinical.values())  # The reception sees no clinical tab or panel.
     assert {icon_of(item) for item in every if item.owner_app in suite and item.slot in (SUMMARY, TABS)} <= set(
@@ -61,6 +82,7 @@ def test_the_page_code_leaves_out_the_kind_suffix_only():
     assert page_code(made(SUMMARY, "med_example.notes_panel")) == "med_example.notes"
     assert page_code(made(SUMMARY, "med_example.notes_tab")) == "med_example.notes_tab"
     assert page_code(made(TABS, "med_records.chart")) == "med_records.chart"
+    assert page_code(made(ACTIONS, "med_scheduling.book_action")) == "med_scheduling.book"
     assert page_code(made(HEADER_HIGHLIGHTS, "med_example.weight_tab")) == "med_example.weight_tab"
     assert icon_of(made(TABS, "med_example.other")) == ""
 
