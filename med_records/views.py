@@ -148,12 +148,15 @@ def _patient(request: HttpRequest, patient_id: UUID) -> Any:
         return None
 
 
-def _strip_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...]:
-    """The active allergies of the chart for the clinical strip (#137), severe first; the read is in the trail."""
+def _strip_allergies(request: HttpRequest, chart_id: UUID) -> tuple[Any, ...] | None:
+    """The active allergies of the chart for the clinical strip (#137), severe first; the read is in the trail.
+
+    ``None`` when they could not be read: the strip says so, never that the patient has no allergy.
+    """
     try:
         rows = _service().allergies(actor=request.user, chart_id=chart_id)
     except (NotFound, Forbidden):
-        return ()
+        return None
     return tuple(row for row in rows if row.status == "active")
 
 
@@ -1743,7 +1746,7 @@ def _encounter_context(
         sections=_sections(info),
         attachments=attachments,
         patient=_patient(request, info.header.patient_id),
-        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else (),
+        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else None,
     )
 
 
@@ -3160,7 +3163,7 @@ def _document_context(
         header=info.header,
         kind_label=record_kind_label(info.header.kind),
         patient=_patient(request, info.header.patient_id),
-        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else (),
+        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else None,
         idempotency_key=uuid.uuid4().hex,
     )
 
@@ -3456,7 +3459,7 @@ def _lab_order_context(
         header=info.header,
         groups=_item_groups(info.items),
         patient=_patient(request, info.header.patient_id),
-        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else (),
+        strip_allergies=_strip_allergies(request, info.header.chart_id) if strip else None,
         idempotency_key=uuid.uuid4().hex,
     )
 
