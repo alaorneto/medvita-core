@@ -20,7 +20,6 @@ from applications.med_patients.service_api import PatientService
 from applications.med_records.service_api import RecordsService
 from applications.med_scheduling.service_api import SchedulingService
 from applications.med_scheduling.tests.helpers import on_the_day
-from skeleton.testing.slots import resolve_slot_for
 
 from .journey import monday_at, new_patient, set_up
 
@@ -44,25 +43,12 @@ def client_for(user):
     return client
 
 
-def card(clinic, user, organization=None):
-    """The home cards as ``user`` sees them once loaded.
-
-    Since core v0.21.0 a dashboard card is a deferred panel (skeleton#1166): the page draws only
-    its region, and the browser loads the card through the panel route, with the page's guards.
-    The test does the same, as ``user``.
-    """
+def home(clinic, user, organization=None):
+    """The home as ``user`` opens it: the next step of the setup comes with the page (#460)."""
     organization = organization or clinic.org_a
-    items = resolve_slot_for(
-        "skeleton.dashboard", actor=user, organization=organization, organization_id=organization.pk
-    )
-    client = client_for(user)
-    html = []
-    for item in items:
-        assert item.deferred_url, item.contribution.name
-        response = client.get(item.deferred_url, HTTP_X_SKELETON_FRAGMENT="1")
-        assert response.status_code == 200, (item.contribution.name, response.status_code)
-        html.append(response.content.decode())
-    return "\n".join(html)
+    response = client_for(user).get(reverse("web:dashboard", kwargs={"organization_id": organization.pk}))
+    assert response.status_code == 200
+    return response.content.decode()
 
 
 def send(client, url, chosen=None):
@@ -126,9 +112,7 @@ def test_team_step_blocks_until_someone_is_in_a_clinical_group(clinic):
     blocked = admin.get(reverse("med_patients:setup", args=(organization.pk,)))
     assert blocked.status_code == 302 and blocked["Location"] == team_url
     team_html = admin.get(team_url).content.decode()
-    assert (
-        f"Passo 1 de {len(STEPS)}" in team_html and "Ninguém ainda" in team_html and "Conferir novamente" in team_html
-    )
+    assert f"Passo 1 de {len(STEPS)}" in team_html and "Ninguém ainda" in team_html and "Falta uma pessoa" in team_html
     with acting_as(owner, organization, source="test:setup") as actor:
         group = AccessGroup.objects.get(profile_id="med_patients.physician")
         membership = Membership.objects.get(user=owner, is_active=True)
@@ -166,7 +150,8 @@ def test_the_assistant_ends_with_a_clinic_that_books_and_receives(clinic):
     html = ready.content.decode()
     assert ready.status_code == 200 and "Clínica pronta para usar" in html
     assert reverse("med_scheduling:book", args=(side.pk,)) in html
-    assert reverse("med_finance:desk", args=(side.pk,)) in html
+    assert reverse("med_patients:settings-import-new", args=(side.pk,)) in html
+    assert f"Os {len(STEPS)} passos estão feitos" in html and "Ligue quando quiser" not in html
     with clinic.as_user(side.admin) as actor:
         assert not PatientService().setup_progress(actor=actor).pending
 
@@ -233,17 +218,18 @@ def test_the_assistant_is_only_for_who_manages_the_access(clinic):
 
 
 def test_the_home_card_shows_the_current_step_for_the_administrator_only(clinic, subtests):
-    html = card(clinic, clinic.a.admin)
-    assert f"Configuração da clínica · passo 2 de {len(STEPS)}: Cadastro de pacientes" in html
+    html = home(clinic, clinic.a.admin)
+    assert f"Configuração da clínica · passo 2 de {len(STEPS)}" in html
+    assert "Próximo passo: Cadastro de pacientes" in html and "Continuar" in html
     assert reverse("med_patients:clinic_setup", args=(clinic.org_a.pk,)) in html
     for role in ("reception", "doctor", "finance"):
         with subtests.test(role=role):
-            assert "Configuração da clínica" not in card(clinic, getattr(clinic.a, role))
+            assert "Configuração da clínica" not in home(clinic, getattr(clinic.a, role))
     set_up(clinic, clinic.a)
-    done = card(clinic, clinic.a.admin)
-    assert "Clínica configurada." in done and "passo" not in done
+    # Nothing pending: the highlight leaves the home instead of saying that it is done.
+    assert "Próximo passo" not in home(clinic, clinic.a.admin)
     # Organization B's administrator counts B's steps, none of A's.
-    assert f"passo 2 de {len(STEPS)}" in card(clinic, clinic.b.admin, clinic.org_b)
+    assert f"passo 2 de {len(STEPS)}" in home(clinic, clinic.b.admin, clinic.org_b)
 
 
 def test_the_list_reminds_the_medvita_brand_until_it_shows(clinic):

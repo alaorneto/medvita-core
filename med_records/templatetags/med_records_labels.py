@@ -142,6 +142,12 @@ def records_state(value: object, kind: str) -> str:
 
 
 @register.filter
+def records_tone(value: object) -> str:
+    """The core state code of a tone the page chose: {{ row.tone|records_tone|status_badge:row.wait }}."""
+    return STATE_TONE_CODE.get(str(value), STATE_TONE_CODE["neutral"])
+
+
+@register.filter
 def records_marker(tone: object) -> str:
     """The core marker code of a tone: {{ "neutral"|records_marker|marker:_("Pessoal") }}."""
     return MARKER_TONE_CODE.get(str(tone), "private")

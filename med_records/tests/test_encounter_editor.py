@@ -184,12 +184,12 @@ def test_written_signed_and_amended_through_the_rendered_pages(ready, draft):
     assert sealed.header.signed
     assert {section.section_type for section in sealed.sections} == {"med_records.free_text", "med_records.vitals"}
     encounter_page = reverse("med_records:encounter", args=(ready.org_a.pk, draft))
-    amended = submit(client, encounter_page, "Criar adendo", {"text": "correção da queixa"})
+    amended = submit(client, encounter_page, "Escrever a correção", {"text": "correção da queixa"})
     assert amended.status_code == 302
     addendum_id = amended["Location"].rstrip("/").split("/")[-2]
     review = submit(client, amended["Location"], "Revisar e assinar")
     assert review.status_code == 302
-    assert submit(client, review["Location"], "Assinar o atendimento").status_code == 302
+    assert submit(client, review["Location"], "Assinar a correção").status_code == 302
     addendum = info(ready, addendum_id)
     assert addendum.header.kind == "addendum" and addendum.header.signed
     assert "correção da queixa" in [section.text for section in addendum.sections]

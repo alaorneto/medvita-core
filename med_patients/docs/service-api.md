@@ -1,6 +1,6 @@
 # API de serviços: Pacientes
 
-Referência de `PatientService` (`applications.med_patients.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/service-api.md).
+Referência de `PatientService` (`applications.med_patients.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -33,6 +33,14 @@ Add a guardian or contact person to a patient.
 - **Autorização:** alteração no cadastro do paciente.
 - **Erros:** NotFound; Forbidden se só lê; InvalidInput com o nome do campo; Conflict("processing_restricted", "anonymized").
 - **Efeitos:** grava o responsável; a mesma chave do mesmo ator devolve o já criado.
+
+#### `anonymization_holds(*, actor, patient_id) -> tuple[RetentionHold, ...]`
+
+``anonymization_vetoes`` with the day each guard stops vetoing (#461), the longest one first.
+
+- **Autorização:** ``manage_access`` no cadastro.
+- **Erros:** NotFound para paciente ilegível; Forbidden para quem lê sem gerir o acesso.
+- **Efeitos:** nenhum.
 
 #### `anonymization_vetoes(*, actor, patient_id) -> tuple[str, ...]`
 
@@ -106,12 +114,28 @@ One health plan card by its id: the card an appointment was booked by (#450).
 - **Erros:** NotFound para carteirinha inexistente, removida, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `coverage_names(*, actor, coverage_ids) -> tuple[CoverageName, ...]`
+
+The operator and the plan of up to 200 cards in one read, in the order asked (alaorneto/medvita-core#465).
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `coverages(*, actor, patient_id) -> tuple[CoverageInfo, ...]`
 
 Health plan cards of a patient, the primary one first.
 
 - **Autorização:** leitura do cadastro do paciente.
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `coverages_by_id(*, actor, coverage_ids) -> tuple[CoverageInfo, ...]`
+
+Up to 200 health plan cards by id in one read (#462): the cards the appointments of a day were booked by.
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
 - **Efeitos:** nenhum.
 
 #### `create(*, actor, data, registry_id=None, idempotency_key=None) -> PatientInfo`
@@ -226,6 +250,14 @@ The registry's search page (#220): ``search`` with what confirms the person on t
 - **Erros:** como ``search``.
 - **Efeitos:** nenhum.
 
+#### `manages_privacy(*, actor, patient_id) -> bool`
+
+Whether the actor opens the privacy page of the patient: who manages the access to the registry (#461).
+
+- **Autorização:** leitura do cadastro do paciente.
+- **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `map_import(*, actor, batch_id, mapping, expected_revision) -> ImportStatus`
 
 Say which column feeds which patient field, with CAS, and queue the validation of every row.
@@ -242,9 +274,25 @@ Of ``patient_ids``, the patients a notice may consider (#301): alive, active, no
 - **Erros:** InvalidInput para identificador inválido ou mais de 200.
 - **Efeitos:** nenhum.
 
+#### `notice_route(*, actor, patient_id, purpose) -> NoticeRoute`
+
+Whether ``send_notice`` would reach the patient now and by which channel (#462): a page says it before asking.
+
+- **Autorização:** leitura do cadastro do paciente.
+- **Erros:** NotFound para paciente ilegível; InvalidInput para finalidade não registrada ou de app desativada.
+- **Efeitos:** nenhum. Nunca devolve o contato.
+
+#### `page_actions(*, actor, patient_id) -> tuple[PatientActionInfo, ...]`
+
+What the apps offer to do next with the patient, in order (#461); the first is the main action.
+
+- **Autorização:** leitura do cadastro do paciente; cada ação autoriza o que faz.
+- **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `page_tabs(*, actor, patient_id) -> tuple[PatientSectionInfo, ...]`
 
-Every tab of the patient page, by use (#136): Resumo first (``order`` 0), the sections of active apps by their ``order`` (the suite's Consultas 20, Prontuário 30, Financeiro 40), then the app's own Cadastro (50), Linha do tempo (54) and, for who manages access to the registry, Privacidade (55); a section of ``order`` above 55 comes after them. Responsáveis, Convênios and Consentimentos are sub-tabs of Cadastro (#149), so the row holds every tab at once. A page of another app renders the same navigation from it (the route of each tab receives ``org`` and ``patient_id``). A section with ``visible`` shows only when it answers ``True`` for the actor and the patient.
+Every tab of the patient page, by use (#136): Resumo first (``order`` 0), the sections of active apps by their ``order`` (the suite's Consultas 20, Prontuário 30, Financeiro 40), then the app's own Cadastro (50); a section of a higher ``order`` comes after it. The other pages of the registration are views inside a tab, never tabs of the row (#149, #461): Linha do tempo in Resumo; Responsáveis, Convênios, Consentimentos and Privacidade in Cadastro. A page of another app renders the same navigation from it (the route of each tab receives ``org`` and ``patient_id``). A section with ``visible`` shows only when it answers ``True`` for the actor and the patient.
 
 - **Autorização:** leitura do cadastro do paciente.
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
@@ -256,6 +304,14 @@ Tabs and shortcuts other apps add to the patient page, in order; only active app
 
 - **Autorização:** vínculo ativo do ator; cada aba autoriza a própria página.
 - **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
+#### `phones(*, actor, patient_ids) -> tuple[PatientPhone, ...]`
+
+The phone of up to 200 patients, for a list where the clinic calls them (#462), in the order asked.
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
 - **Efeitos:** nenhum.
 
 #### `portal_guardians(*, actor, patient_id) -> tuple[PortalGuardian, ...]`
@@ -547,6 +603,16 @@ A purpose of data processing a patient may consent to (beyond care itself).
 | `valid_until` | `date | None` |
 | `is_primary` | `bool` |
 
+### `CoverageName`
+
+The operator and the plan of a health plan card, for a list; never the card number nor the holder.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `insurer_name` | `str` |
+| `plan_name` | `str` |
+
 ### `GuardianInfo`
 
 | Campo | Tipo |
@@ -576,9 +642,19 @@ A purpose of data processing a patient may consent to (beyond care itself).
 | `is_financial_responsible` | `bool` |
 | `notes` | `str` |
 
+### `ImportRefusal`
+
+A row left out of an import (#463): its number in the file, why, and the name the file gives the person.
+
+| Campo | Tipo |
+|---|---|
+| `row` | `int` |
+| `code` | `str` |
+| `name` | `str` |
+
 ### `ImportStatus`
 
-A CSV import: counts and a report of (row, error code); never the cells.
+A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in ``refused``; no other cell of the file. ``names_removed`` says the names were taken out, 30 days after the end.
 
 | Campo | Tipo |
 |---|---|
@@ -599,6 +675,8 @@ A CSV import: counts and a report of (row, error code); never the cells.
 | `revision` | `int` |
 | `created_at` | `datetime` |
 | `finished_at` | `datetime | None` |
+| `refused` | `tuple[ImportRefusal, ...]` |
+| `names_removed` | `bool` |
 
 ### `NoticeResult`
 
@@ -609,6 +687,29 @@ Outcome of a utility notice request. No address, phone, message or provider resp
 | `queued` | `bool` |
 | `reason` | `str` |
 | `duplicate` | `bool` |
+
+### `NoticeRoute`
+
+How a utility notice would go to the patient now (#462): the channel, or why it would not go.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `allowed` | `bool` |
+| `reason` | `str` |
+| `channel` | `str` |
+
+### `PatientActionInfo`
+
+A button of the patient's header an app contributes (#461); its route receives ``org`` and ``patient_id``.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `label` | `str` |
+| `url_name` | `str` |
+| `order` | `int` |
+| `icon` | `str` |
 
 ### `PatientContact`
 
@@ -739,6 +840,15 @@ What ``lookup`` found: ``kind`` is how the query was read (``"all"``, ``"cpf"``,
 | `kind` | `str` |
 | `page` | `Page[PatientHit]` |
 
+### `PatientPhone`
+
+The phone the clinic calls a patient on (#462), for the lists of the front desk.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `phone` | `str` |
+
 ### `PatientSection`
 
 A tab or shortcut on the patient page; ``url_name`` receives ``organization_id`` and ``patient_id``.
@@ -812,6 +922,15 @@ One section of the data subject report: a title and (label, value) lines.
 | `lines` | `tuple[tuple[str, str], ...]` |
 | `available` | `bool` |
 
+### `RetentionHold`
+
+Why a patient is kept, and until when (#461): what a retention guard returns to veto.
+
+| Campo | Tipo |
+|---|---|
+| `reason` | `str` |
+| `until` | `date | None` |
+
 ### `SetupFlow`
 
 The clinic setup assistant seen from one step (#242).
@@ -821,6 +940,7 @@ The clinic setup assistant seen from one step (#242).
 | `steps` | `tuple[SetupFlowStep, ...]` |
 | `current` | `SetupFlowStep | None` |
 | `pending` | `SetupFlowStep | None` |
+| `optional` | `tuple[SetupFlowStep, ...]` |
 
 ### `SetupFlowStep`
 
@@ -835,6 +955,8 @@ A step of the clinic setup assistant (#242), numbered from 1 in order.
 | `done` | `bool` |
 | `current` | `bool` |
 | `unlocked` | `bool` |
+| `optional` | `bool` |
+| `description` | `str` |
 
 ### `SetupProgress`
 
@@ -859,8 +981,11 @@ A step of the clinic setup list; ``is_done(actor=...)`` says whether it is compl
 | `url_name` | `str` |
 | `is_done` | `Callable[..., bool]` |
 | `order` | `int` |
+| `description` | `Any` |
 
 ### `SetupStepInfo`
+
+A step of the clinic setup; ``optional`` for the step of an add-on, which nothing waits for (#463).
 
 | Campo | Tipo |
 |---|---|
@@ -869,6 +994,8 @@ A step of the clinic setup list; ``is_done(actor=...)`` says whether it is compl
 | `url_name` | `str` |
 | `order` | `int` |
 | `done` | `bool` |
+| `optional` | `bool` |
+| `description` | `str` |
 
 ### `SummaryPanel`
 
@@ -929,12 +1056,12 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 |---|---|
 | `register_consent_purpose(ConsentPurpose(code, label, description, utility_notices=False))` | Finalidade de consentimento. A opção `utility_notices` permite o uso por `send_notice` |
 | `register_notice_sender(channel, sender)` | Registra a fila de avisos da app para `phone`, `whatsapp` ou `email` (#409) |
-| `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve o motivo ou `None` e roda no contexto da organização do chamador. Uma guarda que falha também veta |
+| `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve `RetentionHold(reason, until)` (desde 0.32.0, #461: `until` é o dia em que deixa de vetar, se nada novo for registrado), o motivo em texto ou `None`, e roda no contexto da organização do chamador. Uma guarda que falha também veta |
 | `register_patient_section(PatientSection(code, label, url_name, order, visible, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.tabs`.** Ainda acrescenta a aba, como a contribuição `<code>_tab` ao encaixe (rótulo, rota, `order`, `visible` e ícone do DTO; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. A rota recebe `organization_id` e `patient_id` pelo nome (o check `skeleton.E056` do núcleo confere) |
 | `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.summary`.** Ainda acrescenta o painel à aba Resumo, como a contribuição `<code>_panel` ao encaixe (rótulo, template, `order`, `visible` e ícone do DTO; o `context(actor=..., patient_id=...)` antigo roda sem a requisição, e um painel sem `context` desenha o template sem valores próprios; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. O template recebe o que o encaixe dá (`organization_id`, `patient_id`, `slot`, `contribution` e o mapeamento), não mais `panel` |
 | `register_timeline_provider(code, provider)` | Itens da linha do tempo: `provider(*, actor, patient_id, before, limit)` devolve até `limit` `TimelineEntry` com `at <= before` (ou os mais recentes, com `before=None`), já autorizados; o título nunca leva dado de saúde |
 | `register_patient_data_provider(code, provider)` | Seção do relatório do titular: `provider(*, actor, patient_id)` devolve pares (rótulo, valor) |
-| `register_setup_step(SetupStep(code, label, url_name, is_done, order))` | Passo do assistente "Configuração da clínica" (#242): `order` decide a posição, a página `url_name` estende `med_patients/templates/med_patients/setup_step.html` e só abre depois dos passos anteriores (`setup_flow`); `is_done(actor=...)` diz se está concluído |
+| `register_setup_step(SetupStep(code, label, url_name, is_done, order, description=""))` | Passo do assistente "Configuração da clínica" (#242): `order` decide a posição, a página `url_name` estende `med_patients/templates/med_patients/setup_step.html` e só abre depois dos passos anteriores (`setup_flow`); o de um add-on é opcional e mostra `description` (#463); `is_done(actor=...)` diz se está concluído |
 | `register_portal_patients(code, resolver)` | Os pacientes por quem a pessoa externa do portal age. `resolver(*, actor, access_id)` roda no portal do núcleo e devolve os `sysid` que a app ligou àquele acesso, lidos pelo serviço dela (marcado `allow_external`, que fica indisponível com a app desligada). `portal_patients` só consulta os resolvers da app que admitiu a pessoa (`ExternalAccessInfo.app_label`); um que falha não acrescenta ninguém |
 | `register_clinic_timezone(code, provider)` | O fuso do relógio da clínica (#217): `provider(*, actor)` devolve o nome IANA do fuso da clínica, lido pelo serviço da app, ou `None` quando a organização não tem um (a agenda registra o do consultório). Vale o primeiro provedor de app ativa que der um fuso conhecido do servidor; um que falha ou dá nome desconhecido é pulado |
 
@@ -964,25 +1091,43 @@ Uma app que avisa o paciente (lembrete, campanha, pesquisa) roda num job ou num 
 
 Os métodos "pelo paciente" e as listas recusam uma pessoa (`Forbidden`), até o administrador: são de tarefas do sistema. `contact_for` e `notice_candidates` aceitam também um ator, com a leitura do cadastro.
 
+## Encaixes do Início (#460)
+
+`home.py` declara três encaixes, todos com o sujeito `organization_id` e audiência `member`, que juntam no Início as linhas e os números de qualquer app, sem que ela importe esta:
+
+| Encaixe | Tipo | Limite | Onde aparece |
+|---|---|---|---|
+| `med_patients.home_pending` | `panel` | 20 | "Precisa de você": o que o trabalho do dia pede à pessoa |
+| `med_patients.home_to_finish` | `panel` | 12 | "Para resolver": o que a pessoa começou e não terminou |
+| `med_patients.home_month` | `highlight` | 8 | "Mês até hoje": rótulo, valor e detalhe, sem paciente |
+
+- **Linhas:** o `context` de um painel devolve `{"rows": [...]}` com as linhas do `action-list.html` do núcleo (`title`, `detail`, `icon`, `tone`, `badge` e **uma** `action`), ou `None`. O `template` da contribuição é o próprio `skeleton/web/components/action-list.html`; a lista desenhada é uma só, na ordem das contribuições. Um dado fora dessa forma sai da lista e vai para o log (`med_patients.home_rows_invalid`), sem o conteúdo.
+- **Quem vê o quadro:** quem passa no `visible(*, actor, organization_id)` e na porta de alguma contribuição. O `visible` roda com a página; o `context`, na requisição adiada do quadro.
+- Ordens publicadas, regras e exemplo: [menu e início](../../docs/extension-points.md#menu-e-início).
+
+`person_greeting(actor=...)` ("Bom dia, Ana"), `clinic_greeting(actor=...)` ("Bom dia") e `day_text(dia)` ("Segunda, 21/12") dão às apps da suíte o texto da saudação no relógio da clínica; `clinic_local(instante, actor=...)` põe um instante nesse relógio fora de uma `clinic_page`, como num quadro do Início, cuja requisição é do núcleo.
+
 ## Encaixes da página do paciente
 
-A página do paciente declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A página do paciente declara seis encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/extending.md#encaixes-de-interface), #175). Outra app contribui com `contribute(SlotContribution(slot="med_patients.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
 | `med_patients.header_highlights` | `highlight` | `patient_id` | 6 | No cabeçalho único do paciente, depois da idade e da situação, em todas as abas das quatro apps |
 | `med_patients.notices` | `notice` | `patient_id` | 6 | Logo abaixo do cabeçalho, antes das abas, em todas as abas |
 | `med_patients.summary` | `panel` | `patient_id` | 12 | Aba Resumo, por `order` (substitui `register_summary_panel`) |
-| `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas, por `order` (entre Resumo e Cadastro até 49; acima de 55, depois das abas do cadastro; substitui `register_patient_section`) |
+| `med_patients.tabs` | `tab` | `patient_id` | 12 | Faixa de abas, por `order` (entre Resumo e Cadastro até 49; acima de 50, depois de Cadastro; substitui `register_patient_section`) |
+| `med_patients.actions` | `action` | `patient_id` | 4 | Botões do cabeçalho em Resumo e Linha do tempo, por `order` (#461): o primeiro é a ação principal da página |
+| `med_patients.privacy` | `panel` | `patient_id` | 4 | Cadastro › Privacidade, entre a restrição e o relatório do titular (#461) |
 
 - **Sujeito:** só o `sysid` do paciente (`patient_id`, `UUID`). A contribuição autoriza o que mostra pelo serviço da própria app (default deny): um destaque clínico só para quem lê o prontuário, decidido pelo `context` dela. Nenhum dado pessoal ou de saúde vai para URL, título ou log; os links levam a organização e o `sysid`.
 - **Destaques e avisos** saem com os componentes do núcleo (indicadores em `<dl>`, aviso `message`), com o tom em texto para leitores de tela.
-- **Painéis e abas** ficam na moldura da página (título com ícone, `data-panel`): o template do painel recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e `patient_id`; a rota da aba recebe `organization_id` e `patient_id`. Uma aba do encaixe não usa `context` (a faixa das quatro apps é montada por `page_tabs`, sem requisição): use `visible` para escondê-la. `page_tabs`, `patient_sections` e `summary_panels` listam as contribuições dos encaixes com o mesmo filtro do núcleo (apps ativas, porta e `visible`), pelos serviços públicos.
-- **Código na página:** o código de uma aba ou painel de encaixe (`PatientSectionInfo.code`, `SummaryPanelInfo.code`, `data-panel`) é o nome da contribuição; como o núcleo guarda um nome por contribuição, uma app que contribui com aba e painel do mesmo assunto os distingue pelos sufixos `_tab` (em `med_patients.tabs`) e `_panel` (em `med_patients.summary`), que o código omite: a aba `med_scheduling.appointments_tab` é a aba `med_scheduling.appointments`.
+- **Painéis e abas** ficam na moldura da página (título com ícone, `data-panel`): o template do painel recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e `patient_id`; a rota da aba recebe `organization_id` e `patient_id`. Uma aba do encaixe não usa `context` (a faixa das quatro apps é montada por `page_tabs`, sem requisição): use `visible` para escondê-la. Uma ação do cabeçalho segue a mesma regra: é um link para a rota da app, que recebe `organization_id` e `patient_id` e autoriza de novo (`page_actions`). `page_tabs`, `patient_sections` e `summary_panels` listam as contribuições dos encaixes com o mesmo filtro do núcleo (apps ativas, porta e `visible`), pelos serviços públicos.
+- **Código na página:** o código de uma aba ou painel de encaixe (`PatientSectionInfo.code`, `SummaryPanelInfo.code`, `data-panel`) é o nome da contribuição; como o núcleo guarda um nome por contribuição, uma app que contribui com aba e painel do mesmo assunto os distingue pelos sufixos `_tab` (em `med_patients.tabs`), `_panel` (em `med_patients.summary`) e `_action` (em `med_patients.actions`), que o código omite: a aba `med_scheduling.appointments_tab` é a aba `med_scheduling.appointments`.
 - **Ícone:** a contribuição do núcleo não tem ícone; as da suíte mostram o do conceito delas (#144, mapa `slots.CONTRIBUTION_ICONS` pelo código na página), e a de outra app mostra só o rótulo, salvo a que veio com `icon` por um registry depreciado, que entra no mesmo mapa.
 - **Falha:** uma contribuição recusada, que lança ou que devolve fora do tipo some sem derrubar a página.
 
-As contribuições da suíte: painéis Consultas (`med_scheduling.appointments`, 10), Alergias e medicamentos (`med_records.allergies`, 20, só para quem lê um arquivo clínico), Financeiro (`med_finance.balance`, 30, só para quem lê um caixa) e Convênio (`med_patients.coverage`, 40); abas Consultas (`med_scheduling.appointments_tab`, 20), Prontuário (`med_records.chart`, 30, só para quem lê um arquivo clínico) e Financeiro (`med_finance.account`, 40, só para quem lê um caixa).
+As contribuições da suíte: painéis Alergias e medicamentos (`med_records.allergies`, 5, só para quem lê um arquivo clínico), Próxima consulta (`med_scheduling.appointments`, 10), Contato (`med_patients.contact`, 15), Últimas consultas (`med_scheduling.history`, 25), Financeiro (`med_finance.balance`, 30, só para quem lê um caixa) e Convênio (`med_patients.coverage`, 40); ações Marcar consulta (`med_scheduling.book_action`, 10, só para quem marca) e Abrir o prontuário (`med_records.open_chart_action`, 20, só para quem lê um arquivo clínico); painel de privacidade Quem leu o prontuário (`med_records.reads`, 10, só para quem lê a trilha); abas Consultas (`med_scheduling.appointments_tab`, 20), Prontuário (`med_records.chart`, 30, só para quem lê um arquivo clínico) e Financeiro (`med_finance.account`, 40, só para quem lê um caixa).
 
 ## Eventos publicados
 
@@ -1015,3 +1160,8 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
+| 0.32.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
+| 0.32.0 | Convênio na exportação do financeiro (#465): `coverage_names` lê a operadora e o plano de até 200 carteirinhas de uma vez, sem o número |
+| 0.32.0 | Telas do paciente (#461): encaixes `med_patients.actions` e `med_patients.privacy`; `page_actions` (`PatientActionInfo`), `manages_privacy` e `anonymization_holds` (`RetentionHold`, que uma guarda de retenção pode devolver no lugar do texto). `page_tabs` deixa de listar `timeline` e `privacy`, que viram vistas de Resumo e de Cadastro nas mesmas rotas |
+| 0.32.0 | Recepção e remarcação (#462): `phones` (`PatientPhone`) e `coverages_by_id`, em lote, para as listas da agenda; `notice_route` (`NoticeRoute`): se a clínica pode avisar o paciente para uma finalidade, e por qual canal, sem o endereço |
+| 0.32.0 | Configuração da clínica (#463): `optional` no fim de `SetupFlow`, `optional` e `description` no fim de `SetupFlowStep` e de `SetupStepInfo` e `description` em `SetupStep`, com padrão: o passo de um add-on não é contado nem bloqueia; `ImportRefusal` e `refused` no fim de `ImportStatus`, com padrão: a linha, o código e o nome de quem ficou de fora da importação, e `names_removed`, quando os nomes já foram apagados (30 dias); `MoneyField`, o campo de reais das telas da suíte |

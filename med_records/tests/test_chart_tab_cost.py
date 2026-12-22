@@ -78,7 +78,7 @@ def test_the_tab_builds_no_rule_for_an_empty_list(ready, chart, monkeypatch):
     assert builds["med_records.encounter"] == 2, builds
     assert max(builds.values()) <= 2, builds
     assert sum(builds.values()) <= 12, builds
-    # The patient's row is read once, for the header, the tabs and the "Exames" tab's rule.
+    # The patient's row is read once, for the header and the tabs.
     assert len([item for item in sql if item.startswith('SELECT "med_patients_patient"."sysid"')]) == 1
     assert "Tosse seca" in html
 
@@ -104,3 +104,16 @@ def test_the_alerts_show_what_is_active(ready, chart):
     alerts = html.split('aria-label="Alertas clínicos"', 1)[1].split("</section>", 1)[0]
     assert "Alergia: Dipirona · grave" in alerts and "Losartana 50 mg" in alerts
     assert "Penicilina" not in alerts and "Amoxicilina" not in alerts
+
+
+def test_the_drafts_of_a_chart_do_not_depend_on_how_many_others_there_are(ready, chart, monkeypatch, subtests):
+    """The chart takes its drafts from the read the menu counts (#460), unless that read may have left some out."""
+    other = open_chart(ready, new_patient(ready, full_name="Outra Pessoa"))
+    mine = start(ready, chart, key="older")
+    newest = start(ready, other, key="newer")
+    for limit in (100, 1):
+        with subtests.test(limit=limit), ready.as_user(ready.a.doctor) as doctor:
+            monkeypatch.setattr("applications.med_records.service_api.MAX_OWN_DRAFTS", limit)
+            found = RecordsService().my_drafts(actor=doctor, chart_id=chart.sysid)
+            assert [item.sysid for item in found] == [mine.header.sysid]
+            assert RecordsService().my_drafts(actor=doctor, limit=1)[0].sysid == newest.header.sysid

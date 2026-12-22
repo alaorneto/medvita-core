@@ -35,11 +35,21 @@ from skeleton.service_api import (
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 
 from . import slots
-from .clock import ClinicTimezone, clinic_page, clinic_timezone, clinic_today
+from .clock import (
+    ClinicTimezone,
+    clinic_greeting,
+    clinic_local,
+    clinic_page,
+    clinic_timezone,
+    clinic_today,
+    day_text,
+    person_greeting,
+)
 from .extension import (
     PORTAL_SCOPES,
     ConsentPurpose,
     PatientSection,
+    RetentionHold,
     SetupStep,
     SummaryPanel,
     TimelineEntry,
@@ -53,7 +63,7 @@ from .extension import (
     register_setup_step,
     register_timeline_provider,
 )
-from .fields import UnitInput, range_hint
+from .fields import MoneyField, UnitInput, range_hint
 from .models import Consent, ImportBatch, Patient, PatientCoverage, PatientGuardian, PatientRegistry
 from .pickers import PatientChoiceField
 from .policies import (
@@ -81,12 +91,16 @@ __all__ = [
     "ConsentPurposeInfo",
     "CoverageInfo",
     "CoverageInput",
+    "CoverageName",
     "GuardianInfo",
     "GuardianInput",
+    "ImportRefusal",
     "ImportStatus",
     "CONTACT_REASONS",
     "NOTICE_REASONS",
     "NoticeResult",
+    "NoticeRoute",
+    "PatientActionInfo",
     "PatientContact",
     "PatientDataReport",
     "PatientHeader",
@@ -96,10 +110,12 @@ __all__ = [
     "PatientService",
     "PatientHit",
     "PatientLookup",
+    "PatientPhone",
     "PatientSummary",
     "PatientSection",
     "PatientSectionInfo",
     "RegistryInfo",
+    "RetentionHold",
     "SetupStep",
     "SetupFlow",
     "SetupFlowStep",
@@ -110,10 +126,15 @@ __all__ = [
     "TimelineEntry",
     "TimelinePage",
     "PatientChoiceField",
+    "MoneyField",
     "UnitInput",
     "clinic_page",
     "clinic_timezone",
+    "clinic_greeting",
+    "clinic_local",
     "clinic_today",
+    "day_text",
+    "person_greeting",
     "range_hint",
     "register_clinic_timezone",
     "register_consent_purpose",
@@ -408,6 +429,15 @@ def coverage_info(row: PatientCoverage) -> CoverageInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class CoverageName:
+    """The operator and the plan of a health plan card, for a list; never the card number nor the holder."""
+
+    sysid: UUID
+    insurer_name: str
+    plan_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class CoverageInput:
     insurer_name: str
     card_number: str
@@ -481,6 +511,28 @@ class NoticeResult:
 
 
 @dataclass(frozen=True, slots=True)
+class NoticeRoute:
+    """How a utility notice would go to the patient now (#462): the channel, or why it would not go.
+
+    Never the contact itself. ``reason`` is a code of ``CONTACT_REASONS`` or ``"no_sender"``, when no
+    app of the clinic delivers on the patient's channel.
+    """
+
+    patient_id: UUID
+    allowed: bool
+    reason: str = ""
+    channel: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PatientPhone:
+    """The phone the clinic calls a patient on (#462), for the lists of the front desk."""
+
+    patient_id: UUID
+    phone: str
+
+
+@dataclass(frozen=True, slots=True)
 class ConsentPurposeInfo:
     code: str
     label: str
@@ -490,6 +542,17 @@ class ConsentPurposeInfo:
 @dataclass(frozen=True, slots=True)
 class PatientSectionInfo:
     """A tab of the patient page; ``icon`` is the concept its icon draws (#144), empty for none."""
+
+    code: str
+    label: str
+    url_name: str
+    order: int
+    icon: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PatientActionInfo:
+    """A button of the patient's header an app contributes (#461); its route receives ``org`` and ``patient_id``."""
 
     code: str
     label: str
@@ -521,17 +584,22 @@ class TimelinePage:
 
 @dataclass(frozen=True, slots=True)
 class SetupStepInfo:
+    """A step of the clinic setup; ``optional`` for the step of an add-on, which nothing waits for (#463)."""
+
     code: str
     label: str
     url_name: str
     order: int
     done: bool
+    optional: bool = False
+    description: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class SetupProgress:
     """How far the clinic setup is (#219): ``done`` of ``total`` steps and the first pending one.
 
+    Only the steps the clinic follows to open its doors: the optional ones (#463) are never pending.
     ``next_code``, ``next_label`` and ``next_url_name`` are empty once every step is done.
     """
 
@@ -551,7 +619,8 @@ class SetupFlowStep:
     """A step of the clinic setup assistant (#242), numbered from 1 in order.
 
     ``unlocked`` is true when every step before it is done: the assistant is followed in order, and
-    a step that is not unlocked yet is not opened.
+    a step that is not unlocked yet is not opened. An ``optional`` step (#463, of an add-on) has the
+    number 0 and is unlocked once the numbered ones are all done, in any order among the optional.
     """
 
     number: int
@@ -561,6 +630,8 @@ class SetupFlowStep:
     done: bool
     current: bool
     unlocked: bool
+    optional: bool = False
+    description: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -568,12 +639,14 @@ class SetupFlow:
     """The clinic setup assistant seen from one step (#242).
 
     ``current`` is the step asked (``None`` when the code is not a step of the active apps) and
-    ``pending`` the first step not done (``None`` once the clinic is set up).
+    ``pending`` the first step not done (``None`` once the clinic is set up). ``steps`` are the ones
+    to follow, numbered; ``optional`` those of the add-ons (#463), which ``current`` may also be.
     """
 
     steps: tuple[SetupFlowStep, ...]
     current: SetupFlowStep | None
     pending: SetupFlowStep | None
+    optional: tuple[SetupFlowStep, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -586,8 +659,19 @@ class SetupFlow:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportRefusal:
+    """A row left out of an import (#463): its number in the file, why, and the name the file gives the person."""
+
+    row: int
+    code: str
+    name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ImportStatus:
-    """A CSV import: counts and a report of (row, error code); never the cells."""
+    """A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in
+    ``refused``; no other cell of the file. ``names_removed`` says the names were taken out, 30 days after the end.
+    """
 
     sysid: UUID
     registry_id: UUID
@@ -606,6 +690,8 @@ class ImportStatus:
     revision: int
     created_at: datetime
     finished_at: datetime | None
+    refused: tuple[ImportRefusal, ...] = ()
+    names_removed: bool = False
 
 
 def import_status(batch: ImportBatch) -> ImportStatus:
@@ -622,11 +708,15 @@ def import_status(batch: ImportBatch) -> ImportStatus:
         created_rows=batch.created_rows,
         skipped_rows=batch.skipped_rows,
         error_rows=batch.error_rows,
-        report=tuple((int(row), str(code)) for row, code in batch.report),
+        report=tuple((int(row[0]), str(row[1])) for row in batch.report),
         error_code=batch.error_code,
         revision=batch.revision,
         created_at=as_utc(batch.created_at),
         finished_at=as_utc(batch.finished_at) if batch.finished_at else None,
+        refused=tuple(
+            ImportRefusal(int(row[0]), str(row[1]), str(row[2] or "") if len(row) > 2 else "") for row in batch.report
+        ),
+        names_removed=any(len(row) > 2 and row[2] is None for row in batch.report),
     )
 
 
@@ -1650,6 +1740,55 @@ class PatientService(ServiceAPI):
         _require_changeable(_readable(actor, row.patient_id))
         row.delete()
 
+    @service_method(read_only=True, since="0.32.0")
+    def phones(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[PatientPhone, ...]:
+        """The phone of up to 200 patients, for a list where the clinic calls them (#462), in the order asked.
+
+        The main phone, or the second when there is no main one. Left out, the same way for all: who has
+        no phone, whose processing is restricted, who died or was anonymized and who the actor does not read.
+        Autorização: leitura do cadastro de cada paciente.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="patient_ids") for item in patient_ids))
+        if not wanted:
+            return ()
+
+        def load() -> tuple[PatientPhone, ...]:
+            rows = (
+                readable_patients(actor)
+                .filter(pk__in=wanted, processing_restricted=False, anonymized_at__isnull=True)
+                .exclude(status=Patient.Status.DECEASED)
+                .values_list("pk", "phone", "phone_secondary")
+            )
+            found = {pk: main or second for pk, main, second in rows}
+            return tuple(PatientPhone(pk, found[pk]) for pk in wanted if found.get(pk))
+
+        return request_memo("med_patients.phones", wanted, load)
+
+    @service_method(read_only=True, since="0.32.0")
+    def coverages_by_id(self, *, actor: Any, coverage_ids: tuple[UUID, ...]) -> tuple[CoverageInfo, ...]:
+        """Up to 200 health plan cards by id in one read (#462): the cards the appointments of a day were booked by.
+
+        A card that does not exist, was removed, is of another organization or that the actor does not
+        read is left out, the same way for all.
+        Autorização: leitura do cadastro de cada paciente.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(coverage_ids, tuple) or len(coverage_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"coverage_ids": [gettext("Informe até 200 carteirinhas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="coverage_ids") for item in coverage_ids))
+        if not wanted:
+            return ()
+        rows = authorized_queryset(PatientCoverage, user=actor, action="read").filter(pk__in=wanted)
+        found = {row.pk: coverage_info(row) for row in rows}
+        return tuple(found[pk] for pk in wanted if pk in found)
+
     @service_method(read_only=True, since="0.1.0")
     def coverages(self, *, actor: Any, patient_id: UUID) -> tuple[CoverageInfo, ...]:
         """Health plan cards of a patient, the primary one first.
@@ -1685,6 +1824,28 @@ class PatientService(ServiceAPI):
             raise NotFound()
         _patient_for_notice(actor, row.patient_id)
         return coverage_info(row)
+
+    @service_method(read_only=True, since="0.32.0")
+    def coverage_names(self, *, actor: Any, coverage_ids: tuple[UUID, ...]) -> tuple[CoverageName, ...]:
+        """The operator and the plan of up to 200 cards in one read, in the order asked (alaorneto/medvita-core#465).
+
+        A card that does not exist, was removed, is of another organization or that the actor does not
+        read is left out, the same way for all.
+        Autorização: leitura do cadastro de cada paciente.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(coverage_ids, tuple) or len(coverage_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"coverage_ids": [gettext("Informe até 200 carteirinhas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="coverage_ids") for item in coverage_ids))
+        if not wanted:
+            return ()
+        rows = {
+            row.pk: row for row in authorized_queryset(PatientCoverage, user=actor, action="read").filter(pk__in=wanted)
+        }
+        return tuple(CoverageName(pk, rows[pk].insurer_name, rows[pk].plan_name) for pk in wanted if pk in rows)
 
     @service_method(read_only=False, since="0.1.0")
     def add_coverage(
@@ -1930,6 +2091,29 @@ class PatientService(ServiceAPI):
             return refused("no_channel")
         first = (patient.display_name.split() or [""])[0]
         return PatientContact(patient.pk, True, "", channel, phone=phone, email=email, first_name=first)
+
+    @service_method(read_only=True, since="0.32.0")
+    def notice_route(self, *, actor: Any, patient_id: UUID, purpose: str) -> NoticeRoute:
+        """Whether ``send_notice`` would reach the patient now and by which channel (#462): a page says it before asking.
+
+        The same checks of ``contact_for``, plus an active app that delivers on the channel. It promises
+        nothing: ``send_notice`` checks again when the notice goes.
+        Autorização: leitura do cadastro do paciente.
+        Erros: NotFound para paciente ilegível; InvalidInput para finalidade não registrada ou de app desativada.
+        Efeitos: nenhum. Nunca devolve o contato.
+        """
+        from .extension import notice_sender
+
+        contact = self.contact_for(actor=actor, patient_id=patient_id, purpose=purpose)
+        if not contact.allowed:
+            return NoticeRoute(contact.patient_id, False, contact.reason)
+        try:
+            sender = notice_sender(actor, contact.channel)
+        except Unavailable:
+            sender = None
+        if sender is None:
+            return NoticeRoute(contact.patient_id, False, "no_sender", contact.channel)
+        return NoticeRoute(contact.patient_id, True, "", contact.channel)
 
     @service_method(read_only=False, since="0.20.0", allow_system=True)
     def send_notice(
@@ -2285,12 +2469,59 @@ class PatientService(ServiceAPI):
     def page_tabs(self, *, actor: Any, patient_id: UUID) -> tuple[PatientSectionInfo, ...]:
         """Every tab of the patient page, by use (#136): Resumo first (``order`` 0), the sections of
         active apps by their ``order`` (the suite's Consultas 20, Prontuário 30, Financeiro 40), then
-        the app's own Cadastro (50), Linha do tempo (54) and, for who manages access to the registry,
-        Privacidade (55); a section of ``order`` above 55 comes after them. Responsáveis, Convênios
-        and Consentimentos are sub-tabs of Cadastro (#149), so the row holds every tab at once. A page of another app renders the same navigation from it (the route of
-        each tab receives ``org`` and ``patient_id``). A section with ``visible`` shows only when it
-        answers ``True`` for the actor and the patient.
+        the app's own Cadastro (50); a section of a higher ``order`` comes after it. The other pages of
+        the registration are views inside a tab, never tabs of the row (#149, #461): Linha do tempo in
+        Resumo; Responsáveis, Convênios, Consentimentos and Privacidade in Cadastro. A page of another
+        app renders the same navigation from it (the route of each tab receives ``org`` and
+        ``patient_id``). A section with ``visible`` shows only when it answers ``True`` for the actor
+        and the patient.
 
+        Autorização: leitura do cadastro do paciente.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        patient = _readable_ref(actor, patient_id)
+        own = [
+            PatientSectionInfo("summary", gettext("Resumo"), "med_patients:detail", 0, "overview"),
+            PatientSectionInfo(
+                "registration", gettext("Cadastro"), "med_patients:registration", 50, "patient_registration"
+            ),
+        ]
+        sections = _sections(actor, patient.sysid)
+        # Own tabs win a tie: a section of order 50 comes after Cadastro.
+        rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
+        rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
+        return tuple(row for *_key, row in sorted(rows, key=lambda item: item[:3]))
+
+    @service_method(read_only=True, since="0.32.0")
+    def page_actions(self, *, actor: Any, patient_id: UUID) -> tuple[PatientActionInfo, ...]:
+        """What the apps offer to do next with the patient, in order (#461); the first is the main action.
+
+        The contributions to the slot ``med_patients.actions`` of the active apps, whose ``visible``
+        answers ``True`` for the actor and the patient ("Marcar consulta" for who books, "Abrir o
+        prontuário" for who reads a clinical archive). Each is a link: its route receives ``org`` and
+        ``patient_id`` and authorizes again. The "Resumo" and "Linha do tempo" pages show them.
+        Autorização: leitura do cadastro do paciente; cada ação autoriza o que faz.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        patient = _readable_ref(actor, patient_id)
+        return tuple(
+            PatientActionInfo(
+                slots.page_code(contribution),
+                str(contribution.label),
+                contribution.url_name,
+                contribution.order,
+                slots.icon_of(contribution),
+            )
+            for contribution in slots.listed(slots.ACTIONS, actor=actor, patient_id=patient.sysid)
+        )
+
+    @service_method(read_only=True, since="0.32.0")
+    def manages_privacy(self, *, actor: Any, patient_id: UUID) -> bool:
+        """Whether the actor opens the privacy page of the patient: who manages the access to the registry (#461).
+
+        The page is a view of Cadastro only for them; the methods of the page ask the same again.
         Autorização: leitura do cadastro do paciente.
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
@@ -2298,22 +2529,9 @@ class PatientService(ServiceAPI):
         from skeleton.service_api.access import AccessService
 
         patient = _readable_ref(actor, patient_id)
-        own = [
-            PatientSectionInfo("summary", gettext("Resumo"), "med_patients:detail", 0, "overview"),
-            PatientSectionInfo(
-                "registration", gettext("Cadastro"), "med_patients:registration", 50, "patient_registration"
-            ),
-            PatientSectionInfo("timeline", gettext("Linha do tempo"), "med_patients:timeline", 54, "timeline"),
-        ]
-        if AccessService().can(
+        return AccessService().can(
             actor=actor, action="manage_access", table_key=REGISTRY_TABLE, record_id=patient.registry_id
-        ):
-            own.append(PatientSectionInfo("privacy", gettext("Privacidade"), "med_patients:privacy", 55, "privacy"))
-        sections = _sections(actor, patient.sysid)
-        # Own tabs win a tie: a section of order 50 comes after Cadastro.
-        rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
-        rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
-        return tuple(row for *_key, row in sorted(rows, key=lambda item: item[:3]))
+        )
 
     @service_method(read_only=True, since="0.2.0")
     def summary_panels(self, *, actor: Any, patient_id: UUID) -> tuple[SummaryPanelInfo, ...]:
@@ -2402,7 +2620,17 @@ class PatientService(ServiceAPI):
             result = []
             for step in steps:
                 ok, done = call_safely(step.code, step.is_done, actor=actor)
-                result.append(SetupStepInfo(step.code, str(step.label), step.url_name, step.order, bool(ok and done)))
+                result.append(
+                    SetupStepInfo(
+                        step.code,
+                        str(step.label),
+                        step.url_name,
+                        step.order,
+                        bool(ok and done),
+                        step.optional,
+                        str(step.description),
+                    )
+                )
             return tuple(result)
 
         # Each setup page asks it for its gate and again for its list: computed once per request (#283).
@@ -2412,12 +2640,13 @@ class PatientService(ServiceAPI):
     def setup_progress(self, *, actor: Any) -> SetupProgress:
         """How many steps of the clinic setup list are done, and the first pending one, in order (#219).
 
+        The steps of the add-ons are optional (#463): they are neither counted nor pending.
         For the card on the organization's home and the message after each step ("Próximo passo").
         Autorização: a capacidade ``access.manage`` (administrador da organização).
         Erros: Forbidden sem a capacidade.
         Efeitos: nenhum.
         """
-        steps = self.setup_steps(actor=actor)
+        steps = [step for step in self.setup_steps(actor=actor) if not step.optional]
         following = next((step for step in steps if not step.done), None)
         if following is None:
             return SetupProgress(len(steps), len(steps))
@@ -2429,23 +2658,38 @@ class PatientService(ServiceAPI):
         """The clinic setup assistant: its steps in order, which one is ``current`` and the first pending (#242).
 
         A step is unlocked once every step before it is done; the page of a step that is not
-        unlocked sends the person to ``pending``, so the assistant is followed in order.
+        unlocked sends the person to ``pending``, so the assistant is followed in order. The steps of
+        the add-ons come apart, in ``optional`` (#463): not numbered, open once the others are done.
         Autorização: a capacidade ``access.manage`` (administrador da organização).
         Erros: Forbidden sem a capacidade.
         Efeitos: nenhum.
         """
         steps = self.setup_steps(actor=actor)
+
+        def flow_step(number: int, step: SetupStepInfo, unlocked: bool) -> SetupFlowStep:
+            return SetupFlowStep(
+                number,
+                step.code,
+                step.label,
+                step.url_name,
+                step.done,
+                step.code == current,
+                unlocked,
+                step.optional,
+                step.description,
+            )
+
         flow = []
         unlocked = True
-        for number, step in enumerate(steps, start=1):
-            flow.append(
-                SetupFlowStep(number, step.code, step.label, step.url_name, step.done, step.code == current, unlocked)
-            )
+        for number, step in enumerate((step for step in steps if not step.optional), start=1):
+            flow.append(flow_step(number, step, unlocked))
             unlocked = unlocked and step.done
+        optional = tuple(flow_step(0, step, unlocked) for step in steps if step.optional)
         return SetupFlow(
             tuple(flow),
-            next((step for step in flow if step.current), None),
+            next((step for step in (*flow, *optional) if step.current), None),
             next((step for step in flow if not step.done), None),
+            optional,
         )
 
     # ------------------------------------------------------------------ CSV import
@@ -2680,11 +2924,24 @@ class PatientService(ServiceAPI):
         Erros: NotFound para paciente ilegível; Forbidden para quem lê sem gerir o acesso.
         Efeitos: nenhum.
         """
-        from .extension import retention_vetoes
+        return tuple(hold.reason for hold in self.anonymization_holds(actor=actor, patient_id=patient_id))
+
+    @service_method(read_only=True, since="0.32.0")
+    def anonymization_holds(self, *, actor: Any, patient_id: UUID) -> tuple[RetentionHold, ...]:
+        """``anonymization_vetoes`` with the day each guard stops vetoing (#461), the longest one first.
+
+        ``until`` is counted from the last record known today, so a new record moves it; a guard that
+        only gives its reason, or that failed, has none and comes first, because nobody knows when it ends.
+        Autorização: ``manage_access`` no cadastro.
+        Erros: NotFound para paciente ilegível; Forbidden para quem lê sem gerir o acesso.
+        Efeitos: nenhum.
+        """
+        from .extension import retention_holds
 
         patient = _readable(actor, patient_id)
         _require_privacy_manager(actor, patient)
-        return tuple(retention_vetoes(actor=actor, patient=patient))
+        holds = retention_holds(actor=actor, patient=patient)
+        return tuple(sorted(holds, key=lambda hold: hold.until or date.max, reverse=True))
 
     @service_method(read_only=False, since="0.1.0")
     def anonymize(self, *, actor: Any, patient_id: UUID, expected_revision: int) -> PatientInfo:
@@ -2722,6 +2979,12 @@ class PatientService(ServiceAPI):
         ):
             consent.evidence_note = ""
             consent.save(update_fields={"evidence_note"})
+        # An import that left this person out keeps the name in its report (#463).
+        for batch in authorized_queryset(ImportBatch, user=actor, action="update").filter(
+            report__contains=[[patient.full_name]]
+        ):
+            batch.report = [[*row[:2], ""] if row[2:] == [patient.full_name] else row for row in batch.report]
+            batch.save(update_fields={"report"})
         cleared = set()
         for name in PATIENT_PERSONAL_FIELDS:
             field = Patient._meta.get_field(name)

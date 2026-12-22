@@ -4,6 +4,8 @@ No database: reads the manifests and the package files.
 """
 
 import json
+import tomllib
+from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,16 @@ def test_one_version_train_publisher_and_core_range():
     assert [item["app_id"] for item in manifests] == [
         f"io.medvita.{name}" for name in ("patients", "scheduling", "records", "finance")
     ]
+
+
+def test_the_default_run_collects_every_test_path():
+    """A path of ``testpaths`` inside a folder pytest skips never runs in the CI, and nothing says so (#467)."""
+    options = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
+    for path in options["testpaths"]:
+        parts = path.split("/")
+        folders = ["/".join(parts[: end + 1]) for end in range(len(parts))]
+        skipped = [(folder, rule) for folder in folders for rule in options["norecursedirs"] if fnmatch(folder, rule)]
+        assert not skipped, path
 
 
 def test_dependencies_follow_the_architecture():

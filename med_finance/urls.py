@@ -6,8 +6,12 @@ app_name = "med_finance"
 urlpatterns = [
     path("", views.desk_view, name="desk"),
     path("", views.desk_view, name="home"),
+    # The same desk as the menu entry of the front desk ("Balcão"), who does not pay bills (#460).
+    path("counter/", views.desk_view, name="counter"),
     path("setup/", views.setup_view, name="setup"),
     path("setup/prices/", views.setup_prices_view, name="setup_prices"),
+    path("insured/csv/", views.insured_csv, name="insured_csv"),
+    path("sessions/", views.sessions_view, name="sessions"),
     path("sessions/open/", views.session_open, name="session_open"),
     path("sessions/<uuid:session_id>/", views.session_view, name="session"),
     path("sessions/<uuid:session_id>/movement/", views.session_movement, name="session_movement"),
@@ -15,6 +19,7 @@ urlpatterns = [
     path("charges/", views.charges_view, name="charges"),
     path("charges/new/", views.charge_new, name="charge_new"),
     path("charges/<uuid:charge_id>/", views.charge_view, name="charge"),
+    path("charges/<uuid:charge_id>/remind/", views.charge_remind, name="charge_remind"),
     path("charges/<uuid:charge_id>/write-off/", views.charge_write_off, name="charge_write_off"),
     path("write-offs/<uuid:write_off_id>/reverse/", views.write_off_reverse, name="write_off_reverse"),
     path("charges/<uuid:charge_id>/<slug:action>/", views.charge_action, name="charge_action"),
@@ -23,6 +28,7 @@ urlpatterns = [
     path("receipts/", views.receipts_view, name="receipts"),
     path("receipts/<uuid:receipt_id>/", views.receipt_view, name="receipt"),
     path("receipts/<uuid:receipt_id>/print/", views.receipt_print, name="receipt_print"),
+    path("receipts/<uuid:receipt_id>/send/", views.receipt_send, name="receipt_send"),
     path("receipts/<uuid:receipt_id>/void/", views.receipt_void, name="receipt_void"),
     path("reports/daily/", views.daily_view, name="daily"),
     path("reports/receipts/", views.receipts_report_view, name="receipts_report"),
@@ -34,6 +40,9 @@ urlpatterns = [
     path("accounting/trial-balance/", views_accounting.trial_balance_view, name="accounting_trial_balance"),
     path("accounting/income-statement/", views_accounting.income_statement_view, name="accounting_income_statement"),
     path("accounting/cash-flow/", views_accounting.cash_flow_view, name="accounting_cash_flow"),
+    # The files of the month for the accountant (#466), all in one download or one by one.
+    path("accounting/files/", views_accounting.month_files_view, name="accounting_files"),
+    path("accounting/files/<str:filename>/", views_accounting.month_file_view, name="accounting_file"),
     path("accounting/statement/", views_accounting.account_statement_view, name="accounting_statement"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
     # Accounts payable (#230-#234): a container of its own, read by the Financeiro only by default.
@@ -41,6 +50,7 @@ urlpatterns = [
     path("bills/", views_payables.bills_view, name="bills"),
     path("bills/new/", views_payables.bill_new, name="bill_new"),
     path("bills/generate/", views_payables.bills_generate, name="bills_generate"),
+    path("bills/pay/", views_payables.bills_pay, name="bills_pay"),
     path("bills/<uuid:bill_id>/", views_payables.bill_view, name="bill"),
     path(
         "bills/<uuid:bill_id>/files/<uuid:attachment_id>/",
@@ -54,9 +64,11 @@ urlpatterns = [
     ),
     path("bills/<uuid:bill_id>/<slug:action>/", views_payables.bill_action, name="bill_action"),
     path("suppliers/", views_payables.suppliers_view, name="suppliers"),
+    path("suppliers/new/", views_payables.supplier_new, name="supplier_new"),
     path("suppliers/<uuid:supplier_id>/", views_payables.supplier_view, name="supplier"),
     path("recurrences/", views_payables.recurrences_view, name="recurrences"),
     path("recurrences/<uuid:recurrence_id>/", views_payables.recurrence_view, name="recurrence"),
+    path("recurrences/<uuid:recurrence_id>/end/", views_payables.recurrence_end, name="recurrence_end"),
     path("reports/payables/", views_payables.payables_report_view, name="payables_report"),
     path("reports/bill-payments/", views_payables.bill_payments_report_view, name="bill_payments_report"),
     path(
@@ -76,6 +88,7 @@ urlpatterns = [
     ),
     path("settings/prices/", views.settings_prices, name="settings_prices"),
     path("settings/prices/new/", views.settings_price_new, name="settings_price_new"),
+    path("settings/prices/adjust/", views.settings_prices_adjust, name="settings_prices_adjust"),
     path("settings/prices/<uuid:item_id>/", views.settings_price, name="settings_price"),
     path("settings/prices/<uuid:item_id>/change/", views.settings_price_change, name="settings_price_change"),
     path(

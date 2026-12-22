@@ -12,7 +12,7 @@ from django import forms
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from applications.med_patients.service_api import PatientChoiceField, UnitInput
+from applications.med_patients.service_api import MoneyField, PatientChoiceField, UnitInput
 from skeleton.web.form_widgets import show_when
 from skeleton.web.markdown_widget import MarkdownTextarea
 
@@ -185,7 +185,7 @@ class BookForm(forms.Form):
         label=_("Tipo de atendimento"),
         error_messages={"invalid_choice": _("Esta agenda não atende este tipo de atendimento. Escolha outro.")},
     )
-    day = forms.DateField(label=_("Dia"), widget=_date())
+    day = forms.DateField(label=_("A partir de"), widget=_date())
     # The data-* names are the hooks of the optional script, which does on the page what the
     # "Atualizar horários" button does on the server: an untouched duration follows the kind.
     duration = forms.IntegerField(
@@ -202,16 +202,16 @@ class BookForm(forms.Form):
     slot = forms.CharField(label=_("Horário"), required=False, widget=forms.HiddenInput)
     # data-fit-in-toggle: the optional script shows the time of the fit-in only while this is ticked.
     fit_in = forms.BooleanField(
-        label=_("Encaixe (fora da grade)"), required=False, widget=forms.CheckboxInput(attrs={"data-fit-in-toggle": ""})
+        label=_("Encaixar fora da grade"),
+        required=False,
+        widget=forms.CheckboxInput(attrs={"data-fit-in-toggle": ""}),
+        help_text=_("Ao ligar, você escolhe a hora. A consulta fica marcada como encaixe."),
     )
     fit_in_time = forms.TimeField(
         label=_("Hora do encaixe"),
         required=False,
         widget=_time(),
-        help_text=_(
-            "Para encaixar com hora marcada. Para encaixar num período de ordem de chegada, "
-            "escolha o período acima e deixe a hora em branco."
-        ),
+        help_text=_("Em branco, o encaixe entra no período de ordem de chegada escolhido acima."),
     )
     arrived = forms.BooleanField(label=_("O paciente já está aqui: registrar a chegada agora"), required=False)
     priority = forms.BooleanField(
@@ -257,6 +257,21 @@ class BookForm(forms.Form):
         return f"{cls.WALK_IN_PREFIX}{starts_at.isoformat()}"
 
 
+class NewPatientForm(forms.Form):
+    """The short registration of the booking (#462): the name, and what the person says on the phone."""
+
+    full_name = forms.CharField(label=_("Nome completo"), max_length=200)
+    phone = forms.CharField(
+        label=_("Telefone"),
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(
+            attrs={"type": "tel", "inputmode": "tel", "data-mask": "phone", "placeholder": "(00) 00000-0000"}
+        ),
+    )
+    birth_date = forms.DateField(label=_("Data de nascimento"), required=False, widget=_date())
+
+
 class RescheduleForm(forms.Form):
     """The new time of an appointment: a choice of the slot picker of ``day`` (a free time or a walk-in period)."""
 
@@ -274,7 +289,8 @@ class RescheduleForm(forms.Form):
 class CancelForm(forms.Form):
     reason = forms.ChoiceField(
         label=_("Motivo do cancelamento"),
-        choices=Appointment.CancelReason.choices,
+        # "Remarcada" is what the system writes when the appointment moves, never a reason to choose (#462).
+        choices=[item for item in Appointment.CancelReason.choices if item[0] != Appointment.CancelReason.RESCHEDULED],
         initial=Appointment.CancelReason.PATIENT,
         widget=Radios,
     )
@@ -438,29 +454,14 @@ class RoomEditForm(RoomForm):
     sections = ((_("Sala ou equipamento"), (("name", 8), ("is_active", 4), ("kind", 12))),)
 
 
-CODE_HELP = _("Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços.")
-
-
-# #219: the two codes of a kind, apart. The kind's code names it in the agenda; the billing code is the
-# code of the item of the price list (Financeiro, Preços) that the appointment charges.
-TYPE_CODE_HELP = _(
-    "Identifica o tipo na agenda e nos relatórios; não tem ligação com o preço. "
-    "Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços."
-)
-BILLING_CODE_HELP = _(
-    "O código do item da tabela de preços (Financeiro, Preços) que esta consulta cobra: o preço vem de lá. "
-    'Crie o item com o mesmo código; sem ele, "Receber" não acha o preço da consulta.'
-)
-
-
 class TypeForm(forms.Form):
-    code = forms.SlugField(
-        label=_("Código"),
-        max_length=40,
-        help_text=TYPE_CODE_HELP,
-        error_messages={"invalid": CODE_HELP},
-        widget=forms.TextInput(attrs={"spellcheck": "false", "placeholder": "retorno-30"}),
-    )
+    """A kind of appointment and its price (#463): no code is typed, the service makes it from the name.
+
+    ``prices`` is what ``SchedulingService.type_prices`` answered: without it the form asks no price.
+    Who only reads the prices chooses the item and does not type an amount. ``current`` is the kind
+    being changed and ``shared`` the names of the other kinds that charge the same item.
+    """
+
     name = forms.CharField(label=_("Nome"), max_length=120)
     duration_minutes = forms.IntegerField(
         label=_("Duração"),
@@ -468,13 +469,6 @@ class TypeForm(forms.Form):
         max_value=480,
         initial=30,
         widget=UnitInput(unit="min", minimum=5, maximum=480, example="30"),
-    )
-    payment_kind = forms.ChoiceField(
-        label=_("Forma de pagamento"),
-        choices=PaymentKind.choices,
-        initial=PaymentKind.PRIVATE,
-        widget=Radios,
-        help_text=_("A consulta marcada com este tipo nasce com esta forma de pagamento."),
     )
     modality = forms.ChoiceField(
         label=_("Modalidade"),
@@ -484,11 +478,26 @@ class TypeForm(forms.Form):
         widget=Radios,
         help_text=_("A consulta marcada com este tipo nasce presencial ou por teleconsulta; muda até o início."),
     )
+    payment_kind = forms.ChoiceField(
+        label=_("Forma de pagamento"),
+        choices=(
+            (PaymentKind.PRIVATE, _("Particular: o paciente paga na clínica")),
+            (PaymentKind.INSURANCE, _("Convênio: não gera conta para o paciente")),
+            (PaymentKind.COURTESY, _("Cortesia: sem cobrança")),
+        ),
+        initial=PaymentKind.PRIVATE,
+        widget=Radios,
+        help_text=_("A consulta marcada com este tipo nasce com esta forma de pagamento."),
+    )
+    price = MoneyField(
+        label=_("Preço"),
+        required=False,
+        help_text=_("O preço vale para as próximas contas. As contas já criadas não mudam."),
+    )
+    price_item = forms.ChoiceField(label=_("Item da tabela de preços"), required=False)
+    price_revision = forms.IntegerField(required=False, widget=forms.HiddenInput())
     # No colour (#317): on the screens colour says the state of an appointment, never its type; the
     # type is its name in a neutral pill. The stored colour keeps its default and is not shown.
-    billing_code = forms.CharField(
-        label=_("Código de cobrança"), max_length=40, required=False, help_text=BILLING_CODE_HELP
-    )
     requires_room = forms.BooleanField(label=_("Exige sala"), required=False)
     online_booking = forms.BooleanField(
         label=_("Oferecer no agendamento online"),
@@ -507,32 +516,114 @@ class TypeForm(forms.Form):
     )
 
     sections = (
-        (_("Identificação"), (("code", 4), ("name", 8))),
-        (
-            _("Atendimento"),
-            (
-                ("duration_minutes", 4),
-                ("billing_code", 8),
-                ("modality", 12),
-                ("payment_kind", 12),
-                ("requires_room", 6),
-                ("online_booking", 6),
-                ("discreet", 12),
-            ),
-        ),
+        (_("O que é"), (("name", 8), ("duration_minutes", 4), ("modality", 12))),
+        (_("Pagamento"), (("payment_kind", 12), ("price", 4), ("price_item", 8))),
+        (_("Regras"), (("requires_room", 12), ("online_booking", 12), ("discreet", 12))),
     )
+    PRICE_FIELDS = ("price", "price_item", "price_revision")
+
+    def __init__(self, *args: Any, prices: Any = None, current: Any = None, shared: tuple[str, ...] = (), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.items = {item.code: item for item in prices.items} if prices is not None else {}
+        self.current_item = self.items.get(current.billing_code) if current is not None else None
+        if prices is None:
+            for name in self.PRICE_FIELDS:
+                del self.fields[name]
+            return
+        item, field = self.current_item, self.fields["price_item"]
+        new = _("Criar com este nome") if prices.writable else _("Sem preço por enquanto")
+        field.choices = [("", new)] + [(code, f"{row.label} · {reais(row.amount)}") for code, row in self.items.items()]
+        field.initial = item.code if item is not None else ""
+        if shared:
+            field.help_text = _("Este item também vale para: %(names)s. O preço muda em todos.") % {
+                "names": ", ".join(shared)
+            }
+        if prices.writable:
+            self.fields["price"].initial = item.amount if item is not None else None
+            self.fields["price_revision"].initial = item.revision if item is not None else None
+            show_when(self.fields["price"], self.add_prefix("payment_kind"), PaymentKind.PRIVATE)
+        else:
+            del self.fields["price"], self.fields["price_revision"]
+            told = _("Hoje custa %(amount)s.") % {"amount": reais(item.amount)} if item is not None else ""
+            who = _("Quem cuida da tabela de preços, no Financeiro, é quem muda o preço.")
+            field.help_text = " ".join(str(text) for text in (told, field.help_text, who) if text)
+        show_when(field, self.add_prefix("payment_kind"), PaymentKind.PRIVATE)
 
     def clean_modality(self) -> str:
         # Left out (a page or client from before the field): presencial, or what the kind already has.
         return self.cleaned_data.get("modality") or self.initial.get("modality") or Modality.IN_PERSON
 
+    def clean(self) -> dict[str, Any]:
+        """Settle what the price fields ask (``billing_code``, ``amount``); the other choices hide and ignore them."""
+        data = super().clean()
+        self.billing_code: str | None = None  # None: the kind keeps the one it has.
+        self.amount: int | None = None  # None: no price to write.
+        if "price_item" not in self.fields:
+            return data
+        if data.get("payment_kind") != PaymentKind.PRIVATE:
+            for name in self.PRICE_FIELDS:
+                self.errors.pop(name, None)
+            return data
+        if self.errors.get("price") or self.errors.get("price_item"):
+            return data
+        item, now = self.items.get(data.get("price_item") or ""), self.current_item
+        typed, asks = data.get("price"), "price" in self.fields
+        if item is not None and now is not None and item.code == now.code:
+            if asks and typed is None:
+                self.add_error("price", _("Informe o preço. Para não cobrar, escolha Cortesia."))
+            elif asks and typed != item.amount:
+                self.amount = typed
+        elif item is not None:
+            if typed not in (None, item.amount, now.amount if now is not None else None):
+                text = _(
+                    "“%(item)s” custa %(amount)s. Deixe o preço em branco para usar este item, ou escolha "
+                    "“Criar com este nome”."
+                )
+                self.add_error("price", text % {"item": item.label, "amount": reais(item.amount)})
+            self.billing_code = item.code
+        else:
+            if now is not None:
+                self.billing_code = ""
+                if asks and typed is None:
+                    self.add_error("price", _("Informe o preço do item novo."))
+            self.amount = typed
+        return data
+
+    def kind_values(self) -> dict[str, Any]:
+        """The fields of the kind itself, without those of the price."""
+        values = {name: value for name, value in self.cleaned_data.items() if name not in self.PRICE_FIELDS}
+        if self.billing_code is not None:
+            values["billing_code"] = self.billing_code
+        return values
+
+    def price_expected(self) -> int | None:
+        """The revision of the item whose price changes; ``None`` when the item is created."""
+        same = self.current_item is not None and self.billing_code is None
+        return (self.cleaned_data.get("price_revision") or 1) if same else None
+
+
+def reais(amount: int) -> str:
+    return f"R$\u00a0{MoneyField.shown(amount)}"
+
 
 class OnlineBookingForm(forms.Form):
-    """Whether the schedule is published for online booking, and the window the portal offers."""
+    """The online booking of a schedule: what the patient may book and the window the portal offers.
 
-    enabled = forms.BooleanField(label=_("Publicar esta agenda para agendamento online"), required=False)
+    ``enabled`` keeps what the schedule is: the checklist of the page publishes it or takes it off
+    (``publish``). ``kinds`` (``OnlineKind``) are the kinds offered on the portal, for who changes them;
+    ``kind_revisions`` is what each one was when the page opened.
+    """
+
+    enabled = forms.BooleanField(required=False, widget=forms.HiddenInput())
+    kinds = forms.MultipleChoiceField(
+        label=_("Tipos de atendimento"),
+        required=False,
+        widget=Boxes,
+        help_text=_("Um tipo ligado aqui aparece em todas as agendas publicadas que o atendem."),
+    )
+    kind_revisions = forms.CharField(required=False, max_length=12000, widget=forms.HiddenInput())
     min_notice_hours = forms.IntegerField(
-        label=_("Antecedência mínima"),
+        label=_("O paciente marca com antecedência de"),
         min_value=0,
         max_value=720,
         initial=24,
@@ -540,12 +631,12 @@ class OnlineBookingForm(forms.Form):
         help_text=_("O portal não oferece horário antes disso."),
     )
     horizon_days = forms.IntegerField(
-        label=_("Horizonte"),
+        label=_("E no máximo até"),
         min_value=1,
         max_value=365,
         initial=30,
         widget=UnitInput(unit=_("dias"), minimum=1, maximum=365, example="30"),
-        help_text=_("Até quantos dias à frente; nunca além do horizonte de marcação da agenda."),
+        help_text=_("Dias à frente; nunca além do horizonte de marcação da agenda."),
     )
 
     offer_waitlist = forms.BooleanField(
@@ -558,25 +649,49 @@ class OnlineBookingForm(forms.Form):
     )
 
     sections = (
-        (_("Agendamento online"), (("enabled", 12), ("min_notice_hours", 6), ("horizon_days", 6))),
-        (_("Lista de espera"), (("offer_waitlist", 12),)),
+        (_("O que o paciente pode marcar"), (("kinds", 12),)),
+        (_("Regras"), (("min_notice_hours", 6), ("horizon_days", 6), ("offer_waitlist", 12))),
     )
+
+    def __init__(self, *args: Any, kinds: tuple[Any, ...] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.offered = {str(kind.sysid): kind for kind in kinds if not kind.requires_room}
+        if not self.offered:
+            del self.fields["kinds"], self.fields["kind_revisions"]
+            self.sections = self.sections[1:]
+            return
+        self.fields["kinds"].choices = [
+            (code, _("%(name)s · %(minutes)s min") % {"name": kind.name, "minutes": kind.minutes})
+            for code, kind in self.offered.items()
+        ]
+        self.fields["kinds"].initial = [code for code, kind in self.offered.items() if kind.published]
+        self.fields["kind_revisions"].initial = " ".join(
+            f"{code}:{kind.revision}" for code, kind in self.offered.items()
+        )
+
+    def switched(self) -> list[tuple[UUID, bool, int]]:
+        """The kinds turned on or off, each with the revision the page showed; none when the page sent no kinds."""
+        shown = dict(pair.split(":", 1) for pair in self.cleaned_data.get("kind_revisions", "").split() if ":" in pair)
+        chosen = set(self.cleaned_data.get("kinds") or ())
+        return [
+            (kind.sysid, code in chosen, int(shown[code]) if shown[code].isdigit() else 0)
+            for code, kind in self.offered.items()
+            if code in shown and (code in chosen) != kind.published
+        ]
 
 
 class TypeEditForm(TypeForm):
-    """A kind of appointment that already exists: everything but the code, which never changes."""
+    """A kind of appointment that already exists."""
 
-    code = None
     is_active = forms.BooleanField(
         label=_("Ativo"),
         required=False,
         help_text=_("Um tipo inativo deixa de ser oferecido ao marcar. As consultas já marcadas não mudam."),
     )
 
-    # The code never changes: the edit opens with the name and whether the kind is still offered.
     sections = (
-        (_("Identificação"), (("name", 8), ("is_active", 4))),
-        TypeForm.sections[1],
+        (_("O que é"), (("name", 8), ("duration_minutes", 4), ("modality", 12), ("is_active", 12))),
+        *TypeForm.sections[1:],
     )
 
 
@@ -1187,16 +1302,18 @@ class DayPickForm(forms.Form):
 
 
 class BlockForm(forms.Form):
-    """A block of a schedule: hours of a day, or the whole day with both hours blank (#138)."""
+    """A block: hours of a day, a whole day or several days, in one schedule or in more (#138, #462).
 
-    day = forms.DateField(label=_("Dia"), widget=_date())
-    start = forms.TimeField(label=_("Início"), widget=_time(), required=False)
-    end = forms.TimeField(
-        label=_("Fim"),
-        widget=_time(),
-        required=False,
-        help_text=_("Início e fim em branco bloqueiam o dia inteiro. Fim às 00:00 vale o fim do dia."),
-    )
+    ``schedule`` is the one the page came from, ``own`` whether it is the person's own, ``schedules`` the
+    ones the person books in; with a single one there is nothing to choose.
+    """
+
+    day = forms.DateField(label=_("Do dia"), widget=_date())
+    start = forms.TimeField(label=_("Das"), widget=_time(), required=False)
+    end_day = forms.DateField(label=_("Até o dia"), widget=_date(), required=False)
+    end = forms.TimeField(label=_("Até as"), widget=_time(), required=False)
+    scope = forms.ChoiceField(label=_("Agendas"), widget=Radios)
+    schedules = forms.MultipleChoiceField(label=_("Quais agendas"), widget=Boxes, required=False)
     # No option checked: the page said "Férias" for every block nobody looked at (#161).
     reason = forms.ChoiceField(
         label=_("Motivo"),
@@ -1204,9 +1321,28 @@ class BlockForm(forms.Form):
         widget=Radios,
         error_messages={"required": _("Escolha o motivo do bloqueio.")},
     )
-    note = forms.CharField(label=_("Observação"), max_length=200, required=False)
+    note = forms.CharField(
+        label=_("Observação"), max_length=200, required=False, help_text=_("O motivo aparece só para a equipe.")
+    )
 
-    sections = ((_("Bloqueio"), (("day", 4), ("start", 4), ("end", 4), ("reason", 12), ("note", 12))),)
+    def __init__(self, *args, schedule=None, own=False, schedules=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.schedule = schedule
+        self.fields["schedules"].choices = [(str(item.sysid), item.name) for item in schedules]
+        rows: list[tuple[str, int]] = [("day", 3), ("start", 3), ("end_day", 3), ("end", 3)]
+        if len(schedules) < 2:
+            del self.fields["scope"], self.fields["schedules"]
+        else:
+            choices = [("all", gettext("Todas as agendas em que marco (%(count)d)") % {"count": len(schedules)})]
+            if schedule is not None:
+                only = gettext("Só a minha agenda") if own else gettext("Só %(name)s") % {"name": schedule.name}
+                choices.insert(0, ("only", only))
+            choices.append(("pick", gettext("Escolher as agendas")))
+            self.fields["scope"].choices = choices
+            self.fields["scope"].initial = choices[0][0] if schedule is not None else "pick"
+            show_when(self.fields["schedules"], self.add_prefix("scope"), "pick")
+            rows += [("scope", 12), ("schedules", 12)]
+        self.sections = ((_("Quando"), tuple(rows)), (_("Motivo"), (("reason", 12), ("note", 12))))
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
@@ -1214,17 +1350,54 @@ class BlockForm(forms.Form):
         if "start" not in self.errors and "end" not in self.errors and (start is None) != (end is None):
             self.add_error(
                 "end" if end is None else "start",
-                gettext("Informe o início e o fim, ou deixe os dois em branco para bloquear o dia inteiro."),
+                gettext("Informe as duas horas, ou deixe as duas em branco para bloquear o dia inteiro."),
             )
+        day = cleaned.get("day")
+        if day is not None and "end_day" not in self.errors:
+            cleaned["end_day"] = cleaned.get("end_day") or day
+            if cleaned["end_day"] < day:
+                self.add_error("end_day", gettext("O último dia precisa ser o primeiro ou um depois dele."))
+        if cleaned.get("scope") == "pick" and not cleaned.get("schedules"):
+            self.add_error("schedules", gettext("Escolha ao menos uma agenda."))
         return cleaned
 
+    def schedule_ids(self) -> tuple[UUID, ...]:
+        """The schedules chosen; the service checks that the person books in each."""
+        scope = self.cleaned_data.get("scope", "all")
+        if scope == "only" and self.schedule is not None:
+            return (self.schedule.sysid,)
+        values = self.cleaned_data["schedules"] if scope == "pick" else self._every
+        return tuple(UUID(value) for value in values)
+
+    @property
+    def _every(self) -> list[str]:
+        if "schedules" not in self.fields:
+            return [str(self.schedule.sysid)] if self.schedule is not None else []
+        return [value for value, _label in self.fields["schedules"].choices]
+
+    def days(self) -> int:
+        return (self.cleaned_data["end_day"] - self.cleaned_data["day"]).days + 1
+
     def bounds(self, zone) -> tuple[datetime, datetime]:
-        """The instants of the block on the practice's clock: the whole day without hours; an end at 00:00 is midnight."""
-        day, start, end = (self.cleaned_data[name] for name in ("day", "start", "end"))
+        """The instants of the block on the practice's clock: whole days without hours; an end at 00:00 is midnight."""
+        day, start, last, end = (self.cleaned_data[name] for name in ("day", "start", "end_day", "end"))
         first = datetime.combine(day, start or time(), tzinfo=zone)
         if end is None or end == time():
-            return first, datetime.combine(day + timedelta(days=1), time(), tzinfo=zone)
-        return first, datetime.combine(day, end, tzinfo=zone)
+            return first, datetime.combine(last + timedelta(days=1), time(), tzinfo=zone)
+        return first, datetime.combine(last, end, tzinfo=zone)
+
+
+class RescheduleAskForm(forms.Form):
+    """Who reschedules the patients booked in a period that is about to be blocked (#462)."""
+
+    who = forms.ChoiceField(
+        label=_("Quem remarca"),
+        choices=(
+            ("desk", _("Pedir à recepção: os pacientes entram em A remarcar e quem marca nestas agendas é avisado")),
+            ("self", _("Remarcar eu mesmo: a lista A remarcar abre assim que você bloquear")),
+        ),
+        widget=Radios,
+    )
 
 
 class PatientPickForm(forms.Form):
@@ -1372,6 +1545,7 @@ SERVICE_KEYS = {
     "writer_group_ids": "writer_groups",
     "reader_group_ids": "reader_groups",
     "manager_group_ids": "manager_groups",
+    "amount": "price",
 }
 # The keys of ``request_return`` on the return fields of the conclusion (#203).
 RETURN_KEYS = {"days": "return_days", "note": "return_note", "appointment_type_id": "return_type"}

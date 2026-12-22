@@ -1,6 +1,6 @@
 """The interface slots of the patient page (#175): what other apps put on it through the core.
 
-``med_patients`` declares four slots of the core (``skeleton.system.slots``) in ``ready()``; any app
+``med_patients`` declares six slots of the core (``skeleton.system.slots``) in ``ready()``; any app
 fills them with ``contribute(SlotContribution(slot="med_patients.<slug>", ...))`` by name only,
 without importing this app. The names, kinds and subject are the public contract of the app
 (``docs/service-api.md``): renaming one silently switches its contributions off.
@@ -11,16 +11,18 @@ without importing this app. The names, kinds and subject are the public contract
 | ``med_patients.notices`` | notice | Right below the header, on every tab |
 | ``med_patients.summary`` | panel | The "Resumo" tab |
 | ``med_patients.tabs`` | tab | The row of tabs |
+| ``med_patients.actions`` | action | The buttons of the header on "Resumo" and "Linha do tempo" (#461); the first is the main one |
+| ``med_patients.privacy`` | panel | "Cadastro › Privacidade", between the restriction and the report (#461) |
 
 The subject is only the patient's ``sysid`` (``patient_id``). Highlights and notices are drawn by
-the core (``{% render_slot %}`` in ``_patient_header.html``); the panels and tabs keep the page's
-own frame (the data-panel mark, the icon of the concept), so the page reads them with the core's
-``resolve_slot`` and draws them itself.
+the core (``{% render_slot %}`` in ``_patient_header.html``); the panels, tabs and actions keep the
+page's own frame (the data-panel mark, the icon of the concept, the main action at the right end), so
+the page reads them with the core's ``resolve_slot``, or lists them, and draws them itself.
 
 ``listed`` is the same filter the core applies (both apps effective in the organization, the
 optional gate of the contribution, its ``visible``), through public services and without a
 request: the service lists the tabs and panels of the page (``PatientService.page_tabs``,
-``summary_panels``) for the other apps' tabs and for the tests. It never runs ``context``.
+``page_actions``, ``summary_panels``) for the other apps' tabs and for the tests. It never runs ``context``.
 
 The deprecated ``register_patient_section`` and ``register_summary_panel`` (#178) turn their DTO
 into the equivalent contribution here (``section_contribution``, ``summary_panel_contribution``),
@@ -46,6 +48,8 @@ HEADER_HIGHLIGHTS = "med_patients.header_highlights"
 NOTICES = "med_patients.notices"
 SUMMARY = "med_patients.summary"
 TABS = "med_patients.tabs"
+ACTIONS = "med_patients.actions"
+PRIVACY = "med_patients.privacy"
 
 SLOTS = (
     Slot(
@@ -88,13 +92,39 @@ SLOTS = (
         audience="member",
         limit=12,
     ),
+    # #461: what the person does next with the patient ("Marcar consulta", "Abrir o prontuário"), in the
+    # header of the pages about the whole patient; the pages of each app keep their own main action.
+    Slot(
+        name=ACTIONS,
+        owner_app="med_patients",
+        kind="action",
+        subject=("patient_id",),
+        label=gettext_lazy("Ações do paciente"),
+        description=gettext_lazy(
+            "Botões do cabeçalho no Resumo e na Linha do tempo; o primeiro é a ação principal da página."
+        ),
+        audience="member",
+        limit=4,
+    ),
+    # #461: what each app has to say about the privacy of the patient ("Quem leu o prontuário"), for who
+    # manages the access to the registry; each ``context`` authorizes what it shows.
+    Slot(
+        name=PRIVACY,
+        owner_app="med_patients",
+        kind="panel",
+        subject=("patient_id",),
+        label=gettext_lazy("Privacidade do paciente"),
+        description=gettext_lazy("Painéis da página Privacidade do cadastro, antes do relatório do titular."),
+        audience="member",
+        limit=4,
+    ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
 
 # The page code of a contribution is its name; the core keeps one name per contribution, so an app
 # that adds a tab and a panel about the same thing tells them apart by these suffixes, left out of
 # the code (the tab ``med_scheduling.appointments_tab`` is the tab ``med_scheduling.appointments``).
-CODE_SUFFIXES = {TABS: "_tab", SUMMARY: "_panel"}
+CODE_SUFFIXES = {TABS: "_tab", SUMMARY: "_panel", ACTIONS: "_action"}
 
 # The concept whose icon (#144) a tab or a panel title of the suite shows, by page code. The core's
 # contribution has no icon: a contribution of another app shows its label alone.
@@ -106,6 +136,11 @@ CONTRIBUTION_ICONS = {
     "med_finance.account": "charge",
     "med_finance.balance": "charge",
     "med_patients.coverage": "coverages",
+    "med_patients.contact": "contact",
+    "med_scheduling.book": "booking",
+    "med_scheduling.history": "appointment",
+    "med_records.open_chart": "chart",
+    "med_records.reads": "audit",
 }
 
 
@@ -115,7 +150,7 @@ LEGACY_CODE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 
 
 def declare_slots() -> None:
-    """Called in ``ready()``: the four slots of the patient page."""
+    """Called in ``ready()``: the slots of the patient page."""
     from skeleton.system.slots import declare_slot
 
     for slot in SLOTS:
@@ -151,7 +186,7 @@ def _fits(slot: Slot, contribution: SlotContribution) -> bool:
     """The part a contribution of the slot's kind needs (the core's check E056 reports the rest)."""
     if slot.kind == "panel":
         return bool(contribution.template) and contribution.context is not None
-    if slot.kind == "tab":
+    if slot.kind in ("tab", "action"):
         return bool(contribution.url_name)
     return contribution.context is not None
 
@@ -171,7 +206,7 @@ def _passes_gate(contribution: SlotContribution, *, actor: Any, capabilities: li
     return True
 
 
-def _shown(contribution: SlotContribution, *, actor: Any, patient_id: UUID) -> bool:
+def _shown(contribution: SlotContribution, *, actor: Any, **subject: UUID) -> bool:
     """``visible`` in a savepoint: a refusal hides the contribution, any other error hides and is logged."""
     from django.core.exceptions import PermissionDenied
     from django.db import transaction
@@ -182,7 +217,7 @@ def _shown(contribution: SlotContribution, *, actor: Any, patient_id: UUID) -> b
         return True
     try:
         with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
-            return bool(contribution.visible(actor=actor, patient_id=patient_id))
+            return bool(contribution.visible(actor=actor, **subject))
     except (PermissionDenied, NotFound, Forbidden, Unavailable):
         return False
     except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the patient page
@@ -199,16 +234,21 @@ def listed(slot_name: str, *, actor: Any, patient_id: UUID | None) -> tuple[Slot
     true. Empty for a slot that is not declared (the tests that start without contributions).
     Requires the actor's tenant context; runs no ``context``.
     """
-    from skeleton.service_api.applications import ApplicationService
-
     slot = BY_NAME.get(slot_name)
     if slot is None or not _declared(slot_name):
         return ()
+    return offered(slot, actor=actor, **({} if patient_id is None else {"patient_id": patient_id}))
+
+
+def offered(slot: Slot, *, actor: Any, **subject: UUID) -> tuple[SlotContribution, ...]:
+    """``listed`` for any slot of this app (#460): with no ``subject``, ``visible`` is not asked."""
+    from skeleton.service_api.applications import ApplicationService
+
     applications = ApplicationService()
     enabled: dict[str, bool] = {}
     capabilities: list[tuple[str, ...]] = []
     shown = []
-    for contribution in _candidates(slot_name):
+    for contribution in _candidates(slot.name):
         if len(shown) >= slot.limit:
             break
         app = contribution.owner_app
@@ -218,7 +258,7 @@ def listed(slot_name: str, *, actor: Any, patient_id: UUID | None) -> tuple[Slot
             continue
         if not _passes_gate(contribution, actor=actor, capabilities=capabilities):
             continue
-        if patient_id is not None and not _shown(contribution, actor=actor, patient_id=patient_id):
+        if subject and not _shown(contribution, actor=actor, **subject):
             continue
         shown.append(contribution)
     return tuple(shown)

@@ -111,22 +111,23 @@ def tabs_of(html):
 def test_entry_searches_by_post_and_leaves_the_drafts_to_their_tab(ready, patient, chart):
     mine = start(ready, chart, key="mine")
     doctor = client_for(ready.a.doctor)
-    page = doctor.get(url(ready, "home"))
+    assert doctor.get(url(ready, "home"))["Location"] == url(ready, "drafts")  # #464: the menu opens the drafts.
+    page = doctor.get(url(ready, "search"))
     assert page.status_code == 200 and "no-store" in page.get("Cache-Control", "")
     html = page.content.decode()
     assert 'method="post"' in html and 'name="q"' in html
-    # #313: the drafts are a tab of their own; the entry lists none, so it names no patient before a search.
-    assert f'href="{url(ready, "home")}" aria-current="page"' in tabs_of(html)
+    # #313: the drafts are a tab of their own; the search lists none, so it names no patient before a search.
+    assert 'aria-current="page"' not in tabs_of(html)
     assert f'href="{url(ready, "drafts")}"' in tabs_of(html)
     assert url(ready, "encounter_edit", mine.header.sysid) not in html and mine.header.code not in html
     assert NAME not in html and "drafts" not in page.context
-    found = doctor.post(url(ready, "home"), {"q": "Joana Sigilosa"})
+    found = doctor.post(url(ready, "search"), {"q": "Joana Sigilosa"})
     assert found.status_code == 200 and NAME not in title_of(found)
     assert url(ready, "patient_section", patient.sysid) in found.content.decode()
-    missing = doctor.post(url(ready, "home"), {"q": "Ninguem Assim"})
+    missing = doctor.post(url(ready, "search"), {"q": "Ninguem Assim"})
     assert "Nenhum paciente encontrado." in missing.content.decode()
     # The form never puts the term in the address: the search answers only to POST.
-    assert NAME not in doctor.get(url(ready, "home") + "?q=Joana").content.decode()
+    assert NAME not in doctor.get(url(ready, "search") + "?q=Joana").content.decode()
 
 
 def test_drafts_tab_lists_only_the_actors_own(ready, patient, chart):
@@ -155,7 +156,7 @@ def test_drafts_tab_lists_only_the_actors_own(ready, patient, chart):
 
 def test_entry_needs_csrf_for_the_search(ready, patient, chart):
     strict = client_for(ready.a.doctor, enforce_csrf_checks=True)
-    assert strict.post(url(ready, "home"), {"q": "Joana"}).status_code == 403
+    assert strict.post(url(ready, "search"), {"q": "Joana"}).status_code == 403
 
 
 def test_who_reads_no_archive_sees_no_entry(ready, patient, chart):

@@ -90,7 +90,7 @@ def test_desk_flow_through_the_pages(ready):
         session = FinanceService().current_session(actor=actor)
     assert charge.status == "paid" and len(receipts) == 2
     printed = assert_safe(client.get(url(ready, "receipt_print", receipts[0].sysid)))
-    assert "Maria Caixa" in printed and "não substitui documento fiscal" in printed
+    assert "Maria Caixa" in printed and "não substitui a nota fiscal" in printed
     # #118: the printed receipt has its own title, the clinic's address and the receiver's signature line.
     assert "<h1" in printed and "Assinatura de quem recebeu" in printed and "Código de verificação" in printed
     # #239: the open desk leads to "Suprimento ou sangria" and "Fechar o caixa", each a page with one form.
@@ -137,8 +137,8 @@ def test_desk_flow_through_the_pages(ready):
     values = {"counted_amount": "140,00", "note": "", "revision": session.revision}
     # #119: the first POST shows expected, counted and difference; nothing is closed yet.
     asked = assert_safe(client.post(url(ready, "session_close", session.sysid), values))
-    assert f"Esperado em dinheiro: {brl(15000)}" in asked
-    assert "Faltam" in asked and 'name="confirmed"' in asked
+    assert brl(15000) in asked
+    assert "Faltaram" in asked and 'name="confirmed"' in asked
     with ready.as_user(ready.a.reception) as actor:
         assert FinanceService().current_session(actor=actor) is not None
     closed = client.post(url(ready, "session_close", session.sysid), {**values, "confirmed": "1"})
@@ -164,14 +164,11 @@ def test_collect_and_patient_tab(ready):
         assert not FinanceService().charges_for_origin(
             actor=actor, origin_app="med_scheduling", origin_key=str(appointment.sysid)
         )
-    # #213: the first POST shows what the charge will bill and creates nothing; the confirmation creates it.
-    asked = assert_safe(client.post(url(ready, "collect", appointment.sysid)))
-    assert "Criar a conta" in asked and brl(25000) in asked and appointment.code in asked
-    with ready.as_user(ready.a.reception) as actor:
-        assert not FinanceService().charges(actor=actor, patient_id=patient.sysid).items
-    response = client.post(url(ready, "collect", appointment.sysid), {"confirmed": "1"})
-    assert response.status_code == 302 and "/charges/" in response["Location"]
-    assert "Conta a receber criada." in client.get(response["Location"]).content.decode()
+    # #465: one step, the charge opens at "Receber"; nothing is received yet.
+    response = client.post(url(ready, "collect", appointment.sysid))
+    assert response.status_code == 302 and response["Location"].endswith("#pay-heading")
+    created = assert_safe(client.get(response["Location"]))
+    assert "Confira o item e receba." in created and brl(25000) in created
     # With its charge, "Receber" goes straight to it, saying so.
     again = client.post(url(ready, "collect", appointment.sysid))
     assert again["Location"] == response["Location"]
@@ -272,7 +269,7 @@ def test_money_actions_ask_first(ready):
         )
     cancel = url(ready, "charge_action", charge.sysid, "cancel")
     asked = assert_safe(client.get(cancel))
-    assert "Cancelar a conta" in asked and 'name="reason"' in asked
+    assert "Cancelar conta" in asked and 'name="reason"' in asked
     assert client.get(url(ready, "charge_action", charge.sysid, "pay")).status_code == 405
     assert (
         client_for(ready.b.reception)

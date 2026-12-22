@@ -1,11 +1,12 @@
 """Configurações › Prontuário (#240): archives, the clinic's templates and the lab catalog in the settings area.
 
-The routine keeps the search, the drafts and "Meus modelos"; each creation and edition has a page
+The routine keeps the drafts (with the search), the new exams and "Modelos" (#464); each creation and edition has a page
 of its own, refused with 400 and the error on its field; every page of the settings draws the
 settings menu of the core.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -77,19 +78,16 @@ def test_the_routine_menu_leads_to_no_settings(ready):
     nav = (APP_DIR / "templates" / "med_records" / "_nav.html").read_text(encoding="utf-8")
     assert "settings" not in nav
     doctor = client_for(ready.a.doctor)
-    for name in ("home", "drafts", "templates"):
+    for name in ("drafts", "exams_new", "templates"):
         html = doctor.get(url(ready, name)).content.decode()
         tabs = html.split('<nav class="link-tabs" aria-label="Prontuário">', 1)[1].split("</nav>", 1)[0]
         assert "/settings/" not in tabs, name
         # #313: the three tabs on every page of the routine, the current one marked.
-        assert [tab for tab in ("home", "drafts", "templates") if f'href="{url(ready, tab)}"' in tabs] == [
-            "home",
-            "drafts",
-            "templates",
-        ], name
+        for tab in ("drafts", "exams_new", "templates"):
+            assert f'href="{url(ready, tab)}"' in tabs, (name, tab)
         assert tabs.count('aria-current="page"') == 1 and f'href="{url(ready, name)}" aria-current="page"' in tabs
     # The explicit link of the routine, for who changes something in the settings.
-    assert url(ready, "settings_templates") in doctor.get(url(ready, "home")).content.decode()
+    assert url(ready, "settings_templates") in doctor.get(url(ready, "drafts")).content.decode()
     assert "/settings/" not in client_for(ready.a.reception).get(url(ready, "home")).content.decode()
 
 
@@ -151,6 +149,7 @@ def test_the_clinic_templates_list_new_edit_and_deactivate(ready):
     deactivate = url(ready, "settings_template_deactivate", shared.sysid)
     asked = in_settings(doctor.get(deactivate))
     assert "Desativar o modelo" in asked and "Atestado médico" in asked
+    assert f'href="{url(ready, "settings_templates")}" aria-current="page"' in asked, "the tabs of the area stay"
     with ready.as_user(ready.a.doctor) as actor:
         current = next(item for item in RecordsService().templates(actor=actor) if item.sysid == shared.sysid)
     assert doctor.post(deactivate, {"revision": current.revision}).status_code == 302
@@ -204,5 +203,8 @@ def test_every_page_of_the_settings_draws_the_settings_menu(ready):
     for client, address in pages:
         html = in_settings(client.get(address))
         if "/deactivate/" not in address:  # The core's confirmation: the settings menu, no tabs.
-            assert "Configuração · Prontuário" in html, address
+            # The place in the section "Clínica" (#460), whose area has the name of the screen; the doctor
+            # configures only the templates and the catalog, and sees the app alone.
+            place = r"Clínica\b(?! · Prontuário)" if client is admin else "Configuração · Prontuário"
+            assert re.search(rf'class="page-eyebrow">\s*{place}', html), address
             assert 'class="link-tabs" aria-label="Configuração do prontuário"' in html, address

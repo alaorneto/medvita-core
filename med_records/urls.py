@@ -1,10 +1,11 @@
 from django.urls import path
 
-from . import views, views_reports
+from . import views, views_exams, views_reports
 
 app_name = "med_records"
 urlpatterns = [
     path("", views.home, name="home"),
+    path("search/", views.search_view, name="search"),
     path("setup/", views.setup_view, name="setup"),
     # Configurações › Prontuário (#240, docs/interface.md): the screen of the manifest, which the core
     # guards with apps.manage, leads to the first tab; each tab keeps its own authorization.
@@ -41,6 +42,8 @@ urlpatterns = [
     path("settings/labs/panels/new/", views.settings_lab_panel_new, name="settings_lab_panel_new"),
     # The routine: "Meus rascunhos" (#313) and "Meus modelos", the professional's personal templates.
     path("drafts/", views.drafts_view, name="drafts"),
+    # "Exames novos" (#464): the results of what the professional ordered, to see or already seen.
+    path("exams/", views_exams.exams_new, name="exams_new"),
     path("templates/", views.templates_view, name="templates"),
     # The reports queue (#360): the filters carry only a TUSS code, a professional and dates.
     path("reports/pending/", views_reports.reports_pending, name="reports_pending"),
@@ -65,10 +68,17 @@ urlpatterns = [
     path("appointments/<uuid:appointment_id>/attend/", views.attend, name="attend"),
     path("appointments/<uuid:appointment_id>/draft/", views.appointment_draft, name="appointment_draft"),
     path("encounters/<uuid:encounter_id>/return/", views.encounter_return, name="encounter_return"),
+    path(
+        "encounters/<uuid:encounter_id>/return/section/",
+        views.encounter_return_section,
+        name="encounter_return_section",
+    ),
     path("encounters/<uuid:encounter_id>/", views.encounter_view, name="encounter"),
     path("encounters/<uuid:encounter_id>/edit/", views.encounter_edit, name="encounter_edit"),
     path("icd10/live/", views.live_icd10, name="live_icd10"),
     path("loinc/live/", views.live_loinc, name="live_loinc"),
+    # The visit before this one, beside the draft (#464): a deferred region.
+    path("encounters/<uuid:encounter_id>/previous/", views.encounter_previous, name="encounter_previous"),
     path("encounters/<uuid:encounter_id>/sign/", views.encounter_sign, name="encounter_sign"),
     path("encounters/<uuid:encounter_id>/attach/", views.encounter_attach, name="encounter_attach"),
     path("encounters/<uuid:encounter_id>/discard/", views.encounter_discard, name="encounter_discard"),
@@ -109,6 +119,7 @@ urlpatterns = [
     path("lab-results/<uuid:result_set_id>/", views.lab_results_view, name="lab_results"),
     path("lab-results/<uuid:result_set_id>/edit/", views.lab_results_edit, name="lab_results_edit"),
     path("lab-results/<uuid:result_set_id>/confirm/", views.lab_results_confirm, name="lab_results_confirm"),
+    path("lab-results/<uuid:result_set_id>/seen/", views_exams.lab_results_seen, name="lab_results_seen"),
     path("lab-results/<uuid:result_set_id>/correct/", views.lab_results_supersede, name="lab_results_supersede"),
     # The exam report (#359, #361, #362).
     path("reports/<uuid:report_id>/", views_reports.report_view, name="report"),

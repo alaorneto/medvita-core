@@ -5,7 +5,7 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.41.0,<0.42.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0039_access_log_portal_origin"
+      "0041_record_infrastructure"
     ]
   },
   "name": "Prontuário",
@@ -72,6 +72,7 @@
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.records",
           "url_name": "med_records:settings"
         }
       ],
@@ -88,16 +89,16 @@
     "default_enabled": false,
     "document_templates": [
       {
-        "slug": "laudo",
-        "path": "document_templates/laudo"
+        "path": "document_templates/laudo",
+        "slug": "laudo"
       },
       {
-        "slug": "atendimento",
-        "path": "document_templates/atendimento"
+        "path": "document_templates/atendimento",
+        "slug": "atendimento"
       },
       {
-        "slug": "documento",
-        "path": "document_templates/documento"
+        "path": "document_templates/documento",
+        "slug": "documento"
       }
     ],
     "documentation_root": "docs",
@@ -107,6 +108,7 @@
         "action": "read",
         "icon_svg": "icons/menu.svg",
         "label": "Prontuário",
+        "order": 130,
         "subject": "Atendimento",
         "table_key": "med_records.archive",
         "url_name": "med_records:home"

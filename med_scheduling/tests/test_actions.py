@@ -45,7 +45,7 @@ def test_taking_an_entry_off_the_waitlist_asks_first(ready):  # noqa: F811
     client = client_for(ready.a.admin)
     page = client.get(url(ready, "waitlist")).content.decode()
     cancel = url(ready, "waitlist-cancel", entry.sysid)
-    assert f'<a class="btn btn-danger-outline btn-sm" href="{cancel}">' in page
+    assert f'<a class="nav-link menu-item-danger" href="{cancel}">' in page
     asked = client.get(cancel).content.decode()
     assert "Tirar da lista de espera" in asked and "Paula Espera" in asked
     with ready.as_user(ready.a.admin) as actor:

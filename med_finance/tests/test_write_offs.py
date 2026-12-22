@@ -258,7 +258,7 @@ def test_the_charge_page_writes_off_and_reverses(ready):  # noqa: F811
     assert client.post(target, {**data, "amount": "50,00"}).status_code == 302
     page = assert_safe(client.get(url(ready, "charge", charge.sysid)))
     assert "Encerrada com baixa" in page and REASON in page and "Baixado" in page and target not in page
-    assert "Cancelar a conta" not in page
+    assert "Cancelar conta" not in page
     assert client.get(target).status_code == 302  # nothing left to write off
     with ready.as_user(ready.a.reception) as actor:
         (row,) = service().write_offs(actor=actor, charge_id=charge.sysid)

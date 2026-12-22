@@ -143,7 +143,7 @@ def test_a_free_time_opens_the_booking_with_the_schedule_the_day_and_the_time(re
     booking = safe(client.get(f"{first}&patient={ready.patient.sysid}"))
     picked = re.search(r'<input type="radio" name="slot" value="([^"]+)"[^>]*checked', booking)
     assert picked and datetime.fromisoformat(picked.group(1)) == at(ready, 8)
-    assert "Marcar consulta às 08:00" in booking
+    assert f"Marcar para {ready.monday:%d/%m} às 08:00" in booking
     assert re.search(rf'<option value="{ready.schedule.sysid}" selected>', booking)
 
 
@@ -202,7 +202,7 @@ def test_a_day_without_periods_and_who_only_reads(ready):
     reader = let_finance_read(ready)
     html = day_page(ready, reader)
     assert free_links(html) == [] and html.count('class="slot day-slot-static"') == 8
-    assert "Bloquear este dia" not in html and "Alterar este dia" not in html
+    assert "Bloquear horário" not in html and "Alterar este dia" not in html
 
 
 def test_the_professional_opens_the_day_on_their_own_schedule(ready, subtests):
@@ -220,7 +220,7 @@ def test_the_professional_opens_the_day_on_their_own_schedule(ready, subtests):
         assert f'href="{day}?date={monday}&amp;agendas=mine" aria-current="true">Minha agenda</a>' in html
         assert f'href="{day}?date={monday}&amp;agendas=all">Ver todas</a>' in html
         following = (ready.monday + timedelta(days=1)).isoformat()
-        assert f'href="?date={following}&amp;agendas=mine"' in html
+        assert f'href="{day}?date={following}&amp;agendas=mine"' in html
     with subtests.test("Ver todas: every schedule the professional reads"):
         html = safe(doctor.get(day, {"date": monday, "agendas": "all"}))
         assert f'id="schedule-{ready.schedule.sysid}"' in html and f'id="schedule-{other.sysid}"' in html
@@ -266,7 +266,7 @@ def test_the_free_times_of_the_week_lead_to_the_booking(ready):
 
 def test_the_board_leads_to_blocking_the_day(ready):
     html = day_page(ready)
-    (address,) = re.findall(r'<a class="nav-link" href="([^"]+)">Bloquear este dia', html)
+    (address,) = re.findall(r'<a class="nav-link" href="([^"]+)">Bloquear horário', html)
     address = unescape(address)
     block = url(ready, "schedule-block", ready.schedule.sysid)
     assert address == f"{block}?date={ready.monday.isoformat()}"
@@ -289,7 +289,7 @@ def test_each_sub_tab_has_its_address_and_says_it_is_the_current_one(ready, subt
     contents = {
         "settings-schedule": "Grade semanal",
         "settings-schedule-types": "Tipos atendidos nesta agenda",
-        "settings-schedule-online": "Publicar esta agenda para agendamento online",
+        "settings-schedule-online": "Para o paciente conseguir marcar",
     }
     for name, label in TABS:
         with subtests.test(tab=name):
@@ -328,17 +328,17 @@ def test_a_day_is_blocked_in_two_clicks_from_the_schedule(ready):
     client = client_for(ready.a.reception)
     schedule = url(ready, "schedule", ready.schedule.sysid)
     block = url(ready, "schedule-block", ready.schedule.sysid)
-    # One: "Bloquear um dia", in the header of the schedule, opens the form with today filled.
+    # One: "Bloquear horário", in the header of the schedule, opens the form with today filled.
     html = safe(client.get(schedule))
-    assert re.search(rf'<a class="btn btn-secondary" href="{block}">\s*Bloquear um dia</a>', without_icons(html))
+    assert re.search(rf'<a class="btn btn-primary" href="{block}">\s*Bloquear horário</a>', without_icons(html))
     html = safe(client.get(block))
     assert (
-        'id="block-heading"' in html and (html.count('<form method="post"') - html.count('class="palette-form"')) == 1
+        'name="block-reason"' in html and (html.count('<form method="post"') - html.count('class="palette-form"')) == 1
     )
-    assert f'href="{schedule}"' in html and "Cancelar" in html
+    assert f'href="{schedule}"' in html
     today = re.search(r'name="block-day"[^>]*value="([0-9-]+)"', html).group(1)
     assert not re.search(r'name="block-(start|end)"[^>]*required', html)
-    # Two: "Bloquear", with the hours blank, blocks the whole day, and the schedule shows it.
+    # Two: the button at the end, with the hours blank, blocks the whole day, and the schedule shows it.
     response = client.post(block, {"block-day": today, "block-reason": "vacation", "idempotency_key": "two-clicks"})
     assert response.status_code == 302 and response["Location"] == schedule
     first = datetime.combine(date.fromisoformat(today), time(), tzinfo=SP)
@@ -347,7 +347,7 @@ def test_a_day_is_blocked_in_two_clicks_from_the_schedule(ready):
             actor=actor, schedule_id=ready.schedule.sysid, start=first, end=first + timedelta(days=1)
         )
     assert (block.starts_at, block.ends_at, block.reason) == (first, first + timedelta(days=1), "vacation")
-    assert "Bloqueio incluído" in safe(client.get(schedule))
+    assert "Horário bloqueado." in safe(client.get(schedule))
 
 
 def test_a_block_with_one_hour_is_refused_on_its_page(ready):
@@ -356,8 +356,8 @@ def test_a_block_with_one_hour_is_refused_on_its_page(ready):
     fields = {"block-day": ready.monday.isoformat(), "block-reason": "other", "block-start": "08:00"}
     response = client.post(block, fields)
     html = without_icons(response.content.decode())
-    assert response.status_code == 400 and "deixe os dois em branco" in html
-    assert re.search(r'name="block-start"[^>]*value="08:00"', html) and "<h1>Bloquear um dia</h1>" in html
+    assert response.status_code == 400 and "deixe as duas em branco" in html
+    assert re.search(r'name="block-start"[^>]*value="08:00"', html) and "<h1>Bloquear horário</h1>" in html
 
 
 def test_who_does_not_read_the_schedule_gets_404_on_every_sub_tab(ready, subtests):
@@ -383,7 +383,7 @@ def test_who_only_reads_sees_the_sub_tabs_without_forms(ready, subtests):
     for name in ("schedule", "settings-schedule", "settings-schedule-types", "settings-schedule-online"):
         with subtests.test(tab=name):
             html = safe(reader.get(url(ready, name, ready.schedule.sysid)))
-            assert 'name="revision"' not in html and "Bloquear um dia" not in html
+            assert 'name="revision"' not in html and "Bloquear horário" not in html
             assert "Configurar esta agenda" not in html and "Alterar o dia" not in html
     for name in ("schedule-block", "settings-schedule-periods", "settings-schedule-slot"):
         with subtests.test(page=name):

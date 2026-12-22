@@ -1,7 +1,7 @@
 """Configurações › Pacientes and the pages that add to the patient, each with its one form (#241).
 
 The configuration (the registry, the import) lives under ``settings/`` with the settings menu; the
-routine only leads there by "Configurar pacientes". Guardians, coverages and consents are lists whose
+routine only leads there by the "…" menu of the list (#461). Guardians, coverages and consents are lists whose
 "Incluir …" opens its own page: valid, back to the list; refused, the same page with 400.
 """
 
@@ -44,7 +44,8 @@ def settings_page(response, tab):
     """A page of Configurações › Pacientes: the settings menu, the header and the tab marked."""
     html = assert_safe(response)
     assert SETTINGS_MENU in html and ROUTINE_MENU not in html
-    assert "Configuração · Pacientes" in html
+    # The place in the section "Clínica" (#460) for who administers; the app alone for who only configures it.
+    assert "Clínica · Dados da clínica" in html or "Configuração · Pacientes" in html
     assert re.search(rf'<a href="[^"]*/settings/{tab}/"[^>]* aria-current="page">', html), tab
     return html
 
@@ -135,7 +136,8 @@ def test_the_manifest_declares_the_settings_screen():
         "organization",
     )
     assert settings["organization_admin_only"] and settings["section_id"] == "settings"
-    assert settings["order"] > screens["clinic_setup"]["order"]
+    # The registry first, the setup assistant last in the area "Dados da clínica" (#460).
+    assert settings["order"] < screens["clinic_setup"]["order"]
 
 
 # --------------------------------------------------------------- the rows of the patient

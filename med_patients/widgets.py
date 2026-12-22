@@ -1,37 +1,50 @@
-"""The clinic setup card of the organization's home (#219), a widget of the core's dashboard slot.
+"""The next step of the clinic setup on top of the organization's home (#219, #460).
 
-Only whom manages the access sees it (the widget's gate is the capability ``access.manage``, and the
-context asks ``PatientService.setup_progress``, which refuses anyone else): "Configuração da clínica:
-2 de 4", with the next step and the list of steps.
+Only whom manages the access sees it, and only while a step is pending: "Próximo passo: agendas e
+horários", with the way to go on. It is a box of the core's ``now`` region (the template draws the
+core's highlight), and ``PatientService.setup_progress`` refuses anyone else.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from django.urls import NoReverseMatch, reverse
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext, gettext_lazy
 
 CLINIC_SETUP_WIDGET = "med_patients.clinic_setup"
 
 
-def clinic_setup_context(*, request: Any, actor: Any) -> dict[str, Any]:
-    from skeleton.tenancy.context import current_context
+def _progress(actor: Any) -> Any:
+    from skeleton.service_api import request_memo
 
     from .service_api import PatientService
 
+    return request_memo("med_patients.setup_progress", actor.pk, lambda: PatientService().setup_progress(actor=actor))
+
+
+def clinic_setup_visible(*, actor: Any) -> bool:
+    return _progress(actor).pending
+
+
+def clinic_setup_context(*, request: Any, actor: Any) -> dict[str, Any] | None:
+    from django.urls import reverse
+
+    from skeleton.tenancy.context import current_context
+
+    progress = _progress(actor)
+    if not progress.pending:
+        return None
     organization_id = current_context().organization_id
-    progress = PatientService().setup_progress(actor=actor)
-    next_url = ""
-    if progress.next_url_name:
-        try:
-            next_url = reverse(progress.next_url_name, args=(organization_id,))
-        except NoReverseMatch:
-            next_url = ""
+    # The assistant opens on the pending step, with every step on its side: one action is enough.
+    setup_url = reverse("med_patients:clinic_setup", args=(organization_id,))
     return {
-        "progress": progress,
-        "next_url": next_url,
-        "setup_url": reverse("med_patients:clinic_setup", args=(organization_id,)),
+        "eyebrow": gettext("Configuração da clínica · passo %(number)d de %(total)d")
+        % {"number": progress.done + 1, "total": progress.total},
+        "title": gettext("Próximo passo: %(step)s") % {"step": progress.next_label},
+        "detail": gettext(
+            "Os passos seguem uma ordem e terminam com a clínica pronta para marcar consultas e receber."
+        ),
+        "primary": {"label": gettext("Continuar"), "url": setup_url, "icon": "arrow-right"},
     }
 
 
@@ -46,5 +59,9 @@ def register_widgets() -> None:
             template="med_patients/widgets/clinic_setup.html",
             context=clinic_setup_context,
             capability="access.manage",
+            deferred=False,  # Whether it shows is known with the page: what it draws costs nothing more.
+            region="now",
+            order=30,
+            visible=clinic_setup_visible,
         )
     )

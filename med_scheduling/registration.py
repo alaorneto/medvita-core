@@ -311,6 +311,8 @@ def register_appointments() -> None:
                 "confirmed_via",
                 "cancelled_via",
                 "booked_via",
+                "contact_outcome",
+                "contacted_at",
             ),
             write_fields=(),
             # The priority mark lets one infer age, pregnancy or disability: it never leaves in an event.
@@ -364,8 +366,59 @@ def arrival_link(user, row) -> str | None:
     return reverse("med_scheduling:appointment", args=(row.organization_id, row.target_sysid))
 
 
+RESCHEDULE_NOTIFICATION = "med_scheduling.reschedule_requested"
+RESCHEDULE_NOTICE_JOB = "med_scheduling.reschedule_notice"
+
+
+def reschedule_link(user, row) -> str | None:
+    """Where the request to reschedule leads (#462): the list, which shows only what the person books."""
+    from django.urls import reverse
+
+    return reverse("med_scheduling:to-reschedule", args=(row.organization_id,))
+
+
+def register_reschedule_notice() -> None:
+    """The job that tells the patient about the new time (#462); the patients app checks consent and channel."""
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    from . import jobs
+
+    register_job_type(
+        JobType(
+            code=RESCHEDULE_NOTICE_JOB,
+            handler=jobs.reschedule_notice,
+            payload_schema={"appointment_id": "uuid"},
+            run_as="system",
+            owner_app=APP_LABEL,
+            label=_("Avisar o paciente do novo horário"),
+        )
+    )
+
+
 def register_notifications() -> None:
     from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
+
+    register_notification_type(
+        NotificationType(
+            code=RESCHEDULE_NOTIFICATION,
+            label="Pacientes para remarcar",
+            # How many and in which schedule, never a patient.
+            payload_fields=("schedule", "period", "count"),
+            target_table_key="med_scheduling.scheduleblock",
+            owner_app=APP_LABEL,
+            open_url=reschedule_link,
+            description=_("Quando alguém bloqueia um horário com pacientes marcados e pede à recepção para remarcar."),
+            fields=(
+                NotificationField("schedule", _("Agenda")),
+                NotificationField("period", _("Período bloqueado")),
+                NotificationField("count", _("Pacientes para remarcar")),
+            ),
+            title=_("Pacientes para remarcar na agenda {schedule}: {count}"),
+            body=_(
+                "A agenda {schedule} foi bloqueada ({period}). Veja quem precisa de outro horário na aba A remarcar."
+            ),
+        )
+    )
 
     register_notification_type(
         NotificationType(

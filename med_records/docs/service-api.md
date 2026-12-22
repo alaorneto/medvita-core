@@ -1,6 +1,6 @@
 # API de serviços: Prontuário
 
-Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/service-api.md).
+Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -16,11 +16,19 @@ Referência de `RecordsService` (`applications.med_records.service_api`). O cont
 
 ### `RecordsService`
 
-#### `access_log(*, actor, chart_id, cursor=None, page_size=50) -> Page[AccessLogEntry]`
+#### `access_log(*, actor, chart_id, cursor=None, page_size=50, person_id=None, since=None) -> Page[AccessLogEntry]`
 
 Who read clinical content of the chart, newest first.
 
 - **Autorização:** dono do arquivo (o profissional de um arquivo pessoal) ou quem gere o acesso dele (administrador); quem só lê ou escreve o prontuário não lê a trilha, nem a dos pacientes que atendeu (ADR-007, #202).
+- **Erros:** NotFound para prontuário ilegível; Forbidden sem gestão de acesso.
+- **Efeitos:** nenhum.
+
+#### `access_log_people(*, actor, chart_id) -> tuple[UUID, ...]`
+
+The people with at least one line in the chart's read trail (#464), the last to read first.
+
+- **Autorização:** a de ``access_log``.
 - **Erros:** NotFound para prontuário ilegível; Forbidden sem gestão de acesso.
 - **Efeitos:** nenhum.
 
@@ -166,7 +174,7 @@ Confirm the actor's draft: the set is sealed with its results and the ranges pho
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("empty") sem resultado; Conflict("superseded") para a correção de um conjunto que outra correção confirmada já substituiu; Conflict("confirmed") ou Conflict("stale_revision").
-- **Efeitos:** grava ``confirmed`` e a hora, sela o conjunto com os resultados e publica ``lab_results_confirmed`` com ``code``, ``chart``, ``patient``, ``status``, ``supersedes`` e ``seal_digest`` (nunca marcador, valor nem faixa).
+- **Efeitos:** grava ``confirmed`` e a hora, sela o conjunto com os resultados e publica ``lab_results_confirmed`` com ``code``, ``chart``, ``patient``, ``status``, ``supersedes`` e ``seal_digest`` (nunca marcador, valor nem faixa). Com pedido de outra pessoa, avisa quem pediu (``med_records.lab_results_ready``, #464) só com o código do conjunto.
 
 #### `consumable_items(*, actor, encounter_id) -> tuple[ConsumableOption, ...]`
 
@@ -271,6 +279,14 @@ The active allergies of the patient whose substance the actor's draft document c
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
 - **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para documento emitido.
 - **Efeitos:** nenhum.
+
+#### `document_header(*, actor, document_id) -> DocumentHeader`
+
+The header of one document, without its text, as ``documents`` gives it (#477).
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para documento inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum (sem o texto, nada fica na trilha).
 
 #### `document_panels(*, actor, document_id) -> tuple[PanelInfo, ...]`
 
@@ -413,7 +429,7 @@ Whether the ICD-10 catalog is loaded: without it, a diagnosis is typed as code a
 Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
-- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
+- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
 - **Efeitos:** grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela e publica o evento (sem título, texto nem alergia).
 
 #### `issue_document_pdf(*, actor, document_id, idempotency_key) -> PdfInfo`
@@ -422,7 +438,7 @@ Queue the PDF of an issued document (#402), rendered by the core's job.
 
 - **Autorização:** leitura do arquivo do prontuário.
 - **Erros:** NotFound; Conflict("not_issued") para rascunho.
-- **Efeitos:** registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave devolve o mesmo documento.
+- **Efeitos:** registra a impressão na trilha, grava o documento pendente do núcleo e publica ``med_records.document_pdf_requested`` (código, prontuário e paciente). A mesma chave devolve o mesmo documento, sem publicar de novo.
 
 #### `issue_encounter_pdf(*, actor, encounter_id, idempotency_key) -> PdfInfo`
 
@@ -496,6 +512,14 @@ One lab order with its indication, items and, once issued, the document's text.
 - **Erros:** NotFound para pedido inexistente, de outra organização ou ilegível.
 - **Efeitos:** registra a leitura ou a impressão na trilha do prontuário.
 
+#### `lab_order_results(*, actor, order_id) -> tuple[LabOrderResult, ...]`
+
+Which exams of a lab order already have a result, and in which set (#464).
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para pedido inexistente, de outra organização ou ilegível.
+- **Efeitos:** registra a leitura de cada conjunto na trilha do prontuário (``view_lab_results``).
+
 #### `lab_orders(*, actor, chart_id) -> tuple[LabOrderHeader, ...]`
 
 Headers of the chart's lab orders, newest first, without indication nor items.
@@ -511,6 +535,14 @@ Lab panels usable in the archive: the catalog's (current version), the shared ow
 - **Autorização:** leitura do arquivo; painéis pessoais de outra pessoa nunca aparecem.
 - **Erros:** NotFound para arquivo ilegível.
 - **Efeitos:** nenhum.
+
+#### `lab_previous_results(*, actor, result_set_id) -> tuple[tuple[str, LabPoint], ...]`
+
+The result each exam of the set had in the collection before it (#464), as ``(marker_ref, point)``.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para conjunto inexistente, de outra organização ou ilegível.
+- **Efeitos:** registra a leitura na trilha do prontuário (``view_lab_results``, alvo o prontuário).
 
 #### `lab_ranges(*, actor, archive_id, marker_ref=None, own_only=False, include_inactive=False) -> tuple[LabRangeInfo, ...]`
 
@@ -568,6 +600,14 @@ Every clinical archive of the organization, for whom manages who reads them (#21
 - **Erros:** Forbidden sem a capacidade.
 - **Efeitos:** nenhum.
 
+#### `mark_lab_results_seen(*, actor, result_set_id) -> datetime`
+
+Mark a confirmed set as seen by the actor, who ordered the exams (#464); returns when it was seen.
+
+- **Autorização:** leitura do arquivo do prontuário, e ser quem pediu os exames.
+- **Erros:** NotFound para conjunto inexistente, de outra organização ou ilegível; Forbidden para quem não pediu os exames; Conflict("not_confirmed") para conjunto em rascunho.
+- **Efeitos:** grava a marca, que tira o conjunto dos exames novos do ator.
+
 #### `medications(*, actor, chart_id) -> tuple[MedicationInfo, ...]`
 
 The medications of the chart, in use first.
@@ -584,6 +624,14 @@ The actor's own drafts (encounters and documents), latest change first; with ``c
 - **Erros:** NotFound para prontuário ilegível; InvalidInput para ``limit`` fora de 1 a 100.
 - **Efeitos:** nenhum (sem conteúdo clínico).
 
+#### `new_lab_results(*, actor) -> NewLabResults`
+
+How many results of the actor's orders wait to be seen (#464), for the home and the tabs.
+
+- **Autorização:** a de ``ordered_lab_results``; sem arquivo que o ator leia, zero.
+- **Erros:** nenhum.
+- **Efeitos:** nenhum (só contagem, sem exame, valor nem paciente).
+
 #### `open_chart(*, actor, patient_id, archive_id=None, idempotency_key=None) -> ChartInfo`
 
 The chart of the patient in the archive, created on first use (get or create).
@@ -591,6 +639,14 @@ The chart of the patient in the archive, created on first use (get or create).
 - **Autorização:** alteração no arquivo e leitura do paciente.
 - **Erros:** NotFound para paciente ou arquivo ilegíveis; Forbidden sem alteração no arquivo; InvalidInput quando o ator altera vários arquivos e nenhum é o padrão.
 - **Efeitos:** cria o prontuário uma vez; repetir devolve o mesmo.
+
+#### `ordered_lab_results(*, actor, seen=False, limit=50) -> tuple[OrderedLabResults, ...]`
+
+The results of the exams the actor ordered, "Exames novos" (#464): the ones to see, or the ones seen.
+
+- **Autorização:** leitura do arquivo do prontuário de cada conjunto; sem arquivo, a lista é vazia.
+- **Erros:** InvalidInput para ``limit`` fora de 1 a 100.
+- **Efeitos:** registra a leitura de cada conjunto na trilha do prontuário dele (``view_lab_results``).
 
 #### `own_open_encounters(*, actor, patient_ids) -> tuple[OpenEncounterInfo, ...]`
 
@@ -631,6 +687,14 @@ The issued documents of the patients the person reads in the portal, newest firs
 - **Autorização:** só no portal, pelo vínculo do paciente; nenhuma concessão no prontuário.
 - **Erros:** Forbidden fora do portal; NotFound sem acesso externo ativo.
 - **Efeitos:** nenhum.
+
+#### `previous_encounter(*, actor, encounter_id) -> EncounterInfo | None`
+
+The last signed encounter of the chart before this one, with its sections (#464); ``None`` for the first.
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para atendimento inexistente, de outra organização ou ilegível.
+- **Efeitos:** registra a leitura do atendimento anterior na trilha do prontuário.
 
 #### `reading(*, actor) -> RecordsReading`
 
@@ -701,7 +765,7 @@ Rename a clinical archive, with CAS (#219): the page of the archives that exist.
 Start a draft that replaces an issued document, with the same kind, title and text.
 
 - **Autorização:** alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
-- **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
+- **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho; Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477).
 - **Efeitos:** cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
 
 #### `report(*, actor, report_id, printing=False) -> ReportInfo`
@@ -853,7 +917,7 @@ Change an allergy (its status, for example), with CAS; the audit keeps the histo
 Change the title and text of the actor's draft document, with CAS.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
-- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision").
+- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision"); Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477).
 - **Efeitos:** grava o que mudou.
 
 #### `update_lab_marker(*, actor, marker_id, changes, expected_revision) -> LabMarkerInfo`
@@ -1125,6 +1189,7 @@ A kind of clinical document. ``default_body`` may use {{patient_name}}, {{date}}
 | `label` | `Any` |
 | `default_body` | `Any` |
 | `notice` | `Any` |
+| `editor` | `str` |
 
 ### `DocumentPanel`
 
@@ -1176,6 +1241,7 @@ An encounter without clinical content: what lists show.
 | `signed_at` | `datetime | None` |
 | `seal_digest` | `str` |
 | `revision` | `int` |
+| `updated_at` | `datetime | None` |
 
 ### `EncounterInfo`
 
@@ -1437,6 +1503,9 @@ A lab result set with its photographs and results (clinical content: the read go
 | `results` | `tuple[LabResultInfo, ...]` |
 | `pending` | `tuple[LabMarkerInfo, ...]` |
 | `writable` | `bool` |
+| `order_code` | `str` |
+| `ordered_by_actor` | `bool` |
+| `seen_at` | `datetime | None` |
 
 ### `LabScope`
 
@@ -1837,15 +1906,40 @@ One section of an encounter template: ``data`` are ``(field, value)`` pairs.
 |---|---|---|
 | `med_records.encounter_signed` | `sign_encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `issue_document` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
+| `med_records.document_pdf_requested` | `issue_document_pdf`, só no pedido novo (a chave repetida não publica) | `code`, `chart`, `patient` |
 | `med_records.items_consumed` | `sign_encounter`, um por item consumido | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
 | `med_records.lab_order_issued` | `issue_lab_order` (depois do `document_issued` do pedido de exame) | `code`, `chart`, `patient`, `document`, `seal_digest` |
 | `med_records.lab_results_confirmed` | `confirm_lab_results` | `code`, `chart`, `patient`, `status`, `supersedes` (o `sysid` do conjunto corrigido, vazio no primeiro), `seal_digest` |
 
 Nunca conteúdo clínico, título de documento, indicação clínica, marcador pedido, resultado, faixa nem nome do paciente. O `kind` de `document_issued` é o código registrado do tipo de documento (`<app_label>.<nome>`): `med_records.certificate`, `med_records.simple_prescription` e os outros básicos, ou o de outra app, que assim sabe o que foi emitido sem ler o prontuário.
 
+**Quando o PDF existe (#464).** `document_pdf_requested` diz que o PDF foi pedido, não que ficou pronto: o núcleo o gera depois, num job. Quem só pode agir com o PDF pronto (avisar o paciente, por exemplo) espera por ele num job próprio com limite de tentativas:
+
+1. O consumidor enfileira um job da app com `run_as="actor"`, pelo `enqueue` do próprio `JobType`, com `actor=envelope.actor_id` (quem pediu o PDF), `organization_id=envelope.organization_id` e o `sysid` do documento no payload.
+2. O job chama `document_pdfs(actor=actor, document_id=...)`. Com um PDF `available`, age; com `pending` ou `rendering`, lança uma exceção para tentar de novo; só com `failed`, ou com `NotFound` (quem pediu perdeu a leitura do prontuário), termina sem agir.
+
+O job roda como a pessoa porque os PDFs do núcleo só são lidos por quem lê o registro: `document_pdfs` recusa `actor=None`. Quem pede o PDF duas vezes com chaves diferentes publica dois eventos; o consumidor que avisa uma vez só guarda isso pelo documento.
+
 ## Pontos de extensão
 
 `register_section_type(SectionType(...))` e `register_document_kind(DocumentKind(...))`, reexportadas por este módulo e chamadas no `ready()` da app que se pluga (código `<app_label>.<nome>` da própria app; uma versão nova de um tipo de seção convive com as antigas).
+
+### Documento com editor próprio
+
+Um tipo de documento com regras que só a app dona conhece (a receita com medicamento de controle especial) declara a tela que o escreve (#477, desde 0.32.0):
+
+```python
+register_document_kind(
+    DocumentKind("med_prescription.prescription", _("Receita"), editor="med_prescription:document_editor")
+)
+```
+
+- `editor` é `<app>:<rota>`, sempre uma rota da app do código (`ValueError` fora disso). A rota recebe, por posição, a organização e o `sysid` do documento, e a app encontra o registro dela a partir dele. Sem `editor`, nada muda: o editor de texto comum escreve o tipo.
+- A mesma rota recebe um **rascunho** (continuar, revisar e emitir) e um **documento emitido** (substituir). Ela autoriza por si: responde 404 a quem não lê o documento, confere o autor do rascunho e, no emitido, `DocumentInfo.can_replace`. O `GET` nunca grava: a substituição começa num `POST` da tela da app.
+- O tipo sai de "Novo documento", de "Outro documento" no atendimento e dos modelos de texto. Quem o oferece é a app, por exemplo no encaixe `med_records.chart_actions`. Um modelo antigo do tipo continua na lista de modelos, para ser desativado, e não é mais oferecido.
+- As páginas comuns de editar, emitir e substituir levam ao editor no `GET` e recusam o `POST` com 409, sem gravar. "Meus rascunhos", o prontuário, o atendimento e a página do documento apontam para o editor.
+- A app continua a gravar por `draft_document`, `update_document`, `issue_document` e `replace_document`: o editor vale para as telas, não para o código dela.
+- Com a app desativada (ou o tipo não registrado por nenhuma app), o rascunho fica só para leitura e `update_document`, `issue_document` e `replace_document` respondem `Conflict("app_inactive")`. O documento emitido continua lido, impresso, em PDF e conferido pelo selo.
 
 `register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-do-prontuário) `med_records.encounter_panels` e `med_records.document_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_encounter` ou `<code>_document` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., encounter_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. Um painel de link (`url_name`) vira um painel desenhado por `med_records/templates/med_records/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
 
@@ -1859,7 +1953,7 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 
 **Resultados de exames (#188).** `draft_lab_results` abre o rascunho do autor para uma coleta (`collected_on`), avulso ou de um pedido emitido do mesmo prontuário (`order_id`: os marcadores do pedido aparecem em `pending` até receberem valor), com o laboratório (`lab_name`) e, opcionalmente, o laudo já anexado ao prontuário (`attachment_id`). O conjunto fotografa o sexo e a idade em meses na data da coleta, lidos de `PatientService().header` (sem data de nascimento, a idade fica vazia e só faixas sem idade se aplicam), e a gestação. `set_lab_result` grava o resultado de um marcador: `value` decimal (texto com vírgula ou ponto, `Decimal` ou inteiro, nunca `float`, até quatro casas), gravado em texto canônico com ponto, e/ou `value_text` (qualitativo ou observação); sem os dois, o resultado sai do conjunto. A faixa sugerida é a de `lab_reference_range` para as fotografias e o laboratório do conjunto, ou a escolhida em `range_choice` (outra faixa do marcador, `g:`/`a:`, ou `"none"`); os limites, o rótulo e a fonte são **copiados** no resultado, e a marcação (`low`, `normal`, `high`, `unknown`) compara o valor com essa cópia, então uma versão nova do catálogo ou uma faixa nova do laboratório nunca muda um resultado gravado. `confirm_lab_results` recusa o conjunto vazio (`Conflict("empty")`), sela o conjunto com os resultados e publica `lab_results_confirmed`. Confirmado, nada muda por serviço, modelo ou SQL; a correção é `supersede_lab_results`, um rascunho novo com `supersedes` que copia a coleta, as fotografias e os resultados; confirmado, o antigo traz `superseded_by_code` e sai de `lab_marker_history`. `lab_results` dá os cabeçalhos (sem valores, sem trilha); `lab_result_set` e `lab_marker_history` gravam `view_lab_results` na trilha.
 
-**Exames na página do paciente (#189).** `lab_table` dá os resultados do prontuário como marcadores por coleta para a aba "Exames": as `columns` (1 a 24) coletas mais recentes entre os conjuntos confirmados que nenhuma correção substituiu, da mais antiga para a mais recente, e uma linha por marcador (um do catálogo junta o mesmo código em todas as versões), por nome, com a célula de cada coluna (`LabCell` ou `None`), a tendência entre os dois últimos valores numéricos de todos os conjuntos (`up`, `down`, `stable` ou vazia) e a marcação do mais recente; `set_count` conta todos os conjuntos em uso. `lab_evolution` é `lab_marker_history` com o código, o nome e a unidade do marcador (a versão corrente de um do catálogo), para a página do gráfico. `lab_latest_summary` conta os resultados do conjunto confirmado mais recente e quantos estão fora da faixa (`low` ou `high`), sem nomear nenhum (`None` sem conjunto confirmado): é o destaque "Fora da faixa" da faixa clínica. Os três autorizam pela leitura do arquivo (`NotFound` para quem não lê) e gravam `view_lab_results` na trilha.
+**Exames na página do paciente (#189).** `lab_table` dá os resultados do prontuário como marcadores por coleta para a vista "Evolução" dos exames do prontuário: as `columns` (1 a 24) coletas mais recentes entre os conjuntos confirmados que nenhuma correção substituiu, da mais antiga para a mais recente, e uma linha por marcador (um do catálogo junta o mesmo código em todas as versões), por nome, com a célula de cada coluna (`LabCell` ou `None`), a tendência entre os dois últimos valores numéricos de todos os conjuntos (`up`, `down`, `stable` ou vazia) e a marcação do mais recente; `set_count` conta todos os conjuntos em uso. `lab_evolution` é `lab_marker_history` com o código, o nome e a unidade do marcador (a versão corrente de um do catálogo), para a página do gráfico. `lab_latest_summary` conta os resultados do conjunto confirmado mais recente e quantos estão fora da faixa (`low` ou `high`), sem nomear nenhum (`None` sem conjunto confirmado): é o destaque "Fora da faixa" da faixa clínica. Os três autorizam pela leitura do arquivo (`NotFound` para quem não lê) e gravam `view_lab_results` na trilha.
 
 `register_pregnancy_status_provider(code, provider)` informa a gestação ativa: `provider(*, actor, patient_id, on)` autoriza pelo serviço da app que registra e devolve o trimestre na data `on` (`"t1"`, `"t2"`, `"t3"`) ou `None` (sem gestação ativa, ou o ator não lê). Em `draft_lab_results`, a resposta de um provedor de app ativa vence o `pregnancy` informado (o primeiro trimestre pela ordem dos códigos; todos `None` dá `none`); um provedor que falha ou devolve outra coisa é ignorado (no log, o código e o tipo do erro), e sem resposta vale o `pregnancy` informado. No sexo masculino a gestação é sempre `none`. Sem provedor ativo, a página pergunta o trimestre.
 
@@ -1871,13 +1965,19 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 
 ## Encaixes do prontuário
 
-As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+As telas do prontuário declaram doze encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
 | `med_records.clinical_highlights` | `highlight` | `patient_id`, `chart_id` | 6 | Na faixa clínica, depois das alergias, na mesma região: editor e página do atendimento, editor do documento, alergias e medicamentos |
 | `med_records.chart_overview` | `panel` | `patient_id`, `chart_id` | 6 | Aba Prontuário, acima da lista de atendimentos (só com prontuário aberto no arquivo escolhido) |
 | `med_records.encounter_draft_actions` | `action` | `patient_id`, `chart_id`, `encounter_id` | 6 | Barra de ações do editor do atendimento em rascunho, só para o autor |
+| `med_records.work_tabs` | `tab` | `organization_id` | 3 | Abas do Prontuário, entre "Exames novos" e "Modelos" (#464) |
+| `med_records.drafts` | `panel` | `organization_id` | 4 | "Meus rascunhos", depois dos rascunhos do prontuário (#464) |
+| `med_records.template_tabs` | `tab` | `organization_id` | 3 | Aba "Modelos", vista ao lado de "Atendimentos e documentos" (#464) |
+| `med_records.chart_actions` | `action` | `patient_id`, `chart_id` | 4 | Cabeçalho da aba Prontuário, só para quem escreve nele (#464); só links |
+| `med_records.encounter_draft_panels` | `panel` | `patient_id`, `chart_id`, `encounter_id` | 6 | Coluna ao lado do editor do atendimento em rascunho, só para o autor (#464) |
+| `med_records.sign_review` | `panel` | `encounter_id` | 6 | Conferência antes de assinar, em "Vai junto" (#464) |
 | `med_records.encounter_panels` | `panel` | `encounter_id` | 12 | Página do atendimento assinado, por `order` (substitui `register_encounter_panel`) |
 | `med_records.document_panels` | `panel` | `document_id` | 12 | Página do documento emitido, por `order` (substitui `register_document_panel`) |
 | `med_records.report_panels` | `panel` | `report_id` | 12 | Página do laudo emitido, por `order` (#359): o painel lê o laudo pelo `RecordsService().report`, que devolve `NotFound` ao rascunho de outro |
@@ -1891,7 +1991,7 @@ As telas do prontuário declaram cinco encaixes do núcleo ([encaixes de interfa
 
 ## Contribuições a outras apps
 
-Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, as abas `med_records.chart` (30) e `med_records.labs` ("Exames", 34, #189) e o painel `med_records.allergies` (com `visible`, nos encaixes `med_patients.tabs` e `med_patients.summary`; o da aba Exames também lê o paciente pelo `PatientService`), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), as ações `med_records.attend` ("Atender", 10) e `med_records.resume` ("Continuar atendimento", 10, #199) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`, e pelo rascunho do ator para a consulta (`appointment_drafts`: sem ele "Atender", com ele "Continuar atendimento", as duas para a rota `attend`), e o aviso `med_records.open_draft` em `register_completion_warning` da agenda (#199: a situação "há atendimento em rascunho", com o link `appointment_draft` só para o autor).
+Registradas no `ready()`: a guarda de retenção `med_records.retention`, o passo de configuração `med_records.archives`, a aba `med_records.chart` (30; os exames são vistas dentro dela desde #464), o painel `med_records.allergies`, a ação `med_records.open_chart_action` e o painel de privacidade `med_records.reads` (#461; com `visible`, nos encaixes `med_patients.tabs`, `med_patients.summary`, `med_patients.actions` e `med_patients.privacy`), a linha `med_records.home_new_exams` do início (`med_patients.home_to_finish`, 20, #464), o destaque `med_records.labs_out_of_range` ("Fora da faixa", 50, #189) no encaixe do próprio prontuário `med_records.clinical_highlights`, a linha do tempo e o relatório do titular `med_records.records` de `med_patients` (com "Exames pedidos" e "Resultados lançados" na linha do tempo e data, código e situação dos pedidos e conjuntos no relatório, #189), as ações `med_records.attend` ("Atender", 10) e `med_records.resume` ("Continuar atendimento", 10, #199) no encaixe `med_scheduling.appointment_actions` (#177), com `visible` pela situação da consulta (chegou ou em atendimento), lida pelo `SchedulingService`, e pelo rascunho do ator para a consulta (`appointment_drafts`: sem ele "Atender", com ele "Continuar atendimento", as duas para a rota `attend`), e o aviso `med_records.open_draft` em `register_completion_warning` da agenda (#199: a situação "há atendimento em rascunho", com o link `appointment_draft` só para o autor).
 
 ## API REST
 
@@ -1920,3 +2020,4 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.28.0 | Nota da app no documento emitido (#445): `register_document_note` |
 | 0.29.0 | Leitura pronta das seções (#457): `section_reading`, `record_kind_label` e os DTOs `SectionReading` e `SectionLine` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
+| 0.32.0 | Exames que chegaram (#464): `new_lab_results`, `ordered_lab_results`, `mark_lab_results_seen`, `lab_previous_results` e `lab_order_results`, os DTOs `NewLabResults`, `OrderedLabResults` e `LabOrderResult`; `order_code`, `ordered_by_actor` e `seen_at` no fim de `LabResultSetInfo`, com padrão; a notificação `med_records.lab_results_ready` a quem pediu o exame. Rotina: `previous_encounter` (o atendimento assinado anterior), `access_log_people` e os filtros `person_id` e `since` de `access_log`, `updated_at` no fim de `EncounterHeader`, com padrão. Encaixes `med_records.work_tabs`, `med_records.drafts`, `med_records.template_tabs`, `med_records.chart_actions`, `med_records.encounter_draft_panels` e `med_records.sign_review`. Evento `med_records.document_pdf_requested`, para quem espera o PDF do documento. Editor próprio (#477): `editor` no fim de `DocumentKind`, com padrão, `document_header` (o cabeçalho de um documento, sem o texto nem leitura na trilha) e `Conflict("app_inactive")` ao gravar um documento de um tipo com editor cuja app está desativada |

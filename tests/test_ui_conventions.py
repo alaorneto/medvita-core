@@ -195,15 +195,18 @@ def test_a_row_of_tabs_says_there_are_more_past_the_edge(app):
 def test_the_column_that_matters_comes_before_the_ones_that_can_scroll():
     """At ~800 px the situation of a result and the balance of a charge are never the columns cut off."""
     results = (ROOT / "med_records/templates/med_records/_lab_results_rows.html").read_text(encoding="utf-8")
-    assert header_order(results) == ["Marcador", "Resultado", "Situação", "Faixa de referência"]
+    assert header_order(results) == ["Marcador", "Resultado", "Situação", "Anterior", "Faixa de referência"]
     entry = (ROOT / "med_records/templates/med_records/lab_results_edit.html").read_text(encoding="utf-8")
     assert header_order(entry) == ["Marcador", "Valor", "Qualitativo ou observação", "Situação", "Faixa de referência"]
     charges = (ROOT / "med_finance/templates/med_finance/_charge_rows.html").read_text(encoding="utf-8")
-    assert header_order(charges) == ["Conta", "Paciente", "Situação", "Saldo", "Total", "Vencimento"]
+    assert header_order(charges)[:-1] == ["Paciente", "Vencimento", "Último aviso", "Situação", "Falta pagar"]
+    # The balance and "Cobrar" come last (#465): below 1280 px the last notice gives way, so neither is cut off.
+    css = (ROOT / "med_finance/static/med_finance/med_finance.css").read_text(encoding="utf-8")
+    assert ".charges-table th:nth-child(3), .charges-table td:nth-child(3) { display: none; }" in css
     # Each cell keeps the label it shows on a phone, in the order of the head.
     for html in (results, entry, charges):
         labels = re.findall(r'<t[dh][^>]*data-label="\{% translate "([^"]+)" %\}"', html.split("<tbody>", 1)[1])
-        assert labels == header_order(html)
+        assert labels == [name for name in header_order(html) if "sr-only" not in name]
 
 
 def test_the_closing_of_the_desk_keeps_whole_words_below_1024_px():
@@ -218,7 +221,7 @@ def test_the_closing_of_the_desk_keeps_whole_words_below_1024_px():
 
 def test_the_setup_steps_are_a_list_at_any_width():
     """At 375 px the steps of the clinic setup come one under the other, never a row that scrolls."""
-    page = (ROOT / "med_patients/templates/med_patients/clinic_setup.html").read_text(encoding="utf-8")
+    page = (ROOT / "med_patients/templates/med_patients/_setup_steps.html").read_text(encoding="utf-8")
     assert '<ol class="setup-steps' in page and "link-tabs" not in page
     css = (ROOT / "med_patients/static/med_patients/med_patients.css").read_text(encoding="utf-8")
     assert "list-style: none" in css_block(css, ".setup-steps")

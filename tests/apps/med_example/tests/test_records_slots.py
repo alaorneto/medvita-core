@@ -16,13 +16,14 @@ from applications.med_records.service_api import RecordsService
 from skeleton.system.slots import Highlight, SlotContribution, contribute
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.slots import isolated_slots
-from tests.journey import new_patient, set_up
+from tests.journey import grant_admin_reading, new_patient, set_up
 
 from ..service_api import ExampleService
 
 NAME = "Paciente dos Encaixes do Prontuário"
 HIGHLIGHT = '<dt class="stat-label">Notas clínicas de exemplo</dt>'
 ACTION = "Avaliação de exemplo desta consulta"
+ICON = re.compile(r"<svg\b[^>]*>.*?</svg>\n?", re.S)
 STRIP = re.compile(r'<section class="clinical-strip[^"]*"[^>]*data-clinical-strip>.*?\n</section>', re.S)
 
 
@@ -123,11 +124,12 @@ def test_the_draft_action_is_only_for_its_author(ready, subtests):
     clinic, patient, chart, draft, _signed, _issued, urls = ready
     expected = reverse("med_example:draft_look", args=(clinic.org_a.pk, patient.sysid, chart.sysid, draft.header.sysid))
     with subtests.test("the author, in the editor: a link in the header's toolbar, only with sysid"):
-        html = html_of(client_for(clinic.a.doctor).get(urls["encounter_edit"]))
+        html = ICON.sub("", html_of(client_for(clinic.a.doctor).get(urls["encounter_edit"])))
         top = html[html.index('<div class="page-header">') : html.index("data-clinical-strip")]
         assert f'<a class="btn btn-secondary" href="{expected}">{ACTION}</a>' in top
         assert '<div class="toolbar">' in top
     with subtests.test("another reader of the archive is taken to the draft's page, without the action"):
+        grant_admin_reading(clinic)  # #218: managing the archive is not reading it.
         admin = client_for(clinic.a.admin)
         response = admin.get(urls["encounter_edit"])
         assert response.status_code == 302 and response["Location"] == urls["encounter_draft"]

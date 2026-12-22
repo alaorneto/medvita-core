@@ -22,10 +22,14 @@ class MedFinanceConfig(AppConfig):
         registration.register_charges()
         registration.register_payments()
         registration.register_receipts()
+        registration.register_charge_notices()
         registration.register_payables()
-        from . import integration
+        registration.register_jobs()
+        from . import home, integration
 
         integration.register()
+        home.register_menu()
+        home.register_home()
         registration.register_contributions()
         registration.register_token_scopes()
         registration.register_slots()

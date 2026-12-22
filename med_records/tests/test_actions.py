@@ -13,7 +13,7 @@ from .helpers import book_arrived, register_doctor
 from .test_refused_forms import chart, doctor, ready  # noqa: F401 - fixtures
 
 
-def test_both_editors_put_the_primary_action_first_in_the_sticky_bar(ready, chart):  # noqa: F811
+def test_both_editors_put_the_primary_action_last_in_the_sticky_bar(ready, chart):  # noqa: F811
     with ready.as_user(ready.a.doctor) as actor:
         document = RecordsService().draft_document(
             actor=actor, chart_id=chart.sysid, kind="med_records.certificate", idempotency_key="d"
@@ -22,7 +22,8 @@ def test_both_editors_put_the_primary_action_first_in_the_sticky_bar(ready, char
     for name, sysid in (("document_edit", document.header.sysid), ("encounter_edit", encounter.header.sysid)):
         html = doctor(ready).get(reverse(f"med_records:{name}", args=(ready.org_a.pk, sysid))).content.decode()
         bar = re.search(r'<div class="form-actions editor-actions">(.*?)</div>', html, re.S).group(1)
-        assert bar.index("btn-primary") < bar.index("btn-secondary"), name
+        # #464: the main action at the right end, as on every page; Enter in a field saves the draft.
+        assert bar.index("btn-secondary") < bar.index("btn-primary"), name
         assert "data-unsaved-warning" in html and "med_records/med_records.js" in html, name
 
 
@@ -91,7 +92,7 @@ def test_concluding_with_an_open_draft_warns_and_still_concludes(ready, chart): 
     draft_link = reverse("med_records:appointment_draft", args=(ready.org_a.pk, appointment.sysid))
     html = doctor_client.get(complete).content.decode()
     assert 'data-completion-warning="med_records.open_draft"' in html
-    assert "Há um atendimento em rascunho, ainda não assinado, ligado a esta consulta." in html
+    assert "O atendimento ainda está em rascunho e continua com você para assinar." in html
     assert f'href="{draft_link}">Abrir o rascunho</a>' in html and "Concluir mesmo assim" in html
     with ready.as_user(ready.a.doctor) as actor:
         own = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid).own_id
@@ -137,9 +138,14 @@ def test_the_editor_asks_the_return_of_its_appointment_without_the_record(ready,
         own = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid).own_id
     html = doctor_client.get(editor).content.decode()
     asking = reverse("med_records:encounter_return", args=(ready.org_a.pk, own))
+    # #464: the agenda is read after the page, by the region of the editor.
+    region = reverse("med_records:encounter_return_section", args=(ready.org_a.pk, own))
+    assert f'data-deferred-url="{region}"' in html and 'name="return-days"' not in html
+    html = doctor_client.get(region).content.decode()
     assert f'action="{asking}"' in html and 'name="return-days"' in html
     refused = doctor_client.post(asking, {"return-days": "0", "idempotency_key": "r1"})
-    assert refused.status_code == 400 and "Retorno em" in refused.content.decode()
+    html = refused.content.decode()  # The form comes back in the page itself, with what was typed and the error.
+    assert refused.status_code == 400 and "Retorno em" in html and 'name="return-days"' in html and region not in html
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().return_requests(actor=actor).items == ()
     response = doctor_client.post(
@@ -149,6 +155,9 @@ def test_the_editor_asks_the_return_of_its_appointment_without_the_record(ready,
     with ready.as_user(ready.a.reception) as actor:
         (asked,) = SchedulingService().return_requests(actor=actor).items
     assert (asked.days, asked.note, asked.origin_id) == (30, "Trazer exames", appointment.sysid)
-    assert "data-return-asked" in doctor_client.get(editor).content.decode()
+    assert "data-return-asked" in doctor_client.get(region).content.decode()
     # The reception does not write the draft: the route is not theirs.
     assert client_of(ready.a.reception).post(asking, {"return-days": "10"}).status_code == 404
+    assert client_of(ready.a.reception).get(region).status_code == 404
+    elsewhere = reverse("med_records:encounter_return_section", args=(ready.org_b.pk, own))
+    assert client_of(ready.b.doctor).get(elsewhere).status_code == 404

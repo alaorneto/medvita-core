@@ -233,8 +233,11 @@ IMPORT_MAX_BYTES = 10 * 1024 * 1024
 
 
 def register_imports() -> None:
+    from datetime import time
+
     from django.utils.translation import gettext_lazy as _
 
+    from skeleton.jobs.periodic import register_periodic
     from skeleton.jobs.registry import JobType, register_job_type
     from skeleton.system.registry import AttachmentPolicy, TableSpec, register
 
@@ -265,8 +268,8 @@ def register_imports() -> None:
             ),
             write_fields=(),
             sensitive_fields=(),
-            # The decoded file carries the patients' data until the batch ends.
-            personal_fields=("content",),
+            # The decoded file carries the patients' data until the batch ends; the report, the names left out (30 days).
+            personal_fields=("content", "report"),
             expose_api=False,
             access_parent="registry",
             attachments=AttachmentPolicy(max_bytes=IMPORT_MAX_BYTES, types=IMPORT_TYPES),
@@ -287,6 +290,10 @@ def register_imports() -> None:
                 owner_app=APP_LABEL,
             )
         )
+    register_job_type(
+        JobType(code=jobs.FORGET_NAMES_JOB, handler=jobs.forget_import_names, run_as="system", owner_app=APP_LABEL)
+    )
+    register_periodic(jobs.FORGET_NAMES_JOB, jobs.FORGET_NAMES_JOB, daily_at=time(6, 27))
 
 
 def register_setup_steps() -> None:
@@ -335,12 +342,24 @@ def _has_registry(*, actor) -> bool:
 
 
 def register_slots() -> None:
-    """The four slots of the patient page (#175) and this app's own panel of the "Resumo" tab in one of them."""
+    """The slots of the patient page (#175) and this app's own panels of the "Resumo" tab in one of them."""
     from skeleton.system.slots import SlotContribution, contribute
 
     from .slots import SUMMARY, declare_slots
 
     declare_slots()
+    contribute(
+        SlotContribution(
+            slot=SUMMARY,
+            name="med_patients.contact",
+            owner_app=APP_LABEL,
+            label=gettext_lazy("Contato"),
+            # #461: after what the consultation asks for and the next appointment, before the money.
+            order=15,
+            context=contact_summary,
+            template="med_patients/_summary_contact.html",
+        )
+    )
     contribute(
         SlotContribution(
             slot=SUMMARY,
@@ -354,6 +373,26 @@ def register_slots() -> None:
             deferred=True,
         )
     )
+
+
+def contact_summary(*, actor, patient_id, request=None) -> dict:
+    """The phone, how the patient prefers to be reached and since when the clinic may write to them (#461)."""
+    from .service_api import PatientService
+
+    service = PatientService()
+    patient = service.get(actor=actor, patient_id=patient_id)
+    granted = [
+        consent.granted_at
+        for consent in service.consents(actor=actor, patient_id=patient_id)
+        if consent.purpose == "med_patients.contact" and consent.status == "granted"
+    ]
+    return {
+        "patient_id": patient_id,
+        "phone": patient.phone,
+        "preference": patient.contact_preference,
+        "granted_at": max(granted, default=None),
+        "can_change": patient.writable and patient.anonymized_at is None,
+    }
 
 
 def coverage_summary(*, actor, patient_id, request=None) -> dict:

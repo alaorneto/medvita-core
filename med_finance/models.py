@@ -418,6 +418,40 @@ class ReceiptVoid(OrganizationRecord):
         ordering = ("voided_at", "sysid")
 
 
+class ChargeNotice(OrganizationRecord):
+    """That a notice about a charge left to the patient (#465): the reminder of it or its receipt.
+
+    When, by whom and on which channel; never the text, the contact or anything the patient answered.
+    """
+
+    class Kind(models.TextChoices):
+        REMINDER = "reminder", gettext_lazy("Cobrança")
+        RECEIPT = "receipt", gettext_lazy("Recibo")
+
+    class Channel(models.TextChoices):
+        WHATSAPP = "whatsapp", gettext_lazy("WhatsApp")
+        EMAIL = "email", gettext_lazy("e-mail")
+        PHONE = "phone", gettext_lazy("telefone")
+
+    charge = models.ForeignKey(Charge, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    receipt = models.ForeignKey(Receipt, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    channel = models.CharField(max_length=12, choices=Channel.choices)
+    sent_at = models.DateTimeField()
+    sent_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    immutable_fields = ("charge_id", "kind", "receipt_id", "channel", "sent_at", "sent_by_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(kind="receipt", receipt__isnull=False) | Q(kind="reminder", receipt__isnull=True),
+                name="med_finance_charge_notice_kind",
+            ),
+        ]
+        indexes = [models.Index(fields=("charge", "sent_at"), name="med_finance_charge_notice")]
+        ordering = ("-sent_at", "sysid")
+
+
 # ------------------------------------------------------------------------------ accounts payable
 
 

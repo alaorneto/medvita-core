@@ -1,36 +1,25 @@
-{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons %}{% block title %}{{ heading }} · {% translate "Pacientes" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons med_patients_labels %}{% block title %}{{ heading }} · {% translate "Pacientes" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}"><script src="{% static 'med_patients/med_patients.js' %}" defer></script>{% endblock %}
 {% block content %}
-{% comment %}Core 03c (#321): the way back above the title, each section of the form in its own card, the buttons in a bar that stays at the foot of the screen.{% endcomment %}{% include "skeleton/web/components/breadcrumbs.html" %}
-<div class="page-header"><div class="min-w-0"><h1>{{ heading }}</h1>{% if next_url %}<p class="page-description">{% translate "Depois de salvar, você volta à marcação com o paciente escolhido." %}</p>{% elif not patient %}<p class="page-description">{% translate "Só o nome é obrigatório; o resto pode ser completado na primeira consulta." %}</p>{% else %}<p class="page-description" translate="no">{{ patient.code }}</p>{% endif %}</div></div>
-{% if duplicates %}<section class="card mb-6" aria-labelledby="duplicates-heading">{% if same_cpf %}<h2 id="duplicates-heading">{% translate "Este CPF já está cadastrado" %}</h2>
+{% comment %}Core 03c (#321, #461): one page, no steps. A new patient asks for three data and folds the rest (NewPatientForm);
+the change of a registration shows every section, the contact first. The buttons stay at the foot of the screen.{% endcomment %}{% include "skeleton/web/components/breadcrumbs.html" %}
+<div class="page-header"><div class="min-w-0"><h1>{{ heading }}</h1><p class="page-description">{% if next_url %}{% translate "Três dados bastam para marcar. Depois de salvar, você volta à marcação com o paciente escolhido." %}{% elif not patient %}{% translate "Três dados bastam para marcar. O resto pode ficar para o dia da consulta." %}{% else %}{{ patient.display_name }} · <span translate="no">{{ patient.code }}</span> · {% translate "Só o nome é obrigatório." %}{% endif %}</p></div></div>
+{% if patient %}{% include "med_patients/_patient_tabs.html" %}{% endif %}
+{% if duplicates %}<section class="card mb-6 patient-duplicates" aria-labelledby="duplicates-heading">{% if same_cpf %}<h2 id="duplicates-heading">{% translate "Este CPF já está cadastrado" %}</h2>
 <p class="helptext">{% translate "O CPF é de um só paciente: abra o cadastro dele ou corrija o CPF digitado." %}</p>{% else %}<h2 id="duplicates-heading">{% translate "Possível paciente já cadastrado" %}</h2>
 <p class="helptext">{% translate "Confira se não é a mesma pessoa antes de criar outro cadastro." %}</p>{% endif %}
 <ul class="mt-2">{% for item in duplicates %}<li>{% if same_cpf %}<strong>{% blocktranslate with code=item.code %}Mesmo CPF de {{ code }}{% endblocktranslate %}</strong>: {% endif %}<a href="{% url 'med_patients:detail' organization_id item.sysid %}">{{ item.display_name }}</a> · <span translate="no">{{ item.code }}</span>{% if item.birth_date %} · {% translate "nascimento" %} {{ item.birth_date|moment:"date" }}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
 <form method="post" class="patient-form">{% csrf_token %}
   {% if patient %}<input type="hidden" name="revision" value="{{ patient.revision }}">{% else %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">{% endif %}
-  {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+  {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}{% if back %}<input type="hidden" name="back" value="{{ back }}">{% endif %}
   {% include "skeleton/web/components/form-errors.html" %}
-  {% if not form.errors and not duplicates %}
-  <ol class="patient-steps" data-patient-steps hidden aria-label="{% translate "Etapas do cadastro" %}">
-    <li>1 · {% translate "Identificação" %}</li>
-    <li>2 · {% translate "Contato e endereço" %}</li>
-    <li>3 · {% translate "Revisão" %}</li>
-  </ol>
-  {% endif %}
-  {% include "med_patients/_fields.html" with summarized=True %}
-  {% if duplicates and not same_cpf %}<div class="field mt-4"><label><input type="checkbox" name="confirm_duplicates" value="1"> {% translate "É outra pessoa: cadastrar mesmo assim" %}</label></div>{% endif %}
-  <section class="card patient-review" data-patient-review hidden>
-    <h2 tabindex="-1">{% translate "Revise o cadastro" %}</h2>
-    <p class="helptext">{% translate "Confira os dados preenchidos antes de salvar." %}</p>
-    <div data-review-fields></div>
-    <template data-review-edit><button type="button" class="btn btn-secondary btn-sm">{% med_action_icon "pencil" "size-4" %}{% translate "Editar" %}</button></template>
-  </section>
+  {% if patient %}{% include "med_patients/_fields.html" with summarized=True %}{% else %}{% with essential=form|form_layout|first %}<fieldset class="form-section"><legend>{{ essential.title }}</legend><p class="helptext mb-3">{% translate "Só o nome é obrigatório. O telefone serve para confirmar e avisar." %}</p><div class="form-stack form-grid">{% for item in essential.fields %}{% include "med_patients/_field.html" with field=item.bound span=item.span %}{% endfor %}</div></fieldset>{% endwith %}
+  <section class="card patient-more" aria-labelledby="more-heading"><h2 id="more-heading">{% translate "Completar agora ou depois" %}</h2><p class="helptext">{% translate "Convênio e responsável entram na aba Cadastro, depois de salvar." %}</p>
+  {% for section in form|form_layout|with_folds:form %}<details class="patient-fold"{% if section.open %} open{% endif %}><summary><span class="min-w-0"><span class="patient-row-title">{{ section.group.title }}</span><span class="cell-secondary">{{ section.hint }}</span></span>{% med_action_icon "chevron-right" "size-4" %}</summary><div class="form-stack form-grid" role="group" aria-label="{{ section.group.title }}">{% for item in section.group.fields %}{% include "med_patients/_field.html" with field=item.bound span=item.span %}{% endfor %}</div></details>{% endfor %}</section>{% endif %}
+  {% if duplicates and not same_cpf %}<div class="field"><label><input type="checkbox" name="confirm_duplicates" value="1"> {% translate "É outra pessoa: cadastrar mesmo assim" %}</label></div>{% endif %}
   <div class="form-actions patient-form-actions">
-    {% if patient %}<a class="btn btn-secondary" href="{% url 'med_patients:registration' organization_id patient.sysid %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a>{% elif next_url %}<a class="btn btn-secondary" href="{{ next_url }}">{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar à marcação" %}</a>{% else %}<a class="btn btn-secondary" href="{% url 'med_patients:list' organization_id %}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a>{% endif %}
-    <button type="button" class="btn btn-secondary" data-patient-back hidden>{% med_action_icon "arrow-left" "size-4" %}{% translate "Anterior" %}</button>
-    <button type="button" class="btn btn-primary" data-patient-next hidden>{% med_action_icon "arrow-right" "size-4" %}{% translate "Continuar" %}</button>
-    <button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% if patient %}{% translate "Salvar alterações" %}{% else %}{% translate "Cadastrar paciente" %}{% endif %}</button>
+    <a class="btn btn-secondary" href="{{ back_url }}">{% if next_url %}{% med_action_icon "arrow-left" "size-4" %}{% translate "Voltar à marcação" %}{% else %}{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}{% endif %}</a>
+    <button type="submit" class="btn btn-primary">{% if patient %}{% med_action_icon "check" "size-4" %}{% translate "Salvar alterações" %}{% else %}{% med_action_icon "plus" "size-4" %}{% translate "Cadastrar paciente" %}{% endif %}</button>
   </div>
 </form>
 {% endblock %}

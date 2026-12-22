@@ -10,8 +10,8 @@ def test_amounts_show_the_format():
 
 
 def test_labels_hold_no_instruction():
-    assert ChargeForm()["payer_name"].label == "Pagador"
-    assert ChargeForm()["payer_name"].help_text == "Em branco, a conta sai no nome do paciente."
+    assert ChargeForm()["payer_name"].label == "Nome"
+    assert ChargeForm()["payer_name"].help_text == "Em branco, sai no nome do paciente."
     assert PaymentForm()["installments"].label == "Parcelas"
     assert PaymentForm()["authorization_code"].label == "Código de autorização"
     assert "(opcional)" not in str(ChargeForm()["payer_name"].label)

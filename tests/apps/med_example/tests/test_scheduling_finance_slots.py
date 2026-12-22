@@ -114,7 +114,7 @@ def route(ready, name, state):
 def board_row(ready, html, state):
     """The reception board's row of the appointment in ``state``, found by the link to the appointment.
 
-    Since #319 the row of who arrived shows "Chegou às …" under the name, not the code.
+    The row of who arrived shows the time of the arrival under the name, not the code (#319, #462).
     """
     link = reverse("med_scheduling:appointment", args=(ready.org, ready.appointments[state].sysid))
     rows = [row for row in re.findall(r"<tr>.*?</tr>", html, re.S) if f'href="{link}"' in row]
@@ -155,12 +155,12 @@ def test_atender_and_receber_follow_the_state_of_the_appointment(solo, subtests)
     with subtests.test("scheduled: neither"):
         bar = toolbar(page_of(ready, solo, "scheduled"))
         assert "Atender" not in bar and "Receber" not in bar
-    with subtests.test("arrived: Atender is the main action, then Receber and the example app's action, all by POST"):
+    with subtests.test("arrived: Atender is the main action, after Receber and the example app's action, all by POST"):
         bar = toolbar(page_of(ready, solo, "arrived"))
         assert post_form(route(ready, attend, "arrived"), "Atender", primary=True).search(bar)
         assert post_form(route(ready, collect, "arrived"), "Receber").search(bar)
         assert post_form(route(ready, "med_example:look", "arrived"), "Ver notas").search(bar)
-        assert bar.index("Atender") < bar.index("Receber") < bar.index("Ver notas")
+        assert bar.index("Receber") < bar.index("Ver notas") < bar.index("Atender")  # The main one at the end (#462).
         assert bar.count("btn-primary") == 1 and "Iniciar atendimento" not in bar
     with subtests.test("in progress: Atender and Receber"):
         bar = toolbar(page_of(ready, solo, "in_progress"))
@@ -181,9 +181,9 @@ def test_the_reception_board_offers_them_from_the_arrival_on(solo, subtests):
     with subtests.test("scheduled: the desk's own steps only"):
         row = board_row(ready, html, "scheduled")
         assert "Atender" not in row and "Receber" not in row and "Registrar chegada" in row
-    with subtests.test("completed: off the board, which shows what still needs the desk (#319)"):
-        link = reverse("med_scheduling:appointment", args=(ready.org, ready.appointments["completed"].sysid))
-        assert f'href="{link}"' not in html
+    with subtests.test("completed with something to pay: still at the desk, which charges (#462)"):
+        row = board_row(ready, html, "completed")
+        assert "Falta pagar" in row and "Receber" in row and "Atender" not in row
     for state, labels in (
         ("arrived", ("Atender", "Receber", "Ver notas")),
         ("in_progress", ("Atender", "Receber")),
@@ -206,24 +206,26 @@ def test_the_reception_board_offers_them_from_the_arrival_on(solo, subtests):
 
 
 def test_a_disabled_app_takes_its_action_away(solo, subtests):
+    """An app outside the suite takes only its own action; a member goes off only with the whole suite (#265)."""
     ready = solo
-    reception = client_for(ready.clinic.a.doctor)  # Dra. Ana also receives: she sees both actions.
+    both = client_for(ready.clinic.a.doctor)  # Dra. Ana also receives: she sees both actions.
     board = reverse("med_scheduling:reception", args=(ready.org,))
     with (
-        subtests.test("records off: no Atender, and the agenda's own start comes back"),
-        ready.clinic.app_disabled("med_records"),
+        subtests.test("the example app off: its action goes, the suite's stay"),
+        ready.clinic.app_disabled("med_example"),
     ):
-        bar = toolbar(page_of(ready, reception, "arrived"))
-        assert "Atender" not in bar and "Iniciar atendimento" in bar
-        assert post_form(route(ready, "med_finance:collect", "arrived"), "Receber", primary=True).search(bar)
-        assert "Atender" not in board_row(ready, html_of(reception.get(board)), "arrived")
-    with subtests.test("finance off: no Receber"), ready.clinic.app_disabled("med_finance"):
-        bar = toolbar(page_of(ready, reception, "completed"))
-        assert "Receber" not in bar
-        assert "Receber" not in board_row(ready, html_of(reception.get(board)), "arrived")
+        for place in (toolbar(page_of(ready, both, "arrived")), board_row(ready, html_of(both.get(board)), "arrived")):
+            assert "Atender" in place and "Receber" in place and "Ver notas" not in place
+    for member in ("med_records", "med_finance"):
+        with subtests.test("the suite off with its member: the agenda itself is refused", member=member):
+            with ready.clinic.app_disabled(member):
+                assert both.get(route(ready, "med_scheduling:appointment", "arrived")).status_code == 403
+                assert both.get(board).status_code == 403
+                for action in ("med_records:attend", "med_finance:collect"):
+                    assert both.post(route(ready, action, "arrived")).status_code == 403
     with subtests.test("on again"):
-        bar = toolbar(page_of(ready, reception, "arrived"))
-        assert "Atender" in bar and "Receber" in bar
+        bar = toolbar(page_of(ready, both, "arrived"))
+        assert "Atender" in bar and "Receber" in bar and "Ver notas" in bar
 
 
 def test_atender_still_answers_only_post_with_csrf(ready):
@@ -282,11 +284,11 @@ def test_an_action_of_another_app_by_the_slot_name_only(ready, subtests, caplog)
                 method="post",
             )
         )
-        with subtests.test("a get action is a link, after Receber, only with the sysid"):
+        with subtests.test("a get action is a link, before the main one, only with the sysid"):
             bar = toolbar(page_of(ready, reception, "arrived"))
             link = route(ready, "med_example:look", "arrived")
             assert f'<a class="btn btn-secondary" href="{link}">Espiar no exemplo</a>' in bar
-            assert bar.index("Receber") < bar.index("Espiar no exemplo") < bar.index("Ver notas")
+            assert bar.index("Espiar no exemplo") < bar.index("Ver notas") < bar.index("Receber")
             assert "Ação quebrada" not in bar
         with subtests.test("context False: drawn disabled"):
             bar = toolbar(page_of(ready, reception, "completed"))
@@ -362,7 +364,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
     reception = client_for(ready.clinic.a.reception)
     with subtests.test("without added contributions: the example app's own panels"):
         html = html_of(reception.get(charge_page))
-        assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.fiscal"]
+        assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.fiscal", "med_example.fiscal_side"]
         assert f"Situação de exemplo: Pendente · {charge_id}" in html
         html = html_of(reception.get(receipt_page))
         assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.receipt"]
@@ -391,6 +393,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
                 "med_example.early_charge",
                 "med_example.fiscal",
                 "med_example.late_charge",
+                "med_example.fiscal_side",  # The column beside the charge (#465).
             ]
             assert html.count(f"Situação de exemplo: Emitida · {charge_id}") == 2
         with subtests.test("receipt: the added panel before the example app's link; the broken one is hidden"):

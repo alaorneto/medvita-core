@@ -1,7 +1,7 @@
 """Contributions of the records app to the patient page (tabs, summary panel, timeline, data report) and "Atender".
 
-The "Prontuário" and "Exames" tabs and the allergies panel of the "Resumo" tab show only to who
-reads some clinical archive; the timeline says only "Atendimento registrado", "Documento emitido",
+The "Prontuário" tab (the exams of the chart are views inside it, #464) and the allergies panel of the
+"Resumo" tab show only to who reads some clinical archive; the timeline says only "Atendimento registrado", "Documento emitido",
 "Exames pedidos", "Resultados lançados" and "Laudo emitido" (#362), never the kind of document, an
 exam, a conclusion, a marker or a value; the
 data report lists dates, codes and professionals of the records the actor reads, and only dates,
@@ -10,7 +10,8 @@ codes and situation of the lab orders and results. "Atender" (the slot
 progress, read through the scheduling service, and becomes "Continuar atendimento" when the actor
 already has the draft of the appointment (#199), whose conclusion warns about the open drafts. The highlight "Fora da faixa" (the slot
 ``med_records.clinical_highlights``, #189) counts the exams whose newest confirmed value, from any
-set in use, is out of its range (#197), naming no marker and no value.
+set in use, is out of its range (#197), naming no marker and no value. #461: "Abrir o prontuário" in
+the header of the patient and, in the privacy page, "Quem leu o prontuário" for who reads the trail.
 """
 
 from __future__ import annotations
@@ -28,19 +29,8 @@ def reads_an_archive(*, actor: Any, patient_id: UUID) -> bool:
     return bool(RecordsService().archives(actor=actor))
 
 
-def reads_patient_labs(*, actor: Any, patient_id: UUID) -> bool:
-    """``visible`` of the "Exames" tab (#189): who reads some clinical archive, and the patient.
-
-    The patient page already reads the patient first; the tab asks again so that, drawn anywhere,
-    it never shows for a patient of another organization (``NotFound`` hides it).
-    """
-    from applications.med_patients.service_api import PatientService
-
-    if not reads_an_archive(actor=actor, patient_id=patient_id):
-        return False
-    PatientService().summary(actor=actor, patient_id=patient_id)
-    return True
-
+# How many reads of the chart the privacy page of the patient shows; the trail page has them all.
+RECENT_READS = 5
 
 # The states in which "Atender" fits: the patient is here and the care has not ended.
 ATTEND_STATUSES = ("arrived", "in_progress")
@@ -113,7 +103,9 @@ def draft_warning(*, actor: Any, appointment_id: UUID) -> Any:
     if drafts.own_id is None:
         return CompletionWarning(message=message)
     return CompletionWarning(
-        message=message, url_name="med_records:appointment_draft", link_label=gettext("Abrir o rascunho")
+        message=gettext("O atendimento ainda está em rascunho e continua com você para assinar."),
+        url_name="med_records:appointment_draft",
+        link_label=gettext("Abrir o rascunho"),
     )
 
 
@@ -145,6 +137,54 @@ def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dic
         "chart_id": charts[0].sysid if charts else None,
         "allergies": tuple(allergies),
         "medications": tuple(medications),
+    }
+
+
+def reads_a_trail(*, actor: Any, patient_id: UUID) -> bool:
+    """``visible`` of "Quem leu o prontuário" (#461): who reads the trail of some chart of the patient (ADR-007, #202)."""
+    from .service_api import RecordsService
+
+    charts = RecordsService().charts_for_patient(actor=actor, patient_id=patient_id)
+    return any(chart.can_read_access_log for chart in charts)
+
+
+def reads_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
+    """The last reads of the patient's charts, by who (#461): the person, when and what kind, never the content.
+
+    Only the charts whose trail the actor reads: ``access_log`` authorizes each again. The whole trail
+    stays in its own page.
+    """
+    from applications.med_patients.service_api import PatientService, clinic_timezone
+    from skeleton.service_api import Forbidden, InvalidInput
+    from skeleton.service_api.identity import IdentityService
+
+    from .service_api import RecordsService
+
+    PatientService().summary(actor=actor, patient_id=patient_id)
+    service = RecordsService()
+    charts = [
+        chart
+        for chart in service.charts_for_patient(actor=actor, patient_id=patient_id)[:5]
+        if chart.can_read_access_log
+    ]
+    archives = {archive.sysid: archive.name for archive in service.archives(actor=actor)}
+    entries = [
+        entry
+        for chart in charts
+        for entry in service.access_log(actor=actor, chart_id=chart.sysid, page_size=RECENT_READS).items
+    ]
+    entries = sorted(entries, key=lambda entry: entry.at, reverse=True)[:RECENT_READS]
+    try:
+        found = IdentityService().people(
+            actor=actor, user_ids=tuple(dict.fromkeys(entry.actor_id for entry in entries))
+        )
+    except (Forbidden, InvalidInput):
+        found = ()
+    return {
+        "entries": entries,
+        "people": {str(person.sysid): person.display_name for person in found},
+        "charts": [{"sysid": chart.sysid, "archive": archives.get(chart.archive_id, "")} for chart in charts],
+        "zone": clinic_timezone(actor=actor).name,
     }
 
 
@@ -339,30 +379,43 @@ def register() -> None:
             url_name="med_records:patient_section",
         )
     )
-    # #189: the "Exames" tab, right after "Prontuário", under the same rule: who reads no clinical archive
-    # (the reception, the finance) does not see it, and its page answers 404 to them.
-    contribute(
-        SlotContribution(
-            slot="med_patients.tabs",
-            name="med_records.labs",
-            owner_app="med_records",
-            label=gettext_lazy("Exames"),
-            order=34,
-            visible=reads_patient_labs,
-            url_name="med_records:patient_labs",
-        )
-    )
     contribute(
         SlotContribution(
             slot="med_patients.summary",
             name="med_records.allergies",
             owner_app="med_records",
             label=gettext_lazy("Alergias e medicamentos"),
-            order=20,
+            # Before the agenda (#461): what a professional looks for first, on a phone too.
+            order=5,
             visible=reads_an_archive,
             context=summary_context,
             template="med_records/_summary_panel.html",
             # Drawn after the page, in a request of its own (#311): the patient opens at once.
+            deferred=True,
+        )
+    )
+    # #461: "Abrir o prontuário" in the patient's header, and who read the chart in its privacy page.
+    contribute(
+        SlotContribution(
+            slot="med_patients.actions",
+            name="med_records.open_chart_action",
+            owner_app="med_records",
+            label=gettext_lazy("Abrir o prontuário"),
+            order=20,
+            visible=reads_an_archive,
+            url_name="med_records:patient_section",
+        )
+    )
+    contribute(
+        SlotContribution(
+            slot="med_patients.privacy",
+            name="med_records.reads",
+            owner_app="med_records",
+            label=gettext_lazy("Quem leu o prontuário"),
+            order=10,
+            visible=reads_a_trail,
+            context=reads_context,
+            template="med_records/_privacy_reads.html",
             deferred=True,
         )
     )

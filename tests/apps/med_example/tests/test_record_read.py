@@ -20,7 +20,7 @@ from skeleton.testing.service_api import (
     assert_tenant_isolated,
     assert_unavailable_when_disabled,
 )
-from tests.journey import new_patient, set_up
+from tests.journey import grant_admin_reading, new_patient, set_up
 
 from ..service_api import NOTE_TABLE, ExampleService
 
@@ -45,6 +45,7 @@ def ready(clinic):
         chart = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
     with clinic.as_user(clinic.a.reception) as actor:
         note = ExampleService().add_note(actor=actor, patient_id=patient.sysid, text="Plano alimentar")
+    grant_admin_reading(clinic)  # #218: the administrator reads the archive, and its trail, only once granted.
     return clinic, chart, note
 
 

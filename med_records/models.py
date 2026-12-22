@@ -748,6 +748,25 @@ class LabResult(OrganizationRecord):
         ordering = ("position", "sysid")
 
 
+class LabResultSeen(OrganizationRecord):
+    """Who saw a confirmed result set, and when (#464): one mark per person, that never changes.
+
+    Only of the person who ordered the exam, about themselves. A correction is a new set, so it
+    comes back to "Exames novos" of who ordered it.
+    """
+
+    result_set = models.ForeignKey(LabResultSet, on_delete=models.PROTECT, related_name="+")
+    person = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    seen_at = models.DateTimeField()
+    immutable_fields = ("result_set_id", "person_id", "seen_at")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("result_set", "person"), name="med_records_one_seen_per_person"),
+        ]
+        ordering = ("-seen_at", "sysid")
+
+
 class ArchiveReportTemplate(OrganizationRecord):
     """An exam report template of the clinic (#358), one row per version of a ``family``.
 

@@ -13,57 +13,10 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from applications.med_patients.service_api import PatientChoiceField, UnitInput
+from applications.med_patients.service_api import MoneyField, PatientChoiceField, UnitInput
+from skeleton.web.form_widgets import show_when
 
 from .models import BillPayment, CashMovement, Payment
-
-# The largest amount the service takes (MAX_AMOUNT of the service), in centavos.
-MAX_AMOUNT = 10**11
-# "1.500" or "12.345.678": dots that group thousands, with no comma and no decimals (#154).
-THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+")
-
-
-class MoneyField(forms.CharField):
-    """Reais typed the Brazilian way, cleaned to integer centavos.
-
-    "1.500", "1.500,00", "1500" and "R$ 1.500,00" are all R$ 1.500,00: without a comma, dots
-    that group thousands are thousands, and any other dot is the decimal point ("1.50" is
-    R$ 1,50). ``min_amount`` and ``max_amount`` (centavos) bound it as the service does, so the
-    page says what to type instead of the service's message.
-    """
-
-    def __init__(self, *args: Any, min_amount: int = 0, max_amount: int = MAX_AMOUNT, **kwargs: Any) -> None:
-        kwargs.setdefault("max_length", 20)
-        kwargs.setdefault("help_text", _("Em reais, como 1.250,00."))
-        # #350: "R$" inside the box, the example, and a mask that groups the thousands as they are typed.
-        kwargs.setdefault("widget", UnitInput(prefix="R$", mask="money", decimals=2, example="0,00", range_text=""))
-        super().__init__(*args, **kwargs)
-        self.min_amount = min_amount
-        self.max_amount = max_amount
-
-    def clean(self, value: Any) -> int | None:
-        from skeleton.common.money import parse
-
-        text = super().clean(value)
-        if text in (None, ""):
-            return None
-        # "R$ 250,00" pasted from a page carries a non-breaking space since brl writes one (#122).
-        text = str(text).strip().replace("R$", "").replace(" ", "").replace("\u00a0", "")
-        if "," in text:
-            text = text.replace(".", "").replace(",", ".")
-        elif THOUSANDS.fullmatch(text.lstrip("-")):
-            text = text.replace(".", "")
-        try:
-            amount = parse(text, "BRL")
-        except ValidationError:
-            raise ValidationError(_("Informe um valor em reais, como 1.250,00.")) from None
-        if amount < 0:
-            raise ValidationError(_("O valor não pode ser negativo."))
-        if amount < self.min_amount:
-            raise ValidationError(_("Informe um valor maior que zero."))
-        if amount > self.max_amount:
-            raise ValidationError(_("Informe até R$ 1.000.000.000,00."))
-        return amount
 
 
 class Radios(forms.RadioSelect):
@@ -135,17 +88,28 @@ class OpenSessionForm(forms.Form):
     opening_amount = MoneyField(
         label=_("Fundo de troco"),
         required=False,
-        help_text=_("O dinheiro deixado na gaveta para troco ao abrir. Em reais, como 1.250,00."),
+        help_text=_("O dinheiro que já está na gaveta."),
     )
 
     sections = ((None, (("opening_amount", 12),)),)
+
+    def __init__(self, *args: Any, last_closing: str = "", **kwargs: Any) -> None:
+        """``last_closing`` says what the last closing counted (#465), beside the field it helps to fill."""
+        super().__init__(*args, **kwargs)
+        if last_closing:
+            field = self.fields["opening_amount"]
+            field.help_text = f"{field.help_text} {last_closing}"
 
 
 class MovementForm(forms.Form):
     # No option checked: a supply taken for a withdrawal puts the money the wrong way (#161).
     kind = forms.ChoiceField(
         label=_("Movimento"),
-        choices=CashMovement.Kind.choices,
+        # Which way the money goes (#465): a supply taken for a withdrawal puts it the wrong way.
+        choices=(
+            (CashMovement.Kind.SUPPLY.value, _("Suprimento: entra dinheiro na gaveta")),
+            (CashMovement.Kind.WITHDRAWAL.value, _("Sangria: sai dinheiro da gaveta")),
+        ),
         widget=Radios,
         error_messages={"required": _("Escolha suprimento ou sangria.")},
     )
@@ -159,6 +123,14 @@ class MovementForm(forms.Form):
 CHECKED_METHODS = ("pix", "debit_card", "credit_card")
 
 
+# Where the total of each method is read (#465).
+COUNT_FROM = {
+    "pix": _("O total do extrato do banco."),
+    "debit_card": _("O total da maquininha."),
+    "credit_card": _("O total da maquininha."),
+}
+
+
 class CloseSessionForm(forms.Form):
     """The cash counted and, for each other method (#214), the total of the statement or the card machine.
 
@@ -166,7 +138,7 @@ class CloseSessionForm(forms.Form):
     session received. A method left blank is not checked; cash is always counted.
     """
 
-    counted_amount = MoneyField(label=_("Dinheiro contado"))
+    counted_amount = MoneyField(label=_("Dinheiro contado"), help_text=_("Com o fundo de troco."))
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
 
     sections = ((None, (("counted_amount", 3), ("note", 9))),)
@@ -177,9 +149,9 @@ class CloseSessionForm(forms.Form):
         self.methods = tuple(method for method in methods if method in labels and method != Payment.Method.CASH)
         for method in self.methods:
             self.fields[f"counted_{method}"] = MoneyField(
-                label=_("%(method)s informado") % {"method": labels[method]},
+                label=labels[method],
                 required=False,
-                help_text=_("O total do extrato ou da maquininha; em branco, não é conferido."),
+                help_text=COUNT_FROM.get(method, _("O total recebido nesta forma.")),
             )
         # The note goes last; the amounts share the rows of the 12-column grid.
         self.fields["note"] = self.fields.pop("note")
@@ -220,14 +192,14 @@ class ChargeForm(forms.Form):
     """Who pays the charge; its lines are ``TableItemForm`` or ``FreeItemForm`` rows (#132)."""
 
     payer_name = forms.CharField(
-        label=_("Pagador"),
+        label=_("Nome"),
         max_length=200,
         required=False,
-        help_text=_("Em branco, a conta sai no nome do paciente."),
+        help_text=_("Em branco, sai no nome do paciente."),
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
     payer_document = forms.CharField(
-        label=_("CPF ou CNPJ do pagador"),
+        label=_("CPF ou CNPJ"),
         max_length=18,
         required=False,
         help_text=_("Só números; a pontuação entra sozinha."),
@@ -243,13 +215,13 @@ class ChargeForm(forms.Form):
     )
 
     appointment = AppointmentField(
-        label=_("Consulta"),
+        label=_("Consulta ligada à conta"),
         required=False,
         help_text=_("A consulta realizada que esta conta cobra; em branco, a conta fica sem consulta."),
     )
 
     sections = (
-        (_("Pagador"), (("payer_name", 8), ("payer_document", 4))),
+        (_("Quem paga"), (("payer_name", 8), ("payer_document", 4))),
         (_("Origem"), (("appointment", 12),)),
     )
 
@@ -269,7 +241,7 @@ class ChargeForm(forms.Form):
             # No appointment to choose: the field leaves the page (and the reading of the charge). One
             # posted stays, so the service says why it does not bill it (billed meanwhile, #213).
             del self.fields["appointment"]
-            self.sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
+            self.sections = ((_("Quem paga"), (("payer_name", 8), ("payer_document", 4))),)
 
 
 # The most lines of one charge, as FinanceService.create_charge accepts them.
@@ -349,13 +321,15 @@ class PaymentForm(forms.Form):
         label=_("Valor entregue"),
         required=False,
         min_amount=1,
-        help_text=_("Só no dinheiro: o que o paciente entregou. O troco sai na confirmação."),
+        help_text=_("Só no dinheiro, para calcular o troco."),
         widget=forms.TextInput(
             attrs={
                 "inputmode": "decimal",
                 "autocomplete": "off",
                 "placeholder": "0,00",
                 "data-payment-only": Payment.Method.CASH.value,
+                # The optional script says the change as it is typed (#465); the server calculates it again.
+                "data-change-label": _("Troco"),
             }
         ),
     )
@@ -533,11 +507,8 @@ class PriceForm(forms.Form):
     code = forms.CharField(
         label=_("Código"),
         max_length=40,
-        help_text=_(
-            "O código de cobrança do tipo de atendimento da agenda, como consulta. Não muda depois e não se repete "
-            "na tabela."
-        ),
-        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none", "placeholder": "consulta"}),
+        help_text=_("Um nome curto para o item, como curativo. Não muda depois e não se repete na tabela."),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none", "placeholder": "curativo"}),
     )
     description = forms.CharField(label=_("Descrição"), max_length=200)
     amount = MoneyField(label=_("Valor"))
@@ -556,11 +527,11 @@ class SetupPricesForm(forms.Form):
     def __init__(self, *args: Any, codes: tuple[tuple[str, str], ...] = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.codes = {f"price_{index}": item for index, item in enumerate(codes)}
-        for name, (code, label) in self.codes.items():
+        for name, (_code, label) in self.codes.items():
             self.fields[name] = MoneyField(
                 label=label,
                 min_amount=1,
-                help_text=_("Código de cobrança %(code)s. Em reais, como 250,00.") % {"code": code},
+                help_text=_("Em reais, como 250,00."),
             )
         self.sections = ((None, tuple((name, 6) for name in self.codes)),)
 
@@ -581,6 +552,69 @@ class PriceChangeForm(forms.Form):
     )
 
     sections = ((None, (("amount", 6), ("valid_from", 6))),)
+
+
+class PricesAdjustForm(forms.Form):
+    """ "Reajustar vários preços" (#463): the percentage that fills the new prices, the day and a row per item.
+
+    ``items`` are the ``PriceItemInfo`` shown. A row has a box, the revision and the new price: the page
+    calculates it from the percentage, and it is typed over when the clinic wants another.
+    """
+
+    ROUNDING = ((1, _("Sem arredondar")), (100, _("R$ 1,00")), (500, _("R$ 5,00")), (1000, _("R$ 10,00")))
+
+    percent = forms.DecimalField(
+        label=_("Aumento"),
+        required=False,
+        localize=True,
+        min_value=-90,
+        max_value=500,
+        decimal_places=2,
+        widget=UnitInput(unit="%", mask="decimal", decimals=2, example="8,00", range_text=""),
+        help_text=_("Para baixar os preços, use o sinal de menos."),
+    )
+    rounding = forms.TypedChoiceField(label=_("Arredondar para"), choices=ROUNDING, coerce=int, initial=500)
+    valid_from = PriceChangeForm.base_fields["valid_from"]
+
+    sections = ((None, (("percent", 4), ("rounding", 4), ("valid_from", 4))),)
+
+    def __init__(self, *args: Any, items: tuple[Any, ...] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["valid_from"].help_text = ""  # The page says above the form that charges do not change.
+        self.items = {item.sysid.hex: item for item in items}
+        for key, item in self.items.items():
+            self.fields[f"on_{key}"] = forms.BooleanField(
+                label=_("Reajustar %(item)s") % {"item": item.description}, required=False, initial=True
+            )
+            self.fields[f"amount_{key}"] = MoneyField(
+                label=_("Preço novo de %(item)s") % {"item": item.description},
+                required=False,
+                help_text="",
+                initial=item.amount,
+            )
+            self.fields[f"revision_{key}"] = forms.IntegerField(
+                required=False, initial=item.revision, widget=forms.HiddenInput()
+            )
+
+    @property
+    def rows(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "item": item,
+                "on": self[f"on_{key}"],
+                "amount": self[f"amount_{key}"],
+                "revision": self[f"revision_{key}"],
+            }
+            for key, item in self.items.items()
+        ]
+
+    def chosen(self) -> list[tuple[Any, int | None, int | None]]:
+        """The ticked items with the new amount and the revision the page had."""
+        return [
+            (item, self.cleaned_data.get(f"amount_{key}"), self.cleaned_data.get(f"revision_{key}"))
+            for key, item in self.items.items()
+            if self.cleaned_data.get(f"on_{key}")
+        ]
 
 
 class DeskNameForm(forms.Form):
@@ -659,25 +693,50 @@ class SupplierForm(forms.Form):
 
     sections = (
         (_("Fornecedor"), (("name", 8), ("document", 4))),
-        (_("Contato e pagamento"), (("pix_key", 6), ("phone", 6), ("email", 6), ("note", 6))),
+        (_("Contato e pagamento"), (("pix_key", 4), ("phone", 4), ("email", 4), ("note", 12))),
     )
 
 
 class BillForm(forms.Form):
-    """A new bill to pay (#231): one, or N installments month by month (#232)."""
+    """A new bill to pay (#231, #466): how it is paid comes first, and the rest follows the answer.
 
+    Once, in N installments month by month (#232), or every month (a recurrence). The fields of the other
+    answers hide (``show_when``) and are ignored. Sent without ``mode``, more than one installment is
+    "installments", as before 0.32.0.
+    """
+
+    ONCE, INSTALLMENTS, MONTHLY = "once", "installments", "monthly"
+    MODES = ((ONCE, _("Uma vez")), (INSTALLMENTS, _("Parcelada")), (MONTHLY, _("Todo mês")))
+    # What the amount and the date are, for each answer: the page swaps the labels.
+    AMOUNT_LABELS = {ONCE: _("Valor"), INSTALLMENTS: _("Valor total"), MONTHLY: _("Valor de cada conta")}
+    DATE_LABELS = {ONCE: _("Vencimento"), INSTALLMENTS: _("Primeiro vencimento"), MONTHLY: _("Primeira conta")}
+
+    mode = forms.ChoiceField(label=_("Como a conta se paga"), choices=MODES, widget=Radios)
     supplier = forms.ChoiceField(label=_("Fornecedor"))
     description = forms.CharField(label=_("Descrição"), max_length=190)
     category = forms.ChoiceField(label=_("Categoria"))
-    amount = MoneyField(label=_("Valor total"), min_amount=1)
-    due_date = forms.DateField(label=_("Vencimento"), widget=_date_widget(), error_messages=DATE_ERRORS)
-    installments = forms.IntegerField(
-        label=_("Parcelas"),
+    amount = MoneyField(label=_("Valor"), min_amount=1)
+    # Required only for who pays in installments: hidden, the browser does not ask it and ``clean`` ignores it.
+    installments = forms.IntegerField(label=_("Número de parcelas"), min_value=1, max_value=120, initial=2)
+    day_of_month = forms.IntegerField(
+        label=_("Dia do vencimento"),
         min_value=1,
-        max_value=120,
-        initial=1,
-        help_text=_("Mais de uma divide o total em parcelas mensais a partir do vencimento."),
+        max_value=31,
+        required=False,
+        help_text=_("Em branco, o da primeira conta."),
     )
+    due_date = forms.DateField(label=_("Vencimento"), widget=_date_widget(), error_messages=DATE_ERRORS)
+    interval_months = forms.IntegerField(
+        label=_("A cada quantos meses"), min_value=1, max_value=12, required=False, initial=1
+    )
+    end_date = forms.DateField(
+        label=_("Até quando"),
+        required=False,
+        widget=_date_widget(),
+        error_messages=DATE_ERRORS,
+        help_text=_("Em branco, sem data para acabar."),
+    )
+    document_number = forms.CharField(label=_("Número da nota ou do boleto"), max_length=60, required=False)
     issue_date = forms.DateField(
         label=_("Emissão"),
         required=False,
@@ -685,7 +744,6 @@ class BillForm(forms.Form):
         error_messages=DATE_ERRORS,
         help_text=_("Em branco, hoje."),
     )
-    document_number = forms.CharField(label=_("Número da nota ou do boleto"), max_length=60, required=False)
     barcode = forms.CharField(
         label=_("Linha digitável"),
         max_length=60,
@@ -695,27 +753,77 @@ class BillForm(forms.Form):
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
 
     sections = (
+        (None, (("mode", 12),)),
         (_("Conta"), (("supplier", 6), ("category", 6), ("description", 12))),
-        (_("Valor e vencimento"), (("amount", 4), ("due_date", 4), ("installments", 4), ("issue_date", 4))),
-        (_("Documento"), (("document_number", 6), ("barcode", 6), ("note", 12))),
+        (
+            _("Valor e vencimento"),
+            (
+                ("amount", 4),
+                ("installments", 4),
+                ("day_of_month", 4),
+                ("due_date", 4),
+                ("interval_months", 4),
+                ("end_date", 4),
+            ),
+        ),
+        (_("Documento"), (("document_number", 6), ("issue_date", 6), ("barcode", 12), ("note", 12))),
     )
 
     def __init__(self, *args: Any, suppliers: Any = (), categories: Any = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["supplier"].choices = [("", _("Escolha o fornecedor")), *suppliers]
         self.fields["category"].choices = [("", _("Escolha a categoria")), *categories]
+        controller = self.add_prefix("mode")
+        show_when(self.fields["installments"], controller, self.INSTALLMENTS)
+        for name in ("day_of_month", "interval_months", "end_date"):
+            show_when(self.fields[name], controller, self.MONTHLY)
+        for name in ("document_number", "issue_date", "barcode", "note"):
+            show_when(self.fields[name], controller, self.ONCE, self.INSTALLMENTS)
+        self.shown_mode = self._mode()
+        self.fields["amount"].label = self.AMOUNT_LABELS[self.shown_mode]
+        self.fields["due_date"].label = self.DATE_LABELS[self.shown_mode]
+        if self.is_bound and not self.data.get(controller):
+            # The radios come back marked as the bill was understood.
+            self.data = self.data.copy()
+            self.data[controller] = self.shown_mode
+
+    def _mode(self) -> str:
+        """The answer sent or the one the page opens on; without one, what the number of installments says."""
+        if not self.is_bound:
+            chosen = self.initial.get("mode")
+        else:
+            chosen = self.data.get(self.add_prefix("mode"))
+            count = str(self.data.get(self.add_prefix("installments")) or "")
+            if not chosen and count.isdigit() and int(count) > 1:
+                return self.INSTALLMENTS
+        return chosen if chosen in dict(self.MODES) else self.ONCE
 
     def clean_barcode(self) -> str:
         return re.sub(r"\D", "", self.cleaned_data["barcode"])
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        mode = data["mode"] = self.shown_mode
+        if mode != self.INSTALLMENTS:
+            self.errors.pop("installments", None)
+            data["installments"] = 1
+        if mode == self.MONTHLY:
+            for name in ("document_number", "issue_date", "barcode", "note"):
+                self.errors.pop(name, None)
+            if not data.get("day_of_month") and data.get("due_date") and "day_of_month" not in self.errors:
+                data["day_of_month"] = data["due_date"].day
+            data["interval_months"] = data.get("interval_months") or 1
+        else:
+            for name in ("day_of_month", "interval_months", "end_date"):
+                self.errors.pop(name, None)
+        return data
 
 
 class BillPaymentForm(forms.Form):
     """A payment of a bill (#231): cash comes out of the open cash desk."""
 
     method = forms.ChoiceField(label=_("Forma de pagamento"), choices=BillPayment.Method.choices)
-    amount = MoneyField(
-        label=_("Valor"), min_amount=1, help_text=_("O principal, até o saldo. Em reais, como 1.250,00.")
-    )
+    amount = MoneyField(label=_("Valor"), min_amount=1, help_text=_("Até o que falta pagar. Em reais, como 1.250,00."))
     interest_amount = MoneyField(label=_("Juros e multa"), required=False)
     discount_amount = MoneyField(label=_("Desconto"), required=False)
     paid_on = forms.DateField(
@@ -726,13 +834,33 @@ class BillPaymentForm(forms.Form):
         help_text=_("Em branco, hoje."),
     )
 
-    sections = ((None, (("method", 6), ("amount", 3), ("paid_on", 3), ("interest_amount", 3), ("discount_amount", 3))),)
+    sections = ((None, (("method", 4), ("amount", 4), ("paid_on", 4), ("interest_amount", 4), ("discount_amount", 4))),)
 
     def clean_interest_amount(self) -> int:
         return self.cleaned_data.get("interest_amount") or 0
 
     def clean_discount_amount(self) -> int:
         return self.cleaned_data.get("discount_amount") or 0
+
+
+class BillsPaymentForm(forms.Form):
+    """How and when the bills marked in the list are paid (#466): asked once for all of them."""
+
+    method = BillPaymentForm.base_fields["method"]
+    paid_on = BillPaymentForm.base_fields["paid_on"]
+
+    sections = ((None, (("method", 6), ("paid_on", 6))),)
+
+
+class BillPaymentRowForm(forms.Form):
+    """What is paid of one of the marked bills (#466), in its row; ``revision`` is the bill as it was shown."""
+
+    amount = MoneyField(label=_("Valor pago"), min_amount=1, help_text="")
+    interest_amount = MoneyField(label=_("Juros e multa"), required=False, help_text="")
+    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+    def clean_interest_amount(self) -> int:
+        return self.cleaned_data.get("interest_amount") or 0
 
 
 class BillsFilterForm(ChargesFilterForm):
@@ -745,48 +873,10 @@ class BillsFilterForm(ChargesFilterForm):
         self.fields["category"].choices = [("", _("Todas")), *categories]
 
 
-class RecurrenceForm(forms.Form):
-    """A bill that repeats (#232): rent, internet, salaries."""
+class RecurrenceAmountForm(forms.Form):
+    """The new amount of a bill that repeats (#466): the bills already created keep theirs."""
 
-    supplier = forms.ChoiceField(label=_("Fornecedor"))
-    description = forms.CharField(label=_("Descrição"), max_length=200)
-    category = forms.ChoiceField(label=_("Categoria"))
-    amount = MoneyField(label=_("Valor"), min_amount=1)
-    day_of_month = forms.IntegerField(
-        label=_("Dia do vencimento"), min_value=1, max_value=31, help_text=_("Nos meses mais curtos, o último dia.")
-    )
-    interval_months = forms.IntegerField(label=_("A cada quantos meses"), min_value=1, max_value=12, initial=1)
-    start_date = forms.DateField(label=_("A partir de"), widget=_date_widget(), error_messages=DATE_ERRORS)
-    end_date = forms.DateField(
-        label=_("Até"),
-        required=False,
-        widget=_date_widget(),
-        error_messages=DATE_ERRORS,
-        help_text=_("Em branco, sem fim."),
-    )
-    max_occurrences = forms.IntegerField(
-        label=_("Número de contas"), min_value=1, max_value=600, required=False, help_text=_("Em branco, sem limite.")
-    )
-
-    sections = (
-        (_("Conta"), (("supplier", 6), ("category", 6), ("description", 12))),
-        (
-            _("Repetição"),
-            (
-                ("amount", 4),
-                ("day_of_month", 4),
-                ("interval_months", 4),
-                ("start_date", 4),
-                ("end_date", 4),
-                ("max_occurrences", 4),
-            ),
-        ),
-    )
-
-    def __init__(self, *args: Any, suppliers: Any = (), categories: Any = (), **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.fields["supplier"].choices = [("", _("Escolha o fornecedor")), *suppliers]
-        self.fields["category"].choices = [("", _("Escolha a categoria")), *categories]
+    amount = MoneyField(label=_("Novo valor"), min_amount=1)
 
 
 class PatientPickForm(forms.Form):

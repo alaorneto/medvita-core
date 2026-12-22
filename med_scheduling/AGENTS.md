@@ -6,7 +6,7 @@ Regras do núcleo: `AGENTS.md` do Skeleton (link no [`AGENTS.md` da raiz](../AGE
 
 Configuração do consultório (profissionais, salas, tipos de atendimento), grade de horários com períodos de hora marcada e de ordem de chegada, bloqueios, consultas com situação, encaixe, fila de chegada, lista de espera e recepção. Projeta as consultas no `skeleton_calendar`.
 
-**Não faz:** dado clínico, valores (só guarda o `billing_code` opaco que o financeiro resolve), agendamento online pelo paciente, lembretes. O envio de avisos é de outra app; esta só dá o que eles leem e registra a resposta do paciente (#293).
+**Não faz:** dado clínico, valores (só guarda o `billing_code` opaco que o financeiro resolve; o preço digitado na página do tipo é lido e gravado pela app dos preços, por `register_type_pricing`, #463), agendamento online pelo paciente, lembretes. O envio de avisos é de outra app; esta só dá o que eles leem e registra a resposta do paciente (#293).
 
 ## Tabelas
 
@@ -50,6 +50,10 @@ Configuração do consultório (profissionais, salas, tipos de atendimento), gra
 20. Trocar os períodos de um dia só move consultas confirmado (`convert_existing`) e com a lista vista (`expected_affected`), conferida com a agenda travada; só se move para a ordem de chegada, e a grade semanal nunca converte: recusa a troca de modo sob consultas vivas (`plan_conflicts`).
 21. A agenda médica é a tela do calendário da clínica (#245): o `skeleton_calendar` é uma biblioteca do núcleo e não tem páginas de membro. Baixar o `.ics` (`calendar-ics`) e emitir o link de assinatura (`calendar-subscribe`, só em `POST` com CSRF e `Cache-Control: no-store`) acontecem nas páginas desta app, chamando `CalendarService.export_calendar` e `CalendarService.issue_calendar_link`. A app não guarda nem registra o token do link (o núcleo guarda só o resumo e relê o acesso a cada pedido). `calendar_bridge.py` continua o único módulo que fala com o `skeleton_calendar`, e as regras de consulta valem só para o calendário de uma agenda.
 22. O calendário de uma agenda é gerenciado por esta app no núcleo (`source_app`): `create_schedule` o cria marcado e `claim_schedule_calendars` marca os antigos, sem migration de dados. O serviço do núcleo recusa renomear, compartilhar ou excluir um calendário gerenciado (`managed_calendar`), então o acesso dele só muda pela agenda (`set_schedule_access`); todo evento projetado é privado e leva o tipo e o código, a contagem da sessão ou "Bloqueio", nunca o paciente.
+23. Bloquear um período com pacientes marcados exige ter mostrado quem são (#462): `block_schedules` confere o `seen_token` com as agendas travadas e recusa com `bookings_changed` quando a lista mudou. Quem fica no bloqueio aparece em A remarcar, nunca some calado.
+24. O que outra app sabe de uma linha da Recepção ou da lista de espera chega por `register_row_marks`, uma chamada para a lista inteira, e as ações, por `actions_by_appointment`: nunca uma leitura por linha.
+25. "Antes de atender" vem só do encaixe `med_scheduling.turn_highlights`, numa região adiada que só existe quando alguma contribuição é visível para a pessoa. Esta app não importa o prontuário.
+26. O aviso ao paciente sai por job (`med_scheduling.reschedule_notice`), que carrega só o identificador da consulta e confere o consentimento em `med_patients` na hora de enviar.
 
 ## Testes e especificação
 

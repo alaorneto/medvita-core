@@ -5,7 +5,7 @@ from itertools import count
 
 import pytest
 
-from skeleton.service_api import Conflict, Forbidden, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.testing.applications import open_app
 from skeleton.testing.derived import assert_derived_access_contract
 from skeleton.testing.service_api import assert_cas_conflict, build_service_scenario
@@ -333,3 +333,27 @@ def test_one_coverage_is_read_by_its_id(ready, subtests):
             service().remove_coverage(actor=actor, coverage_id=card.sysid, expected_revision=card.revision)
         with ready.as_system() as system, pytest.raises(NotFound):
             service().coverage(actor=system, coverage_id=card.sysid)
+
+
+def test_the_names_of_the_cards_are_read_at_once(ready):
+    """#465: the operator and the plan of several cards, never the number; what is not readable is left out."""
+    patient = new_patient(ready)
+    with ready.as_user(ready.a.reception) as actor:
+        cards = [
+            service().add_coverage(
+                actor=actor, patient_id=patient.sysid, data=CoverageInput(insurer_name=name, card_number="123")
+            )
+            for name in ("Plano A", "Plano B")
+        ]
+        wanted = (cards[1].sysid, patient.sysid, cards[0].sysid, cards[1].sysid)
+        found = service().coverage_names(actor=actor, coverage_ids=wanted)
+        assert [(item.sysid, item.insurer_name) for item in found] == [
+            (cards[1].sysid, "Plano B"),
+            (cards[0].sysid, "Plano A"),
+        ]
+        assert "123" not in repr(found) and service().coverage_names(actor=actor, coverage_ids=()) == ()
+        for wrong in ([cards[0].sysid], (cards[0].sysid,) * 201, ("x",)):
+            with pytest.raises(InvalidInput):
+                service().coverage_names(actor=actor, coverage_ids=wrong)
+    with ready.as_user(ready.b.reception, ready.b.organization) as other:
+        assert service().coverage_names(actor=other, coverage_ids=wanted) == ()

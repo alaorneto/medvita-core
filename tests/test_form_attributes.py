@@ -87,9 +87,9 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
 FORM_BLOCK = re.compile(r"<form\b[^>]*>(?P<body>.*?)</form>", re.S)
 SUBMIT = re.compile(r'<button\b[^>]*type="submit"|<input\b[^>]*type="submit"')
-# What draws a field in a template: anything but a hidden input written by hand.
+# What draws a field in a template: anything but a hidden input written by hand or an icon.
 DRAWN = re.compile(
-    r"<select\b|<textarea\b|\{%\s*include\b|\{%\s*for\s+\w+\s+in\s+[\w.]*form|"
+    r"<select\b|<textarea\b|\{%\s*include\b(?!\s+\"skeleton/web/components/icon\.html\")|\{%\s*for\s+\w+\s+in\s+[\w.]*form|"
     r"\{\{\s*[\w.]*(?:form|field)[\w.]*\s*\}\}|<input\b(?![^>]*type=\"hidden\")"
 )
 
@@ -223,6 +223,28 @@ def test_the_rule_catches_a_required_field_of_another_form():
     assert DRAWN.search('<input type="hidden" name="a">') is None and DRAWN.search('<input type="file">')
 
 
+def repeating_bill(clinic):
+    """The payables of the clinic with one bill of every month."""
+    from applications.med_finance.service_api import FinanceService
+
+    finance, side, today = FinanceService(), clinic.a, clinic.today()
+    with clinic.as_user(side.admin) as admin:
+        if not finance.wallets(actor=admin):
+            finance.setup_payables(actor=admin, writer_group_ids=(side.groups["finance"],), idempotency_key="w")
+    with clinic.as_user(side.finance) as actor:
+        supplier = finance.add_supplier(actor=actor, name="Fornecedor dos Formulários", idempotency_key="s")
+        return finance.create_recurrence(
+            actor=actor,
+            supplier_id=supplier.sysid,
+            description="Internet",
+            category="med_finance.expense_utilities",
+            amount=10000,
+            day_of_month=10,
+            start_date=today,
+            idempotency_key="r",
+        )
+
+
 @pytest.fixture
 def pages(clinic):
     """A page of every template whose ``<form>`` has several buttons, with the user who opens it."""
@@ -268,6 +290,7 @@ def pages(clinic):
         )
     with clinic.as_user(clinic.a.reception) as reception:
         (rule,) = SchedulingService().availability(actor=reception, schedule_id=ready.schedule.sysid)
+    recurrence = repeating_bill(clinic)
     org = clinic.org_a.pk
     doctor, reception = clinic.a.doctor, clinic.a.reception
     return [
@@ -299,7 +322,13 @@ def pages(clinic):
             + f"?patient={patient.sysid}&schedule={ready.schedule.sysid}&appointment_type={ready.kind.sysid}"
             + f"&day={monday_at(9).date().isoformat()}",
         ),
+        # Blocking a time (#462): the check of who is booked and the block, from one form.
+        (reception, reverse("med_scheduling:schedule-block", args=(org, ready.schedule.sysid))),
         (reception, reverse("med_finance:charge_new", args=(org,))),
+        (clinic.a.finance, reverse("med_finance:settings_prices_adjust", args=(org,))),
+        # The bill with its preview and the confirmation with another way out (#466).
+        (clinic.a.finance, reverse("med_finance:bill_new", args=(org,))),
+        (clinic.a.finance, reverse("med_finance:recurrence_end", args=(org, recurrence.sysid))),
     ]
 
 

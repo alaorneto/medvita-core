@@ -89,7 +89,6 @@ CONCEPTS = {
         "settings-type-new",
         "Novo tipo de atendimento",
         {
-            "type-code": "retorno",
             "type-name": "Retorno",
             "type-duration_minutes": "20",
             "type-payment_kind": "private",
@@ -225,7 +224,8 @@ def test_the_settings_pages_open_in_the_settings_menu(ready, subtests):
         with subtests.test(page=address):
             html = page_of(admin.get(address))
             assert SETTINGS_SIDEBAR in html and ROUTINE_SIDEBAR not in html
-            assert "Configuração · Agenda médica" in html
+            # The place of the page in the section "Clínica" (#460), whose area has the name of the screen.
+            assert re.search(r'class="page-eyebrow">\s*Clínica\b(?! · Agenda\b)', html)
             tabs = re.search(
                 r'<nav class="link-tabs" aria-label="Configuração da agenda médica">(.*?)</nav>', html, re.S
             ).group(1)
@@ -243,6 +243,7 @@ def test_the_routine_menu_has_no_way_to_the_settings(ready, subtests):
         url(ready, "book"),
         url(ready, "waitlist"),
         url(ready, "returns"),
+        url(ready, "to-reschedule"),
         url(ready, "schedules"),
         url(ready, "schedule", ready.schedule.sysid),
         url(ready, "schedule-block", ready.schedule.sysid),
@@ -253,8 +254,8 @@ def test_the_routine_menu_has_no_way_to_the_settings(ready, subtests):
             html = page_of(admin.get(address))
             nav = routine_nav(html)
             assert "/settings/" not in nav and "Configuração" not in nav
-            # Day, Reception, Waitlist, Returns and Schedules: booking is the button "Marcar consulta", never a tab (#263).
-            assert len(re.findall(r"<a href=", nav)) == 5
+            # Day, Reception, Waitlist, Returns, To reschedule and Schedules: booking is a button, never a tab (#263).
+            assert len(re.findall(r"<a href=", nav)) == 6
             assert f'href="{url(ready, "book")}"' not in nav
             assert ROUTINE_SIDEBAR in html and SETTINGS_SIDEBAR not in html
 
@@ -266,11 +267,11 @@ def test_the_routine_leads_to_the_settings_only_for_who_configures(ready, subtes
         for user in (ready.a.reception, ready.a.doctor):
             html = page_of(client_for(user).get(schedule))
             assert f'href="{configure}"' in html and "Configurar esta agenda" in html
-            assert "Bloquear um dia" in html and "Alterar o dia" in html
+            assert "Bloquear horário" in html and "Alterar o dia" in html
     with subtests.test("who only reads it does not"):
         html = page_of(let_finance_read(ready).get(schedule))
         assert "Agenda da Dra. Ana" in html and configure not in html and "Configurar esta agenda" not in html
-        assert "Bloquear um dia" not in html and "Alterar o dia" not in html
+        assert "Bloquear horário" not in html and "Alterar o dia" not in html
     with subtests.test("the list of the schedules, for who updates the practice or manages access"):
         listed = url(ready, "settings-schedules")
         for user in (ready.a.admin, ready.a.reception):
@@ -335,7 +336,7 @@ def test_the_page_of_a_block(ready, subtests):
             )
         html = page_of(client.get(schedule))
         remove = url(ready, "block-remove", ready.schedule.sysid, saved.sysid)
-        assert "Bloqueio incluído." in html and remove in html
+        assert "Horário bloqueado." in html and remove in html
     with subtests.test("removing it asks first and goes back to the schedule"):
         assert "btn-danger" in page_of(client.get(remove))
         response = client.post(remove, {"revision": saved.revision})
@@ -465,25 +466,23 @@ def test_the_steps_create_the_practice_the_professionals_the_kinds_and_the_sched
         (doctor,) = read("professionals")
         assert doctor.display_name == "Dra. Lia" and read("schedules") == ()
         html = page_of(admin.get(professionals))
-        assert "Dra. Lia" in html and "Outro profissional" in html
+        assert "Dra. Lia" in html and "Incluir outro profissional" in html
     types = setup_url(clinic, "setup-types")
     with subtests.test("a kind, suggested as Consulta"):
         html = page_of(admin.get(types))
         assert re.search(r'name="type-name"[^>]*value="Consulta"', html)
         data = {
-            "type-code": "consulta",
             "type-name": "Consulta",
             "type-duration_minutes": "30",
             "type-payment_kind": "private",
             "type-color": "blue",
-            "type-billing_code": "consulta",
             "idempotency_key": "t1",
         }
         response = admin.post(types, data)
         assert (response.status_code, response["Location"]) == (302, types)
         assert [kind.name for kind in read("appointment_types")] == ["Consulta"]
         html = page_of(admin.get(types))
-        assert "Outro tipo de atendimento" in html and not re.search(r'name="type-name"[^>]*value="Consulta"', html)
+        assert "Incluir outro tipo" in html and not re.search(r'name="type-name"[^>]*value="Consulta"', html)
     schedules = setup_url(clinic, "setup-schedules")
     with subtests.test("the schedule of the professional with its weekly hours"):
         html = page_of(admin.get(schedules))
@@ -510,7 +509,7 @@ def test_the_steps_create_the_practice_the_professionals_the_kinds_and_the_sched
             assert service.schedule(actor=actor, schedule_id=created.sysid).writable
     with subtests.test("done: every professional has a schedule, and no form is left"):
         html = page_of(admin.get(schedules))
-        assert "Dra. Lia: Segunda 08:00–12:00; Quarta 08:00–12:00" in html
+        assert "Dra. Lia" in html and "Segunda 08:00–12:00; Quarta 08:00–12:00" in html
         assert 'name="schedule-professional"' not in html
         from applications.med_patients.service_api import PatientService
 

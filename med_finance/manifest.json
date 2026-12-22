@@ -5,13 +5,13 @@
   "compatibility": {
     "django": ">=6.1,<6.2",
     "python": ">=3.12,<3.15",
-    "skeleton": ">=0.41.0,<0.42.0"
+    "skeleton": ">=0.43.0,<0.44.0"
   },
   "conflicts": {},
   "dependencies": {
     "io.medvita.patients": ">=0.31.0,<0.32.0",
     "io.medvita.scheduling": ">=0.31.0,<0.32.0",
-    "org.skeleton.ledger": ">=0.41.0,<0.42.0"
+    "org.skeleton.ledger": ">=0.43.0,<0.44.0"
   },
   "description": "Financeiro do consultório: tabela de preços, caixa, contas a receber do paciente, pagamentos, recibos e contas a pagar.",
   "files": [],
@@ -28,7 +28,7 @@
       "med_finance"
     ],
     "leaves": [
-      "0026_record_infrastructure"
+      "0028_record_infrastructure"
     ]
   },
   "name": "Financeiro",
@@ -125,11 +125,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "Financeiro",
+          "label": "Caixas e preços",
           "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.finance",
           "url_name": "med_finance:settings"
         }
       ],
@@ -151,9 +152,19 @@
         "action": "read",
         "icon_svg": "icons/menu.svg",
         "label": "Financeiro",
-        "subject": "Gestão",
+        "order": 410,
+        "subject": "Financeiro",
         "table_key": "med_finance.cashdesk",
         "url_name": "med_finance:home"
+      },
+      {
+        "action": "read",
+        "icon_svg": "icons/menu.svg",
+        "label": "Financeiro",
+        "order": 310,
+        "subject": "Balcão",
+        "table_key": "med_finance.cashdesk",
+        "url_name": "med_finance:counter"
       }
     ],
     "service_api": {

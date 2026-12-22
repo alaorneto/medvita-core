@@ -40,9 +40,8 @@ def test_the_charge_shows_the_payer_and_the_card_authorization(ready):
     )
     assert paid.status_code == 302
     html = assert_safe(client.get(url(ready, "charge", charge.sysid)))
-    assert '<h2 class="form-section-title">Pagador</h2>' in html
-    assert '<div class="field field-span-8"><dt>Pagador</dt><dd>Empresa Pagadora</dd></div>' in html
-    assert '<div class="field field-span-4"><dt>CPF ou CNPJ do pagador</dt><dd>11222333000181</dd></div>' in html
+    payer = html.split("<dt>Quem paga</dt>", 1)[1].split("</dl>", 1)[0]
+    assert "Empresa Pagadora" in payer and "11.222.333/0001-81" in payer
     assert 'autorização <span translate="no">AB12</span>' in html
 
 
@@ -50,6 +49,5 @@ def test_the_session_reads_its_opening_in_the_field_of_the_form(ready):
     with ready.as_user(ready.a.reception) as actor:
         session = FinanceService().open_session(actor=actor, opening_amount=5000, idempotency_key="session")
     html = assert_safe(client_for(ready.a.reception).get(url(ready, "session", session.sysid)))
-    assert '<h2 class="form-section-title">Abertura</h2>' in html
-    assert "<dt>Fundo de troco</dt><dd>R$ 50,00</dd>" in html
-    assert "Fechamento" not in html
+    assert '<dt>Fundo de troco</dt><dd class="amount">R$ 50,00</dd>' in html
+    assert "Conferência do fechamento" not in html and "Caixa fechado" not in html

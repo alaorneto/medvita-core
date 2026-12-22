@@ -46,24 +46,77 @@ def receivable_today(*, actor: Any, practice_id: UUID, request: Any = None) -> A
     Read by the finance service on the desks the actor reads (a reception without a readable desk
     has no card: ``visible`` hides it). Only the sum and the number of charges, never a patient.
     """
-    from decimal import Decimal
-
-    from django.utils.formats import number_format
-
     from applications.med_patients.service_api import clinic_today
-    from skeleton.common.money import format_amount
     from skeleton.system.slots import Highlight
 
     from .service_api import FinanceService
 
     summary = FinanceService().daily_summary(actor=actor, date=clinic_today(actor=actor))
+    if not summary.open_due:
+        return None
     return Highlight(
         label=gettext("A receber hoje"),
-        value=f"R$ {number_format(Decimal(format_amount(summary.open_due_total, 'BRL')), 2, force_grouping=True)}",
+        value=_reais(summary.open_due_total),
         detail=ngettext("%(count)d conta em aberto", "%(count)d contas em aberto", summary.open_due)
         % {"count": summary.open_due},
         href_name="med_finance:desk",
     )
+
+
+def payment_marks(*, actor: Any, ids: tuple[UUID, ...]) -> dict[UUID, Any]:
+    """ "Falta pagar" on the rows of the reception (#462): the balance the patient left with, by appointment.
+
+    A completed private appointment with no live charge shows what its item costs in the price list, when it
+    has one. What someone other than the patient owes (#450) stays out, and nothing says it to who does not
+    receive at a desk. Three reads, whatever the number of rows.
+    """
+    from django.db.models import F, Sum
+
+    from applications.med_scheduling.service_api import RowMark, SchedulingService
+
+    from .extension import third_party_origins
+    from .models import Charge
+    from .service_api import BILLABLE_STATUS, FinanceService, _prices_by_code
+
+    if not any(desk.writable for desk in FinanceService().desks(actor=actor)):
+        return {}
+    live = _readable(actor, Charge).filter(appointment_id__in=ids).exclude(status=Charge.Status.CANCELLED)
+    owed = dict(
+        live.filter(status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID))
+        .exclude(origin_app__in=third_party_origins())
+        .values_list("appointment_id")
+        .annotate(balance=Sum(F("total") - F("paid_total")))
+        .order_by()
+    )
+    charged = set(
+        Charge.objects.filter(appointment_id__in=ids)
+        .exclude(status=Charge.Status.CANCELLED)
+        .values_list("appointment_id", flat=True)
+    )
+    scheduling = SchedulingService()
+    unbilled = [
+        row
+        for first in range(0, len(ids), 50)
+        for row in scheduling.appointments_by_id(actor=actor, appointment_ids=ids[first : first + 50])
+        if row.sysid not in charged and row.status == BILLABLE_STATUS and row.payment_kind == "private"
+    ]
+    prices = _prices_by_code(actor) if unbilled else {}
+    for row in unbilled:
+        price = prices.get(row.billing_code)
+        owed[row.sysid] = price.amount if price is not None else 0
+    return {key: RowMark("payment", gettext("Falta pagar"), "danger", _reais(amount)) for key, amount in owed.items()}
+
+
+def _reais(amount: int) -> str:
+    from decimal import Decimal
+
+    from django.utils.formats import number_format
+
+    from skeleton.common.money import format_amount
+
+    if not amount:
+        return ""
+    return f"R$ {number_format(Decimal(format_amount(amount, 'BRL')), 2, force_grouping=True)}"
 
 
 def reads_any_desk(*, actor: Any, practice_id: UUID) -> bool:
@@ -79,18 +132,31 @@ def reads_a_desk(*, actor: Any, patient_id: UUID) -> bool:
 
 
 def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
-    """What the patient still owes on the desks the actor reads, and whether the actor opens a charge (#136)."""
+    """What the patient still owes on the desks the actor reads, and the charges it is in (#136, #461).
+
+    The three open charges the patient owes, newest first; with none, the last one settled, so the desk sees
+    what was paid. A charge owed by a third party (a health plan) is not the patient's (#450) and stays out.
+    """
     from applications.med_patients.service_api import PatientService
 
+    from .extension import third_party_origins
     from .service_api import FinanceService
 
     # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
     # not read answers NotFound, as one that does not exist (the core answers 404 for both).
     PatientService().summary(actor=actor, patient_id=patient_id)
     service = FinanceService()
+    apart = third_party_origins()
+
+    def charges(**filters: Any) -> list[Any]:
+        rows = service.charges(actor=actor, patient_id=patient_id, page_size=20, **filters).items
+        return [row for row in rows if row.origin_app not in apart]
+
+    open_charges = charges(outstanding=True)
     return {
         "patient_id": patient_id,
         "balance": service.patient_balance(actor=actor, patient_id=patient_id),
+        "charges": open_charges[:3] or charges(status="paid")[:1],
         "can_charge": any(desk.writable for desk in service.desks(actor=actor)),
     }
 
@@ -160,17 +226,86 @@ def data_provider(*, actor: Any, patient_id: UUID) -> tuple[tuple[str, str], ...
     return tuple(lines)
 
 
-def retention_guard(*, patient_id: UUID) -> str | None:
-    """Veto deleting or anonymizing a patient with a charge or receipt from the last five years."""
+def retention_guard(*, patient_id: UUID) -> Any:
+    """Veto deleting or anonymizing a patient with a charge or receipt from the last five years, and until when (#461)."""
+    from applications.med_patients.service_api import RetentionHold
+
     from .models import Charge
 
-    limit = timezone.now() - timedelta(days=365 * RETENTION_YEARS + 2)
-    if Charge.objects.filter(patient_id=patient_id, created_at__gte=limit).exists():
-        return gettext(
+    kept = timedelta(days=365 * RETENTION_YEARS + 2)
+    newest = (
+        Charge.objects.filter(patient_id=patient_id, created_at__gte=timezone.now() - kept)
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    if newest is None:
+        return None
+    return RetentionHold(
+        gettext(
             "O paciente tem conta ou recibo dos últimos 5 anos: a guarda fiscal impede excluir ou anonimizar "
             "o cadastro."
+        ),
+        until=timezone.localtime(newest + kept).date() + timedelta(days=1),
+    )
+
+
+def type_prices(*, actor: Any) -> Any:
+    """The active items of the default price list for the kinds of the agenda (#463); ``None`` with none readable."""
+    from applications.med_scheduling.service_api import TypePrice, TypePrices
+
+    from .service_api import FinanceService
+
+    service = FinanceService()
+    lists = service.price_lists(actor=actor)
+    if not lists or not lists[0].is_default:
+        return None
+    items = service.price_items(actor=actor, active_only=False)
+    return TypePrices(
+        items=tuple(
+            TypePrice(item.code, item.description, item.amount, item.revision, item.next_valid_from is not None)
+            for item in items
+            if item.is_active
+        ),
+        writable=lists[0].writable,
+        taken=tuple(item.code for item in items),
+    )
+
+
+def save_type_price(
+    *, actor: Any, code: str, label: str, amount: int, expected_revision: int | None, idempotency_key: str
+) -> None:
+    """Create the price item of a kind of the agenda, or give it a new price from today (#463).
+
+    The finance service authorizes: who does not change the price list is refused there.
+    """
+    from skeleton.service_api import Conflict, InvalidInput
+
+    from .service_api import FinanceService
+
+    service = FinanceService()
+    if expected_revision is None:
+        service.add_price_item(
+            actor=actor, code=code, description=label, amount=amount, idempotency_key=idempotency_key
         )
-    return None
+        return
+    item = service.price_for(actor=actor, code=code)
+    if item is None:
+        raise Conflict("stale_revision")
+    if item.next_valid_from is not None:
+        raise InvalidInput(
+            {
+                "amount": [
+                    gettext(
+                        "Este preço já muda em %(day)s. Para mudar antes ou desfazer, use Financeiro, Tabela de preços."
+                    )
+                    % {"day": item.next_valid_from.strftime("%d/%m/%Y")}
+                ]
+            }
+        )
+    service.update_price_item(
+        actor=actor, item_id=item.sysid, changes=(("amount", amount),), expected_revision=expected_revision
+    )
 
 
 def register() -> None:
@@ -179,9 +314,13 @@ def register() -> None:
         register_retention_guard,
         register_timeline_provider,
     )
+    from applications.med_scheduling.service_api import TypePricing, register_row_marks, register_type_pricing
     from skeleton.system.slots import SlotContribution, contribute
 
     from .extension import ChargeOrigin, register_charge_origin
+
+    # The price of a kind of the agenda, typed on the page of the kind (#463).
+    register_type_pricing(TypePricing(code="med_finance.price_list", read=type_prices, save=save_type_price))
 
     register_charge_origin(ChargeOrigin("med_scheduling", gettext_lazy("Agenda")))
     # "Receber" on the appointment page and the reception board (slot of med_scheduling, #177): a POST
@@ -236,6 +375,8 @@ def register() -> None:
             context=receivable_today,
         )
     )
+    # "Falta pagar" on who left without paying, in the reception's list (#462).
+    register_row_marks("med_finance.payment", payment_marks)
     register_timeline_provider("med_finance.finance", timeline_provider)
     register_patient_data_provider("med_finance.finance", data_provider)
     register_retention_guard("med_finance.retention", retention_guard)

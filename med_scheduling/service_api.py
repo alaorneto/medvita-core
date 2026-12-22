@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID
 
 from django.utils.translation import gettext, ngettext
@@ -22,6 +23,7 @@ from skeleton.service_api import (
     NotFound,
     Page,
     ServiceAPI,
+    Unavailable,
     as_utc,
     as_uuid,
     paginate,
@@ -31,7 +33,17 @@ from skeleton.service_api import (
 from skeleton.tenancy.context import current_context
 
 from . import common
-from .extension import AppointmentAction, CompletionWarning, _caller_label
+from .extension import (
+    AppointmentAction,
+    BookingPortal,
+    BookingPortalStatus,
+    CompletionWarning,
+    RowMark,
+    TypePrice,
+    TypePrices,
+    TypePricing,
+    _caller_label,
+)
 from .interface_slots import APPOINTMENT_PANELS
 from .models import (
     Appointment,
@@ -69,33 +81,45 @@ __all__ = [
     "PublicSchedule",
     "PublicType",
     "APP_ID",
+    "AgendaUse",
     "ARRIVED_ELSEWHERE",
     "CHECK_IN_UNDO_MINUTES",
     "AppointmentAction",
     "AppointmentActionInfo",
+    "AppointmentActions",
     "AppointmentDetail",
     "AppointmentInfo",
     "AppointmentTypeInfo",
     "AvailabilityRuleInfo",
     "AvailabilityRuleInput",
     "BlockInfo",
+    "BlockedAppointment",
+    "BlockedPeriod",
     "CalendarEntry",
     "CalendarFeedLink",
     "CalendarPages",
+    "ClinicContact",
     "CoverageChoice",
     "DayAgenda",
     "DayException",
     "DayWindowInput",
     "MoveInfo",
+    "OpenSlot",
+    "PatientAppointmentsInfo",
     "PatientDayInfo",
+    "PeriodBookings",
+    "PeriodCounts",
     "PeriodPlan",
     "PlanConflict",
     "PracticeInfo",
     "ProfessionalInfo",
     "QueueEntry",
     "QueueSession",
+    "RescheduleEntry",
     "RoomBlockInfo",
     "RoomInfo",
+    "RowMark",
+    "RowMarkInfo",
     "ScheduleAccess",
     "ScheduleAvailabilityInfo",
     "ScheduleDayInfo",
@@ -110,6 +134,17 @@ __all__ = [
     "CompletionWarning",
     "CompletionWarningInfo",
     "register_completion_warning",
+    "register_row_marks",
+    "BookingPortal",
+    "BookingPortalStatus",
+    "OnlineKind",
+    "OnlineReadiness",
+    "ProfessionalPending",
+    "TypePrice",
+    "TypePrices",
+    "TypePricing",
+    "register_booking_portal",
+    "register_type_pricing",
     "ReturnRequestInfo",
     "APPOINTMENT_PANELS",
     "AppointmentNotice",
@@ -119,6 +154,142 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True, slots=True)
+class AgendaUse:
+    """What the agenda is to the actor (#460): who attends, who is at the front desk, who manages.
+
+    Only presentation: the menu and the home choose what to show by it; every page and method keeps
+    authorizing on its own. It comes from the access of the person, never from the name of a role.
+    ``professional_id`` and ``display_name`` are of the active professional linked to the person;
+    ``own_schedule_ids`` are its active schedules and ``desk_schedule_ids`` those of others (or of a
+    room) the person changes. ``front_desk``: books for others, being in the group of the profile
+    Recepção or, out of it, neither a professional nor who manages the access, who writes every
+    schedule by the role. ``manages`` is the capability ``access.manage``.
+    """
+
+    professional_id: UUID | None
+    display_name: str
+    own_schedule_ids: tuple[UUID, ...]
+    desk_schedule_ids: tuple[UUID, ...]
+    front_desk: bool
+    manages: bool
+
+    @property
+    def attends(self) -> bool:
+        return bool(self.own_schedule_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedAppointment:
+    """An appointment still to happen inside a block of its schedule (#460): the patient needs another time."""
+
+    appointment: AppointmentInfo
+    block_id: UUID
+    block_starts_at: datetime
+    block_ends_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RescheduleEntry:
+    """An appointment still to happen whose patient needs another time (#462), and whether they were told.
+
+    ``reason`` is ``"block"`` (``block`` covers its time) or ``"professional"`` (the professional of its
+    schedule left the clinic). ``contact`` is ``"told"``, ``"no_answer"`` or empty; a mark from before
+    the block does not count.
+    """
+
+    appointment: AppointmentInfo
+    reason: str
+    block: BlockInfo | None = None
+    professional_id: UUID | None = None
+    contact: str = ""
+    contacted_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodBookings:
+    """Who is booked in a period somebody is about to block (#462), nearest first.
+
+    ``appointments`` has the first 200 of ``total``. ``token`` stands for exactly this set: given back to
+    ``block_schedules``, it proves that who blocks saw it.
+    """
+
+    appointments: tuple[AppointmentInfo, ...]
+    total: int
+    token: str
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedPeriod:
+    """What ``block_schedules`` did (#462): a block per schedule, how many patients need another time, who was asked.
+
+    ``asked`` says whether the people who book in those schedules were told to reschedule.
+    """
+
+    blocks: tuple[BlockInfo, ...]
+    to_reschedule: int
+    asked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RowMarkInfo:
+    """What another app says of one row of the desk (#462): see ``RowMark``; ``code`` is the provider's."""
+
+    row_id: UUID
+    code: str
+    kind: str
+    text: str
+    tone: str = "neutral"
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSlot:
+    """The first free time of a day somebody on the waitlist wants (#460): how many fit it, never who."""
+
+    schedule_id: UUID
+    starts_at: datetime
+    ends_at: datetime
+    waiting: int
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodCounts:
+    """The appointments of a period of local days by what became of them (#460); ``booked`` leaves out the cancelled."""
+
+    booked: int
+    completed: int
+    no_show: int
+    cancelled: int
+
+
+RECEPTION_PROFILE = "med_patients.reception"
+
+
+def _agenda_use(actor: Any) -> AgendaUse:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.service_api.access import AccessService
+
+    access, service = AccessService(), SchedulingService()
+    manages = "access.manage" in access.capabilities(actor=actor)
+    try:
+        schedules = service.schedules(actor=actor)
+    except (Forbidden, PermissionDenied):
+        schedules = ()
+    professional = service.my_professional(actor=actor)
+    mine = professional.sysid if professional is not None else None
+    own = tuple(item.sysid for item in schedules if mine is not None and item.professional_id == mine)
+    desk = tuple(item.sysid for item in schedules if item.writable and item.sysid not in own)
+    front_desk = bool(desk) and professional is None and not manages
+    if desk and not front_desk:
+        group = access.profile_group(actor=actor, profile_id=RECEPTION_PROFILE)
+        front_desk = group is not None and group.sysid in {item.sysid for item in access.my_groups(actor=actor)}
+    return AgendaUse(
+        mine, professional.display_name if professional is not None else "", own, desk, front_desk, manages
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +344,53 @@ def practice_info(practice: Practice, *, writable: bool = False) -> PracticeInfo
         practice.timezone,
         practice.revision,
         writable,
+    )
+
+
+# "Como chegar": a search of the clinic's own name and address, opened only when the patient follows it.
+MAPS_URL = "https://www.google.com/maps/search/?"
+# The practices the foot of a patient's page lists, at most.
+CLINIC_CONTACTS = 20
+
+
+@dataclass(frozen=True, slots=True)
+class ClinicContact:
+    """How a patient reaches the clinic (#462): what the practice already prints for them, and nothing else.
+
+    Never a professional, a member, the e-mail, the tax id nor anything of the settings. A text is
+    empty when the practice did not fill it: ``phone`` is as stored, ``phone_url`` is ``tel:`` and what
+    to dial, ``place`` is the address with the city in one line, and ``map_url`` ("Como chegar") an
+    ``https://`` search of the name and the ``place``, empty without an address.
+    """
+
+    practice_id: UUID
+    name: str
+    address: str
+    city: str
+    state: str
+    place: str
+    phone: str
+    phone_url: str
+    map_url: str
+
+
+def _clinic_contact(practice: Practice) -> ClinicContact:
+    name, address, city, state, phone = (
+        " ".join(text.split())
+        for text in (practice.name, practice.address, practice.city, practice.state, practice.phone)
+    )
+    place = ", ".join(part for part in (address, "/".join(part for part in (city, state) if part)) if part)
+    digits = common.dial_digits(phone)
+    return ClinicContact(
+        practice.pk,
+        name,
+        address,
+        city,
+        state,
+        place if address else "",
+        phone,
+        f"tel:{digits}" if digits else "",
+        MAPS_URL + urlencode({"api": "1", "query": f"{name}, {place}"}) if address else "",
     )
 
 
@@ -367,6 +585,54 @@ def schedule_info(row: Schedule, *, writable: bool = False) -> ScheduleInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class OnlineKind:
+    """A kind a schedule takes at a booked time, and whether the patient finds it on the portal (#463).
+
+    One that needs a room is never offered (the portal does not choose rooms), whatever ``published`` says.
+    """
+
+    sysid: UUID
+    name: str
+    minutes: int
+    published: bool
+    requires_room: bool
+    revision: int
+
+
+@dataclass(frozen=True, slots=True)
+class OnlineReadiness:
+    """What a patient needs to book in a schedule (#463): the portal, a kind offered, the schedule published.
+
+    ``portal`` is ``None`` when no app says how the portal is; ``kinds_writable`` whether the actor
+    changes which kinds are offered, which hold for every published schedule.
+    """
+
+    published: bool
+    kinds: tuple[OnlineKind, ...]
+    kinds_writable: bool
+    portal: BookingPortalStatus | None = None
+
+    @property
+    def offered(self) -> int:
+        return sum(1 for kind in self.kinds if kind.published and not kind.requires_room)
+
+
+@dataclass(frozen=True, slots=True)
+class ProfessionalPending:
+    """What deactivating a professional leaves behind (#463): only what the actor reads.
+
+    ``appointments`` counts the open appointments from now on in the professional's schedules, the
+    first at ``first_at`` in ``first_schedule_id``; ``published`` are the active schedules in which
+    patients still book online.
+    """
+
+    appointments: int
+    first_at: datetime | None
+    first_schedule_id: UUID | None
+    published: tuple[ScheduleInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduleAccess:
     """Who writes and who only reads a schedule and its calendar, as ``set_schedule_access`` left them.
 
@@ -510,13 +776,22 @@ class BlockInfo:
     reason: str
     note: str
     revision: int
+    # Who blocked and when (#462): the list "A remarcar" says who to ask; ``None`` for a block of the system.
+    created_by_id: UUID | None = None
+    created_at: datetime | None = None
 
 
 def block_info(row: ScheduleBlock) -> BlockInfo:
-    from skeleton.service_api import as_utc
-
     return BlockInfo(
-        row.pk, row.schedule_id, as_utc(row.starts_at), as_utc(row.ends_at), row.reason, row.note, row.revision
+        row.pk,
+        row.schedule_id,
+        as_utc(row.starts_at),
+        as_utc(row.ends_at),
+        row.reason,
+        row.note,
+        row.revision,
+        row.created_by,
+        as_utc(row.created_at),
     )
 
 
@@ -578,6 +853,16 @@ class CoverageChoice:
 def _planned(row: Any) -> int:
     """The minutes planned for an appointment; a row from before the column says them by its interval."""
     return row.duration_minutes or int((row.ends_at - row.starts_at).total_seconds() // 60)
+
+
+@dataclass(frozen=True, slots=True)
+class PatientAppointmentsInfo:
+    """The agenda of one patient in short (#461): the next appointment, the last three and the missed ones of a year."""
+
+    upcoming: AppointmentInfo | None
+    upcoming_writable: bool
+    recent: tuple[AppointmentInfo, ...]
+    no_shows: int
 
 
 def appointment_info(row: Appointment) -> AppointmentInfo:
@@ -827,6 +1112,14 @@ class AppointmentActionInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class AppointmentActions:
+    """The actions of other apps on one appointment of a list (#462), as ``appointment_actions`` gives them."""
+
+    appointment_id: UUID
+    actions: tuple[AppointmentActionInfo, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class CompletionWarningInfo:
     """A warning of another app before the appointment is concluded (#199); ``code`` is the provider's."""
 
@@ -951,6 +1244,9 @@ class AppointmentNotice:
     professional_id: UUID | None = None
     # The health plan card it was booked by (#450), for the app that bills the plan: only its id.
     coverage_id: UUID | None = None
+    # The number the patient is called by in an arrival-order session (#462); None before the arrival
+    # and in a booked time.
+    arrival_number: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1033,6 +1329,41 @@ def register_completion_warning(code: str, provider: Any) -> Any:
     return add_completion_warning(code, provider, _caller_label())
 
 
+def register_row_marks(code: str, provider: Any, *, rows: str = "appointment") -> Any:
+    """Say something of the rows of the desk (#462); call it in ``ready()`` of the app that knows it.
+
+    ``provider(*, actor, ids)`` receives every row of the list at once (``rows="appointment"``: the
+    ``sysid`` of appointments the actor reads; ``rows="waitlist"``: of waitlist entries), authorizes
+    through its own service and returns ``{id: RowMark}`` with the rows it has something to say of. It
+    reads them in one query, whatever their number: the reception asks it on every opening. A refusal
+    or a failure says nothing.
+    """
+    from .extension import add_row_marks
+
+    return add_row_marks(code, provider, rows, _caller_label())
+
+
+def register_type_pricing(pricing: TypePricing) -> TypePricing:
+    """Give the prices of the appointment kinds (#463); call it in ``ready()`` of the app of the price list.
+
+    The settings of the agenda read and change the price through it, in the transaction of the kind.
+    The provider authorizes on its own: who may not change prices sees them and does not edit them.
+    """
+    from .extension import TYPE_PRICING, add_provider
+
+    return add_provider(TYPE_PRICING, TypePricing, pricing, _caller_label())
+
+
+def register_booking_portal(portal: BookingPortal) -> BookingPortal:
+    """Say how the patient portal of the clinic is (#463); call it in ``ready()`` of the app of the portal.
+
+    The page of a schedule's online booking checks it among what a patient needs to book.
+    """
+    from .extension import BOOKING_PORTALS, add_provider
+
+    return add_provider(BOOKING_PORTALS, BookingPortal, portal, _caller_label())
+
+
 # ------------------------------------------------------------------------------------ helpers
 
 
@@ -1072,6 +1403,57 @@ def _new_child(actor: Any, model: type, practice: Practice, idempotency_key: str
     if idempotency_key is not None:
         row.sysid = common.deterministic_id(kind, actor, common.key(idempotency_key))
     return row
+
+
+def _free_code(
+    actor: Any,
+    practice: Practice,
+    name: str,
+    *,
+    taken: tuple[str, ...] = (),
+    but: AppointmentType | None = None,
+) -> str:
+    """A code made from a name ("Consulta com ultrassom" is "consulta-com-ultrassom"), with a number when taken.
+
+    Free of the codes and billing codes of the other kinds of the practice and of the codes the price
+    list already has, so a new kind never takes the price of another by accident. The unique
+    constraint still decides between two people at once.
+    """
+    from django.utils.text import slugify
+
+    prices = _type_prices(actor)
+    used = set(taken) | ({item.code for item in prices.items}.union(prices.taken) if prices is not None else set())
+    others = AppointmentType.objects.filter(practice=practice)
+    if but is not None:
+        others = others.exclude(pk=but.pk)
+    for pair in others.values_list("code", "billing_code"):
+        used.update(pair)
+    base = slugify(name)[:34].strip("-_") or "tipo"
+    return next(code for code in (base, *(f"{base}-{number}" for number in range(2, 1000))) if code not in used)
+
+
+def _ask(what: str, call: Any, actor: Any) -> Any:
+    """What another app answers, ``None`` when it refuses or fails: a page of the agenda never breaks for it."""
+    import logging
+
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    try:
+        with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+            return call(actor=actor)
+    except (NotFound, Forbidden, PermissionDenied, Unavailable):
+        return None
+    except Exception:  # noqa: BLE001 - only what was asked goes to the log.
+        logging.getLogger(__name__).warning("extension.failed", extra={"code": what})
+        return None
+
+
+def _type_prices(actor: Any) -> TypePrices | None:
+    from .extension import TYPE_PRICING, active_provider
+
+    pricing = active_provider(TYPE_PRICING, actor)
+    return _ask("type_pricing", pricing.read, actor) if pricing is not None else None
 
 
 def _room_blocked(room: Room, start: datetime, end: datetime) -> bool:
@@ -1173,6 +1555,171 @@ def _writable_schedule_ids(actor: Any) -> set[UUID]:
             return frozenset()
 
     return set(request_memo("med_scheduling.writable_schedule_ids", getattr(actor, "pk", None), load))
+
+
+def _upcoming_in(actor: Any, schedule_ids: Any) -> Any:
+    """The appointments still to happen of the schedules, whose patient has not arrived."""
+    from django.utils import timezone as dj_timezone
+
+    from skeleton.access.policies import authorized_queryset
+
+    return authorized_queryset(Appointment, user=actor, action="read").filter(
+        schedule_id__in=schedule_ids, status__in=("scheduled", "confirmed"), starts_at__gte=dj_timezone.now()
+    )
+
+
+def _with_block(actor: Any, rows: Any) -> Any:
+    """``rows`` with ``block_id``: the first block of the schedule that covers the appointment, or ``None``."""
+    from django.db.models import OuterRef, Subquery, UUIDField
+
+    from skeleton.access.policies import authorized_queryset
+
+    covering = (
+        authorized_queryset(ScheduleBlock, user=actor, action="read")
+        .filter(schedule_id=OuterRef("schedule_id"), starts_at__lt=OuterRef("ends_at"))
+        .filter(ends_at__gt=OuterRef("starts_at"))
+        .order_by("starts_at", "sysid")
+    )
+    return rows.annotate(block_id=Subquery(covering.values("pk")[:1], output_field=UUIDField()))
+
+
+def _blocks_by_id(actor: Any, block_ids: Any) -> dict[UUID, ScheduleBlock]:
+    from skeleton.access.policies import authorized_queryset
+
+    wanted = {pk for pk in block_ids if pk is not None}
+    if not wanted:
+        return {}
+    return {row.pk: row for row in authorized_queryset(ScheduleBlock, user=actor, action="read").filter(pk__in=wanted)}
+
+
+def _check_block(starts_at: object, ends_at: object, reason: object, note: object) -> tuple[datetime, datetime]:
+    begin, finish = _aware(starts_at, "starts_at"), _aware(ends_at, "ends_at")
+    if finish <= begin:
+        raise InvalidInput({"ends_at": [gettext("O fim precisa ser depois do início.")]})
+    if reason not in ScheduleBlock.Reason.values:
+        raise InvalidInput({"reason": [gettext("Motivo desconhecido.")]})
+    if len(str(note)) > 200:
+        raise InvalidInput({"note": [gettext("Texto longo demais.")]})
+    return begin, finish
+
+
+def _put_block(actor: Any, schedule: Schedule, row: ScheduleBlock) -> None:
+    """Save a new block of the schedule and its event in the schedule's calendar."""
+    from . import calendar_bridge
+
+    row.save()
+    calendar_bridge.put_event(
+        actor,
+        source_key=f"block:{row.pk}",
+        calendar_id=schedule.calendar_id,
+        title=gettext("Bloqueio"),
+        starts_at=row.starts_at,
+        ends_at=row.ends_at,
+        tzid=schedule.practice.timezone,
+        attendee_user_ids=(),
+        path=calendar_bridge.source_path(schedule.pk),
+    )
+
+
+MAX_BLOCK_DAYS = 400
+MAX_BLOCK_SCHEDULES = 20
+MAX_BOOKINGS_SHOWN = 200
+
+
+def _bookings_in(actor: Any, schedule_ids: Any, starts_at: datetime, ends_at: datetime) -> Any:
+    return _upcoming_in(actor, schedule_ids).filter(starts_at__lt=ends_at, ends_at__gt=starts_at)
+
+
+def _bookings_token(ids: Any) -> str:
+    """What stands for a set of appointments: who blocks gives back the token of the ones the page showed."""
+    import hashlib
+
+    return hashlib.sha256(",".join(sorted(str(pk) for pk in ids)).encode()).hexdigest()
+
+
+def _block_targets(actor: Any, schedule_ids: object) -> tuple[UUID, ...]:
+    if not isinstance(schedule_ids, tuple) or not 1 <= len(schedule_ids) <= MAX_BLOCK_SCHEDULES:
+        raise InvalidInput({"schedule_ids": [gettext("Escolha de 1 a 20 agendas.")]})
+    wanted = tuple(sorted({as_uuid(item, field="schedule_ids") for item in schedule_ids}, key=str))
+    writable = _writable_schedule_ids(actor)
+    for pk in wanted:
+        if pk not in writable:
+            _schedule(actor, pk, write=True)  # NotFound for one the actor does not read, Forbidden for one only read.
+    return wanted
+
+
+def _block_window(starts_at: object, ends_at: object) -> tuple[datetime, datetime]:
+    begin, finish = _aware(starts_at, "starts_at"), _aware(ends_at, "ends_at")
+    if finish <= begin:
+        raise InvalidInput({"ends_at": [gettext("O fim precisa ser depois do início.")]})
+    if (finish - begin).days > MAX_BLOCK_DAYS:
+        raise InvalidInput({"ends_at": [gettext("Bloqueie no máximo 400 dias por vez.")]})
+    return begin, finish
+
+
+def period_text(starts_at: datetime, ends_at: datetime, timezone: str) -> str:
+    """A period as the desk says it: the whole days, or the hours of a day."""
+    from datetime import time
+    from zoneinfo import ZoneInfo
+
+    zone = ZoneInfo(timezone)
+    first, last = starts_at.astimezone(zone), ends_at.astimezone(zone)
+    whole = first.time() == time() and last.time() == time()
+    if whole:
+        last -= timedelta(days=1)
+        if first.date() == last.date():
+            return gettext("%(day)s, dia inteiro") % {"day": f"{first:%d/%m/%Y}"}
+        return gettext("%(first)s a %(last)s, dia inteiro") % {
+            "first": f"{first:%d/%m/%Y}",
+            "last": f"{last:%d/%m/%Y}",
+        }
+    if first.date() == last.date() or (last.time() == time() and last.date() - first.date() == timedelta(days=1)):
+        return gettext("%(day)s, das %(start)s às %(end)s") % {
+            "day": f"{first:%d/%m/%Y}",
+            "start": f"{first:%H:%M}",
+            "end": f"{last:%H:%M}",
+        }
+    return gettext("%(first)s a %(last)s") % {"first": f"{first:%d/%m/%Y %H:%M}", "last": f"{last:%d/%m/%Y %H:%M}"}
+
+
+def _ask_to_reschedule(actor: Any, schedule: Schedule, block: ScheduleBlock, count: int) -> bool:
+    """Tell who books in the schedule that a block left patients to reschedule: how many, never who."""
+    from skeleton.service_api.notifications import NotificationService, Recipients
+
+    from .registration import RESCHEDULE_NOTIFICATION
+
+    groups = tuple(UUID(str(item)) for item in schedule.writer_groups)
+    users = tuple(UUID(str(item)) for item in schedule.writer_users if str(item) != str(actor.pk))
+    if not groups and not users:
+        return False
+    NotificationService().notify(
+        actor=actor,
+        type_code=RESCHEDULE_NOTIFICATION,
+        recipients=Recipients(users=users, groups=groups),
+        payload=(
+            ("schedule", schedule.name),
+            ("period", period_text(block.starts_at, block.ends_at, schedule.practice.timezone)),
+            ("count", count),
+        ),
+        target_table_key="med_scheduling.scheduleblock",
+        target_id=block.pk,
+        dedupe_key=f"reschedule:{block.pk}",
+    )
+    return True
+
+
+def _tell_new_time(actor: Any, appointment: AppointmentInfo) -> None:
+    """Queue the notice of the new time in the caller's transaction (#462): the page never sends it."""
+    from skeleton.service_api.jobs import JobService
+
+    from .registration import RESCHEDULE_NOTICE_JOB
+
+    JobService().enqueue(
+        actor=actor,
+        job_type=RESCHEDULE_NOTICE_JOB,
+        payload=(("appointment_id", str(appointment.sysid)),),
+        idempotency_key=f"rescheduled:{appointment.sysid}:{appointment.starts_at.isoformat()}",
+    )
 
 
 def _bump(record: Any) -> None:
@@ -1290,6 +1837,7 @@ MAX_SLOT_DAYS = 62
 MAX_AGENDA_DAYS = 31
 MAX_SCHEDULE_TYPES = 200
 MAX_AVAILABILITIES = 200
+MAX_ROWS = 200  # The rows of one list of the desk (#462).
 MAX_APPOINTMENTS_BY_ID = 50
 
 
@@ -2928,6 +3476,7 @@ def _notice(row: Appointment) -> AppointmentNotice:
         row.billing_code,
         row.professional_id,
         row.coverage_id,
+        row.arrival_number,
     )
 
 
@@ -2963,6 +3512,37 @@ def _fits_period(period: str, starts_at: datetime, timezone: str) -> bool:
     minute = local.hour * 60 + local.minute
     start, end = PERIODS.get(period, PERIODS["any"])
     return start <= minute < end
+
+
+DETAIL_MEMO = "med_scheduling.appointment"
+
+
+def _details(actor: Any, rows: list[Appointment]) -> dict[UUID, AppointmentDetail]:
+    """The detail of each appointment, read by the actor already: two queries, whatever their number."""
+    from skeleton.access.policies import authorized_queryset
+
+    ids = [row.pk for row in rows]
+    moves: dict[UUID, list[MoveInfo]] = {}
+    found = authorized_queryset(AppointmentMove, user=actor, action="read").filter(appointment_id__in=ids)
+    for move in found.order_by("moved_at", "sysid"):
+        moves.setdefault(move.appointment_id, []).append(move_info(move))
+    # Booked from a return request (#203): the request, of the same schedule, names the origin.
+    origins = {
+        request.booked_appointment_id: request.origin
+        for request in authorized_queryset(ReturnRequest, user=actor, action="read")
+        .filter(booked_appointment_id__in=ids)
+        .select_related("origin")
+    }
+    writable = _writable_schedule_ids(actor)
+    return {
+        row.pk: appointment_detail(
+            row,
+            writable=row.schedule_id in writable,
+            moves=tuple(moves.get(row.pk, ())[:50]),
+            return_of=origins.get(row.pk),
+        )
+        for row in rows
+    }
 
 
 # ------------------------------------------------------------------------------------ service
@@ -3052,6 +3632,54 @@ class SchedulingService(ServiceAPI):
             return practice_info(practice, writable=_practice_writable(actor, practice))
 
         return request_memo("med_scheduling.practice", actor.pk, load)
+
+    @service_method(read_only=True, since="0.32.0", allow_external=True, allow_system=True)
+    def clinic_contacts(self, *, actor: Any, practice_id: UUID | None = None) -> tuple[ClinicContact, ...]:
+        """How the patient reaches the clinic (#462), for the foot of the pages a patient opens.
+
+        With ``practice_id``, that practice; without it, every practice of the organization (at most
+        20), the default one first: one item in the usual clinic, and the page lists them when there
+        are more. The include ``med_scheduling/_clinic_contact.html`` draws the result.
+        Autorização: leitura do consultório; no portal, o acesso externo ativo da pessoa; ou em
+        ``system_context`` (``actor=None``), o de um link público já conferido.
+        Erros: InvalidInput para um ``practice_id`` que não é identificador; NotFound para o inexistente, de
+        outra organização ou ilegível, e no portal sem acesso externo ativo.
+        Efeitos: nenhum.
+        """
+        wanted = as_uuid(practice_id, field="practice_id") if practice_id is not None else None
+
+        def load() -> tuple[ClinicContact, ...]:
+            from skeleton.access.policies import authorized_queryset
+
+            if actor is None:
+                rows = Practice.objects.all()
+            elif current_context().external:
+                from skeleton.service_api.external import ExternalAccessService
+
+                ExternalAccessService().me(actor=actor)
+                rows = Practice.objects.all()  # The portal reads no member record by access.
+            else:
+                rows = authorized_queryset(Practice, user=actor, action="read")
+            if wanted is not None:
+                rows = rows.filter(pk=wanted)
+            found = rows.order_by("-is_default", "name", "sysid")[:CLINIC_CONTACTS]
+            return tuple(_clinic_contact(practice) for practice in found)
+
+        found = request_memo("med_scheduling.clinic_contacts", (getattr(actor, "pk", None), wanted), load)
+        if wanted is not None and not found:
+            raise NotFound()
+        return found
+
+    @service_method(read_only=True, since="0.32.0")
+    def agenda_use(self, *, actor: Any) -> AgendaUse:
+        """What the agenda is to the actor (#460): whether it attends, books at the desk or manages.
+
+        Only presentation: the menu and the home show each person what it uses.
+        Autorização: vínculo ativo do ator; só as agendas que ele lê.
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return request_memo("med_scheduling.agenda_use", actor.pk, lambda: _agenda_use(actor))
 
     @service_method(read_only=False, since="0.1.0")
     def update_practice(
@@ -3243,6 +3871,42 @@ class SchedulingService(ServiceAPI):
         common.apply_changes(row, {"is_active": bool(active)})
         return professional_info(row)
 
+    @service_method(read_only=True, since="0.32.0")
+    def professional_pending(self, *, actor: Any, professional_id: UUID) -> ProfessionalPending:
+        """What a professional still has ahead, to be read before deactivating one (#463).
+
+        Deactivating changes neither the appointments nor the schedules: this says how many
+        appointments are still open from now on and in which schedules patients still book online.
+        Autorização: leitura do profissional e de cada agenda; o que o ator não lê não é contado.
+        Erros: NotFound para profissional inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from django.utils import timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        row = common.row(actor, Professional, professional_id, field="professional_id", write=False)
+        schedules = tuple(
+            authorized_queryset(Schedule, user=actor, action="read").filter(professional=row).order_by("name", "sysid")
+        )
+        ahead = authorized_queryset(Appointment, user=actor, action="read").filter(
+            schedule__in=[item.pk for item in schedules],
+            starts_at__gte=timezone.now(),
+            status__in=("scheduled", "confirmed"),
+        )
+        first = ahead.order_by("starts_at", "sysid").first()
+        writable = _writable_schedule_ids(actor)
+        return ProfessionalPending(
+            appointments=ahead.count() if first is not None else 0,
+            first_at=first.starts_at if first is not None else None,
+            first_schedule_id=first.schedule_id if first is not None else None,
+            published=tuple(
+                schedule_info(item, writable=item.pk in writable)
+                for item in schedules
+                if item.online_booking and item.is_active
+            ),
+        )
+
     # ------------------------------------------------------------------ rooms and appointment types
 
     @service_method(read_only=True, since="0.1.0")
@@ -3335,7 +3999,7 @@ class SchedulingService(ServiceAPI):
         self,
         *,
         actor: Any,
-        code: str,
+        code: str = "",
         name: str,
         duration_minutes: int = 30,
         color: str = "blue",
@@ -3349,6 +4013,9 @@ class SchedulingService(ServiceAPI):
     ) -> AppointmentTypeInfo:
         """Add a kind of appointment; the code is unique in the practice.
 
+        Without a ``code`` (#463) the kind takes one made from its name, free in the practice, and
+        a private one takes the same as its billing code when none came: nobody types a code twice.
+
         ``discreet`` (since 0.10.0, #295) marks a kind whose name says something of the patient's
         health: a notice to the patient leaves the name out (``appointment_notice``).
 
@@ -3361,9 +4028,10 @@ class SchedulingService(ServiceAPI):
         """
         from .services import clean_type
 
+        named = code == ""
         values = clean_type(
             {
-                "code": code,
+                "code": "tipo" if named else code,
                 "name": name,
                 "duration_minutes": duration_minutes,
                 "payment_kind": payment_kind,
@@ -3381,6 +4049,10 @@ class SchedulingService(ServiceAPI):
         existing = AppointmentType.objects.filter(pk=row.sysid).first() if idempotency_key is not None else None
         if existing is not None:
             return type_info(existing)
+        if named:
+            values["code"] = _free_code(actor, practice, values["name"])
+            if values["payment_kind"] == "private":
+                values["billing_code"] = values["billing_code"] or values["code"]
         for field, value in values.items():
             setattr(row, field, value)
         row.save()
@@ -3405,6 +4077,65 @@ class SchedulingService(ServiceAPI):
         row = common.row(actor, AppointmentType, type_id, field="type_id", write=True, lock=True)
         common.check_revision(row, expected_revision)
         common.apply_changes(row, clean)
+        return type_info(row)
+
+    @service_method(read_only=True, since="0.32.0")
+    def type_prices(self, *, actor: Any) -> TypePrices | None:
+        """The prices the kinds of appointment charge, by billing code, as the app of the price list tells (#463).
+
+        ``None`` when no app of prices is active or the actor reads no price list: the pages then say
+        nothing about prices. ``writable`` says whether the actor changes them here.
+        Autorização: leitura do consultório; os preços pela app que os guarda (``register_type_pricing``).
+        Erros: NotFound sem consultório legível.
+        Efeitos: nenhum.
+        """
+        _practice(actor)
+        return _type_prices(actor)
+
+    @service_method(read_only=False, since="0.32.0")
+    def set_type_price(
+        self, *, actor: Any, type_id: UUID, amount: int, expected_revision: int | None, idempotency_key: str
+    ) -> AppointmentTypeInfo:
+        """Give a kind of appointment its price from today, in integer cents, in the price list (#463).
+
+        ``expected_revision`` is the revision of the price item the page showed (``TypePrice.revision``),
+        or ``None`` for a kind still without a price: the item is then created with the name of the
+        kind, under its billing code, or under a new one made from its name when that is not free.
+        The price holds for the next charges; every kind with the same billing code changes with it.
+        Autorização: alteração no consultório; a da tabela de preços, pela app que a guarda.
+        Erros: NotFound; Forbidden para quem só lê os preços; InvalidInput para valor inválido;
+        Unavailable sem app de preços ou sem tabela legível; Conflict("stale_revision") quando o preço
+        mudou desde a leitura.
+        Efeitos: grava o preço na tabela de preços e, se preciso, o código de cobrança do tipo. O mesmo
+        valor não grava nada; a mesma chave não grava duas vezes.
+        """
+        from .extension import TYPE_PRICING, active_provider
+
+        key = common.key(idempotency_key)
+        if type(amount) is not int or amount < 0:
+            raise InvalidInput({"amount": [gettext("Informe o preço em centavos inteiros, a partir de zero.")]})
+        row = common.row(actor, AppointmentType, type_id, field="type_id", write=True, lock=True)
+        pricing, prices = active_provider(TYPE_PRICING, actor), _type_prices(actor)
+        if pricing is None or prices is None:
+            raise Unavailable(gettext("Esta organização ainda não tem uma tabela de preços."))
+        if not prices.writable:
+            raise Forbidden()
+        item = next((item for item in prices.items if item.code == row.billing_code), None)
+        if item is not None and item.amount == amount:
+            return type_info(row)
+        if (item is None) != (expected_revision is None):
+            raise Conflict("stale_revision")
+        if item is None and (not row.billing_code or row.billing_code in prices.taken):
+            code = _free_code(actor, row.practice, row.name, taken=prices.taken, but=row)
+            common.apply_changes(row, {"billing_code": code})
+        pricing.save(
+            actor=actor,
+            code=row.billing_code,
+            label=item.label if item is not None else row.name,
+            amount=amount,
+            expected_revision=expected_revision,
+            idempotency_key=f"med_scheduling:type-price:{key}"[:200],
+        )
         return type_info(row)
 
     # ------------------------------------------------------------------ schedules
@@ -3751,6 +4482,41 @@ class SchedulingService(ServiceAPI):
             values["offer_waitlist"] = offer_waitlist
         common.apply_changes(schedule, values)
         return schedule_info(schedule, writable=True)
+
+    @service_method(read_only=True, since="0.32.0")
+    def online_readiness(self, *, actor: Any, schedule_id: UUID) -> OnlineReadiness:
+        """What a patient needs to book in a schedule on the portal, and what is still missing (#463).
+
+        Autorização: leitura da agenda; a situação do portal pela app dele (``register_booking_portal``).
+        Erros: NotFound para agenda inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .extension import BOOKING_PORTALS, active_provider
+
+        schedule = _schedule(actor, schedule_id)
+        kinds = authorized_queryset(AppointmentType, user=actor, action="read").filter(
+            practice_id=schedule.practice_id, is_active=True
+        )
+        chosen = _schedule_type_rows(actor, schedule)
+        taken = []
+        for kind in kinds.order_by("name", "sysid")[:200]:
+            row = chosen.get(kind.pk)
+            if chosen and (row is None or not row.allow_booked):
+                continue
+            minutes = (row.duration_minutes if row is not None else None) or kind.duration_minutes
+            taken.append(
+                OnlineKind(kind.pk, kind.name, minutes, kind.online_booking, kind.requires_room, kind.revision)
+            )
+        portal = active_provider(BOOKING_PORTALS, actor)
+        status = _ask("booking_portal", portal.status, actor) if portal is not None else None
+        return OnlineReadiness(
+            published=schedule.online_booking and schedule.is_active,
+            kinds=tuple(taken),
+            kinds_writable=_practice_writable(actor, schedule.practice),
+            portal=status if isinstance(status, BookingPortalStatus) else None,
+        )
 
     @service_method(read_only=True, since="0.5.0")
     def schedule_access(self, *, actor: Any, schedule_id: UUID) -> ScheduleAccess:
@@ -4143,6 +4909,9 @@ class SchedulingService(ServiceAPI):
     ) -> BlockInfo:
         """Block a period of a schedule; it shows as busy in the schedule's calendar too.
 
+        The appointments already booked in the period stay, and go to the list ``rescheduling``; nobody is
+        asked here. A page uses ``block_schedules``, which refuses to block over patients nobody was shown.
+
         Autorização: alteração na agenda.
         Erros: NotFound; Forbidden; InvalidInput para período sem fuso ou invertido, motivo desconhecido
         ou observação acima de 200 caracteres.
@@ -4150,15 +4919,7 @@ class SchedulingService(ServiceAPI):
         """
         from skeleton.access.policies import require_parent_action
 
-        from . import calendar_bridge
-
-        starts_at, ends_at = _aware(starts_at, "starts_at"), _aware(ends_at, "ends_at")
-        if ends_at <= starts_at:
-            raise InvalidInput({"ends_at": [gettext("O fim precisa ser depois do início.")]})
-        if reason not in ScheduleBlock.Reason.values:
-            raise InvalidInput({"reason": [gettext("Motivo desconhecido.")]})
-        if len(str(note)) > 200:
-            raise InvalidInput({"note": [gettext("Texto longo demais.")]})
+        starts_at, ends_at = _check_block(starts_at, ends_at, reason, note)
         schedule = _schedule(actor, schedule_id, write=True)
         require_parent_action(ScheduleBlock, schedule, user=actor, action="create")
         row = ScheduleBlock(
@@ -4174,19 +4935,95 @@ class SchedulingService(ServiceAPI):
             existing = ScheduleBlock.objects.filter(pk=row.sysid).first()
             if existing is not None:
                 return block_info(existing)
-        row.save()
-        calendar_bridge.put_event(
-            actor,
-            source_key=f"block:{row.pk}",
-            calendar_id=schedule.calendar_id,
-            title=gettext("Bloqueio"),
-            starts_at=starts_at,
-            ends_at=ends_at,
-            tzid=schedule.practice.timezone,
-            attendee_user_ids=(),
-            path=calendar_bridge.source_path(schedule.pk),
-        )
+        _put_block(actor, schedule, row)
         return block_info(row)
+
+    @service_method(read_only=True, since="0.32.0")
+    def period_bookings(
+        self, *, actor: Any, schedule_ids: tuple[UUID, ...], starts_at: datetime, ends_at: datetime
+    ) -> PeriodBookings:
+        """Who is booked in a period of up to 20 schedules (#462): what a block of it would leave to reschedule.
+
+        The appointments still to happen, booked or confirmed; one of a walk-in session counts when the
+        period touches the session.
+        Autorização: alteração em cada agenda.
+        Erros: NotFound; Forbidden; InvalidInput para período sem fuso, invertido ou acima de 400 dias, ou
+        nenhuma ou mais de 20 agendas.
+        Efeitos: nenhum.
+        """
+        begin, finish = _block_window(starts_at, ends_at)
+        rows = _bookings_in(actor, _block_targets(actor, schedule_ids), begin, finish).order_by("starts_at", "sysid")
+        ids = list(rows.values_list("pk", flat=True))
+        shown = tuple(appointment_info(row) for row in rows[:MAX_BOOKINGS_SHOWN]) if ids else ()
+        return PeriodBookings(shown, len(ids), _bookings_token(ids))
+
+    @service_method(read_only=False, since="0.32.0")
+    def block_schedules(
+        self,
+        *,
+        actor: Any,
+        schedule_ids: tuple[UUID, ...],
+        starts_at: datetime,
+        ends_at: datetime,
+        reason: str,
+        idempotency_key: str,
+        seen_token: str,
+        note: str = "",
+        ask_to_reschedule: bool = False,
+    ) -> BlockedPeriod:
+        """Block one period of up to 20 schedules at once, knowing who is booked in it (#462).
+
+        ``seen_token`` is the one of ``period_bookings`` for the same schedules and period: with the
+        schedules locked, a different set of appointments refuses the block, so nobody is left inside
+        it without who blocks having seen. The appointments stay booked and go to ``rescheduling``.
+        ``ask_to_reschedule`` tells who books in each schedule with patients in the period.
+        Autorização: alteração em cada agenda; uma recusada não bloqueia nenhuma.
+        Erros: NotFound; Forbidden; InvalidInput; Conflict("bookings_changed") quando alguém marcou,
+        remarcou ou cancelou no período depois de a pessoa ver a lista.
+        Efeitos: grava um bloqueio por agenda, projeta cada um no calendário e, se pedido, notifica com a
+        agenda, o período e a contagem, nunca o paciente. A mesma chave devolve os bloqueios já feitos.
+        """
+        from skeleton.access.policies import require_parent_action
+
+        begin, finish = _check_block(starts_at, ends_at, reason, note)
+        _block_window(begin, finish)
+        _check_flag(ask_to_reschedule, "ask_to_reschedule")
+        key = common.key(idempotency_key)
+        # Locked in the order of the ids, as ``reschedule`` does: no booking enters while this looks.
+        schedules = [_schedule(actor, pk, write=True, lock=True) for pk in sorted(_block_targets(actor, schedule_ids))]
+        ids = {schedule.pk: common.deterministic_id("block", actor, f"{key}:{schedule.pk}") for schedule in schedules}
+        done = {row.schedule_id: row for row in ScheduleBlock.objects.filter(pk__in=ids.values())}
+        booked = list(
+            _bookings_in(actor, [schedule.pk for schedule in schedules], begin, finish).values_list("pk", "schedule_id")
+        )
+        if len(done) == len(schedules):
+            return BlockedPeriod(tuple(block_info(done[item.pk]) for item in schedules), len(booked), ask_to_reschedule)
+        if seen_token != _bookings_token(pk for pk, _schedule_id in booked):
+            raise Conflict(
+                "bookings_changed",
+                gettext("Os pacientes marcados neste período mudaram. Confira a lista de novo antes de bloquear."),
+            )
+        counts: dict[UUID, int] = {}
+        for _pk, schedule_id in booked:
+            counts[schedule_id] = counts.get(schedule_id, 0) + 1
+        asked = False
+        rows = []
+        for schedule in schedules:
+            require_parent_action(ScheduleBlock, schedule, user=actor, action="create")
+            row = ScheduleBlock(
+                sysid=ids[schedule.pk],
+                organization_id=schedule.organization_id,
+                schedule=schedule,
+                starts_at=begin,
+                ends_at=finish,
+                reason=reason,
+                note=str(note).strip(),
+            )
+            _put_block(actor, schedule, row)
+            rows.append(row)
+            if ask_to_reschedule and counts.get(schedule.pk):
+                asked = _ask_to_reschedule(actor, schedule, row, counts[schedule.pk]) or asked
+        return BlockedPeriod(tuple(block_info(row) for row in rows), len(booked), asked)
 
     @service_method(read_only=False, since="0.1.0")
     def remove_block(self, *, actor: Any, block_id: UUID, expected_revision: int) -> None:
@@ -4786,6 +5623,7 @@ class SchedulingService(ServiceAPI):
         idempotency_key: str | None = None,
         fit_in: bool | None = None,
         mode: str | None = None,
+        notify_patient: bool = False,
     ) -> AppointmentInfo:
         """Move an appointment to another time (same duration), with CAS; to another schedule, a new one.
 
@@ -4799,13 +5637,16 @@ class SchedulingService(ServiceAPI):
         of the walk-in period it goes to, as in ``book``. A walk-in appointment whose patient already
         arrived is not moved, nor is an arrived one moved into a session: the queue keeps its numbers.
         The schedules are locked before the appointment, in the order of their ids.
+        ``notify_patient`` (#462) queues a notice of the new time: a job asks the patients app to send it,
+        which checks consent and channel then; nothing goes while the caller waits.
         Autorização: alteração na agenda atual (e na nova, quando outra).
         Erros: NotFound; Forbidden; InvalidInput; Conflict("stale_revision", "invalid_transition",
         "slot_unavailable", "mode_mismatch", "session_full", "room_unavailable"; "type_not_allowed"
         quando a agenda de destino não atende o tipo, ou não naquele modo ou período).
         Efeitos: atualiza (ou cancela e cria) a consulta e os eventos do calendário (o da consulta
         ou o da sessão de onde sai e o da sessão aonde chega) e publica ``appointment_rescheduled``
-        (ou ``appointment_cancelled`` e ``appointment_booked``).
+        (ou ``appointment_cancelled`` e ``appointment_booked``). Apaga a marca de ``mark_contact`` e, com
+        ``notify_patient``, enfileira o aviso na mesma transação.
         """
         from datetime import timedelta
 
@@ -4817,6 +5658,7 @@ class SchedulingService(ServiceAPI):
             raise InvalidInput({"fit_in": [gettext("Informe se é encaixe com verdadeiro ou falso.")]})
         if mode is not None:
             _check_mode(mode)
+        _check_flag(notify_patient, "notify_patient")
         # Read without a lock only to learn the schedule (it never changes), so that every operation
         # locks in the same order: the schedules by id, then the appointment.
         seen = _appointment(actor, appointment_id, write=True)
@@ -4884,6 +5726,8 @@ class SchedulingService(ServiceAPI):
                         earlier.moved_at,
                     )
                 _record_move(moved, *before, dj_timezone.now())
+            if notify_patient:
+                _tell_new_time(actor, appointment_info(moved))
             return appointment_info(moved)
         schedule = locked[row.schedule_id]
         kind = row.appointment_type
@@ -4904,6 +5748,9 @@ class SchedulingService(ServiceAPI):
             "duration_minutes": minutes,
             # The number belongs to the session the appointment leaves.
             "arrival_number": None,
+            # Told of the change (#462): settled by the new time.
+            "contact_outcome": "",
+            "contacted_at": None,
         }
         if row.status == CONFIRMED:
             values["status"] = SCHEDULED
@@ -4919,6 +5766,8 @@ class SchedulingService(ServiceAPI):
             calendar_bridge.remove_event(actor, source_key=str(row.pk))
         _project(actor, row, schedule)
         _publish(actor, "rescheduled", row)
+        if notify_patient:
+            _tell_new_time(actor, appointment_info(row))
         return appointment_info(row)
 
     @service_method(read_only=False, since="0.1.0")
@@ -4972,22 +5821,46 @@ class SchedulingService(ServiceAPI):
         Erros: NotFound para consulta inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
+        pk = as_uuid(appointment_id, field="appointment_id")
+        return request_memo(DETAIL_MEMO, pk, lambda: _details(actor, [_appointment(actor, pk)])[pk])
+
+    @service_method(read_only=True, since="0.32.0")
+    def patient_appointments_summary(self, *, actor: Any, patient_id: UUID) -> PatientAppointmentsInfo:
+        """What the patient's summary says of the agenda, on the schedules the actor reads (#461).
+
+        ``upcoming`` is the first appointment booked or confirmed that is not over; ``upcoming_writable``
+        whether the actor may reschedule or cancel it. ``recent`` are the last three that already began,
+        or whose patient already arrived, newest first, without the cancelled ones; ``no_shows`` how many
+        times the patient missed an appointment in the last 365 days. Never the notes nor the priority mark.
+        Autorização: leitura do paciente e de cada agenda.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+        from django.utils import timezone as dj_timezone
+
+        from applications.med_patients.service_api import PatientService
         from skeleton.access.policies import authorized_queryset
 
-        row = _appointment(actor, appointment_id)
-        moves = authorized_queryset(AppointmentMove, user=actor, action="read").filter(appointment=row)
-        # Booked from a return request (#203): the request, of the same schedule, names the origin.
-        origin = (
-            authorized_queryset(ReturnRequest, user=actor, action="read")
-            .filter(booked_appointment=row)
-            .select_related("origin")
+        patient = PatientService().summary(actor=actor, patient_id=as_uuid(patient_id, field="patient_id"))
+        now = dj_timezone.now()
+        status = Appointment.Status
+        rows = authorized_queryset(Appointment, user=actor, action="read").filter(patient_id=patient.sysid)
+        upcoming = (
+            rows.filter(status__in=(status.SCHEDULED, status.CONFIRMED), ends_at__gt=now)
+            .order_by("starts_at", "sysid")
             .first()
         )
-        return appointment_detail(
-            row,
-            writable=row.schedule_id in _writable_schedule_ids(actor),
-            moves=tuple(move_info(move) for move in moves.order_by("moved_at", "sysid")[:50]),
-            return_of=origin.origin if origin is not None else None,
+        recent = rows.exclude(status=status.CANCELLED).filter(
+            Q(starts_at__lte=now) | Q(status__in=(status.ARRIVED, status.IN_PROGRESS))
+        )
+        if upcoming is not None:
+            recent = recent.exclude(pk=upcoming.pk)
+        return PatientAppointmentsInfo(
+            upcoming=appointment_info(upcoming) if upcoming is not None else None,
+            upcoming_writable=upcoming is not None and upcoming.schedule_id in _writable_schedule_ids(actor),
+            recent=tuple(appointment_info(row) for row in recent.order_by("-starts_at", "-sysid")[:3]),
+            no_shows=rows.filter(status=status.NO_SHOW, starts_at__gte=now - timedelta(days=365)).count(),
         )
 
     @service_method(read_only=True, since="0.12.0")
@@ -5285,6 +6158,192 @@ class SchedulingService(ServiceAPI):
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 31 dias por vez.")]})
         return _agenda_days(actor, start_date, end_date, schedule_ids)
 
+    @service_method(read_only=True, since="0.32.0")
+    def to_reschedule(self, *, actor: Any, limit: int = 200) -> tuple[BlockedAppointment, ...]:
+        """The appointments still to happen that a block of their schedule covers, the nearest first (#460).
+
+        Only of the schedules the actor books in: who only reads one does not resolve it. An
+        appointment leaves the list when it is moved or cancelled, or when the block is removed.
+        Autorização: alteração em cada agenda.
+        Erros: InvalidInput para ``limit`` fora de 1 a 200.
+        Efeitos: nenhum.
+        """
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 200.")]})
+        writable = _writable_schedule_ids(actor)
+        if not writable:
+            return ()
+        found = _with_block(actor, _upcoming_in(actor, writable)).filter(block_id__isnull=False)
+        rows = list(found.order_by("starts_at", "sysid")[:limit])
+        blocks = _blocks_by_id(actor, [row.block_id for row in rows])
+        return tuple(
+            BlockedAppointment(appointment_info(row), block.pk, as_utc(block.starts_at), as_utc(block.ends_at))
+            for row in rows
+            if (block := blocks.get(row.block_id)) is not None
+        )
+
+    @service_method(read_only=True, since="0.32.0")
+    def rescheduling(
+        self, *, actor: Any, schedule_id: UUID | None = None, limit: int = 200
+    ) -> tuple[RescheduleEntry, ...]:
+        """Everybody who needs another time, the nearest first (#462): the list "A remarcar".
+
+        The appointments still to happen that a block covers, as ``to_reschedule``, and those in the
+        schedule of a professional who was deactivated, with the mark of who was already told
+        (``mark_contact``). Only of the schedules the actor books in; ``schedule_id`` keeps one. A row
+        leaves the list when the appointment is moved out, cancelled or over, when the block is removed or
+        when the professional comes back.
+        Autorização: alteração em cada agenda.
+        Erros: InvalidInput para ``limit`` fora de 1 a 200 ou agenda inválida.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 200.")]})
+        writable = _writable_schedule_ids(actor)
+        if schedule_id is not None:
+            writable &= {as_uuid(schedule_id, field="schedule_id")}
+        if not writable:
+            return ()
+        rows = list(
+            _with_block(actor, _upcoming_in(actor, writable))
+            .filter(Q(block_id__isnull=False) | Q(schedule__professional__is_active=False))
+            .select_related("schedule__professional")
+            .order_by("starts_at", "sysid")[:limit]
+        )
+        blocks = _blocks_by_id(actor, [row.block_id for row in rows])
+        entries = []
+        for row in rows:
+            professional = row.schedule.professional
+            gone = professional is not None and not professional.is_active
+            block = None if gone else blocks.get(row.block_id)
+            if not gone and block is None:
+                continue
+            # A mark from before the block was of another change: this one is still to be told.
+            counts = row.contacted_at is not None and (block is None or row.contacted_at >= block.created_at)
+            entries.append(
+                RescheduleEntry(
+                    appointment_info(row),
+                    "professional" if gone else "block",
+                    block_info(block) if block is not None else None,
+                    row.schedule.professional_id,
+                    row.contact_outcome if counts else "",
+                    as_utc(row.contacted_at) if counts else None,
+                )
+            )
+        return tuple(entries)
+
+    @service_method(read_only=False, since="0.32.0")
+    def mark_contact(
+        self, *, actor: Any, appointment_id: UUID, outcome: str, expected_revision: int
+    ) -> AppointmentInfo:
+        """Mark that the patient was told the time has to change, or did not answer (#462), with CAS.
+
+        ``outcome`` is ``"told"``, ``"no_answer"`` or empty, which takes the mark back. It changes nothing
+        of the appointment, sends nothing and goes away when the appointment is rescheduled.
+        Autorização: alteração na agenda.
+        Erros: NotFound; Forbidden; InvalidInput para resultado desconhecido; Conflict("stale_revision";
+        "invalid_transition" para consulta que já chegou, acabou ou foi cancelada).
+        Efeitos: grava o resultado e a hora (auditados pelo núcleo); nenhum evento.
+        """
+        from django.utils import timezone as dj_timezone
+
+        if outcome not in ("", *Appointment.Contact.values):
+            raise InvalidInput({"outcome": [gettext("Resultado do contato desconhecido.")]})
+        row = _appointment(actor, appointment_id, write=True, lock=True)
+        common.check_revision(row, expected_revision)
+        if row.status not in ("scheduled", "confirmed"):
+            raise Conflict("invalid_transition", gettext("Esta consulta não espera mais um novo horário."))
+        common.apply_changes(row, {"contact_outcome": outcome, "contacted_at": dj_timezone.now() if outcome else None})
+        return appointment_info(row)
+
+    @service_method(read_only=True, since="0.32.0")
+    def open_slot(self, *, actor: Any, date: date) -> OpenSlot | None:
+        """The first free time of the day that somebody on the waitlist wants, with how many do (#460).
+
+        In the schedules the actor books in; the entries fit as in ``waitlist_candidates``. Read once
+        for the whole day, whatever the number of free times. ``None`` when nobody waiting fits any.
+        Autorização: alteração em cada agenda e leitura do consultório.
+        Erros: InvalidInput para data inválida.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+        from django.utils import timezone as dj_timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        day = date
+        if not isinstance(day, type(dj_timezone.localdate())):
+            raise InvalidInput({"date": [gettext("Informe uma data.")]})
+        writable = _writable_schedule_ids(actor)
+        waiting = (
+            list(
+                authorized_queryset(WaitlistEntry, user=actor, action="read")
+                .filter(
+                    Q(latest_date__isnull=True) | Q(latest_date__gte=day),
+                    status=WaitlistEntry.Status.WAITING,
+                    earliest_date__lte=day,
+                )
+                .select_related("appointment_type")[:200]
+            )
+            if writable
+            else []
+        )
+        if not waiting:
+            return None
+        chosen = tuple(sorted(writable, key=str)[:20])
+        timezone = self.practice(actor=actor).timezone
+        free = sorted(
+            (slot for agenda in _agenda_days(actor, day, day, chosen) for slot in agenda.free),
+            key=lambda slot: (slot.starts_at, str(slot.schedule_id)),
+        )
+        for slot in free:
+            minutes = int((slot.ends_at - slot.starts_at).total_seconds() // 60)
+            fits = sum(
+                1
+                for row in waiting
+                if row.schedule_id in (None, slot.schedule_id)
+                and _fits_period(row.preferred_period, slot.starts_at, timezone)
+                and (row.appointment_type is None or row.appointment_type.duration_minutes <= minutes)
+            )
+            if fits:
+                return OpenSlot(slot.schedule_id, slot.starts_at, slot.ends_at, fits)
+        return None
+
+    @service_method(read_only=True, since="0.32.0")
+    def period_counts(self, *, actor: Any, start_date: date, end_date: date) -> PeriodCounts:
+        """How many appointments the days between two local dates have, by what became of them (#460).
+
+        Inclusive, at most 366 days, on the schedules the actor reads: one query, whatever the number.
+        Autorização: leitura de cada agenda.
+        Erros: NotFound sem consultório legível; InvalidInput para datas inválidas, intervalo invertido
+        ou acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Q
+        from django.utils import timezone as dj_timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        kind = type(dj_timezone.localdate())
+        if not isinstance(start_date, kind) or not isinstance(end_date, kind) or end_date < start_date:
+            raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
+        if (end_date - start_date).days >= 366:
+            raise InvalidInput({"end_date": [gettext("Consulte no máximo 366 dias por vez.")]})
+        start, end = _day_window(start_date, end_date, self.practice(actor=actor).timezone)
+        found = (
+            authorized_queryset(Appointment, user=actor, action="read")
+            .filter(starts_at__gte=start, starts_at__lt=end)
+            .aggregate(
+                booked=Count("pk", filter=~Q(status="cancelled")),
+                completed=Count("pk", filter=Q(status="completed")),
+                no_show=Count("pk", filter=Q(status="no_show")),
+                cancelled=Count("pk", filter=Q(status="cancelled")),
+            )
+        )
+        return PeriodCounts(found["booked"], found["completed"], found["no_show"], found["cancelled"])
+
     @service_method(read_only=True, since="0.1.0")
     def day_plan(self, *, actor: Any, schedule_id: UUID, start_date: date, end_date: date) -> tuple[PeriodPlan, ...]:
         """The periods a schedule works between two local dates (inclusive, at most 62 days), with what is taken.
@@ -5553,6 +6612,105 @@ class SchedulingService(ServiceAPI):
         ]
         return tuple(sorted(found, key=lambda action: (action.order, action.code)))
 
+    @service_method(read_only=True, since="0.32.0")
+    def actions_by_appointment(
+        self, *, actor: Any, appointment_ids: tuple[UUID, ...]
+    ) -> tuple[AppointmentActions, ...]:
+        """``appointment_actions`` of up to 200 appointments of a list (#462), in the order asked.
+
+        The appointments are read once for all of them, and what the contributions ask of each one through
+        ``appointment`` in the same request is answered from that read. One the actor does not read is left out.
+        Autorização: leitura de cada agenda (cada ação autoriza a própria página).
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        from .interface_slots import icon_of, page_code, visible_actions_of
+
+        if not isinstance(appointment_ids, tuple) or len(appointment_ids) > MAX_ROWS:
+            raise InvalidInput({"appointment_ids": [gettext("Informe até 200 consultas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="appointment_ids") for item in appointment_ids))
+        if not wanted:
+            return ()
+        rows = list(authorized_queryset(Appointment, user=actor, action="read").filter(pk__in=wanted))
+        details = _details(actor, rows)
+        for pk, detail in details.items():
+            request_memo(DETAIL_MEMO, pk, lambda detail=detail: detail)
+        found = visible_actions_of(actor=actor, appointment_ids=tuple(pk for pk in wanted if pk in details))
+        return tuple(
+            AppointmentActions(
+                pk,
+                tuple(
+                    sorted(
+                        (
+                            AppointmentActionInfo(
+                                page_code(item), str(item.label), item.url_name, item.order, icon_of(item), item.method
+                            )
+                            for item in actions
+                        ),
+                        key=lambda action: (action.order, action.code),
+                    )
+                ),
+            )
+            for pk, actions in found.items()
+        )
+
+    @service_method(read_only=True, since="0.32.0")
+    def row_marks(self, *, actor: Any, rows: str, ids: tuple[UUID, ...]) -> tuple[RowMarkInfo, ...]:
+        """What the other apps say of the rows of a list of the desk (#462), by provider code.
+
+        The providers of ``register_row_marks`` for ``rows`` (``"appointment"`` or ``"waitlist"``) of the
+        apps active in the organization, each asked once with the rows the actor reads. One that refuses
+        or fails says nothing, and a failure goes to the log by its code only.
+        Autorização: leitura da agenda ou do consultório (cada provedor autoriza o que diz).
+        Erros: InvalidInput para tipo de linha desconhecido, mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        import logging
+
+        from django.core.exceptions import PermissionDenied
+        from django.db import transaction
+
+        from skeleton.access.policies import authorized_queryset
+        from skeleton.service_api import Unavailable
+        from skeleton.service_api.applications import ApplicationService
+
+        from .extension import MARK_ROWS, ROW_MARKS
+
+        if rows not in MARK_ROWS:
+            raise InvalidInput({"rows": [gettext("Tipo de linha desconhecido.")]})
+        if not isinstance(ids, tuple) or len(ids) > MAX_ROWS:
+            raise InvalidInput({"ids": [gettext("Informe até 200 linhas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="ids") for item in ids))
+        providers = [(code, item) for code, (kind, item) in sorted(ROW_MARKS.items()) if kind == rows]
+        if not wanted or not providers:
+            return ()
+        model = Appointment if rows == "appointment" else WaitlistEntry
+        readable = set(
+            authorized_queryset(model, user=actor, action="read").filter(pk__in=wanted).values_list("pk", flat=True)
+        )
+        asked = tuple(pk for pk in wanted if pk in readable)
+        found = []
+        apps = ApplicationService()
+        for code, provider in providers if asked else ():
+            if not apps.is_enabled(actor=actor, app_id=code.split(".", 1)[0]):
+                continue
+            try:
+                with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+                    marks = provider(actor=actor, ids=asked) or {}
+            except (NotFound, Forbidden, PermissionDenied, Unavailable):
+                continue
+            except Exception:  # noqa: BLE001 - a provider never breaks the list.
+                logging.getLogger(__name__).warning("row_marks.failed", extra={"code": code})
+                continue
+            found += [
+                RowMarkInfo(pk, code, mark.kind, str(mark.text)[:40], mark.tone, str(mark.detail)[:40])
+                for pk in asked
+                if isinstance(mark := marks.get(pk), RowMark)
+            ]
+        return tuple(found)
+
     @service_method(read_only=True, since="0.5.0")
     def completion_warnings(self, *, actor: Any, appointment_id: UUID) -> tuple[CompletionWarningInfo, ...]:
         """What the other apps warn about before the appointment is concluded (#199), by code.
@@ -5569,7 +6727,6 @@ class SchedulingService(ServiceAPI):
 
         from django.core.exceptions import PermissionDenied
 
-        from skeleton.service_api import Unavailable
         from skeleton.service_api.applications import ApplicationService
 
         from .extension import COMPLETION_WARNINGS

@@ -27,11 +27,11 @@ def test_the_tax_id_of_the_practice_says_what_is_wrong():
     assert 'data-mask="tax-id"' in str(PracticeForm()["tax_id"])
 
 
-def test_a_wrong_code_of_a_kind_says_how_to_write_it():
-    form = TypeForm({"code": "Retorno 30", "name": "Retorno", "duration_minutes": 30})
-    assert not form.is_valid()
-    assert form.errors["code"] == ["Use só letras minúsculas, números, hífen (-) ou sublinhado (_), sem espaços."]
-    assert "slug" not in str(form.errors).lower() and 'placeholder="retorno-30"' in str(form["code"])
+def test_a_kind_asks_no_code():
+    """#463: the code comes from the name, and without a price list the form says nothing of prices."""
+    form = TypeForm({"name": "Retorno", "duration_minutes": 30, "payment_kind": "private"})
+    assert form.is_valid() and form.kind_values()["name"] == "Retorno" and form.amount is None
+    assert not {"code", "billing_code", "price", "price_item"} & set(form.fields)
 
 
 def test_the_reschedule_offers_no_past_day():

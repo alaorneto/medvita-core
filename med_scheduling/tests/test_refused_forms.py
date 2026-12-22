@@ -61,5 +61,5 @@ def test_an_arrival_on_another_day_is_told_on_the_day(ready):  # noqa: F811
     assert response.status_code == 400
     html = response.content.decode()
     assert "A chegada só é registrada no dia da consulta." in html
-    assert 'href="#id_day"' in html
+    assert 'href="#id_arrived"' in html
     links_lead_somewhere(html)

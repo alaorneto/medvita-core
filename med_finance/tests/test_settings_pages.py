@@ -55,7 +55,9 @@ def test_every_settings_page_has_the_settings_menu_and_the_tabs(ready):  # noqa:
     for client, address, tab in pages:
         html = assert_safe(client.get(address))
         assert SETTINGS_MENU in html, address
-        assert "Configuração · Financeiro" in html, address
+        # Whoever administers is in the area of the section "Clínica" (#460); the finance configures only its own.
+        place = "Clínica · Financeiro e notas" if client is admin else "Configuração · Financeiro"
+        assert place in html, address
         current = url(ready, f"settings_{tab}")
         assert f'href="{current}" aria-current="page"' in html, address
         # The routine tabs are never drawn on a settings page.
@@ -95,7 +97,7 @@ def test_a_new_item_has_its_own_page(ready):  # noqa: F811
     page = main(assert_safe(finance.get(url(ready, "settings_price_new"))))
     assert (
         page.count('<form method="post"') - page.count('class="palette-form"')
-    ) == 1 and 'placeholder="consulta"' in page
+    ) == 1 and 'placeholder="curativo"' in page
     assert f'href="{url(ready, "settings_prices")}"' in page  # "Cancelar"
     saved = finance.post(
         url(ready, "settings_price_new"),

@@ -54,35 +54,66 @@
 :is(.session-card, .day-columns, .week-grid) .empty-state { padding: 0.75rem 0.5rem; }
 :is(.session-card, .day-columns, .week-grid) .empty-state svg { display: none; }
 
-/* Reception (Core 01 of design/, #319): the live status at the end of the tabs, four counts in a row, the
-   board's heading with its filter and count, the agenda chips and the sort on one line, the wait of a patient. */
+/* Reception (#319, #462): the live status at the end of the tabs, the search with the schedule and the order on
+   one line, the heading of the list with its chips, the wait of a patient. */
 .reception-tabs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; }
 .reception-live { margin-left: auto; padding-bottom: 0.5rem; }
 .reception-live .live-status, .reception-live .helptext { margin: 0; }
-.reception-counts { margin-bottom: 1.5rem; }
-@media (min-width: 64rem) { .reception-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.reception-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
+.reception-search { display: flex; align-items: center; gap: 0.5rem; flex: 1 1 18rem; max-width: 28rem; }
+.reception-search .field { flex: 1; margin: 0; }
+.reception-order { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; font-size: 0.875rem; }
+.reception-pick { display: inline-flex; align-items: center; gap: 0.5rem; }
+.reception-pick label { margin: 0; color: var(--color-body-subtle); }
+.reception-pick > :is(select, div) { width: 12rem; }
+.reception-notice { margin-bottom: 1rem; }
+.reception-notice p { margin: 0; }
 .reception-board-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 0.75rem; }
 .reception-board-head .section-heading { margin: 0; }
+.reception-board-head .filter-chips { margin: 0 0 0 auto; }
 .reception-board-count { margin: 0 0 0 auto; font-size: 0.875rem; line-height: 1.25rem; color: var(--color-body-subtle); }
-.reception-board-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
-.reception-board-tools .filter-chips { margin-bottom: 0; }
-.reception-order { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; font-size: 0.875rem; }
-.reception-order label { color: var(--color-body-subtle); }
-.reception-order select { width: auto; min-height: 2.5rem; }
 .reception-board-foot { margin-top: 0.75rem; }
 .reception-board { margin-bottom: 2rem; }
+.reception-table td { padding-inline: 0.75rem; }
+.reception-table th { padding-inline: 0.75rem; }
+.reception-table .cell-person-meta { white-space: normal; }
+.queue-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.queue-head .section-heading { margin: 0; }
+.day-steps { display: inline-flex; gap: 0.25rem; }
+.day-steps [aria-current] { border-color: var(--color-brand); color: var(--color-fg-brand); }
+.desk-phone { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.desk-alert { display: flex; align-items: center; gap: 0.25rem; color: var(--color-fg-warning, var(--color-warning)); }
+.desk-alert svg { flex-shrink: 0; }
+/* #462: the patients booked in a period about to be blocked, a line each: when, who and the state. */
+.booked-list { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.booked-list > li { display: flex; align-items: center; gap: 0.75rem; padding: 0.625rem 0; }
+.booked-list > li + li { border-top: 1px solid var(--color-default); }
+.booked-when { flex: 0 0 7rem; font-variant-numeric: tabular-nums; }
+.booked-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.booked-who .cell-secondary { display: block; }
+.appointment-state { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.5rem 0 0; font-size: 0.875rem; }
+.before-rows { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.before-rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding: 0.5rem 0; }
+.before-rows > li + li { border-top: 1px solid var(--color-default); }
+.before-label { flex: 0 0 10rem; color: var(--color-body-subtle); }
+.before-value { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.before-value .cell-secondary { display: block; font-weight: 400; }
+.reschedule-origin { margin: 0 0 0.75rem; }
+@media (max-width: 39.9375rem) { .booked-list > li { flex-wrap: wrap; } .booked-when { flex-basis: 100%; } }
 .desk-wait { display: inline-flex; align-items: flex-start; gap: 0.375rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .desk-wait > svg { margin-top: 0.125rem; flex-shrink: 0; }
 .desk-wait-long { color: var(--color-fg-warning, var(--color-warning)); font-weight: 600; }
-.desk-wait-flag { display: block; font-size: 0.75rem; line-height: 1rem; }
-.desk-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
 .reception-table .col-actions .row-actions { justify-content: flex-end; flex-wrap: nowrap; }
 /* "Mais ações" opens over the rows below: where the table fits the screen it does not clip (scroll only on a phone). */
 @media (min-width: 64rem) { .reception-board .table-scroll { overflow: visible; } }
 /* Whether the arrival reached the professional (#208): the desk knows if someone still has to tell them. */
 .desk-notice { display: block; margin-top: 0.125rem; }
 /* The slot picker (#130): the day before and after; the page of an appointment keeps the changes under "Alterar" (#131). */
-.slot-days { margin: 0 0 0.75rem; }
+/* #462: the next days with something free, two to a line where there is room. */
+.offer-days { display: grid; gap: 1rem; margin-bottom: 1rem; }
+@media (min-width: 40rem) { .offer-days { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.offer-day h3 { margin: 0 0 0.25rem; font-size: 0.875rem; font-weight: 600; }
+.offer-day .cell-secondary { display: block; font-weight: 400; }
 .appointment-change > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
 .appointment-change > summary h2 { display: inline; margin: 0; }
 .appointment-change[open] > summary { margin-bottom: 0.75rem; }
@@ -128,6 +159,14 @@
 .day-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0.25rem 0 0; font-size: 0.875rem; line-height: 1.25rem; color: var(--color-body-subtle); }
 .day-item-covers { margin: 0.25rem 0 0; font-size: 0.8125rem; line-height: 1.25rem; color: var(--color-body-subtle); }
 .day-item-cancelled .day-item-title { text-decoration: line-through; color: var(--color-body-subtle); }
+/* #462: today, who was already seen folds into one line; a free time says who waits for one like it. */
+.day-seen > summary { min-height: 4rem; padding: 0.625rem 0; cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--color-heading); }
+.day-seen > summary .day-item-covers { display: block; margin-left: 0; font-weight: 400; }
+.day-seen-hours { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--color-body); }
+.day-seen-list { list-style: none; margin: 0; padding: 0; }
+.day-seen-list > li { border-top: 1px solid var(--color-default); }
+.day-opening { flex-wrap: wrap; }
+.day-wanted { margin-left: 3.5rem; font-size: 0.8125rem; }
 .day-other { margin-top: 0.875rem; }
 .day-other .session-card { margin: 0; }
 .day-block { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.625rem 0; background: var(--color-neutral-secondary-soft); font-size: 0.875rem; }
@@ -172,17 +211,13 @@
 .confirm-cancel { max-width: 48rem; display: grid; gap: 1.25rem; }
 .confirm-cancel .form-actions { margin-top: 0; }
 
-/* Core 08 (#324): the types of the setup step, a row each that opens the type in Configurações. */
-.setup-type-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-default); border-radius: var(--radius-card); background: var(--color-neutral-primary-soft); }
-.setup-type-list > li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; }
-.setup-type-list > li + li { border-top: 1px solid var(--color-default); }
-.setup-type-list > li:hover { background: var(--color-neutral-secondary-soft); }
-.setup-type-name { display: block; font-weight: 600; color: var(--color-heading); text-decoration: none; }
-.setup-type-name::after { content: ""; position: absolute; inset: 0; }
-.setup-type-name:focus-visible { outline: none; }
-.setup-type-list > li:focus-within { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.setup-type-meta { display: block; font-size: 0.8125rem; color: var(--color-body-subtle); }
-.setup-type-list svg { color: var(--color-body-subtle); }
+/* What is ready and what is missing, a line each with its state and what solves it (#463). */
+.check-list { list-style: none; margin: 0; padding: 0; }
+.card.check-list { padding: 0.25rem 1.25rem; }
+.check-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.75rem 0; }
+.check-list > li + li { border-top: 1px solid var(--color-default); }
+.check-list > li > div { flex: 1 1 16rem; overflow-wrap: anywhere; }
+.check-list strong { display: block; color: var(--color-heading); }
 /* With more than one schedule, the Day starts with a jump to each card (markup only, no script). */
 .board-jump { margin: 0 0 1rem; }
 .board-jump ul { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }

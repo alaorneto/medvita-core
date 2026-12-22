@@ -51,7 +51,7 @@ A matriz "quem lê o quê" do exemplo abaixo é conferida por `tests/test_isolat
 
 ## Perfis da suíte
 
-As apps declaram no manifesto os perfis de acesso da clínica ([perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/access-control.md#perfis-de-acesso-das-apps), #181). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo **geridos** por perfil, com o nome do perfil: o administrador só põe e tira pessoas dos grupos na tela de acesso (`/o/<org>/access/`) e não altera o papel nem as permissões dele. Cada app soma ao perfil as permissões de tabela dos próprios contêineres (`runtime.access_profile_contributions`), e a reconciliação acompanha a ativação: desativar o prontuário retira dos perfis a permissão do `Archive` na mesma transação, e o grupo e as pessoas ficam para a reativação.
+As apps declaram no manifesto os perfis de acesso da clínica ([perfis de acesso das apps do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/access-control.md#perfis-de-acesso-das-apps), #181). Ativadas as apps, o núcleo mantém em cada organização um papel e um grupo **geridos** por perfil, com o nome do perfil: o administrador só põe e tira pessoas dos grupos na tela de acesso (`/o/<org>/access/`) e não altera o papel nem as permissões dele. Cada app soma ao perfil as permissões de tabela dos próprios contêineres (`runtime.access_profile_contributions`), e a reconciliação acompanha a ativação: desativar o prontuário retira dos perfis a permissão do `Archive` na mesma transação, e o grupo e as pessoas ficam para a reativação.
 
 | Perfil (`id`) | Grupo | Oferecido por | `PatientRegistry` | `Practice` | `Schedule` | `Archive` | `CashDesk` | `PriceList` | `PayableWallet` |
 |---|---|---|---|---|---|---|---|---|---|
@@ -73,6 +73,16 @@ Esconder é só apresentação: cada página e cada método continuam autorizand
 | Item | Quem vê | Quem é recusado pelo serviço |
 |---|---|---|
 | "Prontuário" no menu e no bloco de aplicativos do início (`register_navigation_visibility` do núcleo, 0.16.0) | quem lê um arquivo clínico, quem está nos grupos Profissional de saúde ou Médico ou é profissional do consultório, e quem tem `access.manage` | — (a página de entrada responde a todos, com a mensagem de cada um) |
+| Agenda no menu | quem é profissional do consultório, quem altera alguma agenda e quem tem `access.manage` | — (quem só lê as agendas, como o Financeiro, abre o endereço direto) |
+| Pacientes no menu | quem altera um cadastro ou tem `access.manage` (em Atendimento); quem só consulta (em Gestão) | — |
+| Financeiro no menu | quem recebe no caixa e não lê a carteira (em Balcão); os demais que leem um caixa ou a carteira, e quem tem `access.manage` (em Financeiro) | — |
+| Início: paciente da vez, Meu dia, Amanhã (#460) | o profissional ligado à pessoa, pelas agendas dele | — (o quadro lê só as agendas do ator) |
+| Início: sala de espera, confirmar, remarcar, vaga, primeiro horário livre (#460) | quem altera agendas de outros e não é profissional nem administrador, ou está no grupo do perfil Recepção | quem não altera a agenda |
+| Início: contas a pagar da semana, contas a receber vencidas, diferença no caixa (#460) | quem altera a carteira e não administra, ou está no grupo do perfil Financeiro | quem não lê a carteira ou o caixa |
+| Início: No caixa (#460) | quem recebe num caixa, não lê a carteira e não administra | quem não lê o caixa |
+| Início: configuração, Hoje na clínica, Mês até hoje (#460) | quem tem `access.manage`; o Financeiro vê só o dinheiro do mês | quem não tem a capacidade |
+| Início: alergias, último atendimento e exames fora da faixa do paciente da vez (#460) | o profissional que lê o arquivo clínico, depois da chegada do paciente; a leitura fica na trilha | quem não lê o arquivo |
+| Exames novos: a tela, a linha no início e "Marcar como visto" (#464) | quem lê um arquivo clínico, só os resultados dos pedidos que a própria pessoa fez | quem não pediu o exame não marca como visto; quem não lê o arquivo recebe 404 |
 | Página de entrada do prontuário sem arquivo legível | profissional: "Peça a quem administra a clínica acesso a um arquivo clínico."; administrador: o prontuário é restrito, e ele decide quem lê; Recepção e Financeiro: "O prontuário é restrito aos profissionais de saúde." | — |
 | "Atender" na consulta | o profissional da agenda da consulta, que escreve num arquivo clínico (consulta de sala sem profissional: quem escreve num arquivo) | quem não escreve no arquivo (`start_encounter`) |
 | "Receber" na consulta | quem altera um caixa (Recepção, Financeiro) | quem não altera o caixa (a conta) |

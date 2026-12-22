@@ -48,7 +48,7 @@ def test_the_chart_tab_has_the_actions_in_the_header_and_no_form(ready, chart):
     header = html.split('<nav class="toolbar" aria-label="Ações">', 1)[1].split("</nav>", 1)[0]
     for name in NEW_PAGES:
         assert f'href="{url(ready, name, chart.sysid)}"' in header, name
-    for label in ("Novo atendimento", "Novo documento", "Pedir exames", "Lançar resultados", "Anexar"):
+    for label in ("Novo atendimento", "Novo documento", "Pedir exames", "Lançar resultados", "Anexar arquivo"):
         assert label in header, label
     assert 'name="idempotency_key"' not in html and 'type="file"' not in html
     labs = doctor.get(url(ready, "patient_labs", chart.patient_id)).content.decode()

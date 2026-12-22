@@ -1,4 +1,5 @@
-"""Contributions of the scheduling app to the patient page (tab, summary panel, timeline, data report, setup step)
+"""Contributions of the scheduling app to the patient page (tab, summary panels, header action, timeline, data report,
+setup step)
 and the zone of the clinic's clock (#217).
 
 Each contribution authorizes with the actor's own access: a schedule the actor does not read adds
@@ -162,56 +163,83 @@ def practice_timezone(*, actor: Any) -> str | None:
 
 
 def reads_a_schedule(*, actor: Any, patient_id: UUID) -> bool:
-    """The summary panel shows only to who reads some schedule (finance reads none)."""
+    """The summary panels show only to who reads some schedule (finance reads none)."""
     from .service_api import SchedulingService
 
     return bool(SchedulingService().schedules(actor=actor))
 
 
-def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
-    """The next appointment still to happen and the last one done, on the schedules the actor reads (#136).
+def books_somewhere(*, actor: Any, patient_id: UUID) -> bool:
+    """``visible`` of "Marcar consulta" (#461): who writes in some active schedule, for a patient the agenda books.
+
+    ``book`` refuses a patient that is not active or whose processing is restricted; so does the button.
+    """
+    from applications.med_patients.service_api import PatientService
+
+    from .service_api import SchedulingService
+
+    if not any(row.writable for row in SchedulingService().schedules(actor=actor)):
+        return False
+    header = PatientService().header(actor=actor, patient_id=patient_id)
+    return header.status == "active" and not header.processing_restricted and not header.anonymized
+
+
+def _agenda(actor: Any, patient_id: UUID) -> dict[str, Any]:
+    """The patient's agenda in short, with the names the panels show and the zone of the clinic's clock.
 
     Read by ``SchedulingService`` with the actor's access: ``AppointmentInfo`` never carries the
-    notes nor the priority mark. Times are shown on the clinic's clock (the practice's zone, #217).
+    notes nor the priority mark. The panels load in a request of their own (#311): the patient is read
+    first, so one the actor does not read answers NotFound, as one that does not exist.
     """
-    from django.utils import timezone
-
     from applications.med_patients.service_api import PatientService, clinic_timezone
 
     from .service_api import SchedulingService
 
-    # The panel loads in a request of its own (#311): the patient is read first, so one the actor does
-    # not read answers NotFound, as one that does not exist (the core answers 404 for both).
     PatientService().summary(actor=actor, patient_id=patient_id)
     service = SchedulingService()
-    now = timezone.now()
-    schedules = {row.sysid: row for row in service.schedules(actor=actor, active_only=False)}
-    upcoming = service.appointments(actor=actor, patient_id=patient_id, start=now, page_size=50).items
-    following = next((row for row in upcoming if row.status in WAITING), None)
-    last, cursor = None, None
-    for _page in range(40):  # Oldest first: the last page holds the most recent one.
-        page = service.appointments(
-            actor=actor, patient_id=patient_id, end=now, status="completed", cursor=cursor, page_size=100
-        )
-        last = page.items[-1] if page.items else last
-        cursor = page.next_cursor
-        if not cursor:
-            break
-    zone = clinic_timezone(actor=actor).name
+    found = service.patient_appointments_summary(actor=actor, patient_id=patient_id)
+    schedules = {row.sysid: row.name for row in service.schedules(actor=actor, active_only=False)}
+    people = {row.sysid: row.display_name for row in service.professionals(actor=actor, active_only=False)}
+    kinds = {row.sysid: row.name for row in service.appointment_types(actor=actor, active_only=False)}
 
-    def schedule_name(row: Any) -> str:
-        schedule = schedules.get(row.schedule_id) if row is not None else None
-        return schedule.name if schedule is not None else ""
+    def line(row: Any) -> dict[str, Any]:
+        return {
+            "row": row,
+            "walk_in": row.mode == "walk_in",
+            # An agenda of a room or equipment has no professional: its own name says with whom.
+            "who": people.get(row.professional_id) or schedules.get(row.schedule_id, ""),
+            "kind": kinds.get(row.appointment_type_id, ""),
+        }
 
+    return {"found": found, "line": line, "zone": clinic_timezone(actor=actor).name, "service": service}
+
+
+def summary_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
+    """The next appointment, with whom, and whether the actor reschedules or cancels it here (#136, #461)."""
+    agenda = _agenda(actor, patient_id)
+    found = agenda["found"]
+    room = ""
+    if found.upcoming is not None and found.upcoming.room_id is not None:
+        rooms = agenda["service"].rooms(actor=actor, active_only=False)
+        room = next((item.name for item in rooms if item.sysid == found.upcoming.room_id), "")
     return {
         "patient_id": patient_id,
-        "next_appointment": following,
-        "next_walk_in": following is not None and following.mode == "walk_in",
-        "next_schedule": schedule_name(following),
-        "last_appointment": last,
-        "last_schedule": schedule_name(last),
-        "can_book": any(row.writable and row.is_active for row in schedules.values()),
-        "zone": zone,
+        "next": agenda["line"](found.upcoming) if found.upcoming is not None else None,
+        "room": room,
+        "can_change": found.upcoming_writable,
+        "zone": agenda["zone"],
+    }
+
+
+def history_context(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
+    """The last appointments, with their situation, and how many the patient missed in a year (#461)."""
+    agenda = _agenda(actor, patient_id)
+    found = agenda["found"]
+    return {
+        "patient_id": patient_id,
+        "recent": [agenda["line"](row) for row in found.recent],
+        "no_shows": found.no_shows,
+        "zone": agenda["zone"],
     }
 
 
@@ -242,13 +270,38 @@ def register() -> None:
             slot="med_patients.summary",
             name="med_scheduling.appointments",
             owner_app="med_scheduling",
-            label=gettext_lazy("Consultas"),
+            label=gettext_lazy("Próxima consulta"),
             order=10,
             visible=reads_a_schedule,
             context=summary_context,
             template="med_scheduling/_summary_panel.html",
             # Drawn after the page, in a request of its own (#311): the patient opens at once.
             deferred=True,
+        )
+    )
+    contribute(
+        SlotContribution(
+            slot="med_patients.summary",
+            name="med_scheduling.history",
+            owner_app="med_scheduling",
+            label=gettext_lazy("Últimas consultas"),
+            order=25,
+            visible=reads_a_schedule,
+            context=history_context,
+            template="med_scheduling/_summary_history.html",
+            deferred=True,
+        )
+    )
+    # The main action of the patient's header (#461): the route takes the patient to the booking page.
+    contribute(
+        SlotContribution(
+            slot="med_patients.actions",
+            name="med_scheduling.book_action",
+            owner_app="med_scheduling",
+            label=gettext_lazy("Marcar consulta"),
+            order=10,
+            visible=books_somewhere,
+            url_name="med_scheduling:patient-book",
         )
     )
     register_timeline_provider("med_scheduling.appointments", timeline_provider)

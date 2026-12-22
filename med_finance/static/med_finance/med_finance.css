@@ -57,34 +57,17 @@
 }
 .desk-close label, .desk-close .form-field-note { overflow-wrap: normal; word-break: normal; hyphens: manual; }
 
-/* Core 06 · Caixa do dia (#323): three counts, then the charges of the day beside the session of the desk. */
+/* Core 26 · Caixa (#465): three counts, then who still pays beside the cash in the drawer. */
 .desk-stats { margin-bottom: 1.5rem; }
 @media (min-width: 64rem) { .stat-grid.desk-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.desk-layout { display: grid; gap: 1.5rem; align-items: start; }
-@media (min-width: 72rem) { .desk-layout { grid-template-columns: minmax(0, 1fr) 22rem; } }
-.desk-code { font-family: var(--font-mono); font-size: 0.8125rem; }
 .desk-session { display: grid; gap: 1rem; }
-.desk-session-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-.desk-session-head h2 { margin: 0; font-size: 1.0625rem; }
-.desk-session-title { margin: 0; font-size: 0.875rem; font-weight: 600; }
 .desk-session-meta { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem 1rem; margin: 0; }
 .desk-session-meta dt { display: flex; align-items: center; gap: 0.5rem; color: var(--color-body-subtle); }
 .desk-session-meta dd { margin: 0; text-align: right; }
-.desk-methods-bar { display: flex; gap: 0.25rem; margin: 0; }
-.desk-method-share { flex: 1; height: 0.5rem; }
-.desk-method-dot { width: 0.625rem; height: 0.625rem; border-radius: 999px; background: var(--mv-identity-mid, var(--color-brand)); }
-.desk-method-2.desk-method-dot { background: var(--color-success); }
-.desk-method-3.desk-method-dot { background: var(--color-warning); }
-.desk-method-4.desk-method-dot { background: var(--color-neutral-tertiary); }
 .desk-session-total { display: flex; justify-content: space-between; margin: 0; padding-top: 0.75rem; border-top: 1px solid var(--color-default); font-size: 1rem; }
-.desk-session-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.desk-session-actions .btn { flex: 1 1 auto; justify-content: center; }
 
-/* Core 06b · Contas a pagar (#323): the lists in a segmented control with the reports beside, the counts, the quick filters and the search. */
-.payables-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1.25rem; }
-.payables-nav .more-menu-panel { right: 0; left: auto; }
-.bills-stats { margin-bottom: 1.25rem; }
-@media (min-width: 64rem) { .stat-grid.bills-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* Contas a pagar (#323, #466): the four counts, the quick filters and the search. */
+@media (min-width: 64rem) { .stat-grid.payables-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .bills-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
 .bills-search { display: flex; gap: 0.5rem; flex: 0 1 22rem; }
 .bills-search input { flex: 1; min-width: 0; }
@@ -92,7 +75,65 @@
 .bills-more-filters > summary { display: inline-flex; align-items: center; gap: 0.375rem; cursor: pointer; color: var(--color-body-subtle); font-size: 0.875rem; }
 .bills-more-filters[open] > summary { margin-bottom: 0.75rem; }
 /* Between the phone (stacked rows) and a wide screen, the category gives way so the payment button fits. */
-@media (min-width: 48rem) and (max-width: 80rem) { .bills-table th:nth-child(3), .bills-table td:nth-child(3) { display: none; } }
+@media (min-width: 48rem) and (max-width: 80rem) { .bills-table .col-category { display: none; } }
 .bills-table .row-actions .btn { white-space: nowrap; }
 /* On a phone an amount needs the whole width: the counts stack. */
-@media (max-width: 40rem) { .stat-grid.desk-stats, .stat-grid.bills-stats { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 40rem) { .stat-grid.desk-stats { grid-template-columns: minmax(0, 1fr); } }
+
+/* #465: the views inside a tab, the cards beside a charge or the desk, and the text a patient receives. */
+.finance-views { margin-bottom: 1.25rem; }
+.day-nav a > svg { display: inline; margin-right: 0.25rem; vertical-align: -0.2em; }
+.bills-search .live-search { flex: 1; min-width: 0; }
+/* Stacked on a phone, the label of an amount lines up with the other labels. */
+.table-stack td.amount::before { text-align: left; }
+/* The core stacks the rows of the body only: the row of the total stacks the same way. */
+@media not all and (min-width: 40rem) {
+  .table-stack tfoot { display: block; }
+  .table-stack tfoot tr { padding: 0.75rem 1rem; border-top: 1px solid var(--color-default); }
+}
+@media (max-width: 40rem) { .bills-search { flex-basis: 100%; } }
+.desk-aside { display: grid; gap: 1rem; }
+.desk-session h2 { margin: 0; font-size: 1.0625rem; }
+.desk-method-meter { grid-column: 1 / -1; }
+.desk-method-meter meter { width: 100%; height: 0.5rem; }
+.desk-session-meta.charge-origin { margin-top: 0.75rem; grid-template-columns: minmax(0, 1fr); gap: 0.125rem; }
+.charge-origin dd { text-align: left; }
+.charge-origin dd + dt { margin-top: 0.75rem; }
+.charge-origin dd { overflow-wrap: anywhere; }
+.payment-change { margin: 0.375rem 0 0; font-weight: 600; color: var(--color-heading); }
+.payment-change:empty { display: none; }
+.notice-preview { padding: 0.75rem 1rem; border-radius: var(--radius-base, 0.5rem); background: var(--color-neutral-secondary-soft); overflow-wrap: anywhere; }
+.notice-preview p + p { margin-top: 0.75rem; }
+.follow-ups { margin: 0.5rem 0 0; padding-left: 1.25rem; list-style: disc; }
+/* Between the phone (stacked rows) and a wide screen, the last notice gives way so the balance and "Cobrar" fit. */
+@media (min-width: 48rem) and (max-width: 79.99rem) {
+  .charges-table th:nth-child(3), .charges-table td:nth-child(3) { display: none; }
+  .patient-charges-table th:nth-child(4), .patient-charges-table td:nth-child(4) { display: none; }
+}
+/* With the menu open, the cards beside a table only fit from 1280 px on: below it they come after. */
+@media (max-width: 79.99rem) { .with-aside.finance-aside { grid-template-columns: minmax(0, 1fr); } }
+
+/* Contas a pagar (#466): the marks of the list and the bar that pays them together. */
+.bills-table .col-mark { width: 2.5rem; }
+.bills-table .col-mark input { width: 1.125rem; height: 1.125rem; }
+.bills-marked { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.75rem; margin-bottom: 0.75rem; }
+.bills-marked p { margin: 0 auto 0 0; color: var(--color-body-subtle); font-size: 0.875rem; }
+.bills-marked.has-marks p { color: var(--color-heading); font-weight: 500; }
+@media (max-width: 40rem) { .bills-marked.has-marks { position: sticky; top: 4rem; z-index: 5; margin-inline: -1rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-default); background: var(--color-neutral-primary); } }
+
+/* How to pay: one value to copy per line, two abreast when there is room. */
+.pay-ways { display: grid; gap: 0.75rem; }
+@media (min-width: 64rem) { .bills-pay-page .pay-ways { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Nova conta a pagar: how it is paid as one row of choices; the plan as a short list of dates and amounts. */
+.choice-group[data-group="mode"] { margin-bottom: 0.75rem; }
+.choice-group[data-group="mode"] .choice-list { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+.bill-plan { display: grid; gap: 0.25rem 2rem; margin-top: 0.5rem; max-height: 20rem; overflow-y: auto; }
+@media (min-width: 40rem) { .bill-plan { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.bill-plan li { display: flex; justify-content: space-between; gap: 1rem; padding-block: 0.25rem; border-bottom: 1px solid var(--color-default); }
+
+/* A file per line with its download beside it: the month for the accountant, the boleto of a bill. */
+.month-files { display: grid; gap: 0.75rem; }
+.month-files li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.month-files .cell-secondary { display: block; }
+.pix-key { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

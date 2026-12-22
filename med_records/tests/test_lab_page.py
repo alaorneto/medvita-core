@@ -1,4 +1,4 @@
-"""The exams on the patient page (#189): the "Exames" tab, the chart of a marker, the highlight, timeline and report."""
+"""The exams on the patient page (#189, #464): the views inside the "Prontuário" tab, the chart of a marker, the highlight, timeline and report."""
 
 import re
 from datetime import timedelta
@@ -191,21 +191,22 @@ def test_who_does_not_read_the_archive_reads_no_table_no_chart_no_summary(ready,
 # ------------------------------------------------------------------------------------ the tab
 
 
-def test_the_tab_comes_after_the_chart_for_who_reads_an_archive_only(ready, chart, subtests):
+def test_the_exams_are_inside_the_chart_tab_for_who_reads_an_archive_only(ready, chart, subtests):
     with subtests.test("the doctor"):
         codes = tab_codes(ready, ready.a.doctor, chart.patient_id)
-        assert codes.index("med_records.labs") == codes.index("med_records.chart") + 1
+        assert "med_records.chart" in codes and "med_records.labs" not in codes
     for role in ("reception", "finance"):
         with subtests.test(role=role):
-            assert "med_records.labs" not in tab_codes(ready, getattr(ready.a, role), chart.patient_id)
+            assert "med_records.chart" not in tab_codes(ready, getattr(ready.a, role), chart.patient_id)
     with subtests.test("the suite disabled"), ready.app_disabled("med_records"):
         # The records app goes off only with the whole suite (skeleton#1150), the patient page too.
         assert client_for(ready.a.doctor).get(tab_url(ready, chart)).status_code != 200
-    with subtests.test("on the patient page, with its icon"):
+    with subtests.test("from the chart, beside the line of time"):
+        section = reverse("med_records:patient_section", args=(ready.org_a.pk, chart.patient_id))
+        html = client_for(ready.a.doctor).get(section).content.decode()
+        for view in ("", "&amp;view=orders", "&amp;view=results", "&amp;view=reports"):
+            assert f'href="{tab_url(ready, chart)}?archive={chart.archive_id}{view}"' in html, view
         detail = reverse("med_patients:detail", args=(ready.org_a.pk, chart.patient_id))
-        html = client_for(ready.a.doctor).get(detail).content.decode()
-        nav = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
-        assert f'href="{tab_url(ready, chart)}"' in nav and ">Exames</a>" in nav
         html = client_for(ready.a.reception).get(detail).content.decode()
         assert tab_url(ready, chart) not in html
 
@@ -216,7 +217,7 @@ def test_the_tab_shows_the_table_orders_and_sets_and_records_the_read(ready, cha
     html = response.content.decode()
     assert NAME not in page_title(html) and not any(term in page_title(html) for term in CLINICAL)
     nav = re.search(r'<nav class="link-tabs" aria-label="Seções do paciente">(.*?)</nav>', html, re.S).group(1)
-    assert re.findall(r'aria-current="page">(?:<svg.*?</svg>)?([^<]+)</a>', nav, re.S) == ["Exames"]
+    assert re.findall(r'aria-current="page">(?:<svg.*?</svg>)?([^<]+)</a>', nav, re.S) == ["Prontuário"]
     table = re.search(r'<table class="lab-grid">(.*?)</table>', html, re.S).group(1)
     assert table.index("Ferritina") < table.index("Glicemia de jejum") < table.index("TSH")
     assert 'lab-grid-out">10,5</span> <span class="lab-out-mark">baixo</span>' in table
@@ -226,7 +227,13 @@ def test_the_tab_shows_the_table_orders_and_sets_and_records_the_read(ready, cha
     links = re.findall(r'href="([^"]+)"', table)
     assert chart_url(ready, chart, marker_ref(ready, "ferritin")) in links
     assert all(UUID_PATH.match(link) for link in links), "links carry only sysids"
-    assert "Pedidos de exames" in html and "Resultados de exames" in html and "Pedir exames" in html
+    assert "Pedir exames" in html and "Lançar resultados" in html
+    # One view at a time (#464): the orders and the sets have their own.
+    assert "Pedidos de exames" not in html and "Resultados de exames</h2>" not in html
+    for view, heading in (("orders", "Pedidos de exames"), ("results", "Resultados de exames")):
+        shown = client_for(ready.a.doctor).get(tab_url(ready, chart), {"view": view}).content.decode()
+        assert f"{heading}</h2>" in shown and "lab-grid" not in shown, view
+    assert client_for(ready.a.doctor).get(tab_url(ready, chart), {"view": "x"}).status_code == 200
     assert len(lab_reads(ready, chart, actor_id=ready.a.doctor.pk, target_id=chart.sysid)) == 1
     client_for(ready.a.doctor).get(tab_url(ready, chart))
     assert len(lab_reads(ready, chart, actor_id=ready.a.doctor.pk)) == 1, "one row in 5 minutes"
@@ -401,7 +408,7 @@ def labs_subject(both, organization):
 
 @pytest.mark.parametrize(
     ("name", "subject"),
-    [("med_records.labs", ("patient_id",)), ("med_records.labs_out_of_range", ("patient_id", "chart_id"))],
+    [("med_records.labs_out_of_range", ("patient_id", "chart_id"))],
 )
 def test_the_contributions_keep_the_core_slot_contract(both, name, subject):
     steps = assert_slot_contract(

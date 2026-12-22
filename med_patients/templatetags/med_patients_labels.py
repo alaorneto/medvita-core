@@ -9,6 +9,7 @@ from django.utils.html import format_html
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from ..forms import NewPatientForm
 from ..models import Consent, ImportBatch, Patient, PatientGuardian
 
 register = template.Library()
@@ -89,6 +90,23 @@ def patient_label(value: object, kind: str) -> str:
 def patient_state(value: object, kind: str) -> str:
     """The core state code with this app's tone: {{ code|patient_state:"status"|status_badge:label }}."""
     return STATE_TONE_CODE[TONES.get((kind, str(value)), "neutral")]
+
+
+@register.simple_tag
+def patient_actions(actions: object) -> dict[str, list]:
+    """The buttons of the patient's header in their places (#461): ``menu`` ("…"), then ``buttons``, the primary last.
+
+    An action marked ``more`` always goes to the menu; with more than two secondary ones, they all go, so
+    the main action stays in sight at the right end on a phone too.
+    """
+    rows = [dict(action) for action in actions or ()]
+    menu = [row for row in rows if row.get("more")]
+    shown = [row for row in rows if not row.get("more")]
+    primary = [row for row in shown if row.get("primary")]
+    others = [row for row in shown if not row.get("primary")]
+    if len(others) > 2:
+        menu, others = others + menu, []
+    return {"menu": menu, "buttons": others + primary}
 
 
 @register.filter
@@ -221,3 +239,9 @@ def patient_contacts(patient: object) -> str:
     phones = [patient_phone(getattr(patient, name, "")) for name in ("phone", "phone_secondary")]
     parts = [*phones, str(getattr(patient, "email", "") or "")]
     return " · ".join(part for part in parts if part) or "—"
+
+
+@register.filter
+def with_folds(groups: list[dict[str, object]], form: NewPatientForm) -> list[dict[str, object]]:
+    """The groups after the first, each with its hint and whether it comes open (``NewPatientForm.folded``)."""
+    return [{"group": group, **fold} for group, fold in zip(groups[1:], form.folded(), strict=True)]

@@ -3,10 +3,15 @@ decides, and nowhere for who does not read the chart."""
 
 import re
 from datetime import date
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
+from django.template.loader import render_to_string
 from django.test import Client
 from django.urls import reverse
+
+from skeleton.service_api import NotFound
 
 from ..service_api import RecordsService
 from .helpers import new_patient, open_chart, prepare
@@ -165,3 +170,32 @@ def test_the_highlights_of_the_slot_come_after_the_allergies_in_the_same_region(
     with subtests.test("without contributions the strip is as before"):
         html, _strip = strip_of(doctor.get(addresses["lists"]))
         assert "clinical-strip-highlights" not in html
+
+
+def drawn(ready, **context):
+    values = {"organization_id": ready.org_a.pk, "patient": None, **context}
+    return render_to_string("med_records/_clinical_strip.html", values)
+
+
+def test_only_an_empty_tuple_says_there_is_no_allergy(ready, chart):
+    """#464: a page that forgets ``strip_allergies`` warns; it never tells a patient has none."""
+    record = reverse("med_records:patient_section", args=(ready.org_a.pk, chart.patient_id))
+    for missing in ({}, {"strip_allergies": None}):
+        html = drawn(ready, strip_patient_id=chart.patient_id, **missing)
+        assert "As alergias não foram carregadas" in html and "clinical-strip-unknown" in html
+        assert f'href="{record}"' in html and "Sem alergias" not in html and "clinical-strip-alert" not in html
+        html = drawn(ready, **missing)
+        assert "As alergias não foram carregadas" in html and "<a " not in html
+    html = drawn(ready, strip_patient_id=chart.patient_id, strip_allergies=())
+    assert "Sem alergias registradas" in html and "não foram carregadas" not in html and "unknown" not in html
+    allergy = SimpleNamespace(substance="Penicilina", severity="severe")
+    html = drawn(ready, strip_patient_id=chart.patient_id, strip_allergies=(allergy,))
+    assert "Penicilina" in html and "clinical-strip-alert" in html
+    assert "Sem alergias" not in html and "não foram carregadas" not in html
+
+
+def test_allergies_that_cannot_be_read_are_not_told_as_none(ready, chart):
+    address = pages(ready, chart)["document_edit"]
+    with mock.patch.object(RecordsService, "allergies", side_effect=NotFound()):
+        _html, strip = strip_of(client_for(ready.a.doctor).get(address))
+    assert "data-allergies-missing" in strip and "Sem alergias registradas" not in strip

@@ -5,6 +5,8 @@ from . import views
 app_name = "med_patients"
 urlpatterns = [
     path("", views.patient_list, name="list"),
+    # The same list as the menu entry of who only consults the registry, under "Gestão" (#460).
+    path("consult/", views.patient_list, name="consult"),
     path("new/", views.patient_create, name="create"),
     # #378: the search of PatientChoiceField while the person types; only POST, the term never in the URL.
     path("live/patients/", views.live_patients, name="live-patients"),
@@ -20,6 +22,7 @@ urlpatterns = [
     path("settings/registry/", views.settings_registry, name="settings-registry"),
     path("settings/imports/", views.imports, name="settings-imports"),
     path("settings/imports/new/", views.import_new, name="settings-import-new"),
+    path("settings/imports/model.csv", views.import_model, name="settings-import-model"),
     path("settings/imports/<uuid:batch_id>/", views.import_detail, name="settings-import"),
     path("settings/imports/<uuid:batch_id>/apply/", views.import_apply, name="settings-import-apply"),
     path("settings/imports/<uuid:batch_id>/report.csv", views.import_report, name="settings-import-report"),
@@ -42,6 +45,7 @@ urlpatterns = [
     path("<uuid:patient_id>/timeline/", views.patient_timeline, name="timeline"),
     path("<uuid:patient_id>/timeline/entries/", views.patient_timeline_entries, name="timeline-entries"),
     path("<uuid:patient_id>/privacy/", views.patient_privacy, name="privacy"),
+    path("<uuid:patient_id>/privacy/report/", views.patient_privacy_report, name="privacy-report"),
     path("<uuid:patient_id>/privacy/restrict/", views.patient_restrict, name="restrict"),
     path("<uuid:patient_id>/privacy/anonymize/", views.patient_anonymize, name="anonymize"),
 ]

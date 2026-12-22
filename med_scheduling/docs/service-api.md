@@ -1,6 +1,6 @@
 # API de serviços: Agenda médica
 
-Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/service-api.md).
+Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -16,7 +16,15 @@ Referência de `SchedulingService` (`applications.med_scheduling.service_api`). 
 
 ### `SchedulingService`
 
-#### `add_appointment_type(*, actor, code, name, duration_minutes=30, color='blue', billing_code='', requires_room=False, idempotency_key=None, payment_kind='private', modality='in_person', online_booking=False, discreet=False) -> AppointmentTypeInfo`
+#### `actions_by_appointment(*, actor, appointment_ids) -> tuple[AppointmentActions, ...]`
+
+``appointment_actions`` of up to 200 appointments of a list (#462), in the order asked.
+
+- **Autorização:** leitura de cada agenda (cada ação autoriza a própria página).
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
+#### `add_appointment_type(*, actor, code='', name, duration_minutes=30, color='blue', billing_code='', requires_room=False, idempotency_key=None, payment_kind='private', modality='in_person', online_booking=False, discreet=False) -> AppointmentTypeInfo`
 
 Add a kind of appointment; the code is unique in the practice.
 
@@ -47,6 +55,14 @@ Put a patient on the waitlist of the practice.
 - **Autorização:** alteração no consultório e leitura do paciente.
 - **Erros:** NotFound (consultório, paciente, tipo ou agenda ilegível); Forbidden se só lê o consultório; InvalidInput para período, prioridade, datas ou observação inválidos; Conflict("patient_inactive", "processing_restricted").
 - **Efeitos:** grava a entrada; a mesma chave do mesmo ator devolve a já criada.
+
+#### `agenda_use(*, actor) -> AgendaUse`
+
+What the agenda is to the actor (#460): whether it attends, books at the desk or manages.
+
+- **Autorização:** vínculo ativo do ator; só as agendas que ele lê.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
 
 #### `appointment(*, actor, appointment_id) -> AppointmentDetail`
 
@@ -135,6 +151,14 @@ Block a room or a piece of equipment from ``starts_at``, until ``ends_at`` or it
 - **Autorização:** alteração no consultório; ou só o sistema, com ``origin_key``.
 - **Erros:** NotFound; Forbidden; InvalidInput para período sem fuso ou invertido, motivo desconhecido, observação acima de 200 caracteres ou origem ausente no sistema.
 - **Efeitos:** grava o bloqueio.
+
+#### `block_schedules(*, actor, schedule_ids, starts_at, ends_at, reason, idempotency_key, seen_token, note='', ask_to_reschedule=False) -> BlockedPeriod`
+
+Block one period of up to 20 schedules at once, knowing who is booked in it (#462).
+
+- **Autorização:** alteração em cada agenda; uma recusada não bloqueia nenhuma.
+- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("bookings_changed") quando alguém marcou, remarcou ou cancelou no período depois de a pessoa ver a lista.
+- **Efeitos:** grava um bloqueio por agenda, projeta cada um no calendário e, se pedido, notifica com a agenda, o período e a contagem, nunca o paciente. A mesma chave devolve os bloqueios já feitos.
 
 #### `blocks(*, actor, schedule_id, start, end) -> tuple[BlockInfo, ...]`
 
@@ -264,6 +288,14 @@ Make one day of a schedule follow the weekly grid again, with the schedule's rev
 - **Erros:** NotFound; Forbidden; InvalidInput para dia que já passou; Conflict("stale_revision", "plan_conflicts", "plan_changed").
 - **Efeitos:** exclui logicamente os períodos do dia (os tipos deles antes), move as consultas confirmadas na lista como em ``set_day_exception`` e dá revisão nova à agenda.
 
+#### `clinic_contacts(*, actor, practice_id=None) -> tuple[ClinicContact, ...]`
+
+How the patient reaches the clinic (#462), for the foot of the pages a patient opens.
+
+- **Autorização:** leitura do consultório; no portal, o acesso externo ativo da pessoa; ou em ``system_context`` (``actor=None``), o de um link público já conferido.
+- **Erros:** InvalidInput para um ``practice_id`` que não é identificador; NotFound para o inexistente, de outra organização ou ilegível, e no portal sem acesso externo ativo.
+- **Efeitos:** nenhum.
+
 #### `complete(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
 Finish an appointment (arrived or in progress), with CAS.
@@ -368,6 +400,14 @@ Issue the actor's own subscription link to one calendar, valid for a year (#245)
 - **Erros:** NotFound para calendário inexistente, ilegível ou de outra organização; Forbidden para conta de serviço, sem MFA exigida pela política ou quando a requisição vem de um token; InvalidInput para ``calendar_id`` inválido; Unavailable com a agenda do núcleo desativada.
 - **Efeitos:** grava o token no núcleo (só o digest do segredo) na transação do chamador.
 
+#### `mark_contact(*, actor, appointment_id, outcome, expected_revision) -> AppointmentInfo`
+
+Mark that the patient was told the time has to change, or did not answer (#462), with CAS.
+
+- **Autorização:** alteração na agenda.
+- **Erros:** NotFound; Forbidden; InvalidInput para resultado desconhecido; Conflict("stale_revision"; "invalid_transition" para consulta que já chegou, acabou ou foi cancelada).
+- **Efeitos:** grava o resultado e a hora (auditados pelo núcleo); nenhum evento.
+
 #### `mark_no_show(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
 Mark that the patient did not come, with CAS: after the start time, or after the end of a walk-in period.
@@ -384,6 +424,22 @@ The active professional record linked to the actor, or ``None``.
 - **Erros:** nenhum além do contrato; sem consultório legível, ``None``.
 - **Efeitos:** nenhum.
 
+#### `online_readiness(*, actor, schedule_id) -> OnlineReadiness`
+
+What a patient needs to book in a schedule on the portal, and what is still missing (#463).
+
+- **Autorização:** leitura da agenda; a situação do portal pela app dele (``register_booking_portal``).
+- **Erros:** NotFound para agenda inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `open_slot(*, actor, date) -> OpenSlot | None`
+
+The first free time of the day that somebody on the waitlist wants, with how many do (#460).
+
+- **Autorização:** alteração em cada agenda e leitura do consultório.
+- **Erros:** InvalidInput para data inválida.
+- **Efeitos:** nenhum.
+
 #### `patient_appointments(*, actor, patient_id) -> tuple[AppointmentInfo, ...]`
 
 The future live appointments of a patient (#439), earliest first, at most 20.
@@ -392,12 +448,36 @@ The future live appointments of a patient (#439), earliest first, at most 20.
 - **Erros:** Forbidden com um ator; InvalidInput para identificador inválido.
 - **Efeitos:** nenhum.
 
+#### `patient_appointments_summary(*, actor, patient_id) -> PatientAppointmentsInfo`
+
+What the patient's summary says of the agenda, on the schedules the actor reads (#461).
+
+- **Autorização:** leitura do paciente e de cada agenda.
+- **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `patients_day(*, actor, patient_ids, on=None) -> tuple[PatientDayInfo, ...]`
 
 Most relevant scheduling situation on ``on`` (default: clinic's today) for up to 20 patients (#393).
 
 - **Autorização:** leitura de cada agenda (e do consultório para a lista de espera).
 - **Erros:** InvalidInput para mais de 20 pacientes, identificador inválido ou data inválida.
+- **Efeitos:** nenhum.
+
+#### `period_bookings(*, actor, schedule_ids, starts_at, ends_at) -> PeriodBookings`
+
+Who is booked in a period of up to 20 schedules (#462): what a block of it would leave to reschedule.
+
+- **Autorização:** alteração em cada agenda.
+- **Erros:** NotFound; Forbidden; InvalidInput para período sem fuso, invertido ou acima de 400 dias, ou nenhuma ou mais de 20 agendas.
+- **Efeitos:** nenhum.
+
+#### `period_counts(*, actor, start_date, end_date) -> PeriodCounts`
+
+How many appointments the days between two local dates have, by what became of them (#460).
+
+- **Autorização:** leitura de cada agenda.
+- **Erros:** NotFound sem consultório legível; InvalidInput para datas inválidas, intervalo invertido ou acima de 366 dias.
 - **Efeitos:** nenhum.
 
 #### `plan_conflicts(*, actor, schedule_id, date, windows=None) -> tuple[PlanConflict, ...]`
@@ -429,6 +509,14 @@ The default practice of the organization.
 One professional.
 
 - **Autorização:** leitura do consultório.
+- **Erros:** NotFound para profissional inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `professional_pending(*, actor, professional_id) -> ProfessionalPending`
+
+What a professional still has ahead, to be read before deactivating one (#463).
+
+- **Autorização:** leitura do profissional e de cada agenda; o que o ator não lê não é contado.
 - **Erros:** NotFound para profissional inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
@@ -496,13 +584,13 @@ Ask the desk for a return in ``days`` days of an appointment that was attended (
 - **Erros:** NotFound para consulta ou tipo ilegíveis; Forbidden se só lê a agenda; InvalidInput para dias fora de 1 a 365, recado longo ou tipo inativo; Conflict("not_attended") para consulta que não chegou, "return_requested" com outro pedido aberto da mesma consulta.
 - **Efeitos:** grava o pedido e publica ``med_scheduling.return_requested`` (desde 0.10.0, #299), sem notificação. A mesma chave devolve o mesmo pedido.
 
-#### `reschedule(*, actor, appointment_id, starts_at, expected_revision, schedule_id=None, idempotency_key=None, fit_in=None, mode=None) -> AppointmentInfo`
+#### `reschedule(*, actor, appointment_id, starts_at, expected_revision, schedule_id=None, idempotency_key=None, fit_in=None, mode=None, notify_patient=False) -> AppointmentInfo`
 
 Move an appointment to another time (same duration), with CAS; to another schedule, a new one.
 
 - **Autorização:** alteração na agenda atual (e na nova, quando outra).
 - **Erros:** NotFound; Forbidden; InvalidInput; Conflict("stale_revision", "invalid_transition", "slot_unavailable", "mode_mismatch", "session_full", "room_unavailable"; "type_not_allowed" quando a agenda de destino não atende o tipo, ou não naquele modo ou período).
-- **Efeitos:** atualiza (ou cancela e cria) a consulta e os eventos do calendário (o da consulta ou o da sessão de onde sai e o da sessão aonde chega) e publica ``appointment_rescheduled`` (ou ``appointment_cancelled`` e ``appointment_booked``).
+- **Efeitos:** atualiza (ou cancela e cria) a consulta e os eventos do calendário (o da consulta ou o da sessão de onde sai e o da sessão aonde chega) e publica ``appointment_rescheduled`` (ou ``appointment_cancelled`` e ``appointment_booked``). Apaga a marca de ``mark_contact`` e, com ``notify_patient``, enfileira o aviso na mesma transação.
 
 #### `reschedule_by_patient(*, actor, appointment_id, patient_id, starts_at, expected_starts_at) -> AppointmentInfo`
 
@@ -511,6 +599,14 @@ Move the patient's appointment to a slot they chose from a conversation (#439), 
 - **Autorização:** só em ``system_context`` (``actor=None``), pela publicação da agenda e do tipo.
 - **Erros:** Forbidden com um ator; NotFound para consulta de outro paciente ou de outra organização, agenda ou tipo não publicado; InvalidInput para horário sem fuso; Conflict("stale") para consulta já mudada, Conflict("invalid_transition") para consulta que não está agendada nem confirmada ou já começou, Conflict("slot_unavailable").
 - **Efeitos:** atualiza a consulta e o evento do calendário e publica ``med_scheduling.appointment_rescheduled``.
+
+#### `rescheduling(*, actor, schedule_id=None, limit=200) -> tuple[RescheduleEntry, ...]`
+
+Everybody who needs another time, the nearest first (#462): the list "A remarcar".
+
+- **Autorização:** alteração em cada agenda.
+- **Erros:** InvalidInput para ``limit`` fora de 1 a 200 ou agenda inválida.
+- **Efeitos:** nenhum.
 
 #### `return_notice(*, actor, request_id) -> ReturnNotice`
 
@@ -550,6 +646,14 @@ Rooms and equipment of the practice.
 
 - **Autorização:** leitura do consultório.
 - **Erros:** NotFound sem consultório legível.
+- **Efeitos:** nenhum.
+
+#### `row_marks(*, actor, rows, ids) -> tuple[RowMarkInfo, ...]`
+
+What the other apps say of the rows of a list of the desk (#462), by provider code.
+
+- **Autorização:** leitura da agenda ou do consultório (cada provedor autoriza o que diz).
+- **Erros:** InvalidInput para tipo de linha desconhecido, mais de 200 identificadores ou identificador inválido.
 - **Efeitos:** nenhum.
 
 #### `schedule(*, actor, schedule_id) -> ScheduleInfo`
@@ -664,6 +768,14 @@ Replace the kinds of appointment a schedule takes, with the schedule's revision 
 - **Erros:** NotFound; Forbidden; InvalidInput para tipo desconhecido, inativo ou repetido, duração fora de 5 a 480 minutos ou tipo sem nenhum modo; Conflict("stale_revision").
 - **Efeitos:** grava as linhas novas, altera as que mudaram, exclui logicamente as que saíram e dá uma revisão nova à agenda. As consultas já marcadas não mudam.
 
+#### `set_type_price(*, actor, type_id, amount, expected_revision, idempotency_key) -> AppointmentTypeInfo`
+
+Give a kind of appointment its price from today, in integer cents, in the price list (#463).
+
+- **Autorização:** alteração no consultório; a da tabela de preços, pela app que a guarda.
+- **Erros:** NotFound; Forbidden para quem só lê os preços; InvalidInput para valor inválido; Unavailable sem app de preços ou sem tabela legível; Conflict("stale_revision") quando o preço mudou desde a leitura.
+- **Efeitos:** grava o preço na tabela de preços e, se preciso, o código de cobrança do tipo. O mesmo valor não grava nada; a mesma chave não grava duas vezes.
+
 #### `setup(*, actor, practice_name, timezone='America/Sao_Paulo', reader_group_ids=(), manager_group_ids=(), idempotency_key) -> PracticeInfo`
 
 Create the default practice of the organization and share it with groups.
@@ -679,6 +791,22 @@ Start the care of an arrived patient, with CAS.
 - **Autorização:** alteração na agenda.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision", "invalid_transition").
 - **Efeitos:** grava a situação e a hora e publica ``med_scheduling.appointment_started``.
+
+#### `to_reschedule(*, actor, limit=200) -> tuple[BlockedAppointment, ...]`
+
+The appointments still to happen that a block of their schedule covers, the nearest first (#460).
+
+- **Autorização:** alteração em cada agenda.
+- **Erros:** InvalidInput para ``limit`` fora de 1 a 200.
+- **Efeitos:** nenhum.
+
+#### `type_prices(*, actor) -> TypePrices | None`
+
+The prices the kinds of appointment charge, by billing code, as the app of the price list tells (#463).
+
+- **Autorização:** leitura do consultório; os preços pela app que os guarda (``register_type_pricing``).
+- **Erros:** NotFound sem consultório legível.
+- **Efeitos:** nenhum.
 
 #### `undo_check_in(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
@@ -754,6 +882,19 @@ The waiting patients a cancelled time may be offered to (#298), in the order of 
 
 ## DTOs
 
+### `AgendaUse`
+
+What the agenda is to the actor (#460): who attends, who is at the front desk, who manages.
+
+| Campo | Tipo |
+|---|---|
+| `professional_id` | `UUID | None` |
+| `display_name` | `str` |
+| `own_schedule_ids` | `tuple[UUID, ...]` |
+| `desk_schedule_ids` | `tuple[UUID, ...]` |
+| `front_desk` | `bool` |
+| `manages` | `bool` |
+
 ### `AppointmentAction`
 
 A button on an appointment; ``url_name`` receives ``organization_id`` and ``appointment_id``.
@@ -779,6 +920,15 @@ A button of another app on an appointment; ``icon`` is the concept its icon draw
 | `order` | `int` |
 | `icon` | `str` |
 | `method` | `str` |
+
+### `AppointmentActions`
+
+The actions of other apps on one appointment of a list (#462), as ``appointment_actions`` gives them.
+
+| Campo | Tipo |
+|---|---|
+| `appointment_id` | `UUID` |
+| `actions` | `tuple[AppointmentActionInfo, ...]` |
 
 ### `AppointmentDetail`
 
@@ -864,6 +1014,7 @@ What a notice to the patient says of an appointment (#295): when, where and with
 | `billing_code` | `str` |
 | `professional_id` | `UUID | None` |
 | `coverage_id` | `UUID | None` |
+| `arrival_number` | `int | None` |
 
 ### `AppointmentTypeInfo`
 
@@ -928,6 +1079,48 @@ A weekly window: ``weekday`` 0 (Monday) to 6, minutes of the day in the practice
 | `reason` | `str` |
 | `note` | `str` |
 | `revision` | `int` |
+| `created_by_id` | `UUID | None` |
+| `created_at` | `datetime | None` |
+
+### `BlockedAppointment`
+
+An appointment still to happen inside a block of its schedule (#460): the patient needs another time.
+
+| Campo | Tipo |
+|---|---|
+| `appointment` | `AppointmentInfo` |
+| `block_id` | `UUID` |
+| `block_starts_at` | `datetime` |
+| `block_ends_at` | `datetime` |
+
+### `BlockedPeriod`
+
+What ``block_schedules`` did (#462): a block per schedule, how many patients need another time, who was asked.
+
+| Campo | Tipo |
+|---|---|
+| `blocks` | `tuple[BlockInfo, ...]` |
+| `to_reschedule` | `int` |
+| `asked` | `bool` |
+
+### `BookingPortal`
+
+The app of the patient portal; ``status(*, actor)`` returns a ``BookingPortalStatus`` or ``None``.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `status` | `Callable[..., BookingPortalStatus | None]` |
+
+### `BookingPortalStatus`
+
+The patient portal of the clinic (#463): whether patients enter it, where, and who turns it on.
+
+| Campo | Tipo |
+|---|---|
+| `is_open` | `bool` |
+| `url` | `str` |
+| `configure_url_name` | `str` |
 
 ### `CalendarEntry`
 
@@ -961,6 +1154,22 @@ Deprecated (#245): the core calendar has no member pages any more.
 |---|---|
 | `calendar_path` | `str` |
 | `subscription_path` | `str` |
+
+### `ClinicContact`
+
+How a patient reaches the clinic (#462): what the practice already prints for them, and nothing else.
+
+| Campo | Tipo |
+|---|---|
+| `practice_id` | `UUID` |
+| `name` | `str` |
+| `address` | `str` |
+| `city` | `str` |
+| `state` | `str` |
+| `place` | `str` |
+| `phone` | `str` |
+| `phone_url` | `str` |
+| `map_url` | `str` |
 
 ### `CompletionWarning`
 
@@ -1044,6 +1253,52 @@ Where and when an appointment was before one reschedule (#206), and when it was 
 | `from_mode` | `str` |
 | `moved_at` | `datetime` |
 
+### `OnlineKind`
+
+A kind a schedule takes at a booked time, and whether the patient finds it on the portal (#463).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `name` | `str` |
+| `minutes` | `int` |
+| `published` | `bool` |
+| `requires_room` | `bool` |
+| `revision` | `int` |
+
+### `OnlineReadiness`
+
+What a patient needs to book in a schedule (#463): the portal, a kind offered, the schedule published.
+
+| Campo | Tipo |
+|---|---|
+| `published` | `bool` |
+| `kinds` | `tuple[OnlineKind, ...]` |
+| `kinds_writable` | `bool` |
+| `portal` | `BookingPortalStatus | None` |
+
+### `OpenSlot`
+
+The first free time of a day somebody on the waitlist wants (#460): how many fit it, never who.
+
+| Campo | Tipo |
+|---|---|
+| `schedule_id` | `UUID` |
+| `starts_at` | `datetime` |
+| `ends_at` | `datetime` |
+| `waiting` | `int` |
+
+### `PatientAppointmentsInfo`
+
+The agenda of one patient in short (#461): the next appointment, the last three and the missed ones of a year.
+
+| Campo | Tipo |
+|---|---|
+| `upcoming` | `AppointmentInfo | None` |
+| `upcoming_writable` | `bool` |
+| `recent` | `tuple[AppointmentInfo, ...]` |
+| `no_shows` | `int` |
+
 ### `PatientDayInfo`
 
 Most relevant scheduling situation for one patient on a clinic day (#393).
@@ -1054,6 +1309,27 @@ Most relevant scheduling situation for one patient on a clinic day (#393).
 | `situation` | `str` |
 | `at` | `datetime | None` |
 | `own_schedule` | `bool` |
+
+### `PeriodBookings`
+
+Who is booked in a period somebody is about to block (#462), nearest first.
+
+| Campo | Tipo |
+|---|---|
+| `appointments` | `tuple[AppointmentInfo, ...]` |
+| `total` | `int` |
+| `token` | `str` |
+
+### `PeriodCounts`
+
+The appointments of a period of local days by what became of them (#460); ``booked`` leaves out the cancelled.
+
+| Campo | Tipo |
+|---|---|
+| `booked` | `int` |
+| `completed` | `int` |
+| `no_show` | `int` |
+| `cancelled` | `int` |
 
 ### `PeriodPlan`
 
@@ -1147,6 +1423,17 @@ An appointment as the portal shows it to the person who acts for the patient (#4
 | `council_needs_region` | `bool` |
 | `cns` | `str` |
 
+### `ProfessionalPending`
+
+What deactivating a professional leaves behind (#463): only what the actor reads.
+
+| Campo | Tipo |
+|---|---|
+| `appointments` | `int` |
+| `first_at` | `datetime | None` |
+| `first_schedule_id` | `UUID | None` |
+| `published` | `tuple[ScheduleInfo, ...]` |
+
 ### `PublicSchedule`
 
 A schedule published for online booking, as the patient portal shows it: no member data.
@@ -1202,6 +1489,19 @@ A walk-in session: a schedule and one of its walk-in periods on a day.
 | `expected` | `tuple[QueueEntry, ...]` |
 | `in_progress` | `tuple[QueueEntry, ...]` |
 | `finished` | `tuple[QueueEntry, ...]` |
+
+### `RescheduleEntry`
+
+An appointment still to happen whose patient needs another time (#462), and whether they were told.
+
+| Campo | Tipo |
+|---|---|
+| `appointment` | `AppointmentInfo` |
+| `reason` | `str` |
+| `block` | `BlockInfo | None` |
+| `professional_id` | `UUID | None` |
+| `contact` | `str` |
+| `contacted_at` | `datetime | None` |
 
 ### `ReturnNotice`
 
@@ -1266,6 +1566,30 @@ A block of a room or a piece of equipment (#432); ``ends_at`` is ``None`` while 
 | `kind` | `str` |
 | `is_active` | `bool` |
 | `revision` | `int` |
+
+### `RowMark`
+
+What another app says of one row of the desk (#462), in a few words and never clinical content.
+
+| Campo | Tipo |
+|---|---|
+| `kind` | `str` |
+| `text` | `Any` |
+| `tone` | `str` |
+| `detail` | `str` |
+
+### `RowMarkInfo`
+
+What another app says of one row of the desk (#462): see ``RowMark``; ``code`` is the provider's.
+
+| Campo | Tipo |
+|---|---|
+| `row_id` | `UUID` |
+| `code` | `str` |
+| `kind` | `str` |
+| `text` | `str` |
+| `tone` | `str` |
+| `detail` | `str` |
 
 ### `ScheduleAccess`
 
@@ -1353,6 +1677,38 @@ A free time; ``appointment_type_ids`` are the kinds its period takes (none: ever
 | `schedule_id` | `UUID` |
 | `appointment_type_ids` | `tuple[UUID, ...]` |
 
+### `TypePrice`
+
+What an appointment kind charges today, as the app of the prices tells it: cents, never a float.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `label` | `str` |
+| `amount` | `int` |
+| `revision` | `int` |
+| `scheduled` | `bool` |
+
+### `TypePrices`
+
+The prices the actor reads, and whether the actor changes them.
+
+| Campo | Tipo |
+|---|---|
+| `items` | `tuple[TypePrice, ...]` |
+| `writable` | `bool` |
+| `taken` | `tuple[str, ...]` |
+
+### `TypePricing`
+
+The prices of the appointment kinds, given by the app that keeps the price list (#463).
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `read` | `Callable[..., TypePrices | None]` |
+| `save` | `Callable[..., None]` |
+
 ### `WaitlistInfo`
 
 | Campo | Tipo |
@@ -1408,11 +1764,19 @@ Payload: `code`, `schedule`, `patient` (o `sysid`, em texto), `appointment_type`
 
 Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pessoa: `actor=None` dentro de `system_context`, na organização do evento (#293). Os métodos abaixo aceitam esse ator e recusam uma pessoa (`Forbidden`) quando são "pelo paciente" ou listas; os de leitura aceitam também um ator, com a leitura da agenda. O contato do paciente sai do `PatientService.contact_for`, nunca daqui.
 
-- **`appointment_notice`** (#295): situação, início e fim, modalidade, agenda, profissional e os dados da clínica (nome, endereço, telefone, fuso). Nunca a observação nem dado clínico. Um tipo de atendimento marcado `discreet` sai com `type_label` vazio, para que o nome ("Psiquiatria") não vá a um WhatsApp.
+- **`appointment_notice`** (#295): situação, início e fim, modalidade, agenda, profissional e os dados da clínica (nome, endereço, telefone, fuso). Nunca a observação nem dado clínico. Numa sessão por ordem de chegada, `arrival_number` é o número pelo qual o paciente é chamado, depois da chegada (#462). Um tipo de atendimento marcado `discreet` sai com `type_label` vazio, para que o nome ("Psiquiatria") não vá a um WhatsApp.
 - **`confirm_by_patient` e `cancel_by_patient`** (#296): a resposta do paciente pelo link da mensagem, que o núcleo já conferiu. `expected_starts_at` é o horário que a mensagem mostrou: se a consulta mudou, `Conflict("rescheduled")`; chegada, em atendimento ou concluída, `Conflict("invalid_transition")`; já começada, `Conflict("started")`. A consulta grava a origem `patient_link` (sem pessoa em `confirmed_by_id`) e a página mostra "pelo paciente, pela mensagem". Confirmar de novo devolve a mesma consulta.
 - **`waitlist_offer_candidates` e `book_from_waitlist_by_patient`** (#298): só com a opção da agenda "Oferecer vagas canceladas à lista de espera" (`offer_waitlist`, desligada por padrão, `Conflict("offer_disabled")`), que é a decisão da recepção da invariante 6. A lista vem na ordem da espera; o primeiro aceite marca a consulta (`booked_via="patient_link"`) e a entrada vira marcada, e o seguinte recebe `Conflict("slot_taken")`. Entrada vencida é `Conflict("expired")`; de outra agenda, `NotFound`.
 - **`return_notice`** (#299): data-alvo, situação do pedido e se o paciente já tem consulta marcada na agenda depois do pedido.
 - **`inactive_patients`** (#301): ids dos pacientes cuja última consulta realizada é anterior a `since` e que não têm consulta por vir, paginados até 100 e filtrados por `PatientService.notice_candidates` (fora anonimizado, falecido e restrito).
+
+## Falar com a clínica, nas páginas do paciente
+
+`clinic_contacts(actor=..., practice_id=None)` (#462) diz como o paciente fala com a clínica e chega a ela, sem depender de uma consulta: serve a um membro, à pessoa externa do portal (basta o acesso ativo, sem paciente ligado) e a um link público (`actor=None` em `system_context`). Devolve uma tupla de `ClinicContact`: o consultório de `practice_id`, ou todos os da organização (o padrão primeiro), para a página listar quando houver mais de um. Traz só o que a clínica já imprime para o paciente (nome, endereço, cidade, estado e telefone), nunca um profissional, o email, o CNPJ nem outra configuração.
+
+- `phone` é o telefone como gravado no consultório (só os dígitos, num número brasileiro) e `phone_url`, o `tel:` pronto para o link; `place` é o endereço com a cidade numa linha.
+- `map_url` ("Como chegar") é uma busca no Google Maps por `https://`, montada no servidor só com o nome e o endereço do próprio consultório; vazia sem endereço. Nada vai ao serviço de mapas antes do toque da pessoa. Quem desenha o link por conta própria usa `target="_blank" rel="noopener noreferrer"`, para não enviar o endereço da página do paciente.
+- O pé da página já está pronto no include `med_scheduling/templates/med_scheduling/_clinic_contact.html` ([como usar](../../docs/extension-points.md#pé-das-páginas-do-paciente)).
 
 ## Pontos de extensão
 
@@ -1420,13 +1784,15 @@ Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pesso
 
 ## Encaixe da consulta
 
-A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.41.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
 | `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra de ações da página da consulta (a primeira habilitada é a ação principal) e linha da consulta no quadro da Recepção, quando ela chegou, está em atendimento ou foi realizada (substitui `register_appointment_action`) |
 | `med_scheduling.appointment_panels` | `panel` | `appointment_id` | 4 | Página da consulta, depois dos dados da marcação (#302): a situação de um lembrete ou de uma confirmação, por exemplo. O núcleo desenha cada painel com o template e o `context` da contribuição, que autoriza pelo serviço da própria app; `visible` o esconde |
-| `med_scheduling.reception_highlights` | `highlight` | `practice_id` | 1 | Recepção do dia, um cartão depois das três contagens da própria agenda (#319): o primeiro destaque da contribuição, com rótulo e valor curtos (um total, nunca um paciente); recusado ou com falha, o cartão some sem derrubar a tela |
+| `med_scheduling.reception_highlights` | `highlight` | `practice_id` | 1 | Recepção, na linha sob o título, depois das contagens da própria agenda (#319, #462): o primeiro destaque da contribuição, com rótulo e valor curtos (um total, nunca um paciente); recusado, com falha ou sem nada a dizer, some sem derrubar a tela |
+| `med_scheduling.turn_highlights` | `highlight` | `appointment_id`, `patient_id` | 6 | O paciente da vez no Início (#460) e no Dia de quem atende, e "Antes de atender" na página da consulta (#462), só depois da chegada: no destaque, `neutral` entra no texto do detalhe e os outros tons viram etiquetas (até 4, com até 40 caracteres); na consulta, cada destaque é uma linha com `detail` e, com `href_name`, "Abrir". Declare `visible`: a página da consulta pergunta por ele, sem rodar o `context`, para não mostrar nem o lugar a quem não lê o prontuário. O que vem do prontuário é lido pelo serviço dele, que grava a leitura na trilha |
+| `med_scheduling.tabs` | `tab` | `organization_id` | 3 | Uma aba de outra app em todas as páginas da rotina da agenda, entre Recepção e Lista de espera (#462): as teleconsultas do dia, por exemplo |
 
 - **Situação da consulta:** o encaixe não sabe em que situação cada ação cabe. A contribuição diz isso no `visible(*, actor, appointment_id)`, lendo a consulta pelo `SchedulingService` (a agenda precisa estar em `dependencies` da app que contribui): `False`, `NotFound` ou `Forbidden` escondem a ação. É o que fazem "Atender" (`med_records.attend`, 10: chegou e em atendimento) e "Receber" (`med_finance.collect`, 20: chegou, em atendimento e realizada), ambas `POST`, sem porta, para as mesmas pessoas de antes (quem lê a consulta, com as duas apps ativas).
 - **`context`:** opcional, como no núcleo: `None`/`True` habilita e `False` desenha o botão desabilitado; recusado ou com falha, a ação some sem derrubar a tela. A tela só passa o `sysid` e roda o `context` pelo núcleo (`resolve_slot`) apenas quando a contribuição tem um.
@@ -1437,13 +1803,19 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 
 `register_completion_warning(code, provider)` (#199) é um registry de regra: uma app que depende da agenda diz o que a pessoa precisa saber antes de concluir uma consulta. `provider(*, actor, appointment_id)` autoriza pelo serviço da própria app e devolve `CompletionWarning(message, url_name="", link_label="")` ou `None`; `NotFound`, `Forbidden`, `PermissionDenied` e `Unavailable` são "nada a dizer", e outra exceção vai para o log só com o código. O código é `<app_label>.<nome>` da app que registra (`ValueError` fora disso ou para outro provedor com o mesmo código), e só os provedores das apps ativas na organização são consultados. `completion_warnings(appointment_id)` devolve os avisos (`CompletionWarningInfo`, pelo código), e a confirmação de "Concluir a consulta" os mostra antes do botão, que passa a dizer "Concluir mesmo assim": concluir continua possível. A rota de `url_name` recebe `organization_id` e `appointment_id`, como uma ação, e reautoriza. O aviso é uma situação, nunca conteúdo clínico: o prontuário registra `med_records.open_draft` ("há atendimento em rascunho", com o link do rascunho só para o autor).
 
+## O que outra app diz de uma linha da recepção
+
+`register_row_marks(code, provider, rows="appointment")` (#462) é um registry de regra: uma app que depende da agenda diz, em poucas palavras, o que sabe das linhas de uma lista. `provider(*, actor, ids)` recebe todas as linhas de uma vez (até 200, só as que o ator lê), autoriza pelo serviço da própria app e devolve `{id: RowMark(kind, text, tone="neutral", detail="")}`. `rows` é `appointment` (a Recepção) ou `waitlist` (a lista de espera e a oferta da vaga aberta). O tipo diz onde a tela usa a marca: `payment` mantém na Recepção a consulta concluída que ainda deve, com o valor em `detail`, `reminder` é a situação da mensagem enviada ao paciente e `info`, qualquer outra coisa. O texto é curto (até 40 caracteres), nunca conteúdo clínico. O código é `<app_label>.<nome>` da app que registra; só os provedores das apps ativas são consultados, uma recusa é "nada a dizer" e uma falha vai para o log só com o código. O financeiro registra `med_finance.payment`.
+
 ## Notificações
+
+`med_scheduling.reschedule_requested` (#462): a quem marca nas agendas de um bloqueio com pacientes, quando quem bloqueia pede à recepção para remarcar. Payload `schedule`, `period` e `count`, nunca um paciente; leva à página A remarcar, que mostra a cada pessoa só o que ela marca.
 
 `med_scheduling.patient_arrived`: à pessoa ligada ao profissional da consulta, na chegada do paciente (`check_in`), uma vez por consulta (`dedupe_key` `arrived:<consulta>`); nada sai quando o profissional não tem pessoa ligada. Payload `code`, `starts_at` (UTC), `time` (a hora no relógio do consultório, `HH:MM`) e `status` (o rótulo da situação); nunca o paciente, a observação nem a prioridade. O texto de fábrica (#208) é "Paciente chegou: consulta {code} das {time}" e "A consulta {code}, das {time}, está com a situação “{status}”.", que a organização pode reescrever com os mesmos marcadores. O alvo é a consulta, tabela derivada sem página genérica no núcleo: `open_url` (`registration.arrival_link`) leva à página da consulta, só com a organização e o `sysid`, depois de o núcleo reautorizar a leitura.
 
 ## Contribuições à página do paciente
 
-Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) e o painel `med_scheduling.appointments` nos encaixes `med_patients.tabs` e `med_patients.summary`; pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, o passo de configuração `med_scheduling.practice` e o fuso do relógio da clínica `med_scheduling.practice` (`register_clinic_timezone`, #217: o fuso do consultório que o ator lê, ou `None`).
+Registradas no `ready()` para `med_patients`: a aba `med_scheduling.appointments_tab` (código `med_scheduling.appointments` na página) os painéis `med_scheduling.appointments` ("Próxima consulta") e `med_scheduling.history` ("Últimas consultas") e a ação `med_scheduling.book_action` ("Marcar consulta") nos encaixes `med_patients.tabs`, `med_patients.summary` e `med_patients.actions` (#461); pelos pontos de extensão, provider de linha do tempo e de relatório do titular com o mesmo código, o passo de configuração `med_scheduling.practice` e o fuso do relógio da clínica `med_scheduling.practice` (`register_clinic_timezone`, #217: o fuso do consultório que o ator lê, ou `None`).
 
 ## API REST
 
@@ -1476,3 +1848,8 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.26.0 | Chegada pelo paciente (#437): `check_in_by_patient`, só em `system_context`, pela consulta ou pelo paciente (a consulta do dia que ainda não terminou), com o número, o evento e o aviso de `check_in`; a consulta que já chegou volta sem mudança e, sem consulta no dia, `None` |
 | 0.29.0 | CNS do profissional (#447): `cns` em `register_professional` (padrão vazio) e em `update_professional`, conferido pelo dígito (`InvalidInput` no campo `cns`); `cns` no fim de `ProfessionalInfo`, com padrão |
 | 0.29.0 | Faturar o convênio (#450): `coverage_id` no fim de `AppointmentNotice`, com padrão: a carteirinha pela qual a consulta foi marcada |
+| 0.32.0 | Início por perfil (#460): `agenda_use` (`AgendaUse`), `to_reschedule` (`BlockedAppointment`), `open_slot` (`OpenSlot`) e `period_counts` (`PeriodCounts`); o encaixe `med_scheduling.turn_highlights` |
+| 0.32.0 | Resumo do paciente (#461): `patient_appointments_summary` (`PatientAppointmentsInfo`): a próxima consulta, se o ator pode mudá-la, as últimas e as faltas em 12 meses |
+| 0.32.0 | Recepção e remarcação (#462): `period_bookings` (`PeriodBookings`) e `block_schedules` (`BlockedPeriod`), o bloqueio que mostra quem está marcado; `rescheduling` (`RescheduleEntry`) e `mark_contact`; `reschedule(notify_patient=False)` com o job `med_scheduling.reschedule_notice`; `actions_by_appointment` (`AppointmentActions`) e `row_marks` (`RowMarkInfo`, `RowMark`, `register_row_marks`), em lote; `period_text`; `created_by_id` e `created_at` no fim de `BlockInfo`, com padrão; o encaixe `med_scheduling.tabs`, e `med_scheduling.turn_highlights` também no Dia e na página da consulta; a notificação `med_scheduling.reschedule_requested` |
+| 0.32.0 | Configuração da agenda (#463): `type_prices` e `set_type_price` (`TypePrices`, `TypePrice`) pelo registry `register_type_pricing` (`TypePricing`); `code` passa a ser opcional em `add_appointment_type`: sem ele, o código e, no tipo particular, o código de cobrança saem do nome; `online_readiness` (`OnlineReadiness`, `OnlineKind`) e o registry `register_booking_portal` (`BookingPortal`, `BookingPortalStatus`); `professional_pending` (`ProfessionalPending`) |
+| 0.32.0 | Páginas do paciente (#462): `clinic_contacts` (`ClinicContact`), o telefone, o endereço e o "Como chegar" da clínica para membro, portal e link público, com o include `med_scheduling/templates/med_scheduling/_clinic_contact.html`; `arrival_number` no fim de `AppointmentNotice`, com padrão `None` |

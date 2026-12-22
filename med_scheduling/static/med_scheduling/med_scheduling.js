@@ -24,33 +24,18 @@ const bindKindDurations = select => {
 };
 for (const select of document.querySelectorAll("[data-kind-durations]")) bindKindDurations(select);
 
-// Booking (#204): picking another schedule brings its kinds at once, as "Trocar agenda" does on the
-// server. The page is asked again with step=schedule and the parts marked data-book-swap (the kinds,
-// the duration, the notice) take the place of the ones here; the button is then not needed.
+// Booking (#204, #462): picking another schedule or kind sends the form, so the times shown are always the
+// ones of what is chosen; "Trocar agenda" is then not needed. The patient chosen brings the page again with
+// their health plans, as "Continuar com este paciente" does.
 for (const form of document.querySelectorAll("form[data-book-kinds]")) {
-  const schedule = form.querySelector('select[name="schedule"]');
-  if (!schedule) continue;
   for (const button of form.querySelectorAll("[data-schedule-refresh]")) button.hidden = true;
-  let asked = 0;
-  schedule.addEventListener("change", async () => {
-    const ticket = ++asked;
-    const query = new URLSearchParams(new FormData(form));
-    query.set("step", "schedule");
-    try {
-      const response = await fetch(`${window.location.pathname}?${query}`, { credentials: "same-origin" });
-      if (!response.ok || response.redirected || ticket !== asked) return;
-      const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const fresh = page.querySelector("form[data-book-kinds]");
-      if (!fresh) return;
-      for (const part of form.querySelectorAll("[data-book-swap]")) {
-        const other = fresh.querySelector(`[data-book-swap="${part.dataset.bookSwap}"]`);
-        if (other) part.replaceWith(document.importNode(other, true));
-      }
-      for (const select of form.querySelectorAll("[data-kind-durations]")) bindKindDurations(select);
-    } catch {
-      // Offline or refused: "Ver horários" still sends the form, and the server does the same.
-      for (const button of form.querySelectorAll("[data-schedule-refresh]")) button.hidden = false;
-    }
+  form.addEventListener("change", event => {
+    if (event.target.matches('select[name="schedule"], select[name="appointment_type"]')) form.requestSubmit();
+  });
+}
+for (const button of document.querySelectorAll("[data-patient-step]")) {
+  button.form.addEventListener("change", event => {
+    if (event.target.name === "patient" && event.target.value) button.form.requestSubmit(button);
   });
 }
 
@@ -162,9 +147,17 @@ for (const first of document.querySelectorAll("[data-reception-board]")) {
     if (plain) plain.hidden = true;
   };
 
+  // Only a field inside the board would lose what is being typed: the search and the filters are outside it.
   const typing = () => {
     const active = document.activeElement;
-    return Boolean(active && active.closest('input:not([type="hidden"]), select, textarea, [contenteditable]'));
+    return Boolean(
+      active && board.contains(active) && active.closest('input:not([type="hidden"]), select, textarea, [contenteditable]')
+    );
+  };
+  // The answer to a search stays until it is cleared: the address does not carry the term (#462).
+  const searching = () => {
+    const field = document.querySelector('[data-reception-search] input[type="search"]');
+    return Boolean(field && field.value.trim());
   };
   // A focused link is found again by its address; a button by its form's address and its place in it.
   const placeOf = element => {
@@ -178,7 +171,9 @@ for (const first of document.querySelectorAll("[data-reception-board]")) {
     };
   };
   const refresh = async asked => {
-    if (busy || document.hidden || typing()) return;
+    if (busy || document.hidden || typing() || searching()) return;
+    // The search of the list swaps the board too: the one on the page now is the one to replace.
+    board = document.querySelector("[data-reception-board]") || board;
     busy = true;
     try {
       const address = window.location.pathname + window.location.search;

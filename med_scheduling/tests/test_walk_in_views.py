@@ -78,6 +78,12 @@ def choices(html):
     return re.findall(r'name="slot" value="([^"]+)"', html)
 
 
+def offered_on(html, day):
+    """What the page offers in one day (#462): it shows the next days with something free together."""
+    start = html.index(f'aria-labelledby="offer-{day.isoformat()}"')
+    return html[start : html.index("</section>", start)]
+
+
 def booking_query(ready, **values):
     return {
         "patient": ready.patient.sysid,
@@ -210,9 +216,9 @@ def test_booking_shows_the_periods_of_the_day_and_books_a_walk_in(ready, subtest
 
     with subtests.test("the periods of the day, each with its mode and what is taken"):
         html = assert_safe(client.get(address, booking_query(ready)))
-        assert "08:00–12:00 · Ordem de chegada" in html and "0 de 15 vagas" in html
-        assert "14:00–18:00 · Hora marcada" in html and "0 consultas marcadas" in html
-        found = choices(html)
+        shown = offered_on(html, ready.monday)
+        assert "Ordem de chegada · 08:00–12:00" in shown and "0 de 15 vagas" in shown
+        found = choices(shown)
         assert found[0] == morning and len(found) == 1 + 8
         assert {datetime.fromisoformat(value) for value in found[1:]} >= {at(ready, 14), at(ready, 17, 30)}
     with subtests.test("nothing chosen"):
@@ -235,11 +241,11 @@ def test_booking_shows_the_periods_of_the_day_and_books_a_walk_in(ready, subtest
     with subtests.test("a full period says so, refuses and takes a fit-in"):
         set_grid(ready, walk_in(capacity=1), AFTERNOON)
         html = assert_safe(client.get(address, booking_query(ready)))
-        assert "1 de 1 vaga" in html and "Lotado" in html and "marque “Encaixe”" in html
+        assert "1 de 1 vaga" in html and "Lotado" in html and "marque o encaixe" in html
         assert morning in choices(html)
         response = client.post(address, booking_query(ready, slot=morning, idempotency_key="full"))
         html = response.content.decode()
-        assert response.status_code == 400 and "está lotado" in html and "marque “Encaixe”" in html
+        assert response.status_code == 400 and "está lotado" in html and "marque “Encaixar fora da grade”" in html
         assert re.search(rf'name="slot" value="{re.escape(morning)}" checked', html)
         response = client.post(address, booking_query(ready, slot=morning, fit_in="on", idempotency_key="fit"))
         assert response.status_code == 302
@@ -258,7 +264,8 @@ def test_booking_shows_the_periods_of_the_day_and_books_a_walk_in(ready, subtest
         assert response.status_code == 400 and "não atende este tipo de atendimento" in response.content.decode()
         take(ready, ScheduleTypeInput(ready.kind.sysid, allow_booked=False))
         html = assert_safe(client.get(address, booking_query(ready)))
-        assert "A agenda não atende Consulta com hora marcada." in html and choices(html) == [morning]
+        assert "A agenda não atende Consulta com hora marcada." in html
+        assert choices(offered_on(html, ready.monday)) == [morning]
         take(ready)
     with subtests.test("a period that lists other kinds takes this one only as a fit-in"):
         insured = add_kind(ready)
@@ -268,7 +275,8 @@ def test_booking_shows_the_periods_of_the_day_and_books_a_walk_in(ready, subtest
     with subtests.test("a day the schedule does not work"):
         tuesday = ready.monday + timedelta(days=1)
         html = assert_safe(client.get(address, booking_query(ready, day=tuesday.isoformat())))
-        assert "Esta agenda não atende neste dia." in html and choices(html) == []
+        shown = offered_on(html, tuesday)
+        assert "Esta agenda não atende neste dia." in shown and choices(shown) == []
         assert url(ready, "week", ready.schedule.sysid) + f"?start={tuesday:%Y-%m-%d}" in html
 
 
@@ -336,7 +344,7 @@ def test_day_and_week_show_the_session_with_its_occupancy(ready, subtests, monke
         for address in (*pages.values(), queue_page):
             html = assert_safe(reader.get(address))
             assert "Paciente não disponível" in html and "Maria Paciente Secreta" not in html
-            assert "Registrar chegada" not in html and "Chegou agora" not in html
+            assert "Registrar chegada" not in html and "Pôr na fila quem chegou agora" not in html
 
 
 def test_the_day_page_query_count_does_not_grow_with_the_queue(ready, monkeypatch):
@@ -374,8 +382,8 @@ def test_the_queue_page_and_its_routes(ready, subtests, monkeypatch):
     page = url(ready, "queue", ready.schedule.sysid, ready.monday.isoformat())
     with subtests.test("the queue of the day of a schedule"):
         html = assert_safe(client.get(page))
-        assert "Agenda da Dra. Ana" in html and "Ordem de chegada · 08:00–12:00" in html
-        assert "Ninguém aguardando." in html and "Maria Paciente Secreta" in html
+        assert "Agenda da Dra. Ana · 08:00–12:00, 1 de 15 vagas" in html
+        assert "Ninguém esperando." in html and "Maria Paciente Secreta" in html
         assert url(ready, "check-in", appointment.sysid) in html
     with subtests.test("a day without a walk-in period"):
         tuesday = (ready.monday + timedelta(days=1)).isoformat()
@@ -403,24 +411,25 @@ def test_the_empty_lists_of_the_reception_are_tables_with_the_core_empty_row(rea
     client = client_for(ready.a.reception)
 
     def empty_row(html, colspan, message):
-        row = re.search(rf'<td colspan="{colspan}" class="empty-state">(.*?)</td>', html, re.S)
-        assert row, f"no empty row of {colspan} columns"
-        assert '<span class="empty-icon" aria-hidden="true"><svg' in row.group(1) and message in row.group(1)
-        return row.group(1)
+        rows = re.findall(rf'<td colspan="{colspan}" class="empty-state">(.*?)</td>', html, re.S)
+        row = next((row for row in rows if message in row), "")
+        assert row, f"no empty row of {colspan} columns saying {message}"
+        assert '<span class="empty-icon" aria-hidden="true"><svg' in row
+        return row
 
     with subtests.test("nobody today: three tables, each with its header and the empty row"):
         html = assert_safe(client.get(url(ready, "reception")))
         assert html.count("<thead>") == 3
-        board = empty_row(html, 7, "Nenhuma consulta com hora marcada hoje.")
+        board = empty_row(html, 6, "Nenhuma consulta com hora marcada hoje.")
         assert url(ready, "schedules") in board and "Ver as agendas" in board
-        empty_row(html, 5, "Ninguém aguardando.")
+        empty_row(html, 6, "Ninguém esperando.")
         empty_row(html, 4, "Ninguém mais é esperado neste período.")
     with subtests.test("a filter with no result keeps the table and says so"):
         html = assert_safe(client.get(url(ready, "reception") + "?show=late"))
-        empty_row(html, 7, "Nenhuma consulta atrasada.")
+        empty_row(html, 6, "Nenhuma consulta atrasada.")
     with subtests.test("the same lists on the queue page"):
         html = assert_safe(client.get(url(ready, "queue", ready.schedule.sysid, today.isoformat())))
-        empty_row(html, 5, "Ninguém aguardando.")
+        empty_row(html, 6, "Ninguém esperando.")
         empty_row(html, 4, "Ninguém mais é esperado neste período.")
 
 
@@ -457,9 +466,9 @@ def test_the_reception_runs_the_queue_of_today(ready, subtests):
 
     with subtests.test("everybody is expected, each with the arrival"):
         html = assert_safe(client.get(reception))
-        assert "Agenda da Dra. Ana" in html and "3 de 10 vagas" in html and "Ninguém aguardando." in html
+        assert "Agenda da Dra. Ana" in html and "3 de 10 vagas" in html and "Ninguém esperando." in html
         # The buttons of the queue (the header's "Registrar chegada" is a link to the board).
-        assert html.count("Registrar chegada<span") == 3 and html.count("Chegada prioritária (Lei&nbsp;10.048)") == 3
+        assert html.count("Registrar chegada<span") == 3 and html.count("Chegada com prioridade por lei") == 3
         assert all(name in html for name in patients)
     with subtests.test("a page that opened before another change gives no number"):
         response = check_in("Ana Primeira", revision=99)
@@ -478,18 +487,22 @@ def test_the_reception_runs_the_queue_of_today(ready, subtests):
             html = assert_safe(client.get(address))
             table = re.search(r"<tbody>(.*?)</tbody>", html[html.index("Chegada nº") :], re.S).group(1)
             assert table.index("Bento Segundo") < table.index("Ana Primeira")
-            assert table.count("Prioritário") == 1 and "Clara Terceira" not in table
+            assert table.count("Prioridade por lei") == 1 and "Clara Terceira" not in table
             assert html.count("Registrar chegada<span") == 1
     with subtests.test("who only reads the schedule sees the queue and registers nothing"):
         reader = let_finance_read(ready)
         html = assert_safe(reader.get(queue_page))
-        assert "Bento Segundo" in html and "Registrar chegada" not in html and "Chegou agora" not in html
+        assert (
+            "Bento Segundo" in html and "Registrar chegada" not in html and "Pôr na fila quem chegou agora" not in html
+        )
         assert check_in("Clara Terceira", who=reader).status_code == 404
         assert waiting() == [(2, True), (1, False)]
     with subtests.test("who arrives without a booking is booked and numbered in one step"):
         html = assert_safe(client.get(reception))
         link = (
-            re.search(r'href="([^"]+)">(?:<svg\b[^>]*>(?:(?!</svg>).)*</svg>)?Chegou agora', html, re.S)
+            re.search(
+                r'href="([^"]+)">(?:<svg\b[^>]*>(?:(?!</svg>).)*</svg>)?Pôr na fila quem chegou agora', html, re.S
+            )
             .group(1)
             .replace("&amp;", "&")
         )
@@ -502,7 +515,9 @@ def test_the_reception_runs_the_queue_of_today(ready, subtests):
         }
         # The choice of the patient (#378) keeps where the page came from: it sends it back with the sysid.
         found = assert_safe(client.get(link))
-        assert all(f'name="{name}" value="{value}"' in found for name, value in asked.items())
+        for name in ("schedule", "day", "slot"):
+            assert f'name="{name}" value="{asked[name]}"' in found, name
+        assert re.search(r'name="arrived"[^>]*checked', found)
         chosen = "?" + urlencode({**asked, "patient": ready.patient.sysid})
         html = assert_safe(client.get(url(ready, "book") + chosen))
         assert re.search(r'name="slot" value="walk_in:[^"]+" checked', html)
@@ -550,7 +565,7 @@ def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, 
 
     with subtests.test("the period in the place of a time"):
         html = assert_safe(client.get(page))
-        assert "Ordem de chegada · 08:00–12:00" in html and "O paciente ainda não chegou." in html
+        assert "por ordem de chegada das 08:00–12:00" in html and "O paciente ainda não chegou." in html
         assert "Sem prioridade" in html and "Marcar como prioritário" in html
         assert url(ready, "queue", ready.schedule.sysid, ready.monday.isoformat()) in html
         assert "30 min" in html
@@ -571,7 +586,7 @@ def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, 
         tuesday_session = "walk_in:" + at(ready, 8, day=tuesday).isoformat()
         reschedule = url(ready, "reschedule", appointment.sysid)
         html = assert_safe(client.get(reschedule, {"day": tuesday.isoformat()}))
-        sessions = re.findall(r'name="slot" value="walk_in:([^"]+)"', html)
+        sessions = re.findall(r'name="slot" value="walk_in:([^"]+)"', offered_on(html, tuesday))
         # The walk-in period is a choice of the same picker.
         assert [datetime.fromisoformat(value) for value in sessions] == [at(ready, 8, day=tuesday)]
         response = client.post(
@@ -590,7 +605,7 @@ def test_the_appointment_page_shows_the_period_and_corrects_the_priority(ready, 
         assert (timed.mode, timed.starts_at, timed.ends_at) == ("booked", at(ready, 14), at(ready, 14, 30))
         html = assert_safe(client.get(page))
         text = re.sub(r"<[^>]+>", "", html)  # The times are <time> elements (#122).
-        assert "Chegada nº" not in html and "14:00–14:30" in text
+        assert "Chegada nº" not in html and "às 14:00" in text and "30 min" in text
         response = client.post(
             url(ready, "reschedule", appointment.sysid),
             {
