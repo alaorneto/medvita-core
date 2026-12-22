@@ -1,7 +1,9 @@
-{% load i18n med_icons %}{# #263: only the sections of the work; booking is the action "Marcar consulta" of the Dia and the Recepção, never a tab. #}<nav class="link-tabs" aria-label="{% translate "Agenda médica" %}">
+{% load i18n med_icons skeleton_slots %}{# #263: only the sections of the work; booking is the action "Marcar consulta" of the Dia and the Recepção, never a tab. #}<nav class="link-tabs" aria-label="{% translate "Agenda médica" %}">
 <a href="{% url 'med_scheduling:day' organization_id %}"{% if section == "day" %} aria-current="page"{% endif %}>{% med_icon "day" "size-4" %}{% translate "Dia" %}</a>
 <a href="{% url 'med_scheduling:reception' organization_id %}"{% if section == "reception" %} aria-current="page"{% endif %}>{% med_icon "reception" "size-4" %}{% translate "Recepção" %}</a>
+{# #462: the lists of other apps about the day (the teleconsultations), by slot. #}{% render_slot "med_scheduling.tabs" organization_id=organization_id %}
 <a href="{% url 'med_scheduling:waitlist' organization_id %}"{% if section == "waitlist" %} aria-current="page"{% endif %}>{% med_icon "waitlist" "size-4" %}{% translate "Lista de espera" %}</a>
 <a href="{% url 'med_scheduling:returns' organization_id %}"{% if section == "returns" %} aria-current="page"{% endif %}>{% med_icon "appointment" "size-4" %}{% translate "Retornos" %}</a>
+<a href="{% url 'med_scheduling:to-reschedule' organization_id %}"{% if section == "to_reschedule" %} aria-current="page"{% endif %}>{% med_action_icon "refresh" "size-4" %}{% translate "A remarcar" %}</a>
 <a href="{% url 'med_scheduling:schedules' organization_id %}"{% if section == "schedules" %} aria-current="page"{% endif %}>{% med_icon "schedule" "size-4" %}{% translate "Agendas" %}</a>
 </nav>

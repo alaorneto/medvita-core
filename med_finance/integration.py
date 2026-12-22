@@ -46,24 +46,77 @@ def receivable_today(*, actor: Any, practice_id: UUID, request: Any = None) -> A
     Read by the finance service on the desks the actor reads (a reception without a readable desk
     has no card: ``visible`` hides it). Only the sum and the number of charges, never a patient.
     """
-    from decimal import Decimal
-
-    from django.utils.formats import number_format
-
     from applications.med_patients.service_api import clinic_today
-    from skeleton.common.money import format_amount
     from skeleton.system.slots import Highlight
 
     from .service_api import FinanceService
 
     summary = FinanceService().daily_summary(actor=actor, date=clinic_today(actor=actor))
+    if not summary.open_due:
+        return None
     return Highlight(
         label=gettext("A receber hoje"),
-        value=f"R$ {number_format(Decimal(format_amount(summary.open_due_total, 'BRL')), 2, force_grouping=True)}",
+        value=_reais(summary.open_due_total),
         detail=ngettext("%(count)d conta em aberto", "%(count)d contas em aberto", summary.open_due)
         % {"count": summary.open_due},
         href_name="med_finance:desk",
     )
+
+
+def payment_marks(*, actor: Any, ids: tuple[UUID, ...]) -> dict[UUID, Any]:
+    """ "Falta pagar" on the rows of the reception (#462): the balance the patient left with, by appointment.
+
+    A completed private appointment with no live charge shows what its item costs in the price list, when it
+    has one. What someone other than the patient owes (#450) stays out, and nothing says it to who does not
+    receive at a desk. Three reads, whatever the number of rows.
+    """
+    from django.db.models import F, Sum
+
+    from applications.med_scheduling.service_api import RowMark, SchedulingService
+
+    from .extension import third_party_origins
+    from .models import Charge
+    from .service_api import BILLABLE_STATUS, FinanceService, _prices_by_code
+
+    if not any(desk.writable for desk in FinanceService().desks(actor=actor)):
+        return {}
+    live = _readable(actor, Charge).filter(appointment_id__in=ids).exclude(status=Charge.Status.CANCELLED)
+    owed = dict(
+        live.filter(status__in=(Charge.Status.OPEN, Charge.Status.PARTIALLY_PAID))
+        .exclude(origin_app__in=third_party_origins())
+        .values_list("appointment_id")
+        .annotate(balance=Sum(F("total") - F("paid_total")))
+        .order_by()
+    )
+    charged = set(
+        Charge.objects.filter(appointment_id__in=ids)
+        .exclude(status=Charge.Status.CANCELLED)
+        .values_list("appointment_id", flat=True)
+    )
+    scheduling = SchedulingService()
+    unbilled = [
+        row
+        for first in range(0, len(ids), 50)
+        for row in scheduling.appointments_by_id(actor=actor, appointment_ids=ids[first : first + 50])
+        if row.sysid not in charged and row.status == BILLABLE_STATUS and row.payment_kind == "private"
+    ]
+    prices = _prices_by_code(actor) if unbilled else {}
+    for row in unbilled:
+        price = prices.get(row.billing_code)
+        owed[row.sysid] = price.amount if price is not None else 0
+    return {key: RowMark("payment", gettext("Falta pagar"), "danger", _reais(amount)) for key, amount in owed.items()}
+
+
+def _reais(amount: int) -> str:
+    from decimal import Decimal
+
+    from django.utils.formats import number_format
+
+    from skeleton.common.money import format_amount
+
+    if not amount:
+        return ""
+    return f"R$ {number_format(Decimal(format_amount(amount, 'BRL')), 2, force_grouping=True)}"
 
 
 def reads_any_desk(*, actor: Any, practice_id: UUID) -> bool:
@@ -261,7 +314,7 @@ def register() -> None:
         register_retention_guard,
         register_timeline_provider,
     )
-    from applications.med_scheduling.service_api import TypePricing, register_type_pricing
+    from applications.med_scheduling.service_api import TypePricing, register_row_marks, register_type_pricing
     from skeleton.system.slots import SlotContribution, contribute
 
     from .extension import ChargeOrigin, register_charge_origin
@@ -322,6 +375,8 @@ def register() -> None:
             context=receivable_today,
         )
     )
+    # "Falta pagar" on who left without paying, in the reception's list (#462).
+    register_row_marks("med_finance.payment", payment_marks)
     register_timeline_provider("med_finance.finance", timeline_provider)
     register_patient_data_provider("med_finance.finance", data_provider)
     register_retention_guard("med_finance.retention", retention_guard)

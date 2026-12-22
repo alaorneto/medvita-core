@@ -4,6 +4,7 @@ from skeleton.service_api.inspection import app_slots
 
 from ...interface_slots import (
     ACTION_ICONS,
+    AGENDA_TABS,
     APPOINTMENT_ACTIONS,
     APPOINTMENT_PANELS,
     RECEPTION_HIGHLIGHTS,
@@ -28,6 +29,7 @@ def test_the_appointment_declares_its_panels_slot():
     """#302: the panels of other apps on the appointment page, by the sysid only."""
     slot = next(item for item in app_slots()["med_scheduling"].slots if item.name == APPOINTMENT_PANELS)
     assert {item.name for item in app_slots()["med_scheduling"].slots} == {
+        AGENDA_TABS,
         APPOINTMENT_ACTIONS,
         APPOINTMENT_PANELS,
         RECEPTION_HIGHLIGHTS,

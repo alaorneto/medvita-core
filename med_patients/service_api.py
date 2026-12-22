@@ -98,6 +98,7 @@ __all__ = [
     "CONTACT_REASONS",
     "NOTICE_REASONS",
     "NoticeResult",
+    "NoticeRoute",
     "PatientActionInfo",
     "PatientContact",
     "PatientDataReport",
@@ -108,6 +109,7 @@ __all__ = [
     "PatientService",
     "PatientHit",
     "PatientLookup",
+    "PatientPhone",
     "PatientSummary",
     "PatientSection",
     "PatientSectionInfo",
@@ -496,6 +498,28 @@ class NoticeResult:
     queued: bool
     reason: str = ""
     duplicate: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeRoute:
+    """How a utility notice would go to the patient now (#462): the channel, or why it would not go.
+
+    Never the contact itself. ``reason`` is a code of ``CONTACT_REASONS`` or ``"no_sender"``, when no
+    app of the clinic delivers on the patient's channel.
+    """
+
+    patient_id: UUID
+    allowed: bool
+    reason: str = ""
+    channel: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PatientPhone:
+    """The phone the clinic calls a patient on (#462), for the lists of the front desk."""
+
+    patient_id: UUID
+    phone: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1706,6 +1730,55 @@ class PatientService(ServiceAPI):
         _require_changeable(_readable(actor, row.patient_id))
         row.delete()
 
+    @service_method(read_only=True, since="0.32.0")
+    def phones(self, *, actor: Any, patient_ids: tuple[UUID, ...]) -> tuple[PatientPhone, ...]:
+        """The phone of up to 200 patients, for a list where the clinic calls them (#462), in the order asked.
+
+        The main phone, or the second when there is no main one. Left out, the same way for all: who has
+        no phone, whose processing is restricted, who died or was anonymized and who the actor does not read.
+        Autorização: leitura do cadastro de cada paciente.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        if not isinstance(patient_ids, tuple) or len(patient_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"patient_ids": [gettext("Informe até 200 pacientes.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="patient_ids") for item in patient_ids))
+        if not wanted:
+            return ()
+
+        def load() -> tuple[PatientPhone, ...]:
+            rows = (
+                readable_patients(actor)
+                .filter(pk__in=wanted, processing_restricted=False, anonymized_at__isnull=True)
+                .exclude(status=Patient.Status.DECEASED)
+                .values_list("pk", "phone", "phone_secondary")
+            )
+            found = {pk: main or second for pk, main, second in rows}
+            return tuple(PatientPhone(pk, found[pk]) for pk in wanted if found.get(pk))
+
+        return request_memo("med_patients.phones", wanted, load)
+
+    @service_method(read_only=True, since="0.32.0")
+    def coverages_by_id(self, *, actor: Any, coverage_ids: tuple[UUID, ...]) -> tuple[CoverageInfo, ...]:
+        """Up to 200 health plan cards by id in one read (#462): the cards the appointments of a day were booked by.
+
+        A card that does not exist, was removed, is of another organization or that the actor does not
+        read is left out, the same way for all.
+        Autorização: leitura do cadastro de cada paciente.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(coverage_ids, tuple) or len(coverage_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"coverage_ids": [gettext("Informe até 200 carteirinhas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="coverage_ids") for item in coverage_ids))
+        if not wanted:
+            return ()
+        rows = authorized_queryset(PatientCoverage, user=actor, action="read").filter(pk__in=wanted)
+        found = {row.pk: coverage_info(row) for row in rows}
+        return tuple(found[pk] for pk in wanted if pk in found)
+
     @service_method(read_only=True, since="0.1.0")
     def coverages(self, *, actor: Any, patient_id: UUID) -> tuple[CoverageInfo, ...]:
         """Health plan cards of a patient, the primary one first.
@@ -1986,6 +2059,29 @@ class PatientService(ServiceAPI):
             return refused("no_channel")
         first = (patient.display_name.split() or [""])[0]
         return PatientContact(patient.pk, True, "", channel, phone=phone, email=email, first_name=first)
+
+    @service_method(read_only=True, since="0.32.0")
+    def notice_route(self, *, actor: Any, patient_id: UUID, purpose: str) -> NoticeRoute:
+        """Whether ``send_notice`` would reach the patient now and by which channel (#462): a page says it before asking.
+
+        The same checks of ``contact_for``, plus an active app that delivers on the channel. It promises
+        nothing: ``send_notice`` checks again when the notice goes.
+        Autorização: leitura do cadastro do paciente.
+        Erros: NotFound para paciente ilegível; InvalidInput para finalidade não registrada ou de app desativada.
+        Efeitos: nenhum. Nunca devolve o contato.
+        """
+        from .extension import notice_sender
+
+        contact = self.contact_for(actor=actor, patient_id=patient_id, purpose=purpose)
+        if not contact.allowed:
+            return NoticeRoute(contact.patient_id, False, contact.reason)
+        try:
+            sender = notice_sender(actor, contact.channel)
+        except Unavailable:
+            sender = None
+        if sender is None:
+            return NoticeRoute(contact.patient_id, False, "no_sender", contact.channel)
+        return NoticeRoute(contact.patient_id, True, "", contact.channel)
 
     @service_method(read_only=False, since="0.20.0", allow_system=True)
     def send_notice(

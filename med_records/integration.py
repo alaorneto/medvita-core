@@ -117,7 +117,9 @@ def draft_warning(*, actor: Any, appointment_id: UUID) -> Any:
     if drafts.own_id is None:
         return CompletionWarning(message=message)
     return CompletionWarning(
-        message=message, url_name="med_records:appointment_draft", link_label=gettext("Abrir o rascunho")
+        message=gettext("O atendimento ainda está em rascunho e continua com você para assinar."),
+        url_name="med_records:appointment_draft",
+        link_label=gettext("Abrir o rascunho"),
     )
 
 

@@ -91,7 +91,7 @@ def test_concluding_with_an_open_draft_warns_and_still_concludes(ready, chart): 
     draft_link = reverse("med_records:appointment_draft", args=(ready.org_a.pk, appointment.sysid))
     html = doctor_client.get(complete).content.decode()
     assert 'data-completion-warning="med_records.open_draft"' in html
-    assert "Há um atendimento em rascunho, ainda não assinado, ligado a esta consulta." in html
+    assert "O atendimento ainda está em rascunho e continua com você para assinar." in html
     assert f'href="{draft_link}">Abrir o rascunho</a>' in html and "Concluir mesmo assim" in html
     with ready.as_user(ready.a.doctor) as actor:
         own = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid).own_id

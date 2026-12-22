@@ -34,7 +34,7 @@ Quem é mais de um desses vê os quadros de cada um, uma vez só. O destaque do 
 ### Três níveis de navegação (uma forma por nível)
 
 - **Nível 1 — Abas sublinhadas (`link-tabs`):** alternam as páginas de uma área (até 7 abas, excedente em "Mais"):
-  - **Agenda médica:** Dia · Recepção · Marcar · Lista de espera · Agendas · Configuração (`C01`, `C02`).
+  - **Agenda médica:** Dia · Recepção · Lista de espera · Retornos · A remarcar · Agendas (`design/telas/core/02-agenda.jsonl`, [#462](https://github.com/alaorneto/medvita-core/issues/462)), com as abas de add-ons depois da Recepção; "Marcar consulta" é o botão das páginas.
   - **Financeiro:** Caixa · Contas a receber · Contas a pagar · Recibos · Contabilidade · Relatórios · Configuração (`C06`, `Core · Financeiro · Contas a pagar`).
   - **Paciente:** Resumo · Consultas · Prontuário · Financeiro · Cadastro (`design/telas/core/01-pacientes.jsonl`, [#461](https://github.com/alaorneto/medvita-core/issues/461)), as mesmas em toda tela do paciente, inclusive ao incluir ou alterar.
 - **Nível 2 — Segmentado (`segmented`):** alterna visões dentro de uma aba (substitui `patient-subtabs` em Paciente › Resumo: Resumo · Linha do tempo; em Paciente › Cadastro: Dados pessoais · Responsáveis · Convênios · Consentimentos · Privacidade, esta só para quem gere o acesso ao cadastro; em Contas a pagar: Contas · Fornecedores · Recorrentes; em Prontuário: Linha do prontuário · Documentos · Exames · Anexos).
