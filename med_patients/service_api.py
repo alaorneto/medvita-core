@@ -636,7 +636,7 @@ class ImportRefusal:
 @dataclass(frozen=True, slots=True)
 class ImportStatus:
     """A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in
-    ``refused``; no other cell of the file.
+    ``refused``; no other cell of the file. ``names_removed`` says the names were taken out, 30 days after the end.
     """
 
     sysid: UUID
@@ -657,6 +657,7 @@ class ImportStatus:
     created_at: datetime
     finished_at: datetime | None
     refused: tuple[ImportRefusal, ...] = ()
+    names_removed: bool = False
 
 
 def import_status(batch: ImportBatch) -> ImportStatus:
@@ -679,8 +680,9 @@ def import_status(batch: ImportBatch) -> ImportStatus:
         created_at=as_utc(batch.created_at),
         finished_at=as_utc(batch.finished_at) if batch.finished_at else None,
         refused=tuple(
-            ImportRefusal(int(row[0]), str(row[1]), str(row[2]) if len(row) > 2 else "") for row in batch.report
+            ImportRefusal(int(row[0]), str(row[1]), str(row[2] or "") if len(row) > 2 else "") for row in batch.report
         ),
+        names_removed=any(len(row) > 2 and row[2] is None for row in batch.report),
     )
 
 

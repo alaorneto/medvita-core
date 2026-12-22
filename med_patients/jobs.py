@@ -9,6 +9,7 @@ created with a key derived from the batch and the row, so running a chunk again 
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +18,8 @@ from django.utils import timezone
 APP_LABEL = "med_patients"
 VALIDATE_JOB = "med_patients.import_validate"
 APPLY_JOB = "med_patients.import_apply"
+FORGET_NAMES_JOB = "med_patients.import_forget_names"
+NAMES_KEPT = timedelta(days=30)
 CHUNK = 200
 MAX_REPORT = 1000
 
@@ -58,6 +61,30 @@ def enqueue(actor: Any, job_type: str, batch: Any, *, step: int = 0) -> None:
         payload=(("batch_id", batch.pk),),
         idempotency_key=f"{job_type}:{batch.pk}:{step}",
     )
+
+
+def forget_import_names() -> int:
+    """Take the names out of the reports of the imports that ended more than 30 days ago (#463).
+
+    Runs in the system context of one organization, as the core periodic scheduler enqueues it: one
+    transaction per organization. The row number and the error code stay; ``None`` in the place of a
+    name tells the page it was taken out. An import checked and never applied has no end: its last
+    change counts. Idempotent: a report without names is not written again. Returns the batches changed.
+    """
+    from django.db.models import Q
+
+    from .models import ImportBatch
+
+    limit = timezone.now() - NAMES_KEPT
+    ended = Q(finished_at__lt=limit) | Q(finished_at__isnull=True, updated_at__lt=limit)
+    changed = 0
+    for batch in ImportBatch.objects.filter(ended).exclude(report=[]).select_for_update().order_by("sysid"):
+        report = [[*row[:2], None] if len(row) > 2 and row[2] else row for row in batch.report]
+        if report != batch.report:
+            batch.report = report
+            batch.save(update_fields={"report"})
+            changed += 1
+    return changed
 
 
 def validate_batch(*, actor: Any, batch_id: UUID) -> None:

@@ -612,7 +612,7 @@ A row left out of an import (#463): its number in the file, why, and the name th
 
 ### `ImportStatus`
 
-A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in ``refused``; no other cell of the file.
+A CSV import: the counts and the rows left out, as (row, error code) in ``report`` and with the name in ``refused``; no other cell of the file. ``names_removed`` says the names were taken out, 30 days after the end.
 
 | Campo | Tipo |
 |---|---|
@@ -634,6 +634,7 @@ A CSV import: the counts and the rows left out, as (row, error code) in ``report
 | `created_at` | `datetime` |
 | `finished_at` | `datetime | None` |
 | `refused` | `tuple[ImportRefusal, ...]` |
+| `names_removed` | `bool` |
 
 ### `NoticeResult`
 
@@ -1099,4 +1100,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
 | 0.31.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
 | 0.31.0 | Telas do paciente (#461): encaixes `med_patients.actions` e `med_patients.privacy`; `page_actions` (`PatientActionInfo`), `manages_privacy` e `anonymization_holds` (`RetentionHold`, que uma guarda de retenção pode devolver no lugar do texto). `page_tabs` deixa de listar `timeline` e `privacy`, que viram vistas de Resumo e de Cadastro nas mesmas rotas |
-| 0.32.0 | Configuração da clínica (#463): `optional` no fim de `SetupFlow`, `optional` e `description` no fim de `SetupFlowStep` e de `SetupStepInfo` e `description` em `SetupStep`, com padrão: o passo de um add-on não é contado nem bloqueia; `ImportRefusal` e `refused` no fim de `ImportStatus`, com padrão: a linha, o código e o nome de quem ficou de fora da importação; `MoneyField`, o campo de reais das telas da suíte |
+| 0.32.0 | Configuração da clínica (#463): `optional` no fim de `SetupFlow`, `optional` e `description` no fim de `SetupFlowStep` e de `SetupStepInfo` e `description` em `SetupStep`, com padrão: o passo de um add-on não é contado nem bloqueia; `ImportRefusal` e `refused` no fim de `ImportStatus`, com padrão: a linha, o código e o nome de quem ficou de fora da importação, e `names_removed`, quando os nomes já foram apagados (30 dias); `MoneyField`, o campo de reais das telas da suíte |

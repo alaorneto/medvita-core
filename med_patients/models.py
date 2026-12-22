@@ -248,7 +248,7 @@ class ImportBatch(OrganizationRecord):
 
     ``content`` holds the decoded file while the jobs need it and is emptied when the batch ends;
     ``report`` keeps, of each row left out, its number, the error code and the name the file gives the
-    person (#463; the rows of the batches before it have no name).
+    person (#463; the rows of the batches before it have no name), taken out after 30 days (``jobs.py``).
     """
 
     class Status(models.TextChoices):

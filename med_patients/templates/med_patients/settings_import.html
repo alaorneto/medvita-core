@@ -23,11 +23,11 @@
 {% if batch.status == "validated" and not batch.valid_rows %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhuma linha válida para importar. Corrija as linhas abaixo na planilha ou troque as colunas e confira de novo." %}</div></div>{% endif %}
 {% if batch.refused %}
 <h2 class="section-heading">{% translate "Linhas que não entram" %}</h2>
-<p class="helptext mb-3">{% translate "Corrija estas pessoas na planilha e envie só elas de novo: quem já entrou não é repetido." %}{% with total=batch.refused|length %}{% if total > 200 %} {% blocktranslate with total=total %}Mostrando 200 de {{ total }} linhas do relatório. As demais estão no CSV.{% endblocktranslate %}{% endif %}{% endwith %}</p>
+<p class="helptext mb-3">{% if batch.names_removed %}{% translate "Os nomes foram apagados 30 dias depois do fim da importação. A linha e o motivo continuam aqui." %}{% else %}{% translate "Corrija estas pessoas na planilha e envie só elas de novo: quem já entrou não é repetido." %}{% endif %}{% with total=batch.refused|length %}{% if total > 200 %} {% blocktranslate with total=total %}Mostrando 200 de {{ total }} linhas do relatório. As demais estão no CSV.{% endblocktranslate %}{% endif %}{% endwith %}</p>
 <div class="table-scroll table-stack mb-6"><table>
   <caption class="sr-only">{% translate "Linhas que não entram" %}</caption>
   <thead><tr><th scope="col" class="col-num">{% translate "Linha" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Motivo" %}</th></tr></thead>
-  <tbody>{% for row in batch.refused|slice:":200" %}<tr><td class="col-num" data-label="{% translate "Linha" %}">{{ row.row }}</td><td data-label="{% translate "Paciente" %}">{% if row.name %}<span class="cell-primary">{{ row.name }}</span>{% else %}<span class="text-body-subtle">{% translate "Sem nome na linha" %}</span>{% endif %}</td><td data-label="{% translate "Motivo" %}">{{ row.code|patient_import_reason }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for row in batch.refused|slice:":200" %}<tr><td class="col-num" data-label="{% translate "Linha" %}">{{ row.row }}</td><td data-label="{% translate "Paciente" %}">{% if row.name %}<span class="cell-primary">{{ row.name }}</span>{% else %}<span class="text-body-subtle">{% if batch.names_removed %}{% translate "Nome apagado" %}{% else %}{% translate "Sem nome na linha" %}{% endif %}</span>{% endif %}</td><td data-label="{% translate "Motivo" %}">{{ row.code|patient_import_reason }}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endif %}
 {% if mappable %}

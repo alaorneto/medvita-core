@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 from django.db import transaction
 from django.test import override_settings
+from django.utils import timezone
 
 from skeleton.service_api import Conflict, InvalidInput, NotFound
 from skeleton.testing.jobs import run_pending_jobs
@@ -267,6 +268,69 @@ def test_anonymizing_a_patient_takes_the_name_out_of_the_reports(ready):
     with ready.as_user(ready.a.admin) as admin:
         service().anonymize(actor=admin, patient_id=patient.sysid, expected_revision=patient.revision)
     assert [item.name for item in status(ready, batch.sysid).refused] == ["", "Davi Exemplo"]
+
+
+def forget(clinic, days, key, side=None):
+    """Run the daily job of one organization ``days`` from now."""
+    from skeleton.service_api.jobs import JobService
+
+    side = side or clinic.a
+    later = timezone.now() + timedelta(days=days)
+    with mock.patch("django.utils.timezone.now", return_value=later):
+        with clinic.as_user(side.admin, side.organization) as admin:
+            JobService().enqueue(actor=admin, job_type="med_patients.import_forget_names", idempotency_key=key)
+        run_pending_jobs()
+
+
+def apply_all(clinic, batch):
+    with clinic.as_user(clinic.a.reception) as actor:
+        current = service().import_status(actor=actor, batch_id=batch.sysid)
+        service().apply_import(actor=actor, batch_id=batch.sysid, expected_revision=current.revision)
+    run_pending_jobs()
+
+
+@pytest.mark.parametrize("applied", (True, False), ids=("ended", "checked and never applied"))
+def test_the_names_leave_the_report_30_days_after_the_end(ready, applied):
+    from django.test import Client
+    from django.urls import reverse
+
+    batch = refused_batch(ready)
+    if applied:
+        apply_all(ready, batch)
+    before = status(ready, batch.sysid)
+    assert (before.finished_at is not None) == applied
+    forget(ready, 29, "29")
+    kept = status(ready, batch.sysid)
+    assert (kept.refused, kept.names_removed, kept.revision) == (before.refused, False, before.revision)
+    # The job of another organization leaves this one as it is.
+    forget(ready, 31, "other", side=ready.b)
+    assert status(ready, batch.sysid) == kept
+    forget(ready, 31, "31")
+    after = status(ready, batch.sysid)
+    assert after.names_removed and [item.name for item in after.refused] == ["", "", ""]
+    assert after.report == before.report and (after.error_rows, after.skipped_rows) == (2, 1)
+    client = Client()
+    client.force_login(ready.a.reception)
+    page = client.get(reverse("med_patients:settings-import", args=(ready.org_a.pk, batch.sysid))).content.decode()
+    assert "Os nomes foram apagados 30 dias depois" in page and "Davi Exemplo" not in page
+    # Run again, it writes nothing.
+    forget(ready, 32, "32")
+    assert status(ready, batch.sysid) == after
+
+
+def test_the_job_of_the_names_runs_every_day_without_a_payload_or_a_name_in_the_log(ready, caplog):
+    from skeleton.jobs.models import Job
+    from skeleton.jobs.periodic import all_periodic
+
+    (daily,) = (item for item in all_periodic() if item.code == "med_patients.import_forget_names")
+    assert daily.per_organization and not daily.payload
+    refused_batch(ready)
+    with caplog.at_level("DEBUG"):
+        forget(ready, 31, "log")
+    assert "Davi Exemplo" not in caplog.text and "Bruno" not in caplog.text
+    with ready.as_user(ready.a.admin):
+        (job,) = Job.objects.filter(job_type=daily.job_type)
+        assert job.payload == {}
 
 
 def test_the_model_spreadsheet_is_read_as_it_comes(ready):
