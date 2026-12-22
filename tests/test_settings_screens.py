@@ -130,10 +130,13 @@ def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clini
 def test_a_member_without_apps_manage_sees_no_card_and_cannot_open_the_hubs(clinic, role):
     set_up(clinic, clinic.a)
     user = getattr(clinic.a, role)
-    page_of_hub = hub(user, clinic.org_a.pk)
-    assert apps_group(page_of_hub) is None and apps_group(page_of_hub, SUITE_GROUP) is None
     client = client_for(user)
+    # With nothing to configure, the core opens the person's own membership instead of an empty hub.
+    response = client.get(reverse("web:organization-admin", args=(clinic.org_a.pk,)), follow=True)
+    assert response.redirect_chain == [(reverse("web:membership", args=(clinic.org_a.pk,)), 302)]
+    content = response.content.decode()
     for app, screen, _label, _page in SCREENS:
+        assert entry_url(app, screen, clinic.org_a.pk) not in content, (role, app, screen)
         assert client.get(entry_url(app, screen, clinic.org_a.pk)).status_code == 403, (role, app, screen)
 
 
