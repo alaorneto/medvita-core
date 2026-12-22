@@ -144,7 +144,8 @@ def practice_timezone(*, actor: Any) -> str | None:
 
     In the portal the person reads no practice, but the pages show the agenda's hours too: the zone
     of the default practice is the clinic's clock, not a member's datum, so it is read as the
-    online booking reads the published schedules.
+    online booking reads the published schedules. The same goes for a job, a consumer and a public
+    link, which run with no actor in the organization's context (#473).
     """
     from skeleton.service_api import Forbidden, NotFound
     from skeleton.tenancy.context import current_context
@@ -152,7 +153,7 @@ def practice_timezone(*, actor: Any) -> str | None:
     from .models import Practice
     from .service_api import SchedulingService
 
-    if current_context().external:
+    if actor is None or current_context().external:
         return Practice.objects.filter(is_default=True).values_list("timezone", flat=True).first()
     try:
         return SchedulingService().practice(actor=actor).timezone
