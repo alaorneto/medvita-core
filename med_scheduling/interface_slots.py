@@ -11,7 +11,8 @@ not ``slots.py``: that one holds the free time slots of a schedule.)
 | ``med_scheduling.appointment_actions`` | action | ``appointment_id`` | Appointment page toolbar; the reception board row of an appointment that arrived, is in progress or is over |
 | ``med_scheduling.appointment_panels`` | panel | ``appointment_id`` | Appointment page, below the details (#302); drawn by the core |
 | ``med_scheduling.reception_highlights`` | highlight | ``practice_id`` | Reception counts, after the app's own three (#319): the first highlight of the first contribution |
-| ``med_scheduling.turn_highlights`` | highlight | ``appointment_id``, ``patient_id`` | The patient in turn on the professional's home (#460), once arrived: a neutral highlight is text of the detail line, any other tone is a chip |
+| ``med_scheduling.tabs`` | tab | ``organization_id`` | The strip of tabs of the agenda, between "Recepção" and "Lista de espera" (#462): a list of another app about the day's work |
+| ``med_scheduling.turn_highlights`` | highlight | ``appointment_id``, ``patient_id`` | The patient in turn on the professional's home (#460), on the "Dia" and on the appointment page, "Antes de atender" (#462), once arrived: a neutral highlight is text of the detail line, any other tone is a chip |
 
 The subject is only the appointment's ``sysid``. A contribution says in which states of the
 appointment it fits through ``visible(*, actor, appointment_id)``, reading the state by
@@ -46,6 +47,7 @@ APPOINTMENT_ACTIONS = "med_scheduling.appointment_actions"
 APPOINTMENT_PANELS = "med_scheduling.appointment_panels"
 RECEPTION_HIGHLIGHTS = "med_scheduling.reception_highlights"
 TURN_HIGHLIGHTS = "med_scheduling.turn_highlights"
+AGENDA_TABS = "med_scheduling.tabs"
 
 SLOTS = (
     Slot(
@@ -88,6 +90,18 @@ SLOTS = (
         audience="member",
         limit=1,
     ),
+    # A list of another app about the day's work of the agenda (#462): the teleconsultations. A link of the
+    # same strip of tabs in every page of the app.
+    Slot(
+        name=AGENDA_TABS,
+        owner_app="med_scheduling",
+        kind="tab",
+        subject=("organization_id",),
+        label=gettext_lazy("Abas da agenda"),
+        description=gettext_lazy("Uma aba de outra app entre Recepção e Lista de espera, como as teleconsultas."),
+        audience="member",
+        limit=3,
+    ),
     # What the professional needs to know before calling the patient in turn (#460): an allergy, an
     # exam out of range, the plan that expires. Only of a patient who arrived, so opening the home
     # reads nobody's record before there is an encounter to prepare; what a contribution reads of a
@@ -125,10 +139,10 @@ def declare_slots() -> None:
         declare_slot(slot)
 
 
-def _candidates() -> list[SlotContribution]:
+def _candidates(name: str = APPOINTMENT_ACTIONS) -> list[SlotContribution]:
     from skeleton.service_api.inspection import app_slots
 
-    rows = [item for found in app_slots().values() for item in found.contributions if item.slot == APPOINTMENT_ACTIONS]
+    rows = [item for found in app_slots().values() for item in found.contributions if item.slot == name]
     return sorted(rows, key=lambda item: (item.order, item.name))
 
 
@@ -169,27 +183,6 @@ def _passes_gate(contribution: SlotContribution, *, actor: Any, capabilities: li
     return True
 
 
-def _shown(contribution: SlotContribution, *, actor: Any, appointment_id: UUID) -> bool:
-    """``visible`` in a savepoint: a refusal hides the action, any other error hides it and is logged."""
-    from django.core.exceptions import PermissionDenied
-    from django.db import transaction
-
-    from skeleton.service_api import Forbidden, NotFound, Unavailable
-
-    if contribution.visible is None:
-        return True
-    try:
-        with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
-            return bool(contribution.visible(actor=actor, appointment_id=appointment_id))
-    except (PermissionDenied, NotFound, Forbidden, Unavailable):
-        return False
-    except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the appointment page
-        logger.warning(
-            "med_scheduling.contribution_failed", extra={"contribution": contribution.name, "error": type(exc).__name__}
-        )
-        return False
-
-
 def visible_actions(*, actor: Any, appointment_id: UUID) -> tuple[SlotContribution, ...]:
     """The contributions to the slot the actor sees for the appointment, by ``order`` then name.
 
@@ -197,17 +190,23 @@ def visible_actions(*, actor: Any, appointment_id: UUID) -> tuple[SlotContributi
     the optional gate, ``visible``), through public services, cut at the slot's limit. It never
     runs ``context``. Empty when the slot is not declared (a test without contributions).
     """
+    return visible_actions_of(actor=actor, appointment_ids=(appointment_id,))[appointment_id]
+
+
+def visible_actions_of(*, actor: Any, appointment_ids: tuple[UUID, ...]) -> dict[UUID, tuple[SlotContribution, ...]]:
+    """``visible_actions`` for each appointment of a list (#462), with one savepoint per contribution."""
     from skeleton.service_api.applications import ApplicationService
 
     slot = BY_NAME[APPOINTMENT_ACTIONS]
-    if not _declared():
-        return ()
+    shown: dict[UUID, list[SlotContribution]] = {pk: [] for pk in appointment_ids}
+    if not shown or not _declared():
+        return {pk: () for pk in shown}
     applications = ApplicationService()
     enabled: dict[str, bool] = {}
     capabilities: list[tuple[str, ...]] = []
-    shown = []
     for contribution in _candidates():
-        if len(shown) >= slot.limit:
+        asked = tuple(pk for pk, found in shown.items() if len(found) < slot.limit)
+        if not asked:
             break
         app = contribution.owner_app
         if app not in enabled:
@@ -216,10 +215,89 @@ def visible_actions(*, actor: Any, appointment_id: UUID) -> tuple[SlotContributi
             continue
         if not _passes_gate(contribution, actor=actor, capabilities=capabilities):
             continue
-        if not _shown(contribution, actor=actor, appointment_id=appointment_id):
+        for pk in _shown_among(contribution, actor=actor, appointment_ids=asked):
+            shown[pk].append(contribution)
+    return {pk: tuple(found) for pk, found in shown.items()}
+
+
+def reads_turn(*, actor: Any, appointment_id: UUID, patient_id: UUID) -> bool:
+    """Whether some app has something for the actor to read before the visit (#462): it never runs ``context``.
+
+    The appointment page asks for "Antes de atender" only then, so who reads no chart sees no place for it.
+    """
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    from skeleton.service_api import Forbidden, NotFound, Unavailable
+    from skeleton.service_api.applications import ApplicationService
+
+    applications, capabilities = ApplicationService(), []
+    for contribution in _candidates(TURN_HIGHLIGHTS):
+        if not applications.is_enabled(actor=actor, app_id=contribution.owner_app):
             continue
-        shown.append(contribution)
-    return tuple(shown)
+        if not _passes_gate(contribution, actor=actor, capabilities=capabilities):
+            continue
+        try:
+            with transaction.atomic():
+                if contribution.visible is None or contribution.visible(
+                    actor=actor, appointment_id=appointment_id, patient_id=patient_id
+                ):
+                    return True
+        except (PermissionDenied, NotFound, Forbidden, Unavailable):
+            continue
+        except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the appointment page
+            _log_failure(contribution, exc)
+    return False
+
+
+def _shown_among(contribution: SlotContribution, *, actor: Any, appointment_ids: tuple[UUID, ...]) -> list[UUID]:
+    """The appointments the contribution shows on; a database error on one is retried apart, so it costs only that one."""
+    from django.db import DatabaseError, transaction
+
+    if contribution.visible is None:
+        return list(appointment_ids)
+    if len(appointment_ids) > 1:
+        try:
+            with transaction.atomic():
+                return [
+                    pk
+                    for pk in appointment_ids
+                    if _asks_visible(contribution, actor=actor, appointment_id=pk, raising=DatabaseError)
+                ]
+        except DatabaseError:
+            pass  # The savepoint was undone: each one is asked in its own below.
+    found = []
+    for pk in appointment_ids:
+        try:
+            with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+                if _asks_visible(contribution, actor=actor, appointment_id=pk, raising=DatabaseError):
+                    found.append(pk)
+        except DatabaseError as exc:
+            _log_failure(contribution, exc)
+    return found
+
+
+def _log_failure(contribution: SlotContribution, exc: Exception) -> None:
+    logger.warning(
+        "med_scheduling.contribution_failed", extra={"contribution": contribution.name, "error": type(exc).__name__}
+    )
+
+
+def _asks_visible(contribution: SlotContribution, *, actor: Any, appointment_id: UUID, raising: type) -> bool:
+    """``visible`` of one appointment: a refusal hides the action, any other error hides it and is logged."""
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.service_api import Forbidden, NotFound, Unavailable
+
+    try:
+        return bool(contribution.visible(actor=actor, appointment_id=appointment_id))
+    except (PermissionDenied, NotFound, Forbidden, Unavailable):
+        return False
+    except raising:
+        raise
+    except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the appointment page
+        _log_failure(contribution, exc)
+        return False
 
 
 # ----------------------------------------------------------------- deprecated registry (#178)

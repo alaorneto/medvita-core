@@ -31,6 +31,7 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_patients.home_month`` | ``med_example.home_month`` | highlight |
 | ``med_scheduling.reception_highlights`` | ``med_example.practice_boards`` | highlight |
 | ``med_scheduling.turn_highlights`` | ``med_example.turn_notes`` | highlight |
+| ``med_scheduling.tabs`` | ``med_example.boards_tab`` | tab |
 """
 
 from __future__ import annotations
@@ -363,6 +364,13 @@ def contributions() -> tuple[Any, ...]:
             "med_example.turn_notes",
             "Notas de exemplo",
             context=_turn_notes,
+        ),
+        made(
+            "med_scheduling.tabs",
+            "med_example.boards_tab",
+            "Quadros",
+            visible=_reads_a_board,
+            url_name="med_example:notes_home",
         ),
     )
 

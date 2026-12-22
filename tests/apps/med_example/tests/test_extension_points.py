@@ -496,6 +496,7 @@ CONTRACTS = {
     "med_example.home_month": (home_subject, "reception"),
     "med_example.practice_boards": (practice_subject, "reception"),
     "med_example.turn_notes": (turn_subject, "reception"),
+    "med_example.boards_tab": (home_subject, "reception"),
 }
 
 
