@@ -249,6 +249,79 @@ def test_the_notices_of_another_app_show_with_the_ones_sent_here(ready, provider
     assert "por WhatsApp" in page and len(asked) == 2  # One read for the whole page.
 
 
+# ------------------------------------------------------------ part of the balance written off (#468)
+
+
+def write_off(ready, charge, amount, key="write-off"):
+    with ready.as_user(ready.a.reception) as actor:
+        return service().write_off_charge(
+            actor=actor,
+            charge_id=charge.sysid,
+            amount=amount,
+            reason="Desconto combinado depois",
+            expected_revision=service().charge(actor=actor, charge_id=charge.sysid).charge.revision,
+            idempotency_key=key,
+        )
+
+
+def test_what_was_written_off_is_not_charged_nor_counted(ready, subtests):
+    """A charge of R$ 250,00 with R$ 100,00 paid and R$ 30,00 written off: R$ 120,00 is what is left everywhere."""
+    late = bill(ready, reachable(ready), days=-3, key="late")
+    soon = bill(ready, new_patient(ready, full_name="Bruno Demonstração"), days=2, amount=9000, key="soon")
+    receive(ready, late)
+    write_off(ready, late, 3000)
+    write_off(ready, soon, 1000, key="soon-off")
+    today = ready.today()
+    with subtests.test("the counts"), ready.as_user(ready.a.finance) as actor:
+        found = service().charges_overview(actor=actor)
+        assert (found.overdue_total, found.overdue_count) == (12000, 1)
+        assert (found.soon_total, found.soon_count, found.received) == (8000, 1, 10000)
+        rows = service().receivables(actor=actor, as_of=today)
+        assert rows.total == 20000
+    with subtests.test("the text the patient receives"), ready.as_user(ready.a.reception) as actor:
+        text = service().reminder_draft(actor=actor, charge_id=late.sysid).text
+        assert "Falta pagar R$ 120,00 da conta" in text and "150,00" not in text and "baixa" not in text.lower()
+    client = client_for(ready.a.reception)
+    with subtests.test("the list"):
+        page = assert_safe(client.get(url(ready, "charges"))).replace("\u00a0", " ")
+        assert "<strong>R$ 120,00</strong>" in page and "pagou R$ 100,00 de R$ 250,00" in page
+        assert "baixado R$ 30,00" in page and "Vencida há 3 dias" in page
+    with subtests.test("the charge"):
+        page = assert_safe(client.get(url(ready, "charge", late.sysid))).replace("\u00a0", " ")
+        assert "Falta pagar R$ 120,00 de R$ 250,00 · Pago R$ 100,00 · Baixado R$ 30,00" in page
+        assert 'value="120,00"' in page  # "Receber" comes with what is left.
+        places = [page.index(f'id="{name}"') for name in ("pay-heading", "charge-write-offs", "write-off-heading")]
+        assert places == sorted(places)
+        assert "Uma conta com pagamento ou baixa não é cancelada" in page and "Cancelar conta" not in page
+        assert client.get(url(ready, "charge_action", late.sysid, "cancel")).status_code == 404
+        # Nothing was paid here: what was written off is enough to refuse it.
+        assert client.get(url(ready, "charge_action", soon.sysid, "cancel")).status_code == 404
+
+
+def test_a_charge_closed_by_a_write_off_is_neither_late_nor_received(ready, subtests):
+    charge = bill(ready, reachable(ready), days=-3, key="late")
+    receive(ready, charge)
+    row = write_off(ready, charge, 15000)
+    client = client_for(ready.a.reception)
+    address = url(ready, "charges")
+    for query, listed in (("", False), ("?show=paid", False), ("?show=all", True), ("?status=written_off", True)):
+        with subtests.test(query=query):
+            page = assert_safe(client.get(address + query))
+            assert (charge.code in page) == listed
+            if listed:
+                assert "Encerrada com baixa" in page and "Vencida há" not in page
+    with subtests.test("no reminder"):
+        assert url(ready, "charge_remind", charge.sysid) not in assert_safe(client.get(address + "?show=all"))
+        with ready.as_user(ready.a.reception) as actor, pytest.raises(Conflict) as refused:
+            service().reminder_draft(actor=actor, charge_id=charge.sysid)
+        assert refused.value.code == "not_open"
+    with subtests.test("reversing it says what comes back and what stays"):
+        page = assert_safe(client.get(f"{url(ready, 'write_off_reverse', row.sysid)}?charge={charge.sysid}"))
+        page = page.replace("\u00a0", " ")
+        assert "O que acontece" in page and f"R$ 150,00 voltam a ficar em aberto na conta {charge.code}." in page
+        assert "Os pagamentos e os recibos da conta não mudam." in page and "Motivo do estorno" in page
+
+
 # ------------------------------------------------------------------------------------ the pages
 
 
