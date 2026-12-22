@@ -144,6 +144,14 @@ Give a price item a new amount from a day on (#212); the price before it keeps i
 - **Erros:** NotFound; Forbidden; InvalidInput para valor negativo ou acima do limite, ou para vigência que não é data ou que vem antes da última vigência do item.
 - **Efeitos:** grava a vigência no histórico do item. A mesma chave devolve o item sem gravar de novo.
 
+#### `change_prices(*, actor, changes, valid_from, idempotency_key) -> tuple[PriceItemInfo, ...]`
+
+Give several price items a new amount from the same day on (#463), all of them or none.
+
+- **Autorização:** alteração na tabela de preços de cada item.
+- **Erros:** NotFound; Forbidden; InvalidInput para lista vazia, repetida ou acima de 300 itens, valor inválido, ou data que não é data ou vem antes da última vigência de um item, com o nome dele; Conflict("stale_revision") quando um item mudou desde a leitura.
+- **Efeitos:** grava uma vigência por item. A mesma chave devolve os itens sem gravar de novo.
+
 #### `charge(*, actor, charge_id) -> ChargeDetail`
 
 One charge with its items.
@@ -1423,6 +1431,16 @@ One price of an item in its history (#212); ``valid_from`` ``None`` is the amoun
 | `recorded_at` | `datetime` |
 | `in_force` | `bool` |
 
+### `PriceChangeInput`
+
+The new amount of one item for ``change_prices`` (#463), with the revision the page showed.
+
+| Campo | Tipo |
+|---|---|
+| `item_id` | `UUID` |
+| `amount` | `int` |
+| `expected_revision` | `int` |
+
 ### `PriceItemInfo`
 
 An item of a price list with the amount in force today (#212).
@@ -1742,3 +1760,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.24.0 | Recorte do portal (#423): `portal_receipts` e `portal_receipt` pedem o escopo `receipts` do portal; `cancel_charge_by_origin` (#426), só em `system_context`, para a origem cancelar a conta que criou; `receipt_notice` (#428), só em `system_context`, para o consumidor de `receipt_issued` saber o paciente |
 | 0.29.0 | Faturar o convênio (#450): `payer_name` e `payer_document` em `create_charge_by_origin`, com padrão; `third_party` no fim de `ChargeOrigin`, com padrão `False`: a conta de uma origem de terceiro fica fora de `patient_balance` |
 | 0.31.0 | Início por perfil (#460): `finance_use` (`FinanceUse`) e `period_totals` (`PeriodTotals`: recebido e pago num período, líquidos de estorno) |
+| 0.31.0 | Reajustar vários preços (#463): `change_prices` (`PriceChangeInput`), vários itens a partir do mesmo dia, todos ou nenhum. O financeiro registra os preços dos tipos de atendimento em `register_type_pricing` da agenda |
