@@ -1,0 +1,19 @@
+{% load i18n med_finance_format skeleton_format med_icons %}
+{% include "med_finance/_stats.html" %}
+<div class="with-aside finance-aside"><div class="min-w-0">
+<section class="med-finance-no-print mb-6" aria-labelledby="checks-heading" id="month-checks"><h2 class="section-heading" id="checks-heading">{% translate "Falta conferir antes de enviar" %}</h2>
+{% include "skeleton/web/components/action-list.html" with rows=checks empty=_("Nada pendente neste período: os arquivos podem ir.") %}</section>
+<h2 class="section-heading">{% translate "Receitas e despesas" %}</h2>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Contas de receita e despesa no período" %}</caption>
+<thead><tr><th scope="col">{% translate "Conta" %}</th><th scope="col">{% translate "Tipo" %}</th><th scope="col" class="amount col-num">{% translate "Valor" %}</th></tr></thead>
+<tbody>{% for item in rows %}<tr>
+<td data-label="{% translate "Conta" %}"><a class="cell-primary" href="{{ item.statement_url }}">{% if item.row.is_group %}<strong>{{ item.row.name }}</strong>{% else %}{{ item.row.name }}{% endif %}</a><span class="cell-secondary" translate="no">{{ item.row.code }}</span></td>
+<td data-label="{% translate "Tipo" %}">{{ item.row.kind|finance_label:"account_kind" }}</td>
+<td class="amount col-num" data-label="{% translate "Valor" %}">{% if item.row.is_group %}<strong>{{ item.row.closing|brl }}</strong>{% else %}{{ item.row.closing|brl }}{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma conta de resultado no livro.") icon="income_statement"|concept_icon app_icon_markup="income_statement"|med_icon_shapes %}{% endfor %}</tbody>
+<tfoot><tr><th scope="row" colspan="2">{% translate "Resultado (receitas menos despesas)" %}</th><td class="amount col-num" data-label="{% translate "Valor" %}"><strong>{{ report.result|brl }}</strong></td></tr></tfoot>
+</table></div>
+</div>
+<aside class="charge-aside med-finance-no-print"><section class="card" aria-labelledby="files-heading" id="month-files"><h2 id="files-heading">{% translate "Arquivos do período" %}</h2>
+{% if files %}<ul class="month-files mt-2">{% for item in files %}<li><span class="min-w-0"><span class="cell-primary">{{ item.label }}</span>{% if item.detail %}<span class="cell-secondary">{{ item.detail }}</span>{% endif %}</span><a class="btn btn-secondary btn-sm" href="{% url 'med_finance:accounting_file' organization_id item.filename %}?{{ query }}" download>{% med_action_icon "download" "size-4" %}{% translate "Baixar" %}<span class="sr-only"> {{ item.label }}</span></a></li>{% endfor %}</ul>
+<p class="helptext mt-3">{% translate "“Baixar tudo para a contabilidade” leva todos num arquivo só." %}</p>{% else %}<p class="helptext mt-1">{% translate "Escolha um período de até um mês para baixar os arquivos." %}</p>{% endif %}</section></aside></div>

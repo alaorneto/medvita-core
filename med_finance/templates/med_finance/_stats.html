@@ -1,0 +1,1 @@
+<dl class="stat-grid desk-stats{% if stats|length == 4 %} payables-stats{% endif %}">{% for stat in stats %}{% include "skeleton/web/components/stat.html" with label=stat.label value=stat.value hint=stat.hint href=stat.href key=stat.key %}{% endfor %}</dl>

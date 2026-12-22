@@ -509,6 +509,7 @@ CONTRACTS = {
     "med_example.fiscal_side": (charge_subject, "doctor"),
     "med_example.receipt": (receipt_subject, "doctor"),
     "med_example.finance_tab": (finance_subject, "doctor"),
+    "med_example.patient_finance": (patient_subject, "reception"),
     "med_example.home_board": (home_subject, "reception"),
     "med_example.home_to_finish": (home_subject, "reception"),
     "med_example.home_month": (home_subject, "reception"),

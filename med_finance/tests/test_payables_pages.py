@@ -11,7 +11,7 @@ from .helpers import open_setup_flow, prepare
 from .test_payables import new_bill, new_supplier, setup_payables
 from .test_views import INLINE_SCRIPT, UNSAFE, client_for, url
 
-PAGES = ("bills", "bill_new", "suppliers", "recurrences", "payables_report", "bill_payments_report")
+PAGES = ("bills", "bill_new", "suppliers", "supplier_new", "recurrences", "payables_report", "bill_payments_report")
 
 
 @pytest.fixture
@@ -55,16 +55,16 @@ def test_only_who_reads_the_wallet_sees_the_tab_and_the_pages(ready):
 def test_supplier_bill_payment_and_cancel_by_the_pages(ready):
     finance = client_for(ready.a.finance)
     response = finance.post(
-        url(ready, "suppliers"),
-        {"form": "create", "name": "Laboratório Bom", "document": "11.222.333/0001-80", "idempotency_key": "s"},
+        url(ready, "supplier_new"),
+        {"name": "Laboratório Bom", "document": "11.222.333/0001-80", "idempotency_key": "s"},
     )
     assert response.status_code == 400 and "CPF ou CNPJ" in response.content.decode()
     response = finance.post(
-        url(ready, "suppliers"),
-        {"form": "create", "name": "Laboratório Bom", "document": "11.222.333/0001-81", "idempotency_key": "s"},
+        url(ready, "supplier_new"),
+        {"name": "Laboratório Bom", "document": "11.222.333/0001-81", "idempotency_key": "s"},
     )
     assert response.status_code == 302
-    search = finance.post(url(ready, "suppliers"), {"form": "search", "q": "Bom"})
+    search = finance.post(url(ready, "suppliers"), {"q": "Bom"})
     assert "Laboratório Bom" in search.content.decode()
     with ready.as_user(ready.a.finance) as actor:
         (supplier,) = FinanceService().suppliers(actor=actor)
@@ -77,6 +77,7 @@ def test_supplier_bill_payment_and_cancel_by_the_pages(ready):
             "category": "med_finance.expense_services",
             "amount": "1.500,00",
             "due_date": due,
+            "mode": "installments",
             "installments": "2",
             "idempotency_key": "b",
         },
@@ -86,7 +87,7 @@ def test_supplier_bill_payment_and_cancel_by_the_pages(ready):
         first, second = FinanceService().bills(actor=actor, supplier_id=supplier.sysid).items
     assert first.amount + second.amount == 150000
     page = finance.get(url(ready, "bill", first.sysid)).content.decode()
-    assert "Parcelas" in page and first.code in page and "Registrar o pagamento" in page
+    assert "Parcelas" in page and first.code in page and "Registrar pagamento" in page
     response = finance.post(
         url(ready, "bill_action", first.sysid, "pay"),
         {"method": "pix", "amount": "750,00", "revision": first.revision, "idempotency_key": "p"},
@@ -160,15 +161,16 @@ def test_recurrence_page_generates_and_the_reports_link_and_export(ready):
     today = timezone.localdate()
     finance = client_for(ready.a.finance)
     response = finance.post(
-        url(ready, "recurrences"),
+        url(ready, "bill_new"),
         {
+            "mode": "monthly",
             "supplier": str(supplier.sysid),
             "description": "Aluguel da sala",
             "category": "med_finance.expense_rent",
             "amount": "3.000,00",
             "day_of_month": str(today.day),
             "interval_months": "1",
-            "start_date": today.isoformat(),
+            "due_date": today.isoformat(),
             "idempotency_key": "r",
         },
     )
@@ -176,7 +178,7 @@ def test_recurrence_page_generates_and_the_reports_link_and_export(ready):
     recurrence_page = finance.get(response["Location"]).content.decode()
     assert "Aluguel da sala" in recurrence_page and "Pausar" in recurrence_page
     report = finance.get(url(ready, "payables_report")).content.decode()
-    assert "Vencem em até 7 dias" in report and "R$" in report
+    assert "Vence hoje" in report and "R$ 3.000,00" in report.replace("\xa0", " ")
     with ready.as_user(ready.a.finance) as actor:
         (bill,) = FinanceService().bills(actor=actor).items
         payment = FinanceService().pay_bill(
