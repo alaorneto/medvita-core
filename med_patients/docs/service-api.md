@@ -978,7 +978,7 @@ Os métodos "pelo paciente" e as listas recusam uma pessoa (`Forbidden`), até o
 - **Quem vê o quadro:** quem passa no `visible(*, actor, organization_id)` e na porta de alguma contribuição. O `visible` roda com a página; o `context`, na requisição adiada do quadro.
 - Ordens publicadas, regras e exemplo: [menu e início](../../docs/extension-points.md#menu-e-início).
 
-`person_greeting(actor=...)` ("Bom dia, Ana"), `clinic_greeting(actor=...)` ("Bom dia") e `day_text(dia)` ("Segunda, 21/12") dão às apps da suíte o texto da saudação no relógio da clínica.
+`person_greeting(actor=...)` ("Bom dia, Ana"), `clinic_greeting(actor=...)` ("Bom dia") e `day_text(dia)` ("Segunda, 21/12") dão às apps da suíte o texto da saudação no relógio da clínica; `clinic_local(instante, actor=...)` põe um instante nesse relógio fora de uma `clinic_page`, como num quadro do Início, cuja requisição é do núcleo.
 
 ## Encaixes da página do paciente
 
@@ -1031,4 +1031,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
-| 0.31.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting` e `day_text`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
+| 0.31.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |

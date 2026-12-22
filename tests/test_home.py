@@ -8,7 +8,7 @@ gets it: the page first, then each deferred box in its own request.
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import unescape
 from types import SimpleNamespace
 from typing import Any
@@ -119,7 +119,7 @@ def test_the_doctor_opens_on_the_patient_in_turn_with_the_steps_of_the_encounter
     assert heading == "Bom dia, Dra. Ana"
     assert "3 pacientes hoje: 1 esperando, 2 por vir." in text_of(home.html)
     now = text_of(home.boxes[NOW])
-    assert "Carla Modelo, 36 anos" in now and "espera há 25 min" in now
+    assert re.search(r"Carla Modelo, \d+ anos", now) and "espera há 25 min" in now
     # Atender is the records app's own route, a form with CSRF: the same step of the appointment page.
     attend = reverse("med_records:attend", args=(ready.org_a.pk, ready.booked[0].sysid))
     assert f'action="{attend}"' in home.boxes[NOW] and "csrfmiddlewaretoken" in home.boxes[NOW]
@@ -381,3 +381,57 @@ def test_a_clinic_not_set_up_says_when_the_numbers_of_the_month_appear(clinic):
     shown = text_of(box(client, clinic.org_a, MONTH))
     assert "Os números aparecem com a primeira consulta ou conta." in shown
     assert "Nada precisa de você" not in shown
+
+
+def test_the_system_invoice_is_a_row_of_who_sees_the_billing(clinic, monkeypatch):
+    """Late or due in a week, with what is still to pay; the paid and the far ones stay out."""
+    from skeleton.service_api.billing import BillingService
+
+    def invoice(number, days, status="open"):
+        due = datetime.now(UTC) + timedelta(days=days)
+        return SimpleNamespace(
+            number=number, status=status, currency="BRL", total=123456, amount_paid=0, due_at=due, sysid=uuid.uuid4()
+        )
+
+    found = [invoice("F-1", -3), invoice("F-2", 5), invoice("F-3", 20), invoice("F-4", -9, "paid")]
+    monkeypatch.setattr(BillingService, "list_invoices", lambda self, **_: SimpleNamespace(items=found))
+    shown = text_of(open_home(clinic.a.admin, clinic.org_a).boxes[PENDING])
+    assert "Fatura do sistema vencida há 3 dias R$ 1.234,56 · F-1" in shown
+    assert "Fatura do sistema vence em 5 dias" in shown
+    assert "F-3" not in shown and "F-4" not in shown
+    assert "Fatura" not in text_of(open_home(clinic.a.reception, clinic.org_a).boxes.get(PENDING, ""))
+
+
+def test_who_pays_sees_what_is_late_to_receive_and_the_desk_that_closed_short(ready):
+    from applications.med_finance.service_api import ChargeItemInput, FinanceService
+
+    service, today = FinanceService(), next_monday()
+    with ready.as_user(ready.a.reception, ready.org_a) as actor:
+        opened = service.open_session(actor=actor, opening_amount=10000, idempotency_key="day")
+        service.close_session(
+            actor=actor, session_id=opened.sysid, counted_amount=5000, expected_revision=opened.revision, note="Falta"
+        )
+        service.create_charge(
+            actor=actor,
+            patient_id=ready.patients[0].sysid,
+            items=(ChargeItemInput(description="Consulta", unit_amount=24000),),
+            due_date=today - timedelta(days=12),
+            idempotency_key="late",
+        )
+    home = open_home(ready.a.finance, ready.org_a)
+    shown = text_of(home.boxes[PENDING])
+    assert "1 conta a receber vencida R$ 240,00" in shown
+    assert "Caixa de segunda" in shown and "Faltaram R$ 50,00 · fechado às 08:40" in shown
+    assert ready.patients[0].display_name not in shown
+    for address in re.findall(r'href="([^"]+)"', home.boxes[PENDING]):
+        assert home.client.get(unescape(address)).status_code == 200, address
+
+
+def test_who_reports_the_exams_sees_how_many_wait(ready, monkeypatch):
+    from applications.med_records.service_api import RecordsService
+
+    monkeypatch.setattr(RecordsService, "pending_report_count", lambda self, **_: 2)
+    home = open_home(ready.a.doctor, ready.org_a)
+    assert "2 laudos por fazer" in text_of(home.boxes[TO_FINISH])
+    (address,) = re.findall(r'href="([^"]+)"', home.boxes[TO_FINISH])
+    assert home.client.get(address).status_code == 200

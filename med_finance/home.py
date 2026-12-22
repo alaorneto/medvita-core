@@ -8,7 +8,7 @@ contract of docs/extension-points.md.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from django.urls import reverse
@@ -38,6 +38,13 @@ def _today(actor: Any) -> date:
     from applications.med_patients.service_api import clinic_today
 
     return clinic_today(actor=actor)
+
+
+def _local(moment: datetime, actor: Any) -> datetime:
+    """On the clinic's clock: the request of a box is the core's, in the person's zone."""
+    from applications.med_patients.service_api import clinic_local
+
+    return clinic_local(moment, actor=actor)
 
 
 def _brl(cents: int) -> str:
@@ -248,7 +255,7 @@ def difference_context(*, request: Any, actor: Any, organization_id: Any) -> dic
         return None
     if session.closed_at < dj_timezone.now() - timedelta(days=DIFFERENCE_DAYS):
         return None
-    closed = dj_timezone.localtime(session.closed_at)
+    closed = _local(session.closed_at, actor)
     title = gettext("Caixa de %(day)s fechou com diferença") % {"day": day_text(closed.date()).lower()}
     missing = session.difference < 0
     amount = _brl(abs(session.difference))
@@ -308,7 +315,7 @@ def cash_context(*, request: Any, actor: Any) -> dict[str, Any] | None:
         ]
     else:
         report = _service().session_report(actor=actor, session_id=session.sysid)
-        opened = f"{dj_timezone.localtime(session.opened_at):%H:%M}"
+        opened = f"{_local(session.opened_at, actor):%H:%M}"
         items = [
             {
                 "label": gettext("Em dinheiro"),

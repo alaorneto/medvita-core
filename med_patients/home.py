@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 from django.utils.translation import gettext, gettext_lazy, ngettext
@@ -162,21 +163,21 @@ def invoice_visible(*, actor: Any, organization_id: Any) -> bool:
 def invoice_context(*, request: Any, actor: Any, organization_id: Any) -> dict[str, Any] | None:
     """The open invoices of the system due in the next days or already late: what only the owner pays."""
     from django.urls import NoReverseMatch, reverse
-    from django.utils import timezone
+    from django.utils.formats import number_format
 
-    from skeleton.common.money import format_localized
+    from skeleton.common.money import exponent, format_amount
     from skeleton.service_api.billing import BillingService
 
-    from .clock import clinic_today
+    from .clock import clinic_local, clinic_today
 
     today = clinic_today(actor=actor)
     try:
-        url = reverse("web:billing-overview", args=(organization_id,))
+        url = reverse("billing-overview", args=(organization_id,))
     except NoReverseMatch:
         return None  # The billing pages are off in this instance.
     rows = []
     for invoice in BillingService().list_invoices(actor=actor, page_size=20).items:
-        days = (timezone.localtime(invoice.due_at).date() - today).days
+        days = (clinic_local(invoice.due_at, actor=actor).date() - today).days
         if invoice.status != "open" or days > INVOICE_NOTICE_DAYS:
             continue
         if days < 0:
@@ -189,7 +190,8 @@ def invoice_context(*, request: Any, actor: Any, organization_id: Any) -> dict[s
             title = ngettext(
                 "Fatura do sistema vence em %(days)d dia", "Fatura do sistema vence em %(days)d dias", days
             ) % {"days": days}
-        amount = format_localized(invoice.total - invoice.amount_paid, invoice.currency)
+        due = Decimal(format_amount(invoice.total - invoice.amount_paid, invoice.currency))
+        amount = number_format(due, exponent(invoice.currency), force_grouping=True)
         amount = f"R$ {amount}" if invoice.currency == "BRL" else f"{amount} {invoice.currency}"
         rows.append(
             {

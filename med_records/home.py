@@ -13,7 +13,6 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from django.utils import timezone as dj_timezone
 from django.utils.translation import gettext, gettext_lazy, ngettext
 
 ROWS_TEMPLATE = "skeleton/web/components/action-list.html"
@@ -44,8 +43,10 @@ def draft_count(*, actor: Any) -> int:
     return len(_drafts(actor)) if writes_an_archive(actor=actor) else 0
 
 
-def _age(since: datetime) -> str:
-    days = (dj_timezone.localdate() - dj_timezone.localtime(since).date()).days
+def _age(since: datetime, actor: Any) -> str:
+    from applications.med_patients.service_api import clinic_local, clinic_today
+
+    days = (clinic_today(actor=actor) - clinic_local(since, actor=actor).date()).days
     if days <= 0:
         return gettext("hoje")
     return ngettext("há %(days)d dia", "há %(days)d dias", days) % {"days": days}
@@ -66,7 +67,7 @@ def to_finish_context(*, request: Any, actor: Any, organization_id: Any) -> dict
             {
                 "title": title,
                 "detail": gettext("O mais antigo mudou %(age)s")
-                % {"age": _age(min(draft.updated_at for draft in drafts))},
+                % {"age": _age(min(draft.updated_at for draft in drafts), actor)},
                 "icon": "files",
                 "tone": "warning",
                 "action": {
@@ -105,6 +106,7 @@ def _names(names: list[str]) -> str:
 
 
 def turn_context(*, request: Any, actor: Any, appointment_id: UUID, patient_id: UUID) -> Any:
+    from applications.med_patients.service_api import clinic_local
     from skeleton.system.slots import Highlight
 
     charts = _service().charts_for_patient(actor=actor, patient_id=patient_id)
@@ -117,7 +119,7 @@ def turn_context(*, request: Any, actor: Any, appointment_id: UUID, patient_id: 
         found.append(Highlight(label=ngettext("Alergia", "Alergias", len(names)), value=_names(names), tone="warning"))
     last = next((item for item in summary.latest if item.signed and item.appointment_id != appointment_id), None)
     if last is not None:
-        when = dj_timezone.localtime(last.occurred_at)
+        when = clinic_local(last.occurred_at, actor=actor)
         found.append(Highlight(label=gettext("Último atendimento"), value=f"{when:%d/%m/%Y}"))
     if summary.medications:
         found.append(Highlight(label=gettext("Em uso"), value=_names([item.name for item in summary.medications])))

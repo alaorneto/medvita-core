@@ -38,6 +38,7 @@ from . import slots
 from .clock import (
     ClinicTimezone,
     clinic_greeting,
+    clinic_local,
     clinic_page,
     clinic_timezone,
     clinic_today,
@@ -122,6 +123,7 @@ __all__ = [
     "clinic_page",
     "clinic_timezone",
     "clinic_greeting",
+    "clinic_local",
     "clinic_today",
     "day_text",
     "person_greeting",

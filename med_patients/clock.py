@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from functools import wraps
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -113,6 +113,12 @@ def clinic_today(*, actor: Any) -> date:
     active; ``timezone.localdate()`` is the clinic's only while a ``clinic_page`` runs.
     """
     return timezone.now().astimezone(ZoneInfo(clinic_timezone(actor=actor).name)).date()
+
+
+def clinic_local(moment: datetime, *, actor: Any) -> datetime:
+    """``moment`` on the clinic's clock, for a text written outside a ``clinic_page``: a box of the
+    home, whose request is the core's, runs in the person's zone (#460)."""
+    return moment.astimezone(ZoneInfo(clinic_timezone(actor=actor).name))
 
 
 def on_clinic_clock(view: Callable[..., Any]) -> Callable[..., Any]:
