@@ -138,9 +138,14 @@ def test_the_editor_asks_the_return_of_its_appointment_without_the_record(ready,
         own = RecordsService().appointment_drafts(actor=actor, appointment_id=appointment.sysid).own_id
     html = doctor_client.get(editor).content.decode()
     asking = reverse("med_records:encounter_return", args=(ready.org_a.pk, own))
+    # #464: the agenda is read after the page, by the region of the editor.
+    region = reverse("med_records:encounter_return_section", args=(ready.org_a.pk, own))
+    assert f'data-deferred-url="{region}"' in html and 'name="return-days"' not in html
+    html = doctor_client.get(region).content.decode()
     assert f'action="{asking}"' in html and 'name="return-days"' in html
     refused = doctor_client.post(asking, {"return-days": "0", "idempotency_key": "r1"})
-    assert refused.status_code == 400 and "Retorno em" in refused.content.decode()
+    html = refused.content.decode()  # The form comes back in the page itself, with what was typed and the error.
+    assert refused.status_code == 400 and "Retorno em" in html and 'name="return-days"' in html and region not in html
     with ready.as_user(ready.a.reception) as actor:
         assert SchedulingService().return_requests(actor=actor).items == ()
     response = doctor_client.post(
@@ -150,6 +155,9 @@ def test_the_editor_asks_the_return_of_its_appointment_without_the_record(ready,
     with ready.as_user(ready.a.reception) as actor:
         (asked,) = SchedulingService().return_requests(actor=actor).items
     assert (asked.days, asked.note, asked.origin_id) == (30, "Trazer exames", appointment.sysid)
-    assert "data-return-asked" in doctor_client.get(editor).content.decode()
+    assert "data-return-asked" in doctor_client.get(region).content.decode()
     # The reception does not write the draft: the route is not theirs.
     assert client_of(ready.a.reception).post(asking, {"return-days": "10"}).status_code == 404
+    assert client_of(ready.a.reception).get(region).status_code == 404
+    elsewhere = reverse("med_records:encounter_return_section", args=(ready.org_b.pk, own))
+    assert client_of(ready.b.doctor).get(elsewhere).status_code == 404

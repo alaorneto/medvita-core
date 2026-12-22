@@ -167,6 +167,10 @@ class MedExampleConfig(AppConfig):
             )
         )
         register_document_kind(DocumentKind("med_example.letter", "Carta de exemplo", "Para {{patient_name}}."))
+        # #477: written, issued and replaced only in the page of this app, which checks its own rule.
+        register_document_kind(
+            DocumentKind("med_example.protocol", "Protocolo de exemplo", editor="med_example:protocol")
+        )
         register_report_template(
             ReportTemplate(
                 "med_example.eye_report",
