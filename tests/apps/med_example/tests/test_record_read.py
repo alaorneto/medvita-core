@@ -11,6 +11,7 @@ from django.test import Client
 from django.urls import reverse
 
 from applications.med_records.service_api import RecordsService
+from applications.med_records.tests.helpers import grant_admin_reading
 from skeleton.service_api import Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.service_api import (
@@ -45,6 +46,7 @@ def ready(clinic):
         chart = RecordsService().open_chart(actor=doctor, patient_id=patient.sysid)
     with clinic.as_user(clinic.a.reception) as actor:
         note = ExampleService().add_note(actor=actor, patient_id=patient.sysid, text="Plano alimentar")
+    grant_admin_reading(clinic)  # #218: the administrator reads the archive, and its trail, only once granted.
     return clinic, chart, note
 
 

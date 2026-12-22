@@ -206,24 +206,26 @@ def test_the_reception_board_offers_them_from_the_arrival_on(solo, subtests):
 
 
 def test_a_disabled_app_takes_its_action_away(solo, subtests):
+    """An app outside the suite takes only its own action; a member goes off only with the whole suite (#265)."""
     ready = solo
-    reception = client_for(ready.clinic.a.doctor)  # Dra. Ana also receives: she sees both actions.
+    both = client_for(ready.clinic.a.doctor)  # Dra. Ana also receives: she sees both actions.
     board = reverse("med_scheduling:reception", args=(ready.org,))
     with (
-        subtests.test("records off: no Atender, and the agenda's own start comes back"),
-        ready.clinic.app_disabled("med_records"),
+        subtests.test("the example app off: its action goes, the suite's stay"),
+        ready.clinic.app_disabled("med_example"),
     ):
-        bar = toolbar(page_of(ready, reception, "arrived"))
-        assert "Atender" not in bar and "Iniciar atendimento" in bar
-        assert post_form(route(ready, "med_finance:collect", "arrived"), "Receber", primary=True).search(bar)
-        assert "Atender" not in board_row(ready, html_of(reception.get(board)), "arrived")
-    with subtests.test("finance off: no Receber"), ready.clinic.app_disabled("med_finance"):
-        bar = toolbar(page_of(ready, reception, "completed"))
-        assert "Receber" not in bar
-        assert "Receber" not in board_row(ready, html_of(reception.get(board)), "arrived")
+        for place in (toolbar(page_of(ready, both, "arrived")), board_row(ready, html_of(both.get(board)), "arrived")):
+            assert "Atender" in place and "Receber" in place and "Ver notas" not in place
+    for member in ("med_records", "med_finance"):
+        with subtests.test("the suite off with its member: the agenda itself is refused", member=member):
+            with ready.clinic.app_disabled(member):
+                assert both.get(route(ready, "med_scheduling:appointment", "arrived")).status_code == 403
+                assert both.get(board).status_code == 403
+                for action in ("med_records:attend", "med_finance:collect"):
+                    assert both.post(route(ready, action, "arrived")).status_code == 403
     with subtests.test("on again"):
-        bar = toolbar(page_of(ready, reception, "arrived"))
-        assert "Atender" in bar and "Receber" in bar
+        bar = toolbar(page_of(ready, both, "arrived"))
+        assert "Atender" in bar and "Receber" in bar and "Ver notas" in bar
 
 
 def test_atender_still_answers_only_post_with_csrf(ready):
