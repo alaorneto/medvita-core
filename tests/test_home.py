@@ -384,7 +384,7 @@ def test_a_clinic_not_set_up_says_when_the_numbers_of_the_month_appear(clinic):
 
 
 def test_the_system_invoice_is_a_row_of_who_sees_the_billing(clinic, monkeypatch):
-    """Late or due in a week, with what is still to pay; the paid and the far ones stay out."""
+    """Due in a week, with what is still to pay; the late, the paid and the far ones stay out."""
     from skeleton.service_api.billing import BillingService
 
     def invoice(number, days, status="open"):
@@ -396,8 +396,8 @@ def test_the_system_invoice_is_a_row_of_who_sees_the_billing(clinic, monkeypatch
     found = [invoice("F-1", -3), invoice("F-2", 5), invoice("F-3", 20), invoice("F-4", -9, "paid")]
     monkeypatch.setattr(BillingService, "list_invoices", lambda self, **_: SimpleNamespace(items=found))
     shown = text_of(open_home(clinic.a.admin, clinic.org_a).boxes[PENDING])
-    assert "Fatura do sistema vencida há 3 dias R$ 1.234,56 · F-1" in shown
-    assert "Fatura do sistema vence em 5 dias" in shown
+    assert "Fatura do sistema vence em 5 dias R$ 1.234,56 · F-2" in shown
+    assert "F-1" not in shown  # The late one is in the core's own list for who pays it, never twice.
     assert "F-3" not in shown and "F-4" not in shown
     assert "Fatura" not in text_of(open_home(clinic.a.reception, clinic.org_a).boxes.get(PENDING, ""))
 

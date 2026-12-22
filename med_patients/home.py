@@ -166,11 +166,13 @@ def invoice_context(*, request: Any, actor: Any, organization_id: Any) -> dict[s
     from django.utils.formats import number_format
 
     from skeleton.common.money import exponent, format_amount
+    from skeleton.service_api.access import AccessService
     from skeleton.service_api.billing import BillingService
 
     from .clock import clinic_local, clinic_today
 
     today = clinic_today(actor=actor)
+    manages = "billing.manage" in AccessService().capabilities(actor=actor)
     try:
         url = reverse("billing-overview", args=(organization_id,))
     except NoReverseMatch:
@@ -180,6 +182,8 @@ def invoice_context(*, request: Any, actor: Any, organization_id: Any) -> dict[s
         days = (clinic_local(invoice.due_at, actor=actor).date() - today).days
         if invoice.status != "open" or days > INVOICE_NOTICE_DAYS:
             continue
+        if days < 0 and manages:
+            continue  # The core's own list of the home has the overdue invoice for who pays it.
         if days < 0:
             title = ngettext(
                 "Fatura do sistema vencida há %(days)d dia", "Fatura do sistema vencida há %(days)d dias", -days

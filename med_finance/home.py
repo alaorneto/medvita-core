@@ -20,6 +20,8 @@ OVERDUE_BUCKETS = ("1-30", "31-60", "61-90", "90+")
 # How long the home remembers a closing with a difference; the next closing of the desk replaces it.
 DIFFERENCE_DAYS = 7
 WEEK_ROWS = 8
+# The boxes that draw a table, which is its own card: the core leaves out the frame.
+TABLE_BOXES = ("payables_week",)
 
 
 def _service() -> Any:
@@ -400,6 +402,7 @@ def register_home() -> None:
                 region=region,
                 order=order,
                 visible=visible,
+                frame=name not in TABLE_BOXES,
             )
         )
     for name, label, order, visible, context in (

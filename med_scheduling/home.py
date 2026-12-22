@@ -31,6 +31,8 @@ FIRST_FREE_DAYS = 7
 # the patient in turn (Atender 10, Chamar 15, Ver evolução 16), never the desk's (Receber 20...).
 TURN_ACTION_ORDER = 20
 TURN_CHIPS = 4
+# The boxes that draw a table, which is its own card: the core leaves out the frame.
+TABLE_BOXES = ("clinic_today",)
 
 
 def _service() -> Any:
@@ -720,6 +722,7 @@ def register_home() -> None:
                 region=region,
                 order=order,
                 visible=visible,
+                frame=name not in TABLE_BOXES,
             )
         )
     for name, label, order, context in (
