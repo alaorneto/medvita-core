@@ -2137,7 +2137,7 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
             _add_price_change(actor, row, value, valid_from, sysid=sysid)
         return price_item_info(row, day=_today(actor))
 
-    @service_method(read_only=False, since="0.31.0")
+    @service_method(read_only=False, since="0.32.0")
     def change_prices(
         self, *, actor: Any, changes: tuple[PriceChangeInput, ...], valid_from: date, idempotency_key: str
     ) -> tuple[PriceItemInfo, ...]:

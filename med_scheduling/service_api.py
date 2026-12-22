@@ -3480,7 +3480,7 @@ class SchedulingService(ServiceAPI):
         common.apply_changes(row, {"is_active": bool(active)})
         return professional_info(row)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def professional_pending(self, *, actor: Any, professional_id: UUID) -> ProfessionalPending:
         """What a professional still has ahead, to be read before deactivating one (#463).
 
@@ -3688,7 +3688,7 @@ class SchedulingService(ServiceAPI):
         common.apply_changes(row, clean)
         return type_info(row)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def type_prices(self, *, actor: Any) -> TypePrices | None:
         """The prices the kinds of appointment charge, by billing code, as the app of the price list tells (#463).
 
@@ -3701,7 +3701,7 @@ class SchedulingService(ServiceAPI):
         _practice(actor)
         return _type_prices(actor)
 
-    @service_method(read_only=False, since="0.31.0")
+    @service_method(read_only=False, since="0.32.0")
     def set_type_price(
         self, *, actor: Any, type_id: UUID, amount: int, expected_revision: int | None, idempotency_key: str
     ) -> AppointmentTypeInfo:
@@ -4092,7 +4092,7 @@ class SchedulingService(ServiceAPI):
         common.apply_changes(schedule, values)
         return schedule_info(schedule, writable=True)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def online_readiness(self, *, actor: Any, schedule_id: UUID) -> OnlineReadiness:
         """What a patient needs to book in a schedule on the portal, and what is still missing (#463).
 
