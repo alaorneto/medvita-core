@@ -130,11 +130,11 @@ def test_the_close_page_checks_each_method_warns_of_open_charges_and_repeats_the
     charge_of(ready, "open-2")
     client = client_for(ready.a.finance)
     desk = assert_safe(client.get(url(ready, "desk")))
-    assert "Fundo de troco" in desk and "Dinheiro na gaveta" not in desk
+    assert "Fundo de troco" in desk and "Dinheiro esperado" in desk
     # #239: the closing is a page of its own, opened from the desk.
     closing = assert_safe(client.get(url(ready, "session_close", session.sysid)))
-    for label in ("Pix informado", "Cartão de débito informado", "Cartão de crédito informado"):
-        assert label in closing and label not in desk
+    for label in ("Pix", "Cartão de débito", "Cartão de crédito"):
+        assert f">{label}" in closing
     sent = {
         "counted_amount": "245,00",
         "counted_pix": "190,00",
@@ -147,12 +147,12 @@ def test_the_close_page_checks_each_method_warns_of_open_charges_and_repeats_the
     page = text(asked)
     assert asked.status_code == 200 and "Conferência por forma de pagamento" in page
     cash_row = page.split("Dinheiro</th>", 1)[1].split("</tr>", 1)[0]
-    assert all(value in cash_row for value in ("R$ 250,00", "R$ 245,00", "-R$ 5,00"))
+    assert all(value in cash_row for value in ("R$ 250,00", "R$ 245,00", "Faltaram R$ 5,00"))
     pix_row = page.split("Pix</th>", 1)[1].split("</tr>", 1)[0]
-    assert all(value in pix_row for value in ("R$ 200,00", "R$ 190,00", "-R$ 10,00"))
-    assert "Há 2 contas deste caixa em aberto até hoje." in page and "Faltou troco de cinco" in page
+    assert all(value in pix_row for value in ("R$ 200,00", "R$ 190,00", "Faltaram R$ 10,00"))
+    assert "2 contas em aberto" in page and "R$ 700,00" in page and "Faltou troco de cinco" in page
     # #214: "Fechar o caixa" and a way back that is not a second "Cancelar".
-    assert ">Voltar ao caixa</a>" in page and ">Cancelar</a>" not in page
+    assert ">Voltar</a>" in page and ">Cancelar</a>" not in page
     with ready.as_user(ready.a.finance) as finance:
         assert service().current_session(actor=finance).status == "open"
     closed = client.post(url(ready, "session_close", session.sysid), {**sent, "confirmed": "1"})
@@ -331,7 +331,7 @@ def test_the_cancelled_charge_says_why_who_and_when(ready):
     client = client_for(ready.a.finance)
     cancel = url(ready, "charge_action", charge.sysid, "cancel")
     asked = text(client.get(cancel))
-    assert ">Cancelar a conta</button>" in asked and ">Voltar</a>" in asked and ">Cancelar</a>" not in asked
+    assert ">Cancelar conta</button>" in asked and ">Voltar</a>" in asked and ">Cancelar</a>" not in asked
     done = client.post(cancel, {"reason": "Conta em duplicidade", "revision": charge.revision})
     assert done.status_code == 302
     with ready.as_user(ready.a.finance) as actor:

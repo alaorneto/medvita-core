@@ -140,8 +140,10 @@ def test_the_daily_summary_says_gross_reversed_and_net_and_puts_the_cancelled_ap
     client = Client()
     client.force_login(ready.a.finance)
     page = markup.unescape(client.get(reverse("med_finance:daily", args=(ready.org_a.pk,))).content.decode())
-    for label in ("Recebido (bruto)", "Estornado", "Líquido", "Contas canceladas"):
-        assert f"<dt>{label}</dt>" in page
+    # #465: "Recebido" is the net, the value the table by method adds up to; the reversed and the cancelled are apart.
+    page = page.replace("\u00a0", " ")
+    assert "Estornado" in page and "<dt>Contas canceladas</dt><dd>1 · R$ 120,00</dd>" in page
+    assert "R$ 650,00" in page and "R$ 250,00" in page and "R$ 900,00" not in page.split("Contas do dia</h2>")[0]
 
 
 def test_the_period_is_of_the_clinics_days(ready):
@@ -209,10 +211,10 @@ def test_the_page_and_the_csv_carry_the_same_lines_and_totals_and_no_patient(rea
     page = client.get(reverse("med_finance:receipts_report", args=(ready.org_a.pk,)), query)
     html = markup.unescape(page.content.decode()).replace(" ", " ")
     assert page.status_code == 200
-    for label in ("Recebido (bruto)", "Estornado", "Líquido", "Contas canceladas", "Por profissional"):
+    for label in ("Recebido", "Estornado", "Contas canceladas", "Por profissional"):
         assert label in html
-    assert "Este mês" in html and "Mês passado" in html
-    assert re.search(r'aria-current="page"><svg\b[^>]*>(?:(?!</svg>).)*</svg>Este mês', html, re.S)
+    assert "Este mês" in html and "Mês anterior" in html
+    assert re.search(r'aria-current="true"><svg\b[^>]*>(?:(?!</svg>).)*</svg>\s*Este mês', html, re.S)
     exported = client.get(reverse("med_finance:receipts_report_csv", args=(ready.org_a.pk,)), query)
     assert exported.status_code == 200 and exported["Content-Type"].startswith("text/csv")
     disposition = exported["Content-Disposition"]
@@ -242,7 +244,7 @@ def test_the_page_and_the_csv_carry_the_same_lines_and_totals_and_no_patient(rea
     assert totals["Recebido (bruto)"] == ["900,00"] and totals["Estornado"] == ["250,00"]
     assert totals["Líquido"] == ["650,00"] and totals["Contas canceladas"] == ["1", "120,00"]
     assert totals["Dra. Ana"] == ["1", "250,00"] and totals["Sem atendimento"] == ["2", "400,00"]
-    for amount in (report.gross, report.reversed, report.net, report.cancelled_total):
+    for amount in (report.reversed, report.net, report.cancelled_total):
         assert brl(amount).replace(" ", " ") in html
 
 

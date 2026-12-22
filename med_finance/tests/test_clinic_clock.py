@@ -87,11 +87,10 @@ def test_every_page_runs_on_the_clinic_clock():
 
 def test_the_desk_and_the_payment_show_the_hour_of_the_clinic(ready, monkeypatch, subtests):
     session, charge, payment, receipt = received(ready, ready.a, monkeypatch)
-    day = f"{OPENED:%d/%m/%Y}"
     assert (session.opened_at, payment.received_at) == (OPENED, PAID)
     with subtests.test("the desk: open since 07:36"):
         text = visible(page(ready, ready.a, "desk"))
-        assert f"Caixa aberto desde {day} 07:36" in text and "10:36" not in text
+        assert "07:36" in text.split("aberto ", 1)[1][:40] and "10:36" not in text
     with subtests.test("the session: opened at 07:36"):
         html = page(ready, ready.a, "session", session.sysid)
         assert all(text.endswith("07:36") for text in shown_at(html, OPENED)) and shown_at(html, OPENED)
@@ -125,4 +124,4 @@ def test_a_receipt_issued_after_midnight_utc_is_dated_by_the_clinic(ready, monke
 def test_organization_b_keeps_its_own_clock(ready, monkeypatch):
     received(ready, ready.b, monkeypatch)
     text = visible(page(ready, ready.b, "desk"))
-    assert f"Caixa aberto desde {OPENED:%d/%m/%Y} 06:36" in text and "07:36" not in text
+    assert "06:36" in text.split("aberto ", 1)[1][:40] and "07:36" not in text

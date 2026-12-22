@@ -177,10 +177,10 @@ def test_the_finance_team_closes_through_the_page_the_session_the_reception_open
     client = page_client(ready.a.finance)
     desk = client.get(desk_url(ready)).content.decode()
     assert close_url(ready, session) in desk and "Você só consulta este caixa" not in desk
-    assert "Conferir e fechar o caixa" in client.get(close_url(ready, session)).content.decode()
+    assert "Conferir" in client.get(close_url(ready, session)).content.decode()
     sent = {"counted_amount": "95,00", "note": "", "revision": session.revision}
     check = client.post(close_url(ready, session), sent)
-    assert check.status_code == 200 and "Faltam R$ 5,00" in check.content.decode().replace("&nbsp;", " ")
+    assert check.status_code == 200 and "Faltaram R$ 5,00" in check.content.decode().replace("&nbsp;", " ")
     closed = client.post(close_url(ready, session), {**sent, "confirmed": "1"})
     session_url = reverse("med_finance:session", args=(ready.org_a.pk, session.sysid))
     assert closed.status_code == 302 and closed["Location"] == session_url
@@ -192,9 +192,9 @@ def test_the_finance_team_closes_through_the_page_the_session_the_reception_open
         -500,
     )
     page = client.get(session_url).content.decode()
-    closer = page.split("Fechado por", 1)[1].split("</dd>", 1)[0]
+    closer = page.split("e fechado em", 1)[1].split("</p>", 1)[0]
     assert str(ready.a.finance.pk) in closer and "Pessoa indisponível" not in closer
-    assert str(ready.a.reception.pk) in page.split("Aberto por", 1)[1].split("</dd>", 1)[0]
+    assert str(ready.a.reception.pk) in page.split("aberto em", 1)[1].split("e fechado em", 1)[0]
 
 
 def test_a_closed_session_is_not_closed_again_and_the_page_says_so(ready):
@@ -222,7 +222,7 @@ def test_who_only_reads_the_desk_sees_no_close_and_the_address_refuses_it(ready)
     client = page_client(ready.a.doctor)
     desk = client.get(desk_url(ready))
     html = desk.content.decode()
-    assert desk.status_code == 200 and "Conferir e fechar o caixa" not in html
+    assert desk.status_code == 200 and "Fechar o caixa" not in html
     assert "Você só consulta este caixa" in html and "a Recepção e o Financeiro" in html
     # #239: no way to the pages of moving cash or closing, and their addresses refuse it.
     movement = reverse("med_finance:session_movement", args=(ready.org_a.pk, session.sysid))

@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Fechamentos do caixa" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
+{% block content %}
+{% url 'med_finance:desk' organization_id as desk_url %}<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ desk_url }}">{% translate "Caixa" %}</a></li><li><span aria-current="page">{% translate "Fechamentos" %}</span></li></ol></nav><h1>{% translate "Fechamentos do caixa" %}</h1><p class="page-description">{{ desk.name }}</p></div></div>
+{% with section="desk" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% include "med_finance/_closings.html" %}
+{% include "skeleton/web/components/cursor-pagination.html" with next_url=next_url label=_("Mais antigos") %}
+{% endblock %}

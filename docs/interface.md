@@ -18,9 +18,9 @@ Aplicativo não contratado não aparece no menu. Planos, suítes e add-ons ficam
 
 - **Nível 1 — Abas sublinhadas (`link-tabs`):** alternam as páginas de uma área (até 7 abas, excedente em "Mais"):
   - **Agenda médica:** Dia · Recepção · Marcar · Lista de espera · Agendas · Configuração (`C01`, `C02`).
-  - **Financeiro:** Caixa · Contas a receber · Contas a pagar · Recibos · Contabilidade · Relatórios · Configuração (`C06`, `Core · Financeiro · Contas a pagar`).
+  - **Financeiro:** Caixa · Contas a receber · Contas a pagar · Conciliação (do Medvita Business, pelo encaixe `med_finance.tabs`) · Recibos de pagamento · Resultado · Configuração (`C06`, `Core · Financeiro · Contas a pagar`).
   - **Paciente:** Resumo · Consultas · Prontuário · Financeiro · Cadastro · Linha do tempo · Privacidade (`C04`, `Core · Paciente · Cadastro`).
-- **Nível 2 — Segmentado (`segmented`):** alterna visões dentro de uma aba (substitui `patient-subtabs` em Paciente › Cadastro: Dados pessoais · Responsáveis · Convênios · Consentimentos; em Contas a pagar: Contas · Fornecedores · Recorrentes; em Prontuário: Linha do prontuário · Documentos · Exames · Anexos).
+- **Nível 2 — Segmentado (`segmented`):** alterna visões dentro de uma aba (substitui `patient-subtabs` em Paciente › Cadastro: Dados pessoais · Responsáveis · Convênios · Consentimentos; em Caixa: Hoje · Resumo do dia; em Contas a receber: Contas · Por atraso; em Contas a pagar: Contas · Fornecedores · Recorrentes; em Resultado: Resultado · Recebimentos · Pagamentos · Fluxo de caixa; em Prontuário: Linha do prontuário · Documentos · Exames · Anexos).
 - **Nível 3 — Chips de filtro (`filter-chips`, 32 px):** filtram a lista ativa (até 4 opções; acima disso, controles de filtro de 36 px na barra de lista).
 
 ### Rotina e configuração

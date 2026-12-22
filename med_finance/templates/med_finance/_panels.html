@@ -1,2 +1,2 @@
-{% for panel in panels %}<section class="card mt-6 med-finance-no-print" aria-labelledby="panel-{{ forloop.counter }}" data-panel="{{ panel.code }}"><h2 id="panel-{{ forloop.counter }}">{{ panel.label }}</h2><div class="mt-2">{{ panel.html }}</div></section>
+{% for panel in panels %}<section class="card {{ extra_class|default:"mt-6" }} med-finance-no-print" aria-labelledby="{{ prefix|default:"panel" }}-{{ forloop.counter }}" data-panel="{{ panel.code }}"><h2 id="{{ prefix|default:"panel" }}-{{ forloop.counter }}">{{ panel.label }}</h2><div class="mt-2">{{ panel.html }}</div></section>
 {% endfor %}

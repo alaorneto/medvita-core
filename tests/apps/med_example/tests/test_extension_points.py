@@ -428,6 +428,11 @@ def charge_subject(both, organization):
     return {"charge_id": _charge(both, organization)}
 
 
+def finance_subject(both, organization):
+    """The finance itself: its tabs take only the organization (#465)."""
+    return {"organization_id": organization.pk}
+
+
 def receipt_subject(both, organization):
     """The receipt of a charge of the example app, paid in cash."""
     charge_id = _charge(both, organization)
@@ -468,7 +473,9 @@ CONTRACTS = {
     "med_example.look": (appointment_subject, "reception"),
     "med_example.appointment_notes": (appointment_subject, "reception"),
     "med_example.fiscal": (charge_subject, "doctor"),
+    "med_example.fiscal_side": (charge_subject, "doctor"),
     "med_example.receipt": (receipt_subject, "doctor"),
+    "med_example.finance_tab": (finance_subject, "doctor"),
 }
 
 

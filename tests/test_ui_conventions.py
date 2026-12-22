@@ -199,11 +199,14 @@ def test_the_column_that_matters_comes_before_the_ones_that_can_scroll():
     entry = (ROOT / "med_records/templates/med_records/lab_results_edit.html").read_text(encoding="utf-8")
     assert header_order(entry) == ["Marcador", "Valor", "Qualitativo ou observação", "Situação", "Faixa de referência"]
     charges = (ROOT / "med_finance/templates/med_finance/_charge_rows.html").read_text(encoding="utf-8")
-    assert header_order(charges) == ["Conta", "Paciente", "Situação", "Saldo", "Total", "Vencimento"]
+    assert header_order(charges)[:-1] == ["Paciente", "Vencimento", "Último aviso", "Situação", "Falta pagar"]
+    # The balance and "Cobrar" come last (#465): below 1280 px the last notice gives way, so neither is cut off.
+    css = (ROOT / "med_finance/static/med_finance/med_finance.css").read_text(encoding="utf-8")
+    assert ".charges-table th:nth-child(3), .charges-table td:nth-child(3) { display: none; }" in css
     # Each cell keeps the label it shows on a phone, in the order of the head.
     for html in (results, entry, charges):
         labels = re.findall(r'<t[dh][^>]*data-label="\{% translate "([^"]+)" %\}"', html.split("<tbody>", 1)[1])
-        assert labels == header_order(html)
+        assert labels == [name for name in header_order(html) if "sr-only" not in name]
 
 
 def test_the_closing_of_the_desk_keeps_whole_words_below_1024_px():

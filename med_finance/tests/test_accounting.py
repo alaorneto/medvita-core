@@ -226,19 +226,19 @@ def test_accounting_pages_visibility_statements_and_validation(activity, subtest
     doctor = client_for(clinic.a.doctor)
     admin_b = client_for(clinic.b.admin)
 
-    with subtests.test("Contabilidade appears in reports nav and daily report only for who reads the book"):
-        daily_url = url(clinic, "daily")
-        entries_url = url(clinic, "accounting_entries")
+    with subtests.test("the ledger is under Resultado only for who reads the book (#465)"):
+        daily_url = url(clinic, "receipts_report")
+        entries_url = url(clinic, "accounting_income_statement")
         fin_daily = finance.get(daily_url)
         assert fin_daily.status_code == 200
         fin_html = fin_daily.content.decode()
-        assert entries_url in fin_html and "Contabilidade" in fin_html
+        assert entries_url in fin_html and "Fluxo de caixa" in fin_html
         assert "está no livro contábil" not in fin_html
 
         rec_daily = reception.get(daily_url)
         assert rec_daily.status_code == 200
         rec_html = rec_daily.content.decode()
-        assert entries_url not in rec_html and "Contabilidade" not in rec_html
+        assert entries_url not in rec_html and "Fluxo de caixa" not in rec_html
         assert "está no livro contábil" not in rec_html
 
     with subtests.test("who does not read the book gets 404 on every accounting route"):

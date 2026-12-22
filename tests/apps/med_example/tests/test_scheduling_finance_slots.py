@@ -362,7 +362,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
     reception = client_for(ready.clinic.a.reception)
     with subtests.test("without added contributions: the example app's own panels"):
         html = html_of(reception.get(charge_page))
-        assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.fiscal"]
+        assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.fiscal", "med_example.fiscal_side"]
         assert f"Situação de exemplo: Pendente · {charge_id}" in html
         html = html_of(reception.get(receipt_page))
         assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.receipt"]
@@ -391,6 +391,7 @@ def test_the_charge_and_receipt_panels_take_their_place_by_order(ready, subtests
                 "med_example.early_charge",
                 "med_example.fiscal",
                 "med_example.late_charge",
+                "med_example.fiscal_side",  # The column beside the charge (#465).
             ]
             assert html.count(f"Situação de exemplo: Emitida · {charge_id}") == 2
         with subtests.test("receipt: the added panel before the example app's link; the broken one is hidden"):

@@ -135,17 +135,28 @@ class OpenSessionForm(forms.Form):
     opening_amount = MoneyField(
         label=_("Fundo de troco"),
         required=False,
-        help_text=_("O dinheiro deixado na gaveta para troco ao abrir. Em reais, como 1.250,00."),
+        help_text=_("O dinheiro que já está na gaveta."),
     )
 
     sections = ((None, (("opening_amount", 12),)),)
+
+    def __init__(self, *args: Any, last_closing: str = "", **kwargs: Any) -> None:
+        """``last_closing`` says what the last closing counted (#465), beside the field it helps to fill."""
+        super().__init__(*args, **kwargs)
+        if last_closing:
+            field = self.fields["opening_amount"]
+            field.help_text = f"{field.help_text} {last_closing}"
 
 
 class MovementForm(forms.Form):
     # No option checked: a supply taken for a withdrawal puts the money the wrong way (#161).
     kind = forms.ChoiceField(
         label=_("Movimento"),
-        choices=CashMovement.Kind.choices,
+        # Which way the money goes (#465): a supply taken for a withdrawal puts it the wrong way.
+        choices=(
+            (CashMovement.Kind.SUPPLY.value, _("Suprimento: entra dinheiro na gaveta")),
+            (CashMovement.Kind.WITHDRAWAL.value, _("Sangria: sai dinheiro da gaveta")),
+        ),
         widget=Radios,
         error_messages={"required": _("Escolha suprimento ou sangria.")},
     )
@@ -159,6 +170,14 @@ class MovementForm(forms.Form):
 CHECKED_METHODS = ("pix", "debit_card", "credit_card")
 
 
+# Where the total of each method is read (#465).
+COUNT_FROM = {
+    "pix": _("O total do extrato do banco."),
+    "debit_card": _("O total da maquininha."),
+    "credit_card": _("O total da maquininha."),
+}
+
+
 class CloseSessionForm(forms.Form):
     """The cash counted and, for each other method (#214), the total of the statement or the card machine.
 
@@ -166,7 +185,7 @@ class CloseSessionForm(forms.Form):
     session received. A method left blank is not checked; cash is always counted.
     """
 
-    counted_amount = MoneyField(label=_("Dinheiro contado"))
+    counted_amount = MoneyField(label=_("Dinheiro contado"), help_text=_("Com o fundo de troco."))
     note = forms.CharField(label=_("Observação"), max_length=300, required=False)
 
     sections = ((None, (("counted_amount", 3), ("note", 9))),)
@@ -177,9 +196,9 @@ class CloseSessionForm(forms.Form):
         self.methods = tuple(method for method in methods if method in labels and method != Payment.Method.CASH)
         for method in self.methods:
             self.fields[f"counted_{method}"] = MoneyField(
-                label=_("%(method)s informado") % {"method": labels[method]},
+                label=labels[method],
                 required=False,
-                help_text=_("O total do extrato ou da maquininha; em branco, não é conferido."),
+                help_text=COUNT_FROM.get(method, _("O total recebido nesta forma.")),
             )
         # The note goes last; the amounts share the rows of the 12-column grid.
         self.fields["note"] = self.fields.pop("note")
@@ -220,14 +239,14 @@ class ChargeForm(forms.Form):
     """Who pays the charge; its lines are ``TableItemForm`` or ``FreeItemForm`` rows (#132)."""
 
     payer_name = forms.CharField(
-        label=_("Pagador"),
+        label=_("Nome"),
         max_length=200,
         required=False,
-        help_text=_("Em branco, a conta sai no nome do paciente."),
+        help_text=_("Em branco, sai no nome do paciente."),
         widget=forms.TextInput(attrs={"autocomplete": "off"}),
     )
     payer_document = forms.CharField(
-        label=_("CPF ou CNPJ do pagador"),
+        label=_("CPF ou CNPJ"),
         max_length=18,
         required=False,
         help_text=_("Só números; a pontuação entra sozinha."),
@@ -243,13 +262,13 @@ class ChargeForm(forms.Form):
     )
 
     appointment = AppointmentField(
-        label=_("Consulta"),
+        label=_("Consulta ligada à conta"),
         required=False,
         help_text=_("A consulta realizada que esta conta cobra; em branco, a conta fica sem consulta."),
     )
 
     sections = (
-        (_("Pagador"), (("payer_name", 8), ("payer_document", 4))),
+        (_("Quem paga"), (("payer_name", 8), ("payer_document", 4))),
         (_("Origem"), (("appointment", 12),)),
     )
 
@@ -269,7 +288,7 @@ class ChargeForm(forms.Form):
             # No appointment to choose: the field leaves the page (and the reading of the charge). One
             # posted stays, so the service says why it does not bill it (billed meanwhile, #213).
             del self.fields["appointment"]
-            self.sections = ((_("Pagador"), (("payer_name", 8), ("payer_document", 4))),)
+            self.sections = ((_("Quem paga"), (("payer_name", 8), ("payer_document", 4))),)
 
 
 # The most lines of one charge, as FinanceService.create_charge accepts them.
@@ -349,13 +368,15 @@ class PaymentForm(forms.Form):
         label=_("Valor entregue"),
         required=False,
         min_amount=1,
-        help_text=_("Só no dinheiro: o que o paciente entregou. O troco sai na confirmação."),
+        help_text=_("Só no dinheiro, para calcular o troco."),
         widget=forms.TextInput(
             attrs={
                 "inputmode": "decimal",
                 "autocomplete": "off",
                 "placeholder": "0,00",
                 "data-payment-only": Payment.Method.CASH.value,
+                # The optional script says the change as it is typed (#465); the server calculates it again.
+                "data-change-label": _("Troco"),
             }
         ),
     )

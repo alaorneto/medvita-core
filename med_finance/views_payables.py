@@ -578,22 +578,60 @@ def _bill_payment(request: HttpRequest, bill_id: UUID, payment_id: UUID) -> tupl
 
 
 def _describe_bill_reverse(request: HttpRequest, organization_id: UUID, bill_id: UUID, payment_id: UUID) -> Any:
+    """What reversing a payment the clinic made does (#465): only the lines of this payment, then the money."""
     from .templatetags.med_finance_format import brl, finance_label
 
     bill, payment = _bill_payment(request, bill_id, payment_id)
+    amount = brl(payment.amount)
+    consequences = [
+        gettext("%(amount)s voltam ao que falta pagar na conta %(code)s.") % {"amount": amount, "code": bill.code},
+        gettext("O pagamento é estornado no livro e continua no histórico."),
+    ]
+    closed_on = _closed_session_day(request, payment.session_id)
+    if closed_on is not None:
+        consequences.append(
+            gettext("O caixa de %(day)s já fechou e continua como está.") % {"day": f"{closed_on:%d/%m}"}
+        )
     return Confirmation(
-        title=gettext("Estornar o pagamento"),
+        title=gettext("Estornar pagamento"),
         eyebrow=bill.code,
-        subject=bill.description,
-        message=gettext("O pagamento de %(amount)s (%(method)s) volta ao saldo da conta e é estornado no livro.")
-        % {"amount": brl(payment.amount), "method": finance_label(payment.method, "bill_method")},
-        submit_label=gettext("Estornar"),
+        subject=gettext("%(bill)s · %(method)s de %(amount)s pago em %(day)s.")
+        % {
+            "bill": bill.description,
+            "method": finance_label(payment.method, "bill_method"),
+            "amount": amount,
+            "day": f"{payment.paid_on:%d/%m/%Y}",
+        },
+        message="",
+        consequences=tuple(consequences),
+        submit_label=gettext("Estornar pagamento"),
         cancel_url=reverse("med_finance:bill", args=(organization_id, bill_id)),
         hidden={"revision": payment.revision},
         reason_label=gettext("Motivo do estorno"),
         reason_required=True,
         template=CONFIRM_TEMPLATE,
+        context={
+            "organization_id": organization_id,
+            "section": "payables",
+            "money_text": gettext(
+                "O sistema só registra o estorno. Se o dinheiro já saiu, peça a devolução ao fornecedor."
+            ),
+            "submit_icon": "reversal",
+        },
     )
+
+
+def _closed_session_day(request: HttpRequest, session_id: UUID | None) -> Any:
+    """The day of the cash session a bill was paid from, when it already closed and the actor reads it."""
+    from django.utils import timezone
+
+    if session_id is None:
+        return None
+    try:
+        session = _service().session_report(actor=request.user, session_id=session_id).session
+    except (NotFound, Forbidden):
+        return None
+    return timezone.localtime(session.opened_at).date() if session.closed_at is not None else None
 
 
 @clinic_page()
