@@ -8,7 +8,7 @@ feels it, so this test measures the pages here.
 
 The clinic gets the demonstration data of ``tools/demo_data.py`` (professionals, 40 patients, two
 weeks of agenda, encounters and charges). Then each person of the clinic opens the home page and the
-configuration of each app and follows their links, as far as they go inside the four apps. A *page*
+configuration of each app and follows their links and redirects, as far as they go inside the four apps. A *page*
 is what the core counts: a ``GET`` answered with HTML that is not a region asked by ``site.js``. One
 URL of each route is measured per person: requested once to warm up, then ``REPEAT`` times, and the
 median must stay within the budget. A route over it is measured once more before it counts, so a
@@ -156,6 +156,9 @@ def crawl(user, organization_id) -> dict[str, float]:
             continue
         seen.add(path)
         response = client.get(path)
+        if response.status_code == 302:
+            # An entry that takes the person to the page of their routine (#464), or to the first tab they open.
+            queue.append(urldefrag(response["Location"])[0])
         if not is_page(response):
             continue
         timings[route] = measured_ms(partial(client.get, path))
