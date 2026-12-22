@@ -2797,9 +2797,26 @@ def settings_professionals_view(request: HttpRequest, organization_id: UUID) -> 
             organization_id,
             "professionals",
             practice=practice,
-            professionals=_service().professionals(actor=request.user, active_only=False),
+            rows=[
+                {"item": item, "missing": _council_missing(item)}
+                for item in _service().professionals(actor=request.user, active_only=False)
+            ],
         ),
     )
+
+
+def _council_missing(professional: Any) -> str:
+    """The datum of the council an active professional still lacks, as the list says it (#463); "" with none."""
+    if not professional.is_active or not professional.council or professional.council == "other":
+        return ""
+    name = {"council": dict(scheduling_forms.Professional.Council.choices).get(professional.council, "")}
+    if not professional.council_number:
+        return gettext("Falta o número do %(council)s") % name
+    if professional.council_needs_region:
+        return gettext("Falta a região do %(council)s") % name
+    if professional.council_region is None and not professional.council_state:
+        return gettext("Falta a UF do %(council)s") % name
+    return ""
 
 
 @practice_page
@@ -2902,26 +2919,40 @@ def settings_types_view(request: HttpRequest, organization_id: UUID) -> HttpResp
         request,
         "med_scheduling/settings_types.html",
         _settings_context(
-            request,
-            organization_id,
-            "types",
-            practice=practice,
-            types=_service().appointment_types(actor=request.user, active_only=False),
+            request, organization_id, "types", practice=practice, **_priced_types(request, active_only=False)
         ),
     )
+
+
+def _priced_types(request: HttpRequest, *, active_only: bool) -> dict[str, Any]:
+    """The kinds with their price (#463): ``priced`` is whether the actor reads prices at all.
+
+    ``missing`` marks an active private kind without a price, whose appointment cannot be charged.
+    """
+    prices = _service().type_prices(actor=request.user)
+    by_code = {item.code: item for item in prices.items} if prices is not None else {}
+    rows = []
+    for kind in _service().appointment_types(actor=request.user, active_only=active_only):
+        price = by_code.get(kind.billing_code) if kind.payment_kind == "private" else None
+        missing = prices is not None and kind.payment_kind == "private" and price is None
+        rows.append({"item": kind, "price": price, "missing": missing})
+    return {"types": rows, "priced": prices is not None}
 
 
 @practice_page
 def settings_type_new_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     practice = _writable_practice(request)
+    form = scheduling_forms.TypeForm(
+        request.POST or None, prefix="type", prices=_service().type_prices(actor=request.user)
+    )
 
     def save(values: dict[str, Any]) -> None:
-        _service().add_appointment_type(actor=request.user, idempotency_key=_key(request), **values)
+        _add_type(request, form)
 
     return _settings_form(
         request,
         organization_id,
-        form=scheduling_forms.TypeForm(request.POST or None, prefix="type"),
+        form=form,
         save=save,
         done=gettext("Tipo de atendimento cadastrado."),
         back=reverse("med_scheduling:settings-types", args=(organization_id,)),
@@ -2931,21 +2962,56 @@ def settings_type_new_view(request: HttpRequest, organization_id: UUID) -> HttpR
     )
 
 
+def _add_type(request: HttpRequest, form: Any) -> None:
+    """The kind of the form and, when a price was typed, its item in the price list, in one transaction (#463)."""
+    key = _key(request)
+    kind = _service().add_appointment_type(actor=request.user, idempotency_key=key, **form.kind_values())
+    if form.amount is not None:
+        _service().set_type_price(
+            actor=request.user, type_id=kind.sysid, amount=form.amount, expected_revision=None, idempotency_key=key
+        )
+
+
 @practice_page
 def type_edit_view(request: HttpRequest, organization_id: UUID, type_id: UUID) -> HttpResponse:
-    """Change a kind of appointment; only who updates the practice opens it."""
+    """Change a kind of appointment and its price (#463); only who updates the practice opens it."""
     _writable_practice(request)
     kinds = _service().appointment_types(actor=request.user, active_only=False)
     kind = next((item for item in kinds if item.sysid == type_id), None)
     if kind is None:
         raise Http404
-    initial = {name: getattr(kind, name) for name in scheduling_forms.TypeEditForm.base_fields}
-    form = scheduling_forms.TypeEditForm(request.POST or None, initial=initial)
+    names = ("name", "duration_minutes", "payment_kind", "modality", "requires_room", "online_booking", "discreet")
+    form = scheduling_forms.TypeEditForm(
+        request.POST or None,
+        initial={name: getattr(kind, name) for name in (*names, "is_active")},
+        prices=_service().type_prices(actor=request.user),
+        current=kind,
+        shared=tuple(
+            other.name
+            for other in kinds
+            if other.sysid != kind.sysid
+            and other.is_active
+            and other.payment_kind == "private"
+            and kind.billing_code
+            and other.billing_code == kind.billing_code
+        ),
+    )
 
     def save(values: dict[str, Any]) -> None:
         _service().update_appointment_type(
-            actor=request.user, type_id=type_id, changes=tuple(values.items()), expected_revision=_revision(request)
+            actor=request.user,
+            type_id=type_id,
+            changes=tuple(form.kind_values().items()),
+            expected_revision=_revision(request),
         )
+        if form.amount is not None:
+            _service().set_type_price(
+                actor=request.user,
+                type_id=type_id,
+                amount=form.amount,
+                expected_revision=form.price_expected(),
+                idempotency_key=_key(request),
+            )
 
     return _config_edit(
         request,
@@ -2954,7 +3020,9 @@ def type_edit_view(request: HttpRequest, organization_id: UUID, type_id: UUID) -
         form=form,
         save=save,
         here=reverse("med_scheduling:settings-type", args=(organization_id, type_id)),
-        stale=gettext("O tipo de atendimento mudou desde que a página abriu. Confira como ele ficou e salve de novo."),
+        stale=gettext(
+            "O tipo de atendimento ou o preço dele mudou desde que a página abriu. Confira como ficou e salve de novo."
+        ),
         done=gettext("Tipo de atendimento salvo."),
         back=reverse("med_scheduling:settings-types", args=(organization_id,)),
         template="med_scheduling/type_edit.html",
@@ -2984,6 +3052,7 @@ def _config_edit(
     back: str,
     template: str,
     settings_section: str,
+    context: dict[str, Any] | None = None,
 ) -> HttpResponse:
     """The edit of a professional, a room or a kind (#211): with CAS, back to the list after saving.
 
@@ -3011,7 +3080,16 @@ def _config_edit(
     return render(
         request,
         template,
-        _settings_context(request, organization_id, settings_section, current=current, form=form, back=back),
+        _settings_context(
+            request,
+            organization_id,
+            settings_section,
+            current=current,
+            form=form,
+            back=back,
+            idempotency_key=_key(request),
+            **(context or {}),
+        ),
         status=status,
     )
 
@@ -3026,6 +3104,12 @@ def professional_edit_view(request: HttpRequest, organization_id: UUID, professi
         raise Http404 from None
     initial = {name: getattr(current, name) for name in scheduling_forms.ProfessionalEditForm.base_fields}
     form = scheduling_forms.ProfessionalEditForm(request.POST or None, initial=initial)
+
+    pending = _service().professional_pending(actor=request.user, professional_id=professional_id)
+    pending_url = ""
+    if pending.first_at is not None:
+        week = reverse("med_scheduling:week", args=(organization_id, pending.first_schedule_id))
+        pending_url = f"{week}?start={dj_timezone.localtime(pending.first_at).date().isoformat()}"
 
     def save(values: dict[str, Any]) -> None:
         revision = _revision(request)
@@ -3058,6 +3142,11 @@ def professional_edit_view(request: HttpRequest, organization_id: UUID, professi
         back=reverse("med_scheduling:settings-professionals", args=(organization_id,)),
         template="med_scheduling/professional_edit.html",
         settings_section="professionals",
+        context={
+            "pending": pending,
+            "pending_url": pending_url,
+            "manages_people": _manages_access(request),
+        },
     )
 
 
@@ -3279,7 +3368,10 @@ def settings_schedules_view(request: HttpRequest, organization_id: UUID) -> Http
             request,
             organization_id,
             "schedules",
-            schedules=_service().schedules(actor=request.user, active_only=False),
+            schedules=[
+                {"item": item, "published": item.online_booking and item.is_active}
+                for item in _service().schedules(actor=request.user, active_only=False)
+            ],
             pending=_calendar_section(request, organization_id, manager=manager)["pending"],
             manager=manager,
         ),
@@ -3700,20 +3792,38 @@ def schedule_block_view(request: HttpRequest, organization_id: UUID, schedule_id
 
 @practice_page
 def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UUID) -> HttpResponse:
-    """The online booking of a schedule: shown on GET; POST publishes it in the patient portal, or takes it off."""
+    """The online booking of a schedule: what is missing on GET; POST saves the window and the kinds offered.
+
+    The button of the checklist (``publish`` "1" or "0") also publishes the schedule on the portal, or
+    takes it off, in the same post (#463). The kinds hold for every published schedule, so only who
+    changes the practice turns them on or off.
+    """
     if request.method != "POST":
         return _schedule_page(request, organization_id, schedule_id, "online")
     here = _schedule_tab_url("online", organization_id, schedule_id)
-    form = scheduling_forms.OnlineBookingForm(request.POST)
+    try:
+        ready = _service().online_readiness(actor=request.user, schedule_id=schedule_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    form = scheduling_forms.OnlineBookingForm(request.POST, kinds=ready.kinds if ready.kinds_writable else ())
     if not form.is_valid():
         return _schedule_page(request, organization_id, schedule_id, "online", online_form=form)
     values = form.cleaned_data
+    publish = {"1": True, "0": False}.get(request.POST.get("publish", ""))
+    enabled = values["enabled"] if publish is None else publish
     try:
         with transaction.atomic():
+            for kind_id, offered, revision in form.switched():
+                _service().update_appointment_type(
+                    actor=request.user,
+                    type_id=kind_id,
+                    changes=(("online_booking", offered),),
+                    expected_revision=revision,
+                )
             _service().set_online_booking(
                 actor=request.user,
                 schedule_id=schedule_id,
-                enabled=values["enabled"],
+                enabled=enabled,
                 min_notice_hours=values["min_notice_hours"],
                 horizon_days=values["horizon_days"],
                 offer_waitlist=values["offer_waitlist"],
@@ -3728,16 +3838,105 @@ def schedule_online(request: HttpRequest, organization_id: UUID, schedule_id: UU
         if error.code != "stale_revision":
             form.add_error(None, conflict_text(error))
             return _schedule_page(request, organization_id, schedule_id, "online", online_form=form)
-        # On purpose: the page reopens with the schedule as it is now.
-        messages.error(request, conflict_text(error))
+        # On purpose: the page reopens with the schedule and the kinds as they are now.
+        messages.error(request, _schedule_changed())
     else:
-        messages.success(
-            request,
-            gettext("Agenda publicada para agendamento online.")
-            if values["enabled"]
-            else gettext("Agenda fora do agendamento online."),
-        )
+        if enabled == ready.published:
+            messages.success(request, gettext("Marcação online salva."))
+        elif enabled:
+            messages.success(request, gettext("Agenda publicada para agendamento online."))
+        else:
+            messages.success(request, gettext("Agenda fora do agendamento online. As consultas já marcadas continuam."))
     return redirect(here)
+
+
+def _online_context(request: HttpRequest, organization_id: UUID, schedule: Any, refused: Any) -> dict[str, Any]:
+    """The online sub-tab (#463): what a patient needs to book here, each with what solves it, and the form.
+
+    What the portal's app does not tell (no app registered) is not in the list: the page says so.
+    """
+    ready = _service().online_readiness(actor=request.user, schedule_id=schedule.sysid)
+    checks: list[dict[str, Any]] = []
+    if ready.portal is not None:
+        route = ready.portal.configure_url_name
+        checks.append(
+            {
+                "title": gettext("Portal da clínica"),
+                "detail": gettext("A página da clínica está aberta aos pacientes")
+                if ready.portal.is_open
+                else gettext("Nenhum paciente entra enquanto ele está fechado"),
+                "done": ready.portal.is_open,
+                "badge": gettext("Ligado") if ready.portal.is_open else gettext("Falta ligar"),
+                "url": reverse(route, args=(organization_id,)) if route and not ready.portal.is_open else "",
+                "url_label": gettext("Abrir o portal"),
+            }
+        )
+    checks.append(
+        {
+            "title": gettext("Tipos de atendimento oferecidos"),
+            "detail": ngettext(
+                "%(count)d tipo desta agenda aparece no portal",
+                "%(count)d tipos desta agenda aparecem no portal",
+                ready.offered,
+            )
+            % {"count": ready.offered}
+            if ready.offered
+            else gettext("Nenhum tipo desta agenda aparece no portal. Ligue abaixo.")
+            if ready.kinds_writable
+            else gettext("Nenhum tipo desta agenda aparece no portal. Quem administra a clínica escolhe os tipos."),
+            "done": bool(ready.offered),
+            "badge": gettext("Pronto") if ready.offered else gettext("Falta escolher"),
+        }
+    )
+    checks.append(
+        {
+            "title": gettext("Esta agenda"),
+            "detail": gettext("Aparece no portal com horários de %(notice)d horas a %(horizon)d dias à frente")
+            % {"notice": schedule.online_min_notice_hours, "horizon": schedule.online_horizon_days}
+            if ready.published
+            else gettext("O paciente não a encontra no portal"),
+            "done": ready.published,
+            "badge": gettext("Publicada") if ready.published else gettext("Falta publicar"),
+            "publish": schedule.writable and schedule.is_active,
+        }
+    )
+    if ready.portal is not None:
+        checks.append(
+            {
+                "title": gettext("Endereço para divulgar"),
+                "detail": ready.portal.url or gettext("O portal ainda não tem endereço"),
+                "done": bool(ready.portal.url),
+                "badge": gettext("Pronto") if ready.portal.url else gettext("Falta o endereço"),
+                "address": ready.portal.url,
+            }
+        )
+    form = refused or scheduling_forms.OnlineBookingForm(
+        kinds=ready.kinds if ready.kinds_writable else (),
+        initial={
+            "enabled": schedule.online_booking,
+            "min_notice_hours": schedule.online_min_notice_hours,
+            "horizon_days": schedule.online_horizon_days,
+            "offer_waitlist": schedule.offer_waitlist,
+        },
+    )
+    return {
+        "online_form": form,
+        "ready": ready,
+        "checks": checks,
+        "checks_done": sum(1 for item in checks if item["done"]),
+        "room_kinds": [kind.name for kind in ready.kinds if kind.requires_room],
+    }
+
+
+def _owner_name(request: HttpRequest, schedule: Any) -> str:
+    """The professional who always books in the schedule, being its owner; "" for a room or one without a login."""
+    if schedule.professional_id is None:
+        return ""
+    try:
+        professional = _service().professional(actor=request.user, professional_id=schedule.professional_id)
+    except (NotFound, Forbidden):
+        return ""
+    return professional.display_name if professional.user_id is not None else ""
 
 
 def _access_context(request: HttpRequest, schedule_id: UUID, refused: Any) -> dict[str, Any]:
@@ -3896,20 +4095,9 @@ def _schedule_page(
                     return redirect(back)
         context.update(taken=taken, every_kind=not configured, types_form=form)
     elif tab == "access":
-        context.update(_access_context(request, schedule_id, access_form))
+        context.update(_access_context(request, schedule_id, access_form), owner_name=_owner_name(request, schedule))
     else:
-        context.update(
-            online_form=online_form
-            or scheduling_forms.OnlineBookingForm(
-                initial={
-                    "enabled": schedule.online_booking,
-                    "min_notice_hours": schedule.online_min_notice_hours,
-                    "horizon_days": schedule.online_horizon_days,
-                    "offer_waitlist": schedule.offer_waitlist,
-                }
-            ),
-            online_kinds=[item["kind"] for item in taken if item["kind"].online_booking],
-        )
+        context.update(_online_context(request, organization_id, schedule, online_form))
     return render(
         request,
         f"med_scheduling/schedule_{tab}.html",
@@ -4509,26 +4697,23 @@ def setup_types_view(request: HttpRequest, organization_id: UUID) -> HttpRespons
     if gate is not None:
         return gate
     _writable_practice(request)
-    kinds = _service().appointment_types(actor=request.user)
-    suggested = (
-        {}
-        if kinds
-        else {"code": "consulta", "name": gettext("Consulta"), "billing_code": "consulta", "duration_minutes": 30}
+    listed = _priced_types(request, active_only=True)
+    suggested = {} if listed["types"] else {"name": gettext("Consulta"), "duration_minutes": 30}
+    form = scheduling_forms.TypeForm(
+        request.POST or None,
+        prefix="type",
+        initial=suggested,
+        prices=_service().type_prices(actor=request.user),
     )
-    form = scheduling_forms.TypeForm(request.POST or None, prefix="type", initial=suggested)
-
-    def save(target: Any) -> None:
-        _service().add_appointment_type(actor=request.user, idempotency_key=_key(request), **target.cleaned_data)
-
     return _setup_list_step(
         request,
         organization_id,
         "med_scheduling.types",
         form=form,
-        save=save,
+        save=lambda target: _add_type(request, target),
         done=gettext("Tipo de atendimento cadastrado. Cadastre outro, como o retorno, ou continue."),
         template="med_scheduling/setup_types.html",
-        context={"types": kinds},
+        context=listed,
     )
 
 

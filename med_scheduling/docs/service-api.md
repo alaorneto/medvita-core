@@ -16,7 +16,7 @@ Referência de `SchedulingService` (`applications.med_scheduling.service_api`). 
 
 ### `SchedulingService`
 
-#### `add_appointment_type(*, actor, code, name, duration_minutes=30, color='blue', billing_code='', requires_room=False, idempotency_key=None, payment_kind='private', modality='in_person', online_booking=False, discreet=False) -> AppointmentTypeInfo`
+#### `add_appointment_type(*, actor, code='', name, duration_minutes=30, color='blue', billing_code='', requires_room=False, idempotency_key=None, payment_kind='private', modality='in_person', online_booking=False, discreet=False) -> AppointmentTypeInfo`
 
 Add a kind of appointment; the code is unique in the practice.
 
@@ -392,6 +392,14 @@ The active professional record linked to the actor, or ``None``.
 - **Erros:** nenhum além do contrato; sem consultório legível, ``None``.
 - **Efeitos:** nenhum.
 
+#### `online_readiness(*, actor, schedule_id) -> OnlineReadiness`
+
+What a patient needs to book in a schedule on the portal, and what is still missing (#463).
+
+- **Autorização:** leitura da agenda; a situação do portal pela app dele (``register_booking_portal``).
+- **Erros:** NotFound para agenda inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
 #### `open_slot(*, actor, date) -> OpenSlot | None`
 
 The first free time of the day that somebody on the waitlist wants, with how many do (#460).
@@ -453,6 +461,14 @@ The default practice of the organization.
 One professional.
 
 - **Autorização:** leitura do consultório.
+- **Erros:** NotFound para profissional inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum.
+
+#### `professional_pending(*, actor, professional_id) -> ProfessionalPending`
+
+What a professional still has ahead, to be read before deactivating one (#463).
+
+- **Autorização:** leitura do profissional e de cada agenda; o que o ator não lê não é contado.
 - **Erros:** NotFound para profissional inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
@@ -688,6 +704,14 @@ Replace the kinds of appointment a schedule takes, with the schedule's revision 
 - **Erros:** NotFound; Forbidden; InvalidInput para tipo desconhecido, inativo ou repetido, duração fora de 5 a 480 minutos ou tipo sem nenhum modo; Conflict("stale_revision").
 - **Efeitos:** grava as linhas novas, altera as que mudaram, exclui logicamente as que saíram e dá uma revisão nova à agenda. As consultas já marcadas não mudam.
 
+#### `set_type_price(*, actor, type_id, amount, expected_revision, idempotency_key) -> AppointmentTypeInfo`
+
+Give a kind of appointment its price from today, in integer cents, in the price list (#463).
+
+- **Autorização:** alteração no consultório; a da tabela de preços, pela app que a guarda.
+- **Erros:** NotFound; Forbidden para quem só lê os preços; InvalidInput para valor inválido; Unavailable sem app de preços ou sem tabela legível; Conflict("stale_revision") quando o preço mudou desde a leitura.
+- **Efeitos:** grava o preço na tabela de preços e, se preciso, o código de cobrança do tipo. O mesmo valor não grava nada; a mesma chave não grava duas vezes.
+
 #### `setup(*, actor, practice_name, timezone='America/Sao_Paulo', reader_group_ids=(), manager_group_ids=(), idempotency_key) -> PracticeInfo`
 
 Create the default practice of the organization and share it with groups.
@@ -710,6 +734,14 @@ The appointments still to happen that a block of their schedule covers, the near
 
 - **Autorização:** alteração em cada agenda.
 - **Erros:** InvalidInput para ``limit`` fora de 1 a 200.
+- **Efeitos:** nenhum.
+
+#### `type_prices(*, actor) -> TypePrices | None`
+
+The prices the kinds of appointment charge, by billing code, as the app of the price list tells (#463).
+
+- **Autorização:** leitura do consultório; os preços pela app que os guarda (``register_type_pricing``).
+- **Erros:** NotFound sem consultório legível.
 - **Efeitos:** nenhum.
 
 #### `undo_check_in(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
@@ -985,6 +1017,25 @@ An appointment still to happen inside a block of its schedule (#460): the patien
 | `block_starts_at` | `datetime` |
 | `block_ends_at` | `datetime` |
 
+### `BookingPortal`
+
+The app of the patient portal; ``status(*, actor)`` returns a ``BookingPortalStatus`` or ``None``.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `status` | `Callable[..., BookingPortalStatus | None]` |
+
+### `BookingPortalStatus`
+
+The patient portal of the clinic (#463): whether patients enter it, where, and who turns it on.
+
+| Campo | Tipo |
+|---|---|
+| `is_open` | `bool` |
+| `url` | `str` |
+| `configure_url_name` | `str` |
+
 ### `CalendarEntry`
 
 A calendar of the core the actor reads, as the schedules page lists it.
@@ -1099,6 +1150,30 @@ Where and when an appointment was before one reschedule (#206), and when it was 
 | `from_ends_at` | `datetime` |
 | `from_mode` | `str` |
 | `moved_at` | `datetime` |
+
+### `OnlineKind`
+
+A kind a schedule takes at a booked time, and whether the patient finds it on the portal (#463).
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `name` | `str` |
+| `minutes` | `int` |
+| `published` | `bool` |
+| `requires_room` | `bool` |
+| `revision` | `int` |
+
+### `OnlineReadiness`
+
+What a patient needs to book in a schedule (#463): the portal, a kind offered, the schedule published.
+
+| Campo | Tipo |
+|---|---|
+| `published` | `bool` |
+| `kinds` | `tuple[OnlineKind, ...]` |
+| `kinds_writable` | `bool` |
+| `portal` | `BookingPortalStatus | None` |
 
 ### `OpenSlot`
 
@@ -1224,6 +1299,17 @@ An appointment as the portal shows it to the person who acts for the patient (#4
 | `council_region` | `int | None` |
 | `council_needs_region` | `bool` |
 | `cns` | `str` |
+
+### `ProfessionalPending`
+
+What deactivating a professional leaves behind (#463): only what the actor reads.
+
+| Campo | Tipo |
+|---|---|
+| `appointments` | `int` |
+| `first_at` | `datetime | None` |
+| `first_schedule_id` | `UUID | None` |
+| `published` | `tuple[ScheduleInfo, ...]` |
 
 ### `PublicSchedule`
 
@@ -1431,6 +1517,38 @@ A free time; ``appointment_type_ids`` are the kinds its period takes (none: ever
 | `schedule_id` | `UUID` |
 | `appointment_type_ids` | `tuple[UUID, ...]` |
 
+### `TypePrice`
+
+What an appointment kind charges today, as the app of the prices tells it: cents, never a float.
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `label` | `str` |
+| `amount` | `int` |
+| `revision` | `int` |
+| `scheduled` | `bool` |
+
+### `TypePrices`
+
+The prices the actor reads, and whether the actor changes them.
+
+| Campo | Tipo |
+|---|---|
+| `items` | `tuple[TypePrice, ...]` |
+| `writable` | `bool` |
+| `taken` | `tuple[str, ...]` |
+
+### `TypePricing`
+
+The prices of the appointment kinds, given by the app that keeps the price list (#463).
+
+| Campo | Tipo |
+|---|---|
+| `code` | `str` |
+| `read` | `Callable[..., TypePrices | None]` |
+| `save` | `Callable[..., None]` |
+
 ### `WaitlistInfo`
 
 | Campo | Tipo |
@@ -1556,3 +1674,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.29.0 | CNS do profissional (#447): `cns` em `register_professional` (padrão vazio) e em `update_professional`, conferido pelo dígito (`InvalidInput` no campo `cns`); `cns` no fim de `ProfessionalInfo`, com padrão |
 | 0.29.0 | Faturar o convênio (#450): `coverage_id` no fim de `AppointmentNotice`, com padrão: a carteirinha pela qual a consulta foi marcada |
 | 0.31.0 | Início por perfil (#460): `agenda_use` (`AgendaUse`), `to_reschedule` (`BlockedAppointment`), `open_slot` (`OpenSlot`) e `period_counts` (`PeriodCounts`); o encaixe `med_scheduling.turn_highlights` |
+| 0.31.0 | Configuração da agenda (#463): `type_prices` e `set_type_price` (`TypePrices`, `TypePrice`) pelo registry `register_type_pricing` (`TypePricing`); `code` passa a ser opcional em `add_appointment_type`: sem ele, o código e, no tipo particular, o código de cobrança saem do nome; `online_readiness` (`OnlineReadiness`, `OnlineKind`) e o registry `register_booking_portal` (`BookingPortal`, `BookingPortalStatus`); `professional_pending` (`ProfessionalPending`) |

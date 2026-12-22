@@ -173,15 +173,77 @@ def retention_guard(*, patient_id: UUID) -> str | None:
     return None
 
 
+def type_prices(*, actor: Any) -> Any:
+    """The active items of the default price list for the kinds of the agenda (#463); ``None`` with none readable."""
+    from applications.med_scheduling.service_api import TypePrice, TypePrices
+
+    from .service_api import FinanceService
+
+    service = FinanceService()
+    lists = service.price_lists(actor=actor)
+    if not lists or not lists[0].is_default:
+        return None
+    items = service.price_items(actor=actor, active_only=False)
+    return TypePrices(
+        items=tuple(
+            TypePrice(item.code, item.description, item.amount, item.revision, item.next_valid_from is not None)
+            for item in items
+            if item.is_active
+        ),
+        writable=lists[0].writable,
+        taken=tuple(item.code for item in items),
+    )
+
+
+def save_type_price(
+    *, actor: Any, code: str, label: str, amount: int, expected_revision: int | None, idempotency_key: str
+) -> None:
+    """Create the price item of a kind of the agenda, or give it a new price from today (#463).
+
+    The finance service authorizes: who does not change the price list is refused there.
+    """
+    from skeleton.service_api import Conflict, InvalidInput
+
+    from .service_api import FinanceService
+
+    service = FinanceService()
+    if expected_revision is None:
+        service.add_price_item(
+            actor=actor, code=code, description=label, amount=amount, idempotency_key=idempotency_key
+        )
+        return
+    item = service.price_for(actor=actor, code=code)
+    if item is None:
+        raise Conflict("stale_revision")
+    if item.next_valid_from is not None:
+        raise InvalidInput(
+            {
+                "amount": [
+                    gettext(
+                        "Este preço já muda em %(day)s. Para mudar antes ou desfazer, use Financeiro, Tabela de preços."
+                    )
+                    % {"day": item.next_valid_from.strftime("%d/%m/%Y")}
+                ]
+            }
+        )
+    service.update_price_item(
+        actor=actor, item_id=item.sysid, changes=(("amount", amount),), expected_revision=expected_revision
+    )
+
+
 def register() -> None:
     from applications.med_patients.service_api import (
         register_patient_data_provider,
         register_retention_guard,
         register_timeline_provider,
     )
+    from applications.med_scheduling.service_api import TypePricing, register_type_pricing
     from skeleton.system.slots import SlotContribution, contribute
 
     from .extension import ChargeOrigin, register_charge_origin
+
+    # The price of a kind of the agenda, typed on the page of the kind (#463).
+    register_type_pricing(TypePricing(code="med_finance.price_list", read=type_prices, save=save_type_price))
 
     register_charge_origin(ChargeOrigin("med_scheduling", gettext_lazy("Agenda")))
     # "Receber" on the appointment page and the reception board (slot of med_scheduling, #177): a POST
