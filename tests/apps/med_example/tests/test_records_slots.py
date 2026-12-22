@@ -13,11 +13,10 @@ from django.test import Client
 from django.urls import reverse
 
 from applications.med_records.service_api import RecordsService
-from applications.med_records.tests.helpers import grant_admin_reading
 from skeleton.system.slots import Highlight, SlotContribution, contribute
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.slots import isolated_slots
-from tests.journey import new_patient, set_up
+from tests.journey import grant_admin_reading, new_patient, set_up
 
 from ..service_api import ExampleService
 

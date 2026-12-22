@@ -11,7 +11,6 @@ from django.test import Client
 from django.urls import reverse
 
 from applications.med_records.service_api import RecordsService
-from applications.med_records.tests.helpers import grant_admin_reading
 from skeleton.service_api import Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.service_api import (
@@ -21,7 +20,7 @@ from skeleton.testing.service_api import (
     assert_tenant_isolated,
     assert_unavailable_when_disabled,
 )
-from tests.journey import new_patient, set_up
+from tests.journey import grant_admin_reading, new_patient, set_up
 
 from ..service_api import NOTE_TABLE, ExampleService
 
