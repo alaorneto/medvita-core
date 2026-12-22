@@ -22,6 +22,7 @@ from skeleton.web.markdown_widget import MarkdownTextarea
 
 from .models import Allergy, Archive, Encounter, LabCategory, LabPregnancy, LabSex, Medication
 from .pickers import diagnoses_text_field
+from .widgets import ClinicalTextarea
 
 
 def _date():
@@ -37,7 +38,7 @@ CLINICAL_MARKDOWN = ",".join(DOCUMENT_TEXT_FEATURES)
 
 def clinical_text(rows: int) -> MarkdownTextarea:
     """The widget of a long clinical text (#348): a textarea the core's Markdown editor enhances."""
-    return MarkdownTextarea(attrs={"rows": rows}, features=DOCUMENT_TEXT_FEATURES)
+    return ClinicalTextarea(attrs={"rows": rows}, features=DOCUMENT_TEXT_FEATURES)
 
 
 def keep_private(form: forms.Form) -> None:
@@ -553,7 +554,7 @@ class NewDocumentForm(forms.Form):
 class DocumentForm(PrivateForm):
     title = forms.CharField(label=_("Título"), max_length=200)
     body = forms.CharField(
-        label=_("Texto"), widget=MarkdownTextarea(attrs={"rows": 12}, features=DOCUMENT_TEXT_FEATURES), required=False
+        label=_("Texto"), widget=ClinicalTextarea(attrs={"rows": 12}, features=DOCUMENT_TEXT_FEATURES), required=False
     )
 
 
@@ -563,7 +564,7 @@ class TemplateForm(PrivateForm):
     document_kind = forms.ChoiceField(label=_("Tipo de documento"))
     body = forms.CharField(
         label=_("Texto"),
-        widget=MarkdownTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
+        widget=ClinicalTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
         help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
     )
 
@@ -581,7 +582,7 @@ class TemplateEditForm(PrivateForm):
     specialty = forms.CharField(label=_("Especialidade"), max_length=80, required=False)
     body = forms.CharField(
         label=_("Texto"),
-        widget=MarkdownTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
+        widget=ClinicalTextarea(attrs={"rows": 6}, features=DOCUMENT_TEXT_FEATURES),
         help_text=_("Marcadores: {{patient_name}}, {{date}}, {{professional_name}}."),
     )
 
