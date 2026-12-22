@@ -126,11 +126,12 @@
         {
           "id": "settings",
           "kind": "custom",
-          "label": "Agenda médica",
+          "label": "Agenda",
           "order": 10,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
+          "settings_area": "med_patients.agenda",
           "url_name": "med_scheduling:settings"
         }
       ],
@@ -151,7 +152,8 @@
       {
         "action": "read",
         "icon_svg": "icons/menu.svg",
-        "label": "Agenda médica",
+        "label": "Agenda",
+        "order": 110,
         "subject": "Atendimento",
         "table_key": "med_scheduling.practice",
         "url_name": "med_scheduling:home"

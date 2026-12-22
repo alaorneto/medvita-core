@@ -449,7 +449,7 @@ def _settings_context(request: HttpRequest, organization_id: UUID, section: str,
 @require_GET
 @clinic_page()
 def settings_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Configurações › Apps › Prontuário (#240): the first tab the actor opens.
+    """Configurações › Clínica › Prontuário (#240): the first tab the actor opens.
 
     The core guards this route with ``apps.manage`` (the screen of the manifest); each tab keeps
     its own authorization, so who configures without administering arrives by the routine's link.

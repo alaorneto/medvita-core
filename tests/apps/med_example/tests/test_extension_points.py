@@ -415,6 +415,26 @@ def appointment_subject(both, organization):
     return {"appointment_id": arrived.sysid}
 
 
+def turn_subject(both, organization):
+    """The appointment that arrived and its patient, as the highlight of the home asks (#460)."""
+    side = both.clinic.side(organization)
+    subject = appointment_subject(both, organization)
+    with both.clinic.as_user(side.reception, organization) as actor:
+        detail = SchedulingService().appointment(actor=actor, **subject)
+    return {**subject, "patient_id": detail.appointment.patient_id}
+
+
+def home_subject(both, organization):
+    return {"organization_id": organization.pk}
+
+
+def practice_subject(both, organization):
+    _patient(both, organization)
+    side = both.clinic.side(organization)
+    with both.clinic.as_user(side.admin, organization) as actor:
+        return {"practice_id": SchedulingService().practice(actor=actor).sysid}
+
+
 def _charge(both, organization):
     patient = _patient(both, organization)
     side = both.clinic.side(organization)
@@ -471,6 +491,11 @@ CONTRACTS = {
     "med_example.appointment_notes": (appointment_subject, "reception"),
     "med_example.fiscal": (charge_subject, "doctor"),
     "med_example.receipt": (receipt_subject, "doctor"),
+    "med_example.home_board": (home_subject, "reception"),
+    "med_example.home_to_finish": (home_subject, "reception"),
+    "med_example.home_month": (home_subject, "reception"),
+    "med_example.practice_boards": (practice_subject, "reception"),
+    "med_example.turn_notes": (turn_subject, "reception"),
 }
 
 

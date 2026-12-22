@@ -14,6 +14,8 @@ URL of each route is measured per person: requested once to warm up, then ``REPE
 median must stay within the budget. A route over it is measured once more before it counts, so a
 passing hiccup of the machine does not fail the test. The search page and palette run the suite's
 signals on POST, outside the crawl, so we measure both explicitly with the same demo data (#393, #394).
+The organization's home (#460) is a page of the core with the boxes of the apps: we measure it too, and
+each deferred box in its own request, which the person also waits for.
 
 Time is measured only with the machine to itself: under ``pytest -n`` the test is skipped, and the
 CI runs it alone after the suite (``.github/workflows/ci.yml``).
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import statistics
 import time
 from collections import deque
@@ -163,6 +166,13 @@ def crawl(user, organization_id) -> dict[str, float]:
         response = search()
         assert response.status_code == 200 and b"Pacientes" in response.content and b"Almeida" in response.content
         timings[route] = measured_ms(search)
+    home = reverse("web:dashboard", kwargs={"organization_id": organization_id})
+    timings["web:dashboard"] = measured_ms(partial(client.get, home))
+    boxes = dict.fromkeys(re.findall(r"dashboard/widgets/(med_[a-z0-9_.]+)/", client.get(home).content.decode()))
+    assert boxes, "The home has no box of the apps."
+    for name in boxes:
+        path = reverse("web:dashboard-widget", kwargs={"organization_id": organization_id, "name": name})
+        timings[f"web:dashboard-widget {name}"] = measured_ms(partial(client.get, path, headers={FRAGMENT_HEADER: "1"}))
     return timings
 
 
@@ -183,7 +193,7 @@ def test_every_page_of_the_apps_answers_within_the_budget(clinic):
             timings.append((elapsed, person, route))
     timings.sort(reverse=True)
     for ms, person, route in timings:
-        if route.startswith("web:search"):
+        if route.startswith(("web:search", "web:dashboard")):
             print(f"{ms:6.1f} ms  {person} {route}")
     print(
         f"{len(timings)} pages (route x person); medians above {REPORT_SHARE:.0%} of {budget} ms:",

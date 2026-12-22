@@ -156,6 +156,8 @@ __all__ = [
     "SessionReport",
     "APP_ID",
     "DeskInfo",
+    "FinanceUse",
+    "PeriodTotals",
     "FinanceService",
     "PriceChangeInfo",
     "PriceItemInfo",
@@ -187,6 +189,53 @@ class DeskInfo:
     fiscal_issuer: str = "practice"
     # Whether the desk has the online account (#413): an app registers online payments into it.
     online: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class FinanceUse:
+    """What the finances are to the actor (#460): who receives at the counter, who pays the bills.
+
+    Only presentation: the menu and the home choose what to show by it; every page and method keeps
+    authorizing on its own. It comes from the desks and wallets the person reads and changes, never
+    from the name of a role. ``pays``: pays the bills as its work, being in the group of the
+    profile Financeiro or not managing the access (who does writes every wallet by the role);
+    ``manages`` is the capability ``access.manage``.
+    """
+
+    reads_desk: bool
+    writes_desk: bool
+    reads_wallet: bool
+    writes_wallet: bool
+    pays: bool
+    manages: bool
+
+    @property
+    def counter(self) -> bool:
+        """Receives and does not pay: the front desk's side of the finances."""
+        return self.writes_desk and not self.writes_wallet and not self.manages
+
+
+FINANCE_PROFILE = "med_finance.finance"
+
+
+def _finance_use(actor: Any) -> FinanceUse:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.service_api.access import AccessService
+
+    access, service = AccessService(), FinanceService()
+    manages = "access.manage" in access.capabilities(actor=actor)
+    try:
+        desks = service.desks(actor=actor)
+    except (Forbidden, PermissionDenied):
+        desks = ()
+    wallets = service.wallets(actor=actor)
+    writes_wallet = any(item.writable for item in wallets)
+    pays = writes_wallet and not manages
+    if writes_wallet and manages:
+        group = access.profile_group(actor=actor, profile_id=FINANCE_PROFILE)
+        pays = group is not None and group.sysid in {item.sysid for item in access.my_groups(actor=actor)}
+    return FinanceUse(bool(desks), any(item.writable for item in desks), bool(wallets), writes_wallet, pays, manages)
 
 
 def desk_info(row: CashDesk, *, writable: bool = False) -> DeskInfo:
@@ -1409,6 +1458,20 @@ class AgingRow:
 
 
 @dataclass(frozen=True, slots=True)
+class PeriodTotals:
+    """What came in and went out in a period of days (#460), net of the reversals.
+
+    ``received`` are the payments of the patients and ``paid`` the payments of the bills, interest
+    and discount included; ``None`` for what the person does not read.
+    """
+
+    start: date
+    end: date
+    received: int | None
+    paid: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class ReceivablesReport:
     as_of: date
     buckets: tuple[AgingRow, ...]
@@ -1772,6 +1835,53 @@ class FinanceService(PayablesService, AccountingService, ServiceAPI):
             return tuple(desk_info(row, writable=row.pk in writable) for row in rows[:100])
 
         return request_memo("med_finance.desks", actor.pk, load)
+
+    @service_method(read_only=True, since="0.31.0")
+    def period_totals(self, *, actor: Any, start: date, end: date) -> PeriodTotals:
+        """What came in and went out between two local days, both included, up to 366 (#460).
+
+        The same net as ``receipts_report`` and ``bill_payments_report``, without their lines: at
+        most four queries, whatever the number of payments.
+        Autorização: leitura de cada caixa e de cada carteira; sem nenhum, o valor é ``None``.
+        Erros: InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        from django.db.models import F, Sum
+
+        from skeleton.access.policies import authorized_queryset
+
+        from .models import BillPayment
+
+        low, high = _report_period(actor, start, end)
+        received = paid = None
+        if self.desks(actor=actor):
+            received = (
+                authorized_queryset(Payment, user=actor, action="read")
+                .filter(received_at__gte=low, received_at__lt=high)
+                .exclude(status=Payment.Status.REVERSED)
+                .aggregate(total=Sum("amount"))["total"]
+                or 0
+            )
+        if self.wallets(actor=actor):
+            paid = (
+                authorized_queryset(BillPayment, user=actor, action="read")
+                .filter(paid_on__gte=start, paid_on__lte=end)
+                .exclude(status=BillPayment.Status.REVERSED)
+                .aggregate(total=Sum(F("amount") + F("interest_amount") - F("discount_amount")))["total"]
+                or 0
+            )
+        return PeriodTotals(start, end, received, paid)
+
+    @service_method(read_only=True, since="0.31.0")
+    def finance_use(self, *, actor: Any) -> FinanceUse:
+        """What the finances are to the actor (#460): whether it receives, pays the bills or manages.
+
+        Only presentation: the menu and the home show each person what it uses.
+        Autorização: vínculo ativo do ator; só os caixas e as carteiras que ele lê.
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return request_memo("med_finance.finance_use", actor.pk, lambda: _finance_use(actor))
 
     @service_method(read_only=False, since="0.2.0")
     def set_fiscal_issuer(self, *, actor: Any, desk_id: UUID, fiscal_issuer: str, expected_revision: int) -> DeskInfo:

@@ -6,13 +6,30 @@ Como as telas do Medvita se organizam sobre a base do núcleo Skeleton, segundo 
 
 ### Trilho por assunto (nunca por suíte)
 
-O menu lateral agrupa os aplicativos por **assunto de trabalho**, nunca por suíte ou plano (`DESIGN.md`, prancha `E0` e tela `C15`). Cada app declara o assunto no campo `subject` da entrada de `runtime.navigation` do manifesto (núcleo 0.26, `alaorneto/skeleton#1276`, #344); o núcleo junta um assunto de uma app só ao grupo vizinho:
+O menu lateral agrupa os aplicativos por **assunto de trabalho**, nunca por suíte ou plano (`DESIGN.md`, prancha `E0` e tela `C15`), e cada pessoa vê os itens que usa ([#460](https://github.com/alaorneto/medvita-core/issues/460)). Cada app declara `subject` e `order` na entrada de `runtime.navigation` do manifesto, com os [números publicados](extension-points.md#ordem-do-menu); o núcleo junta um assunto de um item só ao grupo vizinho:
 
-- **Atendimento:** Agenda médica, Pacientes, Prontuário, Telemedicina (e o add-on nutricional quando contratado).
-- **Relacionamento:** Mensagens, Portal do paciente (enquanto o Portal não existir/não estiver contratado, um grupo de um item se junta ao assunto mais próximo — Mensagens fica em Atendimento).
-- **Gestão:** Financeiro, Receita Saúde, Indicadores.
+- **Atendimento:** Agenda, Pacientes, Prontuário, Pré-consulta, Nutrição.
+- **Meu trabalho:** Mensagens e Meu repasse de quem atende pacientes.
+- **Balcão:** Financeiro, Pacotes e Estoque de quem recebe na recepção.
+- **Financeiro:** Financeiro, Notas e recibos, Pacotes, Repasse, Conciliação.
+- **Gestão:** Indicadores, Estoque, Equipamentos; Pacientes para quem só consulta o cadastro.
+
+O que decide é a permissão da pessoa, nunca o nome do papel ([o que cada perfil vê](access-model.md#o-que-cada-perfil-vê-218)). O mesmo item pode ficar num assunto para uma pessoa e em outro para outra (o Financeiro da recepção fica em Balcão), nunca duas vezes no menu da mesma pessoa. O número ao lado de um item é trabalho pendente: rascunhos para assinar no Prontuário, contas vencidas ou de hoje no Financeiro. Esconder um item não recusa nada: o endereço direto responde como antes.
 
 Aplicativo não contratado não aparece no menu. Planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos** (`C15`), aberto por **Configurações** no pé do trilho. Trocar de clínica ou ir para a administração da plataforma acontece somente no **seletor de contexto** no topo do trilho. No cabeçalho, da esquerda para a direita: busca global (`Ctrl K`) e **Avisos, Tarefas, Ajuda e Conta** (`C21`–`C22`); no celular, o trilho vira gaveta com Avisos, Tarefas e Ajuda abaixo do seletor e alvos mínimos de 44 px (`C23`). Na busca global (#390, #392–#394), resultados carregam até duas pílulas de estado (sempre texto curto de até 40 caracteres acompanhado de um dos cinco tons fixos, nunca só cor) e sobem dentro do próprio grupo pelo maior peso sem alterar a ordem dos grupos; aberta sem termo, a paleta (e a região adiada da página de busca, que funciona sem JavaScript) mostra os acessos recentes da pessoa com "Remover dos recentes" por item, "Limpar recentes" na lista e Desfazer por 8 s (`Ctrl Z`).
+
+### Início por perfil
+
+O Início responde "o que faço agora" com o destaque no topo, a lista do dia no meio e o que pode esperar ao lado (`design/telas/core/00-inicio-por-perfil.jsonl`, [quadros e ordem](extension-points.md#quadros-do-início)):
+
+| Quem | No topo | No meio | Ao lado |
+|---|---|---|---|
+| Atende pacientes | O paciente da vez (em atendimento, ou o que espera e é chamado primeiro; antes da chegada, o próximo) com até duas ações da consulta | Meu dia, sem repetir o do topo | Para resolver, Amanhã |
+| Fica na recepção | Quantos esperam, quantos há mais de 15 min e a próxima chegada prevista | Precisa de você: confirmar amanhã, remarcar, oferecer a vaga | Primeiro horário livre, No caixa |
+| Paga as contas | — | Precisa de você (vencidas, de hoje, a receber, diferença no caixa) e A pagar nos próximos 7 dias | Mês até hoje |
+| Gere a clínica | O próximo passo da configuração, enquanto falta um | Precisa de você e Hoje na clínica (números por agenda, sem paciente) | Mês até hoje |
+
+Quem é mais de um desses vê os quadros de cada um, uma vez só. O destaque do dia e as listas são adiados (seção 4); a saudação e o próximo passo da configuração vêm com a página. Dado clínico só aparece no destaque de quem atende, depois da chegada do paciente, e a leitura fica na trilha do prontuário.
 
 ### Três níveis de navegação (uma forma por nível)
 
@@ -28,7 +45,7 @@ Aplicativo não contratado não aparece no menu. Planos, suítes e add-ons ficam
 | | Rotina | Configuração |
 |---|---|---|
 | O que é | O trabalho do dia: marcar, receber, atender, consultar, registrar | Cadastros que mudam raramente e que a rotina usa: consultório, profissionais, salas, tipos de atendimento, agendas e grade, caixas, tabela de preços, arquivos clínicos, modelos da clínica, catálogo de exames, cadastro de pacientes, importação |
-| Onde mora | `<app>/…`, nos grupos por assunto do trilho e nas abas da área (`_nav.html`) | `<app>/settings/…`, acessível por **Configurações** no pé do trilho (Configurações › Apps › a app) e pela aba **Configuração** da área da app (visível apenas a quem tem permissão de configurar; convergência de rotas/testes em [#317](https://github.com/alaorneto/medvita-core/issues/317)) |
+| Onde mora | `<app>/…`, nos grupos por assunto do trilho e nas abas da área (`_nav.html`) | `<app>/settings/…`, acessível por **Configurações** no pé do trilho (Configurações › Clínica › o assunto) e pela aba **Configuração** da área da app (visível apenas a quem tem permissão de configurar; convergência de rotas/testes em [#317](https://github.com/alaorneto/medvita-core/issues/317)) |
 | Menu lateral | O da clínica (Início e apps agrupadas por assunto) | O de configuração (nas telas globais da clínica, como Plano e aplicativos e Configuração da clínica) ou o da clínica quando acessado pela aba da área |
 
 Regras de organização das telas:
@@ -36,6 +53,8 @@ Regras de organização das telas:
 - Cada app declara **uma** tela de administração no manifesto (`runtime.administration.screens`, `url_name` = `<app>:settings`), acessível também via Configurações da organização; as sub-rotas (`settings/<conceito>/…`) mantêm autorização própria para que quem gere a agenda sem administrar a organização (como a Recepção) possa configurar o que lhe compete.
 - A entrada raiz `runtime.navigation` nunca aponta diretamente para uma rota de configuração (`skeleton.W059`).
 - Ações principais ("Marcar consulta", "Cadastrar paciente", "Lançar conta") ficam no canto direito do cabeçalho (ou no canto direito da barra fixa nos formulários, com a primária por último); ações secundárias extras agrupam-se em "Novo" (com atalhos `N`/`D`/`E`, `Core · Prontuário do paciente`) ou "…".
+
+A seção **Clínica** da configuração junta as telas de todas as apps por assunto: Dados da clínica · Agenda · Prontuário · Financeiro e notas · Mensagens e portal · Nutrição · Equipamentos e estoque. Assunto sem app ativa não aparece. Cada assunto abre com uma linha de abas só: as telas das outras apps do assunto e, no lugar da tela atual, os conceitos da app dela ([nomes e ordem](extension-points.md#configurações)).
 
 Cada app organiza sua configuração pelos conceitos próprios: Agenda médica tem Consultório · Profissionais · Salas · Tipos de atendimento · Agendas; Financeiro tem Caixas · Tabela de preços; Prontuário tem Arquivos clínicos · Modelos da clínica · Modelos de laudo · Catálogo de exames · Bases de referência; Pacientes tem Cadastro · Importação.
 

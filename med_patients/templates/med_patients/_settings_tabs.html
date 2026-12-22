@@ -1,0 +1,9 @@
+{% load i18n skeleton_format %}{% comment %}
+The tabs of a page of the "Clínica" section of the settings (#460, docs/interface.md), for any app of
+the suite or an add-on: ``own_tabs`` is the template with the app's links and ``own_label`` the name
+of the row for who has no area. Whoever administers sees one row with the screens of the area, in the
+core's order, the app's own links in the place of its screen; who only configures what is theirs (the
+reception the schedules, the finance the prices) sees the app's links alone, as every page authorizes.
+{% endcomment %}<nav class="link-tabs" aria-label="{% if settings_current.tabs %}{{ settings_current.area.label }}{% else %}{{ own_label }}{% endif %}">
+{% if settings_current.tabs %}{% for tab in settings_current.tabs %}{% if tab.current %}{% include own_tabs %}{% else %}<a href="{{ tab.url }}">{% include "skeleton/web/components/icon.html" with name=tab.icon|concept_icon|default:"settings" class="size-4" app_icon_markup=tab.icon_svg only %}{{ tab.label }}</a>
+{% endif %}{% endfor %}{% else %}{% include own_tabs %}{% endif %}</nav>
