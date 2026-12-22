@@ -9,15 +9,18 @@ from __future__ import annotations
 
 import json
 import logging
+import posixpath
 import uuid
 from typing import Any
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from django.contrib import messages
 from django.db import transaction
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.utils.formats import number_format
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -229,32 +232,83 @@ def _draft_rows(request: HttpRequest, organization_id: UUID, drafts: tuple[Any, 
         else:
             label = item.title or str(kinds.get(item.subtype, item.subtype))
             url = reverse("med_records:document_edit", args=(organization_id, item.sysid))
-        rows.append({"draft": item, "label": label, "url": url, "patient": names.get(item.patient_id)})
+        days = _waiting_days(request, item.updated_at)
+        rows.append(
+            {
+                "draft": item,
+                "label": label,
+                "url": url,
+                "patient": names.get(item.patient_id),
+                "days": days,
+                "wait": waiting_text(days),
+                "tone": "danger" if days >= LATE_DAYS else "warning" if days else "neutral",
+            }
+        )
     return rows
+
+
+# From how many days on something that waits for the person is late: the badge asks attention.
+LATE_DAYS = 3
+
+
+def _waiting_days(request: HttpRequest, since: Any) -> int:
+    """How many days of the clinic's calendar something waits: 0 for today."""
+    from applications.med_patients.service_api import clinic_local, clinic_today
+
+    actor = request.user
+    return max(0, (clinic_today(actor=actor) - clinic_local(since, actor=actor).date()).days)
+
+
+def waiting_text(days: int) -> str:
+    if days <= 0:
+        return gettext("Hoje")
+    return ngettext("Há %(days)d dia", "Há %(days)d dias", days) % {"days": days}
+
+
+def _settings_link(request: HttpRequest, organization_id: UUID, archives: tuple[Any, ...]) -> str:
+    """The explicit way to Configurações › Prontuário (#240), for who changes something there.
+
+    Who manages the access or writes an archive, once the records are set up; empty for anyone else.
+    """
+    from django.urls import reverse
+
+    reading = _service().reading(actor=request.user)
+    if not reading.configured or not (reading.manages or any(item.writable for item in archives)):
+        return ""
+    entry = settings_entry(request)
+    return reverse(entry, args=(organization_id,)) if entry else ""
 
 
 @clinic_page()
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The entry of the records (#133): find a patient; one's own drafts are in their own tab (#313).
+    """The entry of the records: for who reads an archive, what waits for that person ("Meus rascunhos", #464).
 
-    The search goes by POST so the term (a name, a CPF) never lands in the URL, the history or a
-    server log; the page title never carries it. Who reads no clinical archive sees no search, and
-    reads why (#218): who works in the charts may ask for an archive; anyone else reads that the
-    chart is for the health professionals, with no invitation to ask for an access it should not have.
+    Who reads no clinical archive reads why (#218): who works in the charts may ask for an archive;
+    anyone else reads that the chart is for the health professionals, with no invitation to ask for
+    an access it should not have. A search posted here still answers (the address before #464).
     """
-    from django.urls import reverse
-
     archives = _service().archives(actor=request.user)
+    if archives and request.method != "POST":
+        return redirect("med_records:drafts", organization_id)
+    return _search_page(request, organization_id, archives)
+
+
+@clinic_page()
+def search_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """ "Buscar no prontuário" (#133, #464): find a patient to open the chart; only for who reads an archive."""
+    archives = _service().archives(actor=request.user)
+    if not archives:
+        raise Http404
+    return _search_page(request, organization_id, archives)
+
+
+def _search_page(request: HttpRequest, organization_id: UUID, archives: tuple[Any, ...]) -> HttpResponse:
+    """The search goes by POST: the term (a name, a CPF) never lands in the URL, the history, a log or the title."""
     reading = _service().reading(actor=request.user)
-    # #240: the explicit way to Configurações › Prontuário, for who changes something there (manages
-    # the access or writes an archive) once the records are set up.
-    settings_url = ""
-    if reading.configured and (reading.manages or any(item.writable for item in archives)):
-        entry = settings_entry(request)
-        settings_url = reverse(entry, args=(organization_id,)) if entry else ""
+    settings_url = _settings_link(request, organization_id, archives)
     context = _context(
         organization_id,
-        records_section="home",
+        records_section="search",
         archives=archives,
         manager=reading.manages,
         reading=reading,
@@ -278,17 +332,82 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 @clinic_page()
 def drafts_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """ "Meus rascunhos" (#313): the encounters and documents the actor started and did not sign.
+    """ "Meus rascunhos" (#313, #464): what the actor started and did not sign, and what else waits for the actor.
 
     Only the actor's own, with the patient of each one in the body and never in the title; who
-    reads no clinical archive has no such page.
+    reads no clinical archive has no such page. The drafts of other apps come by the slot
+    ``med_records.drafts``.
     """
-    if not _service().archives(actor=request.user):
+    archives = _service().archives(actor=request.user)
+    if not archives:
         raise Http404
     drafts = _draft_rows(request, organization_id, _service().my_drafts(actor=request.user))
     return render(
-        request, "med_records/drafts.html", _context(organization_id, records_section="drafts", drafts=drafts)
+        request,
+        "med_records/drafts.html",
+        _context(
+            organization_id,
+            records_section="drafts",
+            drafts=drafts,
+            summary=_drafts_summary(drafts),
+            waiting=_waiting_rows(request, organization_id, archives),
+            settings_url=_settings_link(request, organization_id, archives),
+        ),
     )
+
+
+def _drafts_summary(drafts: list[dict[str, Any]]) -> str:
+    """ "5 rascunhos: 3 atendimentos e 2 documentos. O mais antigo espera há 3 dias." """
+    if not drafts:
+        return ""
+    encounters = sum(1 for row in drafts if row["draft"].kind == "encounter")
+    documents = len(drafts) - encounters
+    parts = []
+    if encounters:
+        parts.append(ngettext("%(count)d atendimento", "%(count)d atendimentos", encounters) % {"count": encounters})
+    if documents:
+        parts.append(ngettext("%(count)d documento", "%(count)d documentos", documents) % {"count": documents})
+    total = ngettext("%(count)d rascunho", "%(count)d rascunhos", len(drafts)) % {"count": len(drafts)}
+    text = f"{total}: {gettext(' e ').join(parts)}."
+    days = max(row["days"] for row in drafts)
+    if not days:
+        return text
+    oldest = ngettext("O mais antigo espera há %(days)d dia.", "O mais antigo espera há %(days)d dias.", days)
+    return f"{text} {oldest % {'days': days}}"
+
+
+def _waiting_rows(request: HttpRequest, organization_id: UUID, archives: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """ "Também esperam você": the reports queue of the archives the actor writes, with how long the oldest waits."""
+    from django.urls import reverse
+
+    if not any(item.writable for item in archives):
+        return []
+    queue = _service().pending_reports(actor=request.user)
+    # The draft of another professional waits for its author, not for the actor.
+    items = [item for item in queue if item.kind != "draft" or item.author_id == request.user.pk]
+    if not items:
+        return []
+    count = len(items)
+    days = _waiting_days(request, items[0].since)
+    title = ngettext("%(count)d laudo pendente", "%(count)d laudos pendentes", count) % {"count": count}
+    detail = (
+        ngettext("O mais antigo há %(days)d dia", "O mais antigo há %(days)d dias", days) % {"days": days}
+        if days
+        else gettext("Desde hoje")
+    )
+    return [
+        {
+            "title": title,
+            "detail": detail,
+            "icon": "files",
+            "tone": "warning" if days >= LATE_DAYS else "",
+            "action": {
+                "label": gettext("Abrir"),
+                "url": reverse("med_records:reports_pending", args=(organization_id,)),
+                "subject": title,
+            },
+        }
+    ]
 
 
 def _managed_archives(request: HttpRequest) -> tuple[Any, ...]:
@@ -891,30 +1010,71 @@ def _chart_actions(organization_id: UUID, chart: Any, *, primary: bool = True) -
             "primary": primary,
         },
         {
-            "label": gettext("Novo documento"),
-            "url": reverse("med_records:document_new", args=(organization_id, chart.sysid)),
-            "icon": "clinical_document",
-        },
-        {
             "label": gettext("Pedir exames"),
             "url": reverse("med_records:lab_order_new", args=(organization_id, chart.sysid)),
             "icon": "diagnosis",
         },
         {
+            "label": gettext("Novo documento"),
+            "url": reverse("med_records:document_new", args=(organization_id, chart.sysid)),
+            "icon": "clinical_document",
+            "more": True,
+        },
+        {
             "label": gettext("Lançar resultados"),
             "url": reverse("med_records:lab_results_new", args=(organization_id, chart.sysid)),
             "icon": "diagnosis",
+            "more": True,
         },
         {
             "label": gettext("Emitir laudo"),
             "url": reverse("med_records:report_new", args=(organization_id, chart.sysid)),
             "icon": "diagnosis",
+            "more": True,
         },
         {
-            "label": gettext("Anexar"),
+            "label": gettext("Anexar arquivo"),
             "url": reverse("med_records:chart_attach", args=(organization_id, chart.sysid)),
             "icon": "files",
+            "more": True,
         },
+    ]
+
+
+def _lab_actions(organization_id: UUID, chart: Any) -> list[dict[str, Any]]:
+    """What who writes in the chart starts from its exams (#464): the results first, then an order or a report."""
+    from django.urls import reverse
+
+    if not chart.writable:
+        return []
+    args = (organization_id, chart.sysid)
+    return [
+        {
+            "label": gettext("Lançar resultados"),
+            "url": reverse("med_records:lab_results_new", args=args),
+            "icon": "diagnosis",
+            "primary": True,
+        },
+        {"label": gettext("Pedir exames"), "url": reverse("med_records:lab_order_new", args=args), "icon": "diagnosis"},
+        {"label": gettext("Emitir laudo"), "url": reverse("med_records:report_new", args=args), "icon": "diagnosis"},
+    ]
+
+
+def _slot_chart_actions(request: HttpRequest, chart: Any) -> list[dict[str, Any]]:
+    """The actions other apps put on the chart (``med_records.chart_actions``, #464), as buttons of the header.
+
+    Only for who writes in the chart; each one is a link to a page of its app, which authorizes again.
+    """
+    from skeleton.web.slots import resolve_slot
+
+    from .slots import CHART_ACTIONS
+
+    if not chart.writable:
+        return []
+    return [
+        {"label": item.contribution.label, "url": item.url, "action_icon": "arrow-right"}
+        for item in resolve_slot(request, CHART_ACTIONS, patient_id=chart.patient_id, chart_id=chart.sysid)
+        if item.enabled and item.url and item.contribution.method == "get"
     ]
 
 
@@ -944,14 +1104,29 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
             context["header_actions"].append(
                 {"label": gettext("Retomar rascunho"), "url": resume_url, "icon": "encounter", "primary": True}
             )
-        context["header_actions"] += _chart_actions(organization_id, chart, primary=not resume_url)
+        actions = _chart_actions(organization_id, chart, primary=not resume_url)
+        # #464: what other apps start in the chart ("Nova receita") comes after "Pedir exames", in sight.
+        context["header_actions"] += actions[:2] + _slot_chart_actions(request, chart) + actions[2:]
+        if resume_url and actions:
+            actions[0]["more"] = True  # The own draft is the main action: a new encounter goes to the menu.
         context["header_actions"].append(
             {
                 "label": gettext("Alergias e medicamentos"),
                 "url": reverse("med_records:lists", args=(organization_id, chart.sysid)),
                 "icon": "allergy",
+                "more": True,
             }
         )
+        if chart.can_read_access_log:
+            # #202: only for who opens the trail (the owner of the archive or an administrator).
+            context["header_actions"].append(
+                {
+                    "label": gettext("Trilha de leitura"),
+                    "url": reverse("med_records:access_log", args=(organization_id, chart.sysid)),
+                    "icon": "audit",
+                    "more": True,
+                }
+            )
         # The alerts strip shows the active allergies and medications only (#372): the lists of the
         # chart, not ``chart_summary``, which also reads the latest encounters the timeline reads again.
         context.update(
@@ -968,6 +1143,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
                 ],
             },
             resume_url=resume_url,
+            lab_views=_lab_views(organization_id, chart, current=""),
             attachments=_service().attachments(actor=request.user, chart_id=chart.sysid),
             **_timeline(request, chart),
         )
@@ -1160,6 +1336,33 @@ TRENDS = {
 }
 
 
+# The views of the exams of a chart (#464), by the value of ``?view=``.
+LAB_VIEWS = {
+    "evolution": gettext_lazy("Evolução"),
+    "orders": gettext_lazy("Pedidos"),
+    "results": gettext_lazy("Resultados"),
+    "reports": gettext_lazy("Laudos"),
+}
+
+
+def _labs_url(organization_id: UUID, patient_id: UUID, view: str) -> str:
+    """The exams of the patient open on one of the ``LAB_VIEWS``."""
+    from django.urls import reverse
+
+    return f"{reverse('med_records:patient_labs', args=(organization_id, patient_id))}?view={view}"
+
+
+def _lab_views(organization_id: UUID, chart: Any, *, current: str) -> list[dict[str, Any]]:
+    from django.urls import reverse
+
+    address = reverse("med_records:patient_labs", args=(organization_id, chart.patient_id))
+    rows = []
+    for view, label in LAB_VIEWS.items():
+        query = {"archive": str(chart.archive_id), **({"view": view} if view != "evolution" else {})}
+        rows.append({"label": label, "url": f"{address}?{_urlencode(query)}", "current": view == current})
+    return rows
+
+
 def _out_mark(flag: str) -> str:
     """The word written next to a value out of its range, so the mark is not colour alone."""
     return {"low": gettext("baixo"), "high": gettext("alto")}.get(flag, "")
@@ -1201,41 +1404,45 @@ def _lab_grid(table: Any) -> list[dict[str, Any]]:
 @never_cache
 @clinic_page()
 def patient_labs(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
-    """The "Exames" tab of the patient page (#189): the markers by collection, the lab orders and the result sets.
+    """The exams of the chart, inside the "Prontuário" tab (#189, #464): one view at a time.
 
-    The same header, tabs and archive choice as the "Prontuário" tab; reading the table goes to the
+    ``?view=`` chooses the evolution by collection (the default), the lab orders, the result sets or the
+    reports. The same header, tabs and archive choice as the chart; reading the evolution goes to the
     chart's trail. Who reads no clinical archive gets 404.
     """
-    context = _patient_tab_context(request, organization_id, patient_id, "med_records.labs")
+    context = _patient_tab_context(request, organization_id, patient_id, "med_records.chart")
     chart = context["chart"]
     if chart is not None:
-        # #240: "Pedir exames" and "Lançar resultados" open their own pages, from the header.
-        context["header_actions"] += [
-            {**action, "primary": index == 0}
-            for index, action in enumerate(
-                item for item in _chart_actions(organization_id, chart) if item["icon"] == "diagnosis"
+        view = request.GET.get("view", "")
+        if view not in LAB_VIEWS:
+            view = "evolution"
+        # #240: each action opens its own page, from the header.
+        context["header_actions"] += _lab_actions(organization_id, chart)
+        context.update(lab_view=view, lab_views=_lab_views(organization_id, chart, current=view))
+        if view == "evolution":
+            table = _service().lab_table(actor=request.user, chart_id=chart.sysid, columns=LAB_TABLE_COLUMNS)
+            context.update(
+                table=table,
+                grid=_lab_grid(table),
+                hidden_sets=table.set_count - sum(len(column.set_ids) for column in table.columns),
+                # #201: a column may hold the sets of one day; the panel rows span the whole table.
+                columns=[
+                    {
+                        "collected_on": column.collected_on,
+                        "sets": list(zip(column.set_ids, column.set_codes, strict=True)),
+                        "lab_name": column.lab_name,
+                    }
+                    for column in table.columns
+                ],
+                column_span=len(table.columns) + 2,
             )
-        ]
-        table = _service().lab_table(actor=request.user, chart_id=chart.sysid, columns=LAB_TABLE_COLUMNS)
-        context.update(
-            table=table,
-            grid=_lab_grid(table),
-            hidden_sets=table.set_count - sum(len(column.set_ids) for column in table.columns),
-            # #201: a column may hold the sets of one day; the panel rows span the whole table.
-            columns=[
-                {
-                    "collected_on": column.collected_on,
-                    "sets": list(zip(column.set_ids, column.set_codes, strict=True)),
-                    "lab_name": column.lab_name,
-                }
-                for column in table.columns
-            ],
-            column_span=len(table.columns) + 2,
-            lab_orders=_service().lab_orders(actor=request.user, chart_id=chart.sysid),
-            lab_results=_service().lab_results(actor=request.user, chart_id=chart.sysid),
+        elif view == "orders":
+            context["lab_orders"] = _service().lab_orders(actor=request.user, chart_id=chart.sysid)
+        elif view == "results":
+            context["lab_results"] = _service().lab_results(actor=request.user, chart_id=chart.sysid)
+        else:
             # #362: the chart's reports, the issued ones and the actor's drafts.
-            reports=_service().reports(actor=request.user, chart_id=chart.sysid),
-        )
+            context["reports"] = _service().reports(actor=request.user, chart_id=chart.sysid)
     return render(request, "med_records/patient_labs.html", context)
 
 
@@ -1314,7 +1521,7 @@ def lab_marker_chart(request: HttpRequest, organization_id: UUID, chart_id: UUID
         evolution=evolution,
         chart=chart,
         patient=_patient(request, chart.patient_id),
-        rows=rows,
+        rows=rows[::-1],  # The table reads from the newest collection (#464); the chart, from the oldest.
         line=line_chart(points) if points else None,
         chart_title=gettext("Evolução de %(marker)s") % {"marker": evolution.marker_name},
         chart_description=_chart_description(points),
@@ -1539,6 +1746,8 @@ def _encounter_page(
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
     header = context["header"]
     context.update(
+        outputs=_encounter_outputs(request, organization_id, header),
+        next_step=_next_step(request, organization_id, header),
         addendum_form=addendum_form or record_forms.AddendumForm(),
         idempotency_key=uuid.uuid4().hex,
         # A draft has no panel (#176) and no PDF (#402).
@@ -1547,6 +1756,164 @@ def _encounter_page(
         pdf_key=uuid.uuid4().hex,
     )
     return render(request, "med_records/encounter.html", context, status=status)
+
+
+def _encounter_outputs(request: HttpRequest, organization_id: UUID, header: Any) -> list[dict[str, Any]]:
+    """ "Para o paciente" (#464): the documents and the lab orders written in this encounter, with their next step.
+
+    A draft of another professional is not listed: only its author resumes it.
+    """
+    from django.urls import reverse
+
+    def url(name: str, sysid: UUID) -> str:
+        return reverse(f"med_records:{name}", args=(organization_id, sysid))
+
+    service, actor = _service(), request.user
+    kinds = {kind.code: str(kind.label) for kind in active_document_kinds(actor)}
+    orders = [item for item in service.lab_orders(actor=actor, chart_id=header.chart_id)]
+    # The document an issued lab order makes is the order itself, already listed.
+    of_orders = {item.document_id for item in orders if item.document_id}
+    rows = []
+    for item in service.documents(actor=actor, chart_id=header.chart_id):
+        own = item.issued or item.author_id == actor.pk
+        if item.encounter_id != header.sysid or item.sysid in of_orders or not own:
+            continue
+        rows.append(
+            {
+                "title": item.title or kinds.get(item.kind, item.kind),
+                "code": item.code,
+                "draft": not item.issued,
+                "url": url("document" if item.issued else "document_edit", item.sysid),
+                "print_url": url("document_print", item.sysid) if item.issued else "",
+            }
+        )
+    for item in orders:
+        issued = item.status == "issued"
+        if item.encounter_id != header.sysid or item.status == "discarded":
+            continue
+        if not issued and item.author_id != actor.pk:
+            continue
+        rows.append(
+            {
+                "title": gettext("Pedido de exames"),
+                "code": item.code,
+                "draft": not issued,
+                "url": url("lab_order" if issued else "lab_order_edit", item.sysid),
+                "print_url": url("lab_order_print", item.sysid) if issued else "",
+            }
+        )
+    return rows
+
+
+def _next_step(request: HttpRequest, organization_id: UUID, header: Any) -> dict[str, Any]:
+    """After signing (#464): the next patient of the same schedule today, or the way back to the agenda.
+
+    Only for the author of an encounter of an appointment of today; empty for anyone else, who came to read.
+    The label has the first name and the time, in the body of the page only.
+    """
+    from django.urls import reverse
+
+    from applications.med_patients.service_api import clinic_local, clinic_today
+    from applications.med_scheduling.service_api import SchedulingService
+
+    actor = request.user
+    if not header.signed or header.appointment_id is None or header.author_id != actor.pk or header.amends_id:
+        return {}
+    today = clinic_today(actor=actor)
+    if clinic_local(header.occurred_at, actor=actor).date() != today:
+        return {}
+    agenda = {
+        "label": gettext("Voltar à agenda"),
+        "url": reverse("med_scheduling:home", args=(organization_id,)),
+        "icon": "arrow-left",
+    }
+    scheduling = SchedulingService()
+    try:
+        found = scheduling.appointments_by_id(actor=actor, appointment_ids=(header.appointment_id,))
+        days = scheduling.day(actor=actor, date=today, schedule_ids=(found[0].schedule_id,)) if found else ()
+    except (NotFound, Forbidden, InvalidInput):
+        return {}
+    row = _next_appointment(days, header.appointment_id)
+    if row is None:
+        return agenda
+    try:
+        patients = PatientService().summaries(actor=actor, patient_ids=(row.patient_id,))
+    except (NotFound, Forbidden, InvalidInput):
+        patients = ()
+    if not patients:
+        return agenda
+    values = {
+        "name": (patients[0].display_name.split() or [patients[0].code])[0],
+        "time": f"{clinic_local(row.starts_at, actor=actor):%H:%M}",
+    }
+    # In a walk-in session there is no time of its own: the bounds of the period would mislead.
+    label = (
+        gettext("Próximo paciente: %(name)s")
+        if row.mode == "walk_in"
+        else gettext("Próximo paciente: %(name)s, %(time)s")
+    )
+    return {
+        "label": label % values,
+        "url": reverse("med_scheduling:appointment", args=(organization_id, row.sysid)),
+        "icon": "arrow-right",
+    }
+
+
+def _next_appointment(days: Any, done_id: UUID) -> Any | None:
+    """Who comes next in the day: who waits, in the order of the call, or else the next one booked."""
+    rows = {row.sysid: row for day in days for row in day.appointments if row.sysid != done_id}
+    called = [
+        entry.appointment
+        for day in days
+        for session in day.sessions
+        for entry in session.waiting
+        if entry.appointment.sysid != done_id
+    ]
+    arrived = [row for row in rows.values() if row.status == "arrived" and row.mode != "walk_in"]
+    if arrived:
+        called.append(min(arrived, key=lambda row: (row.arrived_at or row.starts_at, row.code)))
+    if called:
+        return called[0]
+    booked = [row for row in rows.values() if row.status in ("scheduled", "confirmed") and row.mode != "walk_in"]
+    return min(booked, key=lambda row: (row.starts_at, row.code)) if booked else None
+
+
+@never_cache
+@require_GET
+@clinic_page()
+def encounter_previous(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
+    """ "Última consulta" beside the draft (#464), a deferred region: the visit before, or what an addendum corrects.
+
+    Only for who writes the draft. The read of that encounter goes to the trail, as opening it does.
+    """
+    from django.urls import reverse
+
+    from skeleton.web.fragments import render_fragment
+
+    context = _encounter_context(request, organization_id, encounter_id)
+    header = context["header"]
+    if not context["info"].writable:
+        raise Http404
+    try:
+        shown = (
+            _service().encounter(actor=request.user, encounter_id=header.amends_id)
+            if header.amends_id
+            else _service().previous_encounter(actor=request.user, encounter_id=encounter_id)
+        )
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return render_fragment(
+        request,
+        "med_records/_previous_encounter.html",
+        {
+            "organization_id": organization_id,
+            "previous": shown,
+            "sections": [row for row in _sections(shown) if not row["empty"]] if shown is not None else [],
+            "addendum": bool(header.amends_id),
+        },
+        title=gettext("Registro assinado") if header.amends_id else gettext("Última consulta"),
+        back_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
+    )
 
 
 @never_cache
@@ -1883,6 +2250,19 @@ def _encounter_action(
         return redirect("med_records:encounter_sign", organization_id, encounter_id)
     elif kind == "save":
         messages.success(request, gettext("Rascunho salvo."))
+    elif kind == "document":
+        # #464: what was typed is saved; the document of this encounter opens in its own editor.
+        if target not in {item.code for item in active_document_kinds(request.user)}:
+            raise Http404
+        header = _service().encounter(actor=request.user, encounter_id=encounter_id).header
+        info = _service().draft_document(
+            actor=request.user,
+            chart_id=header.chart_id,
+            kind=target,
+            encounter_id=encounter_id,
+            idempotency_key=f"{_key(request)}-document",
+        )
+        return redirect("med_records:document_edit", organization_id, info.header.sysid)
     elif kind in LAB_ACTIONS:
         return None
     else:
@@ -1906,6 +2286,10 @@ def _editor_page(
     general: tuple[str, ...] = (),
     status: int = 200,
 ) -> HttpResponse:
+    from django.urls import reverse
+
+    from skeleton.web.fragments import deferred_region_html
+
     info = context["info"]
     if cards is None:
         cards = _stored_cards(info)
@@ -1963,8 +2347,34 @@ def _editor_page(
         idempotency_key=uuid.uuid4().hex,
         consumables=consumables,
         return_section=returns,
+        outputs=_encounter_outputs(request, organization_id, info.header),
+        document_kinds=_editor_documents(request, info.header),
+        saved_today=info.header.updated_at is not None and _waiting_days(request, info.header.updated_at) == 0,
+        previous_region=deferred_region_html(
+            reverse("med_records:encounter_previous", args=(organization_id, encounter_id)),
+            request=request,
+            label=gettext("Carregando a última consulta…"),
+            title=gettext("Última consulta"),
+        ),
     )
     return render(request, "med_records/encounter_edit.html", context, status=status)
+
+
+# The document the editor offers by its own button; the others are in "Outro documento" (#464).
+CERTIFICATE = "med_records.certificate"
+# An exam is asked in the lab order of the editor, never in a text of its own beside it.
+NOT_OFFERED = ("med_records.exam_request",)
+
+
+def _editor_documents(request: HttpRequest, header: Any) -> dict[str, Any]:
+    """The kinds of document the draft offers: the certificate by itself and the others in a list."""
+    if header.kind == "addendum":
+        return {}
+    kinds = [kind for kind in active_document_kinds(request.user) if kind.code not in NOT_OFFERED]
+    return {
+        "main": next((kind for kind in kinds if kind.code == CERTIFICATE), None),
+        "others": [kind for kind in kinds if kind.code != CERTIFICATE],
+    }
 
 
 def _return_section(request: HttpRequest, header: Any, form: Any = None) -> dict[str, Any]:
@@ -2176,34 +2586,68 @@ def _describe_sign(request: HttpRequest, organization_id: UUID, encounter_id: UU
 
     context = _encounter_context(request, organization_id, encounter_id, strip=True)
     header = context["header"]
-    labels = ", ".join(str(row["label"]) for row in context["sections"]) or gettext("nenhuma")
-    message = gettext(
-        "Depois de assinado, o atendimento não muda nem é excluído: uma correção só entra por adendo. "
-        "Seções que serão seladas: %(sections)s."
-    ) % {"sections": labels}
-    order = _encounter_lab(request, header).get("order")
-    if order is not None and order.items:
-        # #352: the lab order written in the editor is issued with the signature.
-        message += " " + ngettext(
-            "O pedido de exames %(code)s, com %(count)s exame, será emitido junto.",
-            "O pedido de exames %(code)s, com %(count)s exames, será emitido junto.",
-            len(order.items),
-        ) % {"code": order.header.code, "count": len(order.items)}
+    addendum = header.kind == "addendum"
     return Confirmation(
-        title=gettext("Assinar o atendimento"),
+        title=gettext("Assinar a correção") if addendum else gettext("Assinar o atendimento"),
         eyebrow=header.code,
-        message=message,
-        submit_label=gettext("Assinar o atendimento"),
+        message=gettext("Leia as seções acima: elas ficam assinadas como estão."),
+        submit_label=gettext("Assinar a correção") if addendum else gettext("Assinar o atendimento"),
         cancel_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
         hidden={"revision": header.revision},
-        template="med_records/confirm_review.html",
+        template="med_records/encounter_sign.html",
         context={
+            "cancel_label": gettext("Voltar à correção") if addendum else gettext("Voltar ao atendimento"),
+            "sections": context["sections"],
+            "info": context["info"],
+            "together": _signed_together(request, organization_id, header),
+            "consequences": [
+                gettext("A correção assinada não muda mais nem é excluída.")
+                if addendum
+                else gettext("O atendimento assinado não muda mais nem é excluído."),
+                gettext("Outra correção entra como um novo adendo, também assinado.")
+                if addendum
+                else gettext("Uma correção entra como adendo, também assinado."),
+            ],
             "organization_id": organization_id,
             "header": header,
             "patient": context["patient"],
             "strip_allergies": context["strip_allergies"],
         },
     )
+
+
+def _signed_together(request: HttpRequest, organization_id: UUID, header: Any) -> list[str]:
+    """ "O que acontece junto" (#464): what the signature takes along, one sentence each; the other apps' by slot."""
+    from django.utils.formats import date_format
+
+    rows = []
+    if header.appointment_id is not None and header.kind != "addendum":
+        rows.append(gettext("A consulta passa a atendida na agenda."))
+    order = _encounter_lab(request, header).get("order")
+    if order is not None and order.items:
+        # #352: the lab order written in the editor is issued with the signature.
+        rows.append(
+            ngettext(
+                "O pedido de exames %(code)s, com %(count)s exame, é emitido.",
+                "O pedido de exames %(code)s, com %(count)s exames, é emitido.",
+                len(order.items),
+            )
+            % {"code": order.header.code, "count": len(order.items)}
+        )
+    asked = _return_section(request, header).get("asked")
+    if asked is not None:
+        rows.append(
+            gettext("A recepção marca o retorno pedido, para %(day)s.")
+            % {"day": date_format(asked.target_date, "SHORT_DATE_FORMAT")}
+        )
+    drafts = [row for row in _encounter_outputs(request, organization_id, header) if row["draft"]]
+    for row in drafts:
+        if order is None or row["code"] != order.header.code:
+            rows.append(
+                gettext("%(title)s (%(code)s) continua em rascunho: a assinatura não emite documento.")
+                % {"title": row["title"], "code": row["code"]}
+            )
+    return rows
 
 
 @never_cache
@@ -2222,7 +2666,12 @@ def encounter_sign(request: HttpRequest, organization_id: UUID, encounter_id: UU
         text = conflict_text(error) if isinstance(error, Conflict) else _errors(error)
         confirmation = _describe_sign(request, organization_id, encounter_id)
         return confirmation_page(request, confirmation, error=text, status=409)
-    messages.success(request, gettext("Atendimento assinado."))
+    messages.success(
+        request,
+        gettext("Correção assinada. Ela fica junto do registro.")
+        if signed.header.amends_id
+        else gettext("Atendimento assinado. Uma correção entra como adendo."),
+    )
     if signed.header.appointment_id and not signed.appointment_completed:
         messages.warning(request, gettext("A consulta não foi concluída na agenda."))
     _issue_encounter_lab(request, signed.header)
@@ -2435,14 +2884,40 @@ def lists_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> H
     )
 
 
+def _return_path(request: HttpRequest, organization_id: UUID) -> str:
+    """The page asked by ``next`` to go back to (#464), or "": only a page of an app of this organization.
+
+    Another host, ``//host``, a scheme, a backslash, a path that climbs out with ``..`` or the address
+    of another organization is ignored; the page itself authorizes again.
+    """
+    from django.urls import reverse
+
+    value = (request.POST.get("next") or request.GET.get("next") or "")[:2000]
+    home, apps, _rest = reverse("med_records:home", args=(organization_id,)).partition("/apps/")
+    prefix = home + apps
+    if not value.startswith(prefix) or "\\" in value or any(ord(char) < 32 for char in value):
+        return ""
+    if not url_has_allowed_host_and_scheme(value, allowed_hosts=None, require_https=request.is_secure()):
+        return ""
+    path = unquote(urlsplit(value).path)  # A browser reads %2e%2e as "..".
+    if not path.startswith(prefix) or posixpath.normpath(path).rstrip("/") != path.rstrip("/"):
+        return ""
+    return value
+
+
 @never_cache
 @clinic_page()
 def list_add(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: str) -> HttpResponse:
-    """Add an allergy or a medication to the chart (#240): its own page; refused, the error on its field (#158)."""
+    """Add an allergy or a medication to the chart (#240): its own page; refused, the error on its field (#158).
+
+    ``?next=`` is where the person was (the encounter, a page of another app, #464): a path of this site
+    only, taken back after saving; anything else is ignored and the lists open.
+    """
     from django.urls import reverse
 
     if kind not in LIST_FORMS:
         raise Http404
+    next_path = _return_path(request, organization_id)
     context = _writable_chart_context(request, organization_id, chart_id)
     form = LIST_FORMS[kind](_posted(request), prefix=kind)
     status = 200
@@ -2465,8 +2940,11 @@ def list_add(request: HttpRequest, organization_id: UUID, chart_id: UUID, kind: 
                     request,
                     gettext("Alergia registrada.") if kind == "allergy" else gettext("Medicamento registrado."),
                 )
+                if next_path:
+                    return HttpResponseRedirect(next_path)
                 return redirect("med_records:lists", organization_id, chart_id)
-    context["back_url"] = reverse("med_records:lists", args=(organization_id, chart_id))
+    context["back_url"] = next_path or reverse("med_records:lists", args=(organization_id, chart_id))
+    context["next_path"] = next_path
     return render(request, "med_records/list_add.html", {**context, "form": form, "kind": kind}, status=status)
 
 
@@ -2607,11 +3085,24 @@ def _document_context(
     )
 
 
+def _encounter_url(organization_id: UUID, header: Any) -> str:
+    """The encounter a document or a lab order was written in (#464): the editor while it is the actor's draft.
+
+    The editor sends who does not write it to the signed encounter.
+    """
+    from django.urls import reverse
+
+    if header.encounter_id is None:
+        return ""
+    return reverse("med_records:encounter_edit", args=(organization_id, header.encounter_id))
+
+
 @never_cache
 @clinic_page()
 def document_view(request: HttpRequest, organization_id: UUID, document_id: UUID) -> HttpResponse:
-    context = _document_context(request, organization_id, document_id)
+    context = _document_context(request, organization_id, document_id, strip=True)
     header = context["header"]
+    context["encounter_url"] = _encounter_url(organization_id, header)
     # A draft has no panel (#176) and no PDF (#402).
     context["panels"] = (
         _panels(request, organization_id, DOCUMENT_PANELS, document_id=header.sysid) if header.issued else []
@@ -2692,7 +3183,7 @@ def document_edit(request: HttpRequest, organization_id: UUID, document_id: UUID
                     return redirect("med_records:document_issue", organization_id, document_id)
                 messages.success(request, gettext("Rascunho salvo."))
                 return redirect("med_records:document_edit", organization_id, document_id)
-    context["form"] = form
+    context.update(form=form, encounter_url=_encounter_url(organization_id, info.header))
     return render(request, "med_records/document_edit.html", context, status=status)
 
 
@@ -2713,17 +3204,22 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, document_id: UU
     except (NotFound, Forbidden, Conflict):
         raise Http404 from None
     return Confirmation(
-        title=gettext("Emitir o documento"),
-        eyebrow=f"{header.code} · {context['kind_label']}",
+        title=gettext("Emitir: %(document)s") % {"document": context["kind_label"]},
+        eyebrow=header.code,
         subject=header.title,
-        message=gettext(
-            "Emitido, o documento é selado e não muda mais: uma correção só sai por um documento que o substitui."
-        ),
-        submit_label=gettext("Emitir o documento"),
+        message=gettext("Leia o texto acima: ele é emitido como está."),
+        submit_label=gettext("Emitir e voltar ao atendimento")
+        if header.encounter_id
+        else gettext("Emitir o documento"),
         cancel_url=reverse("med_records:document_edit", args=(organization_id, document_id)),
         hidden={"revision": header.revision, "allergy": [str(item.sysid) for item in alerts]},
         template="med_records/document_issue.html",
         context={
+            "cancel_label": gettext("Voltar ao rascunho"),
+            "consequences": [
+                gettext("O documento emitido não muda mais nem é excluído."),
+                gettext("Uma correção sai por outro documento, que substitui este."),
+            ],
             "alerts": alerts,
             "allergy_checked": request.method == "POST" and request.POST.get("confirm_allergy") == "on",
             "patient": context["patient"],
@@ -2746,7 +3242,7 @@ def document_issue(request: HttpRequest, organization_id: UUID, document_id: UUI
     confirmed = request.POST.getlist("allergy")[:50] if request.POST.get("confirm_allergy") == "on" else []
     try:
         with transaction.atomic():
-            _service().issue_document(
+            issued = _service().issue_document(
                 actor=request.user,
                 document_id=document_id,
                 expected_revision=_revision(request),
@@ -2760,6 +3256,8 @@ def document_issue(request: HttpRequest, organization_id: UUID, document_id: UUI
             request, _describe_issue(request, organization_id, document_id), error=text, status=409
         )
     messages.success(request, gettext("Documento emitido."))
+    if issued.header.encounter_id is not None:  # #464: written in an encounter, back to it.
+        return redirect("med_records:encounter_edit", organization_id, issued.header.encounter_id)
     return redirect("med_records:document", organization_id, document_id)
 
 
@@ -3041,20 +3539,39 @@ def lab_order_edit(request: HttpRequest, organization_id: UUID, order_id: UUID) 
         context = _lab_order_context(request, organization_id, order_id, strip=True)
         info = context["info"]
     present = {item.marker_ref for item in info.items}
-    context.update(form=form, panels=_lab_options(request, info.header.chart_id, present, "")["panels"])
+    context.update(
+        form=form,
+        panels=_lab_options(request, info.header.chart_id, present, "")["panels"],
+        encounter_url=_encounter_url(organization_id, info.header),
+    )
     return render(request, "med_records/lab_order_edit.html", context, status=status)
 
 
 @never_cache
 @clinic_page()
 def lab_order_view(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
-    context = _lab_order_context(request, organization_id, order_id)
+    context = _lab_order_context(request, organization_id, order_id, strip=True)
     header = context["header"]
     # #188: an issued order receives its results, from the chart's writers.
     context["can_enter_results"] = (
         header.status == "issued" and _service().chart(actor=request.user, chart_id=header.chart_id).writable
     )
     # #359: the reports of the order (issued, and the actor's drafts); an issued order is reported from here.
+    # #464: which exams already have a result, and where; and the way back to the encounter that asked.
+    answered = (
+        {item.marker_ref: item for item in _service().lab_order_results(actor=request.user, order_id=order_id)}
+        if header.status == "issued"
+        else {}
+    )
+    context["encounter_url"] = _encounter_url(organization_id, header)
+    context["has_results"] = bool(answered)
+    context["groups"] = [
+        {
+            "panel": group["panel"],
+            "items": [{"item": item, "result": answered.get(item.marker_ref)} for item in group["items"]],
+        }
+        for group in context["groups"]
+    ]
     context["reports"] = (
         [item for item in _service().reports(actor=request.user, chart_id=header.chart_id) if item.order_id == order_id]
         if header.status == "issued"
@@ -3089,17 +3606,22 @@ def _describe_lab_order_issue(request: HttpRequest, organization_id: UUID, order
         title=gettext("Emitir o pedido de exames"),
         eyebrow=header.code,
         subject=ngettext("%(count)s exame", "%(count)s exames", header.item_count) % {"count": header.item_count},
-        message=gettext(
-            "O pedido vira um documento “Pedido de exame” do prontuário, emitido e selado com o seu nome e conselho. "
-            "Emitido, não muda mais: uma correção é um pedido novo ou a substituição do documento."
-        ),
+        message=gettext("Confira os exames e a indicação acima: o pedido é emitido como está."),
         submit_label=gettext("Emitir o pedido"),
         cancel_url=reverse("med_records:lab_order_edit", args=(organization_id, order_id)),
         hidden={"revision": header.revision},
         # #201: the exams by panel and the indication, as the order will be sealed.
         template="med_records/lab_order_issue.html",
         context={
-            key: context[key] for key in ("organization_id", "info", "header", "groups", "patient", "strip_allergies")
+            "cancel_label": gettext("Voltar ao rascunho"),
+            "consequences": [
+                gettext("O pedido vira um documento do prontuário, com o seu nome e conselho."),
+                gettext("Emitido, não muda mais: uma correção é um pedido novo ou a substituição do documento."),
+            ],
+            **{
+                key: context[key]
+                for key in ("organization_id", "info", "header", "groups", "patient", "strip_allergies")
+            },
         },
     )
 
@@ -3140,7 +3662,9 @@ def lab_order_discard(request: HttpRequest, organization_id: UUID, order_id: UUI
         messages.error(request, lab_order_conflict_text(error))
         return redirect("med_records:lab_order", organization_id, order_id)
     messages.success(request, gettext("Rascunho do pedido descartado."))
-    return redirect("med_records:patient_labs", organization_id, header.patient_id)
+    if header.encounter_id is not None:  # #464: asked in an encounter, back to it.
+        return redirect("med_records:encounter_edit", organization_id, header.encounter_id)
+    return HttpResponseRedirect(_labs_url(organization_id, header.patient_id, "orders"))
 
 
 @never_cache
@@ -3150,7 +3674,9 @@ def lab_order_discard(request: HttpRequest, organization_id: UUID, order_id: UUI
 def lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID) -> HttpResponse:
     try:
         with transaction.atomic():
-            _service().issue_lab_order(actor=request.user, order_id=order_id, expected_revision=_revision(request))
+            issued = _service().issue_lab_order(
+                actor=request.user, order_id=order_id, expected_revision=_revision(request)
+            )
     except NotFound:
         raise Http404 from None
     except (Forbidden, Conflict, InvalidInput) as error:
@@ -3166,6 +3692,8 @@ def lab_order_issue(request: HttpRequest, organization_id: UUID, order_id: UUID)
             request, _describe_lab_order_issue(request, organization_id, order_id), error=text, status=409
         )
     messages.success(request, gettext("Pedido de exames emitido."))
+    if issued.header.encounter_id is not None:  # #464: asked in an encounter, back to it.
+        return redirect("med_records:encounter_edit", organization_id, issued.header.encounter_id)
     return redirect("med_records:lab_order", organization_id, order_id)
 
 
@@ -3458,15 +3986,52 @@ def lab_results_edit(request: HttpRequest, organization_id: UUID, result_set_id:
     return render(request, "med_records/lab_results_edit.html", context, status=status)
 
 
+def _reading_rows(request: HttpRequest, info: Any) -> list[dict[str, Any]]:
+    """The results out of their range first, each with the value of the collection before (#464)."""
+    rows = _result_rows(info)
+    if info.header.status != "confirmed":
+        return rows
+    before = dict(_service().lab_previous_results(actor=request.user, result_set_id=info.header.sysid))
+    for row in rows:
+        point = before.get(row["ref"])
+        if point is not None:
+            value = f"{_decimal_shown(point.value)} {point.unit}".strip() if point.value else point.value_text
+            row["previous"] = {"value": value, "on": point.collected_on, "out": point.flag in OUT_OF_RANGE}
+    rows.sort(key=lambda row: "result" not in row or row["result"].flag not in OUT_OF_RANGE)
+    return rows
+
+
+def _return_url(request: HttpRequest, organization_id: UUID, header: Any) -> str:
+    """ "Marcar retorno" (#464): the booking of the patient, for who books in some schedule; else empty."""
+    from django.urls import reverse
+
+    from applications.med_scheduling.service_api import SchedulingService
+
+    try:
+        schedules = SchedulingService().schedules(actor=request.user)
+    except (NotFound, Forbidden):
+        return ""
+    if not any(item.writable for item in schedules):
+        return ""
+    query = _urlencode({"patient": str(header.patient_id)})
+    return f"{reverse('med_scheduling:book', args=(organization_id,))}?{query}"
+
+
 @never_cache
 @clinic_page()
 def lab_results_view(request: HttpRequest, organization_id: UUID, result_set_id: UUID) -> HttpResponse:
     context = _lab_results_context(request, organization_id, result_set_id)
     info = context["info"]
     header = info.header
+    context["strip_allergies"] = _strip_allergies(request, header.chart_id)
     chart = _service().chart(actor=request.user, chart_id=header.chart_id)
+    rows = _reading_rows(request, info)
     context.update(
-        rows=_result_rows(info),
+        rows=rows,
+        show_previous=any(row.get("previous") for row in rows),
+        return_url=_return_url(request, organization_id, header) if header.status == "confirmed" else "",
+        # #464: "Marcar como visto" is of who ordered the exams, once.
+        can_mark_seen=info.ordered_by_actor and header.status == "confirmed" and info.seen_at is None,
         can_correct=chart.writable and header.status == "confirmed" and not header.superseded_by_code,
         chart=chart,
     )
@@ -3483,6 +4048,16 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
     count = header.result_count
     # #201: the results that will be sealed, each with its value, range and situation.
     review = {
+        "cancel_label": gettext("Voltar ao rascunho"),
+        "consequences": [
+            gettext("Os resultados e as faixas de referência usadas ficam selados e não mudam mais."),
+            gettext("Uma correção é um conjunto novo, que substitui este."),
+            *(
+                [gettext("Quem pediu o exame recebe um aviso, sem o nome do paciente nem o exame.")]
+                if header.order_id is not None and not context["info"].ordered_by_actor
+                else []
+            ),
+        ],
         "organization_id": organization_id,
         "info": context["info"],
         "header": header,
@@ -3494,10 +4069,7 @@ def _describe_lab_results_confirm(request: HttpRequest, organization_id: UUID, r
         title=gettext("Confirmar os resultados"),
         eyebrow=header.code,
         subject=ngettext("%(count)s resultado", "%(count)s resultados", count) % {"count": count},
-        message=gettext(
-            "Confirmados, os resultados e as faixas de referência usadas ficam selados e não mudam mais: "
-            "uma correção é um conjunto novo, que substitui este."
-        ),
+        message=gettext("Confira os valores acima: eles são confirmados como estão."),
         submit_label=gettext("Confirmar os resultados"),
         cancel_url=reverse("med_records:lab_results_edit", args=(organization_id, result_set_id)),
         hidden={"revision": header.revision},
@@ -3808,6 +4380,7 @@ def _origin(entry: Any) -> str:
         "web": gettext("Sessão web"),
         "native_client": gettext("Cliente nativo"),
         "api_token": gettext("Token de API"),
+        "portal": gettext("Portal do paciente"),
     }
     label = labels.get(entry.origin, gettext("Outra"))
     return f"{label} ({entry.client_id})" if entry.client_id else label
@@ -3816,24 +4389,46 @@ def _origin(entry: Any) -> str:
 @never_cache
 @clinic_page()
 def access_log_view(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> HttpResponse:
+    """The chart's read trail (#133), of the last 60 days unless the page asks for more (#464).
+
+    The filters carry only the ``sysid`` of a member of the clinic and a number of days.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
     from skeleton.service_api.identity import IdentityService
 
     try:
         chart = _service().chart(actor=request.user, chart_id=chart_id)
-        page = _service().access_log(
-            actor=request.user, chart_id=chart_id, cursor=request.GET.get("cursor") or None, page_size=50
-        )
-    except (NotFound, Forbidden, InvalidInput):
+        readers = _service().access_log_people(actor=request.user, chart_id=chart_id)
+    except (NotFound, Forbidden):
         raise Http404 from None
-    # The names of the readers on this page, one lookup (#133): the core's |person shows a member by
-    # name and anyone else (who left, or never was a member) as "Pessoa indisponível".
+    # The names of the readers, one lookup (#133): the core's |person shows a member by name and
+    # anyone else (who left, or never was a member) as "Pessoa indisponível".
     try:
-        found = IdentityService().people(
-            actor=request.user, user_ids=tuple(dict.fromkeys(entry.actor_id for entry in page.items))
-        )
+        found = IdentityService().people(actor=request.user, user_ids=readers) if readers else ()
     except (Forbidden, InvalidInput):
         found = ()
     people = {str(person.sysid): person.display_name for person in found}
+    form = record_forms.AccessLogFilterForm(
+        request.GET if {"pessoa", "periodo"} & set(request.GET) else None,
+        people=[(key, name) for key, name in sorted(people.items(), key=lambda row: row[1].casefold())],
+    )
+    person, days = "", record_forms.AccessLogFilterForm.DEFAULT_DAYS
+    if form.is_bound and form.is_valid():
+        person, days = form.cleaned_data["pessoa"], form.cleaned_data["periodo"] or days
+    try:
+        page = _service().access_log(
+            actor=request.user,
+            chart_id=chart_id,
+            cursor=request.GET.get("cursor") or None,
+            page_size=50,
+            person_id=_uuid(person) if person else None,
+            since=None if days == "all" else timezone.now() - timedelta(days=int(days)),
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
     next_url = ""
     if page.next_cursor:
         query = request.GET.copy()
@@ -3849,5 +4444,7 @@ def access_log_view(request: HttpRequest, organization_id: UUID, chart_id: UUID)
             people=people,
             page=page,
             next_url=next_url,
+            form=form,
+            filtered=form.is_bound,
         ),
     )

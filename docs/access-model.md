@@ -82,6 +82,7 @@ Esconder é só apresentação: cada página e cada método continuam autorizand
 | Início: No caixa (#460) | quem recebe num caixa, não lê a carteira e não administra | quem não lê o caixa |
 | Início: configuração, Hoje na clínica, Mês até hoje (#460) | quem tem `access.manage`; o Financeiro vê só o dinheiro do mês | quem não tem a capacidade |
 | Início: alergias, último atendimento e exames fora da faixa do paciente da vez (#460) | o profissional que lê o arquivo clínico, depois da chegada do paciente; a leitura fica na trilha | quem não lê o arquivo |
+| Exames novos: a tela, a linha no início e "Marcar como visto" (#464) | quem lê um arquivo clínico, só os resultados dos pedidos que a própria pessoa fez | quem não pediu o exame não marca como visto; quem não lê o arquivo recebe 404 |
 | Página de entrada do prontuário sem arquivo legível | profissional: "Peça a quem administra a clínica acesso a um arquivo clínico."; administrador: o prontuário é restrito, e ele decide quem lê; Recepção e Financeiro: "O prontuário é restrito aos profissionais de saúde." | — |
 | "Atender" na consulta | o profissional da agenda da consulta, que escreve num arquivo clínico (consulta de sala sem profissional: quem escreve num arquivo) | quem não escreve no arquivo (`start_encounter`) |
 | "Receber" na consulta | quem altera um caixa (Recepção, Financeiro) | quem não altera o caixa (a conta) |

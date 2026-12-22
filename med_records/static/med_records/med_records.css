@@ -217,3 +217,16 @@
 
 /* #378: the diagnoses are the core's live field; the radios of the principal come right under it. */
 .diagnoses-primary { margin-top: 0.75rem; }
+
+/* #464: the visit before this one, in the narrow column beside the draft. */
+.previous-visit { margin: 0.75rem 0 0; }
+.previous-visit dt { margin-top: 0.5rem; font-size: 0.8125rem; font-weight: 600; color: var(--color-heading); }
+.previous-visit dd { margin: 0.125rem 0 0; font-size: 0.875rem; }
+.toolbar > .toolbar { display: contents; }
+
+/* #464: the two lines of a list row (a title and its code), as the core's tables draw them. */
+.item-list .cell-primary { font-weight: 600; }
+.item-list .cell-secondary { display: block; margin-top: 0.125rem; font-size: 0.75rem; color: var(--color-body-subtle); }
+
+/* #464: the core lays these two in a row; here they hold paragraphs, one under the other. */
+div.seal-box, section.allergy-warning { display: block; }

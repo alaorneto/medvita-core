@@ -332,6 +332,11 @@ def draft_subject(both, organization):
     return {**subject, "encounter_id": draft.header.sysid}
 
 
+def sign_subject(both, organization):
+    """The draft being signed, alone: the review before signing gives only the encounter."""
+    return {"encounter_id": draft_subject(both, organization)["encounter_id"]}
+
+
 def encounter_subject(both, organization):
     """A signed encounter."""
     subject = chart_subject(both, organization)
@@ -489,6 +494,12 @@ CONTRACTS = {
     "med_example.chart_note_count": (chart_subject, "reception"),
     "med_example.chart_overview": (chart_subject, "reception"),
     "med_example.draft_look": (draft_subject, "reception"),
+    "med_example.work_tab": (home_subject, "reception"),
+    "med_example.own_drafts": (home_subject, "reception"),
+    "med_example.template_tab": (home_subject, "reception"),
+    "med_example.chart_look": (chart_subject, "reception"),
+    "med_example.draft_notes": (draft_subject, "reception"),
+    "med_example.sign_along": (sign_subject, "reception"),
     "med_example.signature": (encounter_subject, "reception"),
     "med_example.document": (document_subject, "reception"),
     "med_example.report": (report_subject, "reception"),

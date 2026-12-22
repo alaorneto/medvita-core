@@ -7,7 +7,7 @@
 <form method="post" class="card max-w-3xl">{% csrf_token %}{% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível concluir") extra_class="mb-4" %}
 {% block confirm_extra %}{% endblock %}
-<p class="confirmation">{{ message }}</p>
-<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{{ submit_label }}</button></div>
+{% include "skeleton/web/components/consequences.html" with consequences=consequences only %}<p class="confirmation">{{ message }}</p>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% if cancel_label %}{% med_action_icon "arrow-left" "size-4" %}{{ cancel_label }}{% else %}{% med_action_icon "close" "size-4" %}{% translate "Cancelar" %}{% endif %}</a><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{{ submit_label }}</button></div>
 </form>
 {% endblock %}

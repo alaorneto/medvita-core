@@ -1,0 +1,5 @@
+{% extends "med_records/confirm_review.html" %}{% load i18n skeleton_slots %}{# #464: "Revisar e assinar": the content that will be sealed, then what goes along with the signature, then the consequences. Only the author of the draft reaches it. #}
+{% block review %}{% include "med_records/_sections.html" %}
+{% if info.consumption %}<section class="card mb-4" aria-labelledby="consumption-heading"><h2 id="consumption-heading" class="section-heading">{% translate "Itens consumidos" %}</h2><ul class="lab-order-items">{% for item in info.consumption %}<li>{{ item.item_label }} · {{ item.quantity }}{% if item.unit %}&nbsp;{{ item.unit }}{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+{% if together %}<section class="card mb-4 max-w-3xl" aria-labelledby="together-heading"><h2 id="together-heading" class="section-heading">{% translate "O que acontece junto" %}</h2><ul class="lab-order-items">{% for item in together %}<li>{{ item }}</li>{% endfor %}</ul></section>{% endif %}
+{% render_slot "med_records.sign_review" encounter_id=header.sysid %}{% endblock %}

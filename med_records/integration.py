@@ -1,7 +1,7 @@
 """Contributions of the records app to the patient page (tabs, summary panel, timeline, data report) and "Atender".
 
-The "Prontuário" and "Exames" tabs and the allergies panel of the "Resumo" tab show only to who
-reads some clinical archive; the timeline says only "Atendimento registrado", "Documento emitido",
+The "Prontuário" tab (the exams of the chart are views inside it, #464) and the allergies panel of the
+"Resumo" tab show only to who reads some clinical archive; the timeline says only "Atendimento registrado", "Documento emitido",
 "Exames pedidos", "Resultados lançados" and "Laudo emitido" (#362), never the kind of document, an
 exam, a conclusion, a marker or a value; the
 data report lists dates, codes and professionals of the records the actor reads, and only dates,
@@ -27,20 +27,6 @@ def reads_an_archive(*, actor: Any, patient_id: UUID) -> bool:
     from .service_api import RecordsService
 
     return bool(RecordsService().archives(actor=actor))
-
-
-def reads_patient_labs(*, actor: Any, patient_id: UUID) -> bool:
-    """``visible`` of the "Exames" tab (#189): who reads some clinical archive, and the patient.
-
-    The patient page already reads the patient first; the tab asks again so that, drawn anywhere,
-    it never shows for a patient of another organization (``NotFound`` hides it).
-    """
-    from applications.med_patients.service_api import PatientService
-
-    if not reads_an_archive(actor=actor, patient_id=patient_id):
-        return False
-    PatientService().summary(actor=actor, patient_id=patient_id)
-    return True
 
 
 # How many reads of the chart the privacy page of the patient shows; the trail page has them all.
@@ -391,19 +377,6 @@ def register() -> None:
             order=30,
             visible=reads_an_archive,
             url_name="med_records:patient_section",
-        )
-    )
-    # #189: the "Exames" tab, right after "Prontuário", under the same rule: who reads no clinical archive
-    # (the reception, the finance) does not see it, and its page answers 404 to them.
-    contribute(
-        SlotContribution(
-            slot="med_patients.tabs",
-            name="med_records.labs",
-            owner_app="med_records",
-            label=gettext_lazy("Exames"),
-            order=34,
-            visible=reads_patient_labs,
-            url_name="med_records:patient_labs",
         )
     )
     contribute(

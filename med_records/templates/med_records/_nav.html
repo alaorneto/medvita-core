@@ -1,6 +1,6 @@
-{% load i18n med_icons %}{# #240, #313: the routine of the records (find a patient, one's own drafts, the reports queue #360, one's own templates), a tab each; the configuration is in Configurações › Prontuário, never here. #}<nav class="link-tabs" aria-label="{% translate "Prontuário" %}">
-<a href="{% url 'med_records:home' organization_id %}"{% if records_section == "home" %} aria-current="page"{% endif %}>{% med_icon "chart" "size-4" %}{% translate "Pacientes" %}</a>
+{% load i18n med_icons skeleton_slots %}{# #240, #313, #464: the routine of the records (one's own drafts, the exams ordered, what other apps wait for, one's own templates), a tab each; the configuration is in Configurações › Prontuário, never here. #}<nav class="link-tabs" aria-label="{% translate "Prontuário" %}">
 <a href="{% url 'med_records:drafts' organization_id %}"{% if records_section == "drafts" %} aria-current="page"{% endif %}>{% med_icon "draft" "size-4" %}{% translate "Meus rascunhos" %}</a>
-<a href="{% url 'med_records:reports_pending' organization_id %}"{% if records_section == "reports" %} aria-current="page"{% endif %}>{% med_icon "diagnosis" "size-4" %}{% translate "Laudos pendentes" %}</a>
-<a href="{% url 'med_records:templates' organization_id %}"{% if records_section == "templates" %} aria-current="page"{% endif %}>{% med_icon "record_template" "size-4" %}{% translate "Meus modelos" %}</a>
+<a href="{% url 'med_records:exams_new' organization_id %}"{% if records_section == "exams" %} aria-current="page"{% endif %}>{% med_icon "diagnosis" "size-4" %}{% translate "Exames novos" %}</a>
+{% render_slot "med_records.work_tabs" organization_id=organization_id %}
+<a href="{% url 'med_records:templates' organization_id %}"{% if records_section == "templates" %} aria-current="page"{% endif %}>{% med_icon "record_template" "size-4" %}{% translate "Modelos" %}</a>
 </nav>

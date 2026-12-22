@@ -65,6 +65,7 @@ CLINICAL_PATHS: dict[str, str] = {
     "med_records.laborderitem": "order__chart__archive",
     "med_records.labresultset": "chart__archive",
     "med_records.labresult": "result_set__chart__archive",
+    "med_records.labresultseen": "result_set__chart__archive",
     "med_records.accesslog": "chart__archive",
 }
 ARCHIVE_SETTINGS = frozenset(

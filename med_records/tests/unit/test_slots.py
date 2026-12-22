@@ -1,18 +1,24 @@
-"""The six slots of the records screens (#176, #359): their contract (no database)."""
+"""The slots of the records screens (#176, #359, #464): their contract (no database)."""
 
 from skeleton.service_api.inspection import app_slots
 
 from ...slots import (
+    CHART_ACTIONS,
     CHART_OVERVIEW,
     CLINICAL_HIGHLIGHTS,
     DOCUMENT_PANELS,
+    DRAFTS,
     ENCOUNTER_DRAFT_ACTIONS,
+    ENCOUNTER_DRAFT_PANELS,
     ENCOUNTER_PANELS,
     REPORT_PANELS,
+    SIGN_REVIEW,
+    TEMPLATE_TABS,
+    WORK_TABS,
 )
 
 
-def test_the_records_screens_declare_their_six_slots():
+def test_the_records_screens_declare_their_slots():
     declared = {slot.name: slot for slot in app_slots()["med_records"].slots}
     assert {name: (slot.kind, slot.subject, slot.audience, slot.limit) for name, slot in declared.items()} == {
         CLINICAL_HIGHLIGHTS: ("highlight", ("patient_id", "chart_id"), "member", 6),
@@ -21,6 +27,12 @@ def test_the_records_screens_declare_their_six_slots():
         ENCOUNTER_PANELS: ("panel", ("encounter_id",), "member", 12),
         DOCUMENT_PANELS: ("panel", ("document_id",), "member", 12),
         REPORT_PANELS: ("panel", ("report_id",), "member", 12),
+        WORK_TABS: ("tab", ("organization_id",), "member", 3),
+        DRAFTS: ("panel", ("organization_id",), "member", 4),
+        TEMPLATE_TABS: ("tab", ("organization_id",), "member", 3),
+        CHART_ACTIONS: ("action", ("patient_id", "chart_id"), "member", 4),
+        ENCOUNTER_DRAFT_PANELS: ("panel", ("patient_id", "chart_id", "encounter_id"), "member", 6),
+        SIGN_REVIEW: ("panel", ("encounter_id",), "member", 6),
     }
     assert (
         CLINICAL_HIGHLIGHTS,
@@ -29,6 +41,12 @@ def test_the_records_screens_declare_their_six_slots():
         ENCOUNTER_PANELS,
         DOCUMENT_PANELS,
         REPORT_PANELS,
+        WORK_TABS,
+        DRAFTS,
+        TEMPLATE_TABS,
+        CHART_ACTIONS,
+        ENCOUNTER_DRAFT_PANELS,
+        SIGN_REVIEW,
     ) == (
         "med_records.clinical_highlights",
         "med_records.chart_overview",
@@ -36,6 +54,12 @@ def test_the_records_screens_declare_their_six_slots():
         "med_records.encounter_panels",
         "med_records.document_panels",
         "med_records.report_panels",
+        "med_records.work_tabs",
+        "med_records.drafts",
+        "med_records.template_tabs",
+        "med_records.chart_actions",
+        "med_records.encounter_draft_panels",
+        "med_records.sign_review",
     )
     assert all(slot.owner_app == "med_records" for slot in declared.values())
     assert all(str(slot.label) and str(slot.description) for slot in declared.values())

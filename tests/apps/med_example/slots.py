@@ -22,6 +22,12 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_records.encounter_panels`` | ``med_example.signature`` | panel |
 | ``med_records.document_panels`` | ``med_example.document`` | panel |
 | ``med_records.report_panels`` | ``med_example.report`` | panel |
+| ``med_records.work_tabs`` | ``med_example.work_tab`` | tab |
+| ``med_records.drafts`` | ``med_example.own_drafts`` | panel |
+| ``med_records.template_tabs`` | ``med_example.template_tab`` | tab |
+| ``med_records.chart_actions`` | ``med_example.chart_look`` | action |
+| ``med_records.encounter_draft_panels`` | ``med_example.draft_notes`` | panel |
+| ``med_records.sign_review`` | ``med_example.sign_along`` | panel |
 | ``med_scheduling.appointment_actions`` | ``med_example.look`` | action (POST) |
 | ``med_scheduling.appointment_panels`` | ``med_example.appointment_notes`` | panel |
 | ``med_finance.charge_panels`` | ``med_example.fiscal`` | panel |
@@ -107,6 +113,35 @@ def _chart_overview(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUI
 def _draft_look(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID, encounter_id: UUID) -> None:
     """Action of the draft editor: enabled for who reads the notes; NotFound (no board) hides it."""
     _notes(actor, patient_id)
+
+
+def _chart_look(*, request: Any, actor: Any, patient_id: UUID, chart_id: UUID) -> None:
+    """Action of the chart's header (#464): for who reads the chart and the notes about its patient."""
+    _chart_overview(request=request, actor=actor, patient_id=patient_id, chart_id=chart_id)
+
+
+def _own_drafts(*, request: Any, actor: Any, organization_id: UUID) -> dict[str, Any] | None:
+    """Panel of "Meus rascunhos" (#464): what the person started here; nothing for who reads no board."""
+    from .service_api import ExampleService
+
+    if not _reads_a_board(actor=actor, organization_id=organization_id):
+        return None
+    return {"note_count": len(ExampleService().boards(actor=actor))}
+
+
+def _draft_notes(
+    *, request: Any, actor: Any, patient_id: UUID, chart_id: UUID, encounter_id: UUID
+) -> dict[str, Any] | None:
+    """Panel beside the draft (#464): the chart is read first, then the notes about its patient."""
+    return _chart_overview(request=request, actor=actor, patient_id=patient_id, chart_id=chart_id)
+
+
+def _sign_along(*, request: Any, actor: Any, encounter_id: UUID) -> dict[str, Any]:
+    """Panel of the review before signing (#464): the encounter and the notes are read first (NotFound hides it)."""
+    from applications.med_records.service_api import RecordsService
+
+    info = RecordsService().encounter(actor=actor, encounter_id=encounter_id)
+    return {"note_count": len(_notes(actor, info.header.patient_id))}
 
 
 def _signature(*, actor: Any, encounter_id: UUID, request: Any = None) -> dict[str, Any]:
@@ -288,6 +323,48 @@ def contributions() -> tuple[Any, ...]:
             "Avaliação de exemplo desta consulta",
             context=_draft_look,
             url_name="med_example:draft_look",
+        ),
+        made(
+            "med_records.work_tabs",
+            "med_example.work_tab",
+            "Quadros de exemplo",
+            visible=_reads_a_board,
+            url_name="med_example:notes_home",
+        ),
+        made(
+            "med_records.drafts",
+            "med_example.own_drafts",
+            "Rascunhos de exemplo",
+            context=_own_drafts,
+            template="med_example/summary_panel.html",
+        ),
+        made(
+            "med_records.template_tabs",
+            "med_example.template_tab",
+            "Modelos de exemplo",
+            visible=_reads_a_board,
+            url_name="med_example:notes_home",
+        ),
+        made(
+            "med_records.chart_actions",
+            "med_example.chart_look",
+            "Nova nota de exemplo",
+            context=_chart_look,
+            url_name="med_example:chart_look",
+        ),
+        made(
+            "med_records.encounter_draft_panels",
+            "med_example.draft_notes",
+            "Notas ao lado do rascunho",
+            context=_draft_notes,
+            template="med_example/summary_panel.html",
+        ),
+        made(
+            "med_records.sign_review",
+            "med_example.sign_along",
+            "Vai junto de exemplo",
+            context=_sign_along,
+            template="med_example/summary_panel.html",
         ),
         made(
             "med_records.encounter_panels",

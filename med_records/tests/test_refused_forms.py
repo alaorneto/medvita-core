@@ -45,7 +45,7 @@ def test_an_empty_addendum_stays_on_the_encounter(ready, chart):
     )
     assert response.status_code == 400
     html = response.content.decode()
-    assert "Escreva o texto do adendo." in html and 'href="#id_text"' in html
+    assert "Escreva o que corrigir." in html and 'href="#id_text"' in html
     links_lead_somewhere(html)
 
 

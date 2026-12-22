@@ -14,7 +14,7 @@ from uuid import UUID
 
 from django.contrib import messages
 from django.db import transaction
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -31,6 +31,7 @@ from .slots import REPORT_PANELS
 from .views import (
     _context,
     _key,
+    _labs_url,
     _panels,
     _patient,
     _posted,
@@ -288,6 +289,7 @@ def report_view(request: HttpRequest, organization_id: UUID, report_id: UUID) ->
     """The report (#359): its content, the seal, the images, the panels of other apps and the PDFs."""
     context = _report_context(request, organization_id, report_id)
     header = context["header"]
+    context["strip_allergies"] = _strip_allergies(request, header.chart_id)
     issued = header.issued
     context["panels"] = _panels(request, organization_id, REPORT_PANELS, report_id=header.sysid) if issued else []
     context["pdfs"] = _service().report_pdfs(actor=request.user, report_id=header.sysid) if issued else ()
@@ -331,7 +333,7 @@ def report_edit(request: HttpRequest, organization_id: UUID, report_id: UUID) ->
                         exam_name=form.cleaned_data["exam_name"],
                         sections=form.section_texts(),
                         values=form.values(),
-                        attachment_ids=form.attachment_ids(),
+                        attachment_ids=_chosen_images(request, form.attachment_ids()),
                         expected_revision=_revision(request),
                     )
             except (NotFound, Forbidden):
@@ -341,12 +343,35 @@ def report_edit(request: HttpRequest, organization_id: UUID, report_id: UUID) ->
             except Conflict as error:
                 form.add_error(None, report_conflict_text(error))
             else:
-                if request.POST.get("action") == "issue":
+                action = request.POST.get("action") or "save"
+                if action == "issue":
                     return redirect("med_records:report_issue", organization_id, report_id)
-                messages.success(request, gettext("Rascunho do laudo salvo."))
+                if action.startswith("image_"):
+                    messages.success(request, gettext("Imagens do laudo atualizadas."))
+                else:
+                    messages.success(request, gettext("Rascunho do laudo salvo."))
                 return redirect("med_records:report_edit", organization_id, report_id)
-    context.update(form=form, strip_allergies=_strip_allergies(request, info.header.chart_id))
+    included = set(request.POST.getlist("attachments")) if form.is_bound else {str(i.sysid) for i in info.attachments}
+    context.update(
+        form=form,
+        strip_allergies=_strip_allergies(request, info.header.chart_id),
+        images=[
+            {"item": item, "included": str(item.sysid) in included}
+            for item in images
+            if item.content_type in record_forms.REPORT_IMAGE_TYPES
+        ],
+    )
     return render(request, "med_records/report_edit.html", context, status=status)
+
+
+def _chosen_images(request: HttpRequest, chosen: tuple[str, ...]) -> tuple[str, ...]:
+    """The images of the report after "Incluir" or "Retirar" of one row (#464); the service checks each one."""
+    kind, _sep, target = (request.POST.get("action") or "").partition(":")
+    if kind == "image_add":
+        return (*(item for item in chosen if item != target), str(_uuid(target)))
+    if kind == "image_remove":
+        return tuple(item for item in chosen if item != target)
+    return chosen
 
 
 def _describe_issue(request: HttpRequest, organization_id: UUID, report_id: UUID) -> Confirmation:
@@ -359,7 +384,7 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, report_id: UUID
         title=gettext("Emitir o laudo"),
         eyebrow=header.code,
         subject=header.exam_name or header.template_name,
-        message=gettext("Emitido, o laudo é selado e não muda mais: uma correção só sai por uma retificação."),
+        message=gettext("Leia o laudo acima: ele é emitido como está."),
         submit_label=gettext("Emitir o laudo"),
         cancel_url=reverse("med_records:report_edit", args=(organization_id, report_id)),
         hidden={"revision": header.revision},
@@ -370,6 +395,11 @@ def _describe_issue(request: HttpRequest, organization_id: UUID, report_id: UUID
             "patient": context["patient"],
             "organization_id": organization_id,
             "strip_allergies": _strip_allergies(request, header.chart_id),
+            "cancel_label": gettext("Voltar ao rascunho"),
+            "consequences": [
+                gettext("O laudo emitido não muda mais nem é excluído."),
+                gettext("Uma correção sai por uma retificação, que substitui este laudo."),
+            ],
         },
     )
 
@@ -424,7 +454,7 @@ def report_discard(request: HttpRequest, organization_id: UUID, report_id: UUID)
         messages.error(request, report_conflict_text(error))
         return redirect("med_records:report", organization_id, report_id)
     messages.success(request, gettext("Rascunho do laudo descartado."))
-    return redirect("med_records:patient_labs", organization_id, header.patient_id)
+    return HttpResponseRedirect(_labs_url(organization_id, header.patient_id, "reports"))
 
 
 def _describe_rectify(request: HttpRequest, organization_id: UUID, report_id: UUID) -> Confirmation:
@@ -510,6 +540,17 @@ def _day_start(day: Any) -> datetime | None:
     return timezone.make_aware(datetime.combine(day, time.min))
 
 
+def _queue_url(organization_id: UUID, item: Any, *, actor_id: Any, writable: bool) -> str:
+    """Where the row's button leads: a new report of the order, or the own draft; none for what is not the actor's."""
+    if item.kind == "draft":
+        return (
+            reverse("med_records:report_edit", args=(organization_id, item.sysid)) if item.author_id == actor_id else ""
+        )
+    if not writable:
+        return ""
+    return f"{reverse('med_records:report_new', args=(organization_id, item.chart_id))}?order={item.sysid}"
+
+
 @never_cache
 @clinic_page()
 def reports_pending(request: HttpRequest, organization_id: UUID) -> HttpResponse:
@@ -518,7 +559,8 @@ def reports_pending(request: HttpRequest, organization_id: UUID) -> HttpResponse
 
     from applications.med_scheduling.service_api import SchedulingService
 
-    if not _service().archives(actor=request.user):
+    archives = _service().archives(actor=request.user)
+    if not archives:
         raise Http404
     try:
         professionals = SchedulingService().professionals(actor=request.user)
@@ -545,8 +587,16 @@ def reports_pending(request: HttpRequest, organization_id: UUID) -> HttpResponse
         except (NotFound, Forbidden):
             names = {}
     now = timezone.now()
+    # The next step of each row (#464): the report of an order, in a chart the actor writes, or the own draft.
+    writable = any(item.writable for item in archives)
     rows = [
-        {"item": item, "patient": names.get(item.patient_id), "days": max(0, (now - item.since).days)} for item in items
+        {
+            "item": item,
+            "patient": names.get(item.patient_id),
+            "days": max(0, (now - item.since).days),
+            "url": _queue_url(organization_id, item, actor_id=request.user.pk, writable=writable),
+        }
+        for item in items
     ]
     return render(
         request,

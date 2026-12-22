@@ -1,6 +1,7 @@
 {% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format %}{% block title %}{{ header.code }} · {% translate "Impressão" %} · {{ site_name }}{% endblock %}
-{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_records/med_records.css' %}"><script src="{% static 'med_records/med_records.js' %}" defer></script>{% endblock %}
 {% block content %}
+{% url 'med_records:encounter' organization_id header.sysid as print_back %}{% include "med_records/_print_bar.html" with back_url=print_back back_label=_("Voltar ao atendimento") print_label=_("Imprimir atendimento") only %}
 <article class="print-page">
 {% if practice %}<p><strong>{{ practice.legal_name|default:practice.name }}</strong>{% if practice.address %} · {{ practice.address }}{% endif %}{% if practice.city %} · {{ practice.city }}/{{ practice.state }}{% endif %}</p>{% endif %}
 <h1>{% translate "Registro de atendimento" %} <span translate="no">{{ header.code }}</span></h1>

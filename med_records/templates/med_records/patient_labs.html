@@ -1,13 +1,14 @@
 {% extends "skeleton/web/base.html" %}{% load i18n static skeleton_format med_icons %}{% block title %}{% translate "Exames" %} · {{ patient.code }} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}"><link rel="stylesheet" href="{% static 'med_records/med_records.css' %}">{% endblock %}
-{% block content %}{# #189: the "Exames" tab of the patient page. The markers by collection (confirmed sets in use, newest last), with the mark of a value out of its range written in text and the trend of the last two values; each exam opens its chart. Then the lab orders and the result sets of the chart. Health data, shown escaped. #}
+{% block content %}{# #189, #464: the exams of the chart, inside its tab: one view at a time. The markers by collection (confirmed sets in use, newest last), with the mark of a value out of its range written in text and the trend of the last two values; each exam opens its chart. Health data, shown escaped. #}
 {% include "med_patients/_patient_header.html" with header_description=archive.name %}
 {% include "med_records/_archive_choice.html" %}
 {% if not chart %}
 {% include "skeleton/web/components/empty-state.html" with message=_("Este paciente ainda não tem prontuário neste arquivo.") hint=_("Os exames ficam no prontuário: abra-o na aba Prontuário.") %}
 <p class="mt-4"><a href="{% url 'med_records:patient_section' organization_id patient.sysid %}?archive={{ archive.sysid }}">{% translate "Ir para o prontuário" %}</a></p>
 {% else %}
-<section class="mb-6" aria-labelledby="lab-table-heading"><h2 class="section-heading" id="lab-table-heading">{% translate "Evolução dos exames" %}</h2>
+<div class="mb-4">{% include "skeleton/web/components/segmented.html" with options=lab_views label=_("Exames do prontuário") %}</div>
+{% if lab_view == "evolution" %}<section class="mb-6" aria-labelledby="lab-table-heading"><h2 class="section-heading" id="lab-table-heading">{% translate "Evolução dos exames" %}</h2>
 {% if grid %}<p class="helptext mb-2">{% translate "Resultados confirmados, agrupados por painel, da coleta mais antiga para a mais recente (no celular, a tabela abre na mais recente). Coletas do mesmo dia dividem a coluna. O que está fora da faixa de referência vem escrito ao lado do valor; a tendência compara os dois últimos valores. Abra um exame para ver o gráfico." %}</p>
 {% if hidden_sets > 0 %}<p class="helptext mb-2">{% blocktranslate count total=table.set_count %}Mostrando as coletas mais recentes de {{ total }} conjunto; o gráfico de cada exame tem todas.{% plural %}Mostrando as coletas mais recentes de {{ total }} conjuntos; o gráfico de cada exame tem todas.{% endblocktranslate %}</p>{% endif %}
 {# table-scroll only: a grid of markers by collection date, read across the dates of one marker #}
@@ -17,7 +18,7 @@
 {% elif chart.writable %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado confirmado.") hint=_("Lance os resultados de um laudo em “Lançar resultados”; confirmados, eles aparecem aqui por data de coleta.") %}
 {% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado confirmado.") %}{% endif %}
 </section>
-{% include "med_records/_lab_tables.html" %}
-{% include "med_records/_reports_table.html" %}
+{% elif lab_view == "reports" %}{% include "med_records/_reports_table.html" %}
+{% else %}{% include "med_records/_lab_tables.html" %}{% endif %}
 {% endif %}
 {% endblock %}

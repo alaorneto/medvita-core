@@ -1,5 +1,7 @@
 """Exam reports (#357-#362): templates, the draft and the seal, the queue, the rectification and the pages."""
 
+import base64
+import re
 from dataclasses import replace
 from decimal import Decimal
 from uuid import uuid4
@@ -30,6 +32,11 @@ HEMOGRAMA = "40304361"
 CREATININA = "40301630"
 CONCLUSION = "Hemograma dentro dos limites da normalidade."
 PAYLOAD = {"code", "chart", "patient", "status", "replaces", "seal_digest"}
+
+# A one-pixel PNG.
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 
 
 def service():
@@ -527,7 +534,8 @@ def test_the_pages_of_a_report_and_the_exams_tab(ready, chart):
     assert CONCLUSION in html and header.code in html and "Retificar" in html
     printed = doctor.get(reverse("med_records:report_print", args=(organization, header.sysid))).content.decode()
     assert "Maria Laudo" in printed and header.seal_digest in printed
-    labs = doctor.get(reverse("med_records:patient_labs", args=(organization, chart.patient_id))).content.decode()
+    address = reverse("med_records:patient_labs", args=(organization, chart.patient_id))
+    labs = doctor.get(address, {"view": "reports"}).content.decode()
     assert "Laudos" in labs and header.code in labs and CONCLUSION not in labs
     assert doctor.get(reverse("med_records:reports_pending", args=(organization,))).status_code == 200
     reception = client_of(ready.a.reception)
@@ -574,3 +582,28 @@ def test_the_settings_pages_of_the_templates(ready):
 def service_reports(clinic, chart):
     with clinic.as_user(clinic.a.doctor) as doctor:
         return service().reports(actor=doctor, chart_id=chart.sysid)
+
+
+def test_an_image_goes_in_and_out_of_the_report_from_its_row(ready, chart):
+    """#464: "Incluir" and "Retirar" on the row, each saving what was typed."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    info = draft(ready, chart)
+    doctor = client_of(ready.a.doctor)
+    attach = reverse("med_records:chart_attach", args=(ready.org_a.pk, chart.sysid))
+    sent = {"file": SimpleUploadedFile("exame.png", PNG, "image/png"), "idempotency_key": "image"}
+    assert doctor.post(attach, sent).status_code == 302
+    edit = reverse("med_records:report_edit", args=(ready.org_a.pk, info.header.sysid))
+    html = doctor.get(edit).content.decode()
+    image = re.search(r'value="image_add:([0-9a-f-]{36})"', html).group(1)
+    typed = {"exam_name": "Hemograma completo", "s_findings": "Digitado.", "action": f"image_add:{image}"}
+    done = doctor.post(edit, {**typed, "revision": info.header.revision}, follow=True)
+    html = done.content.decode()
+    assert "Imagens do laudo atualizadas." in html and "Digitado." in html and f"image_remove:{image}" in html
+    with ready.as_user(ready.a.doctor) as actor:
+        current = RecordsService().report(actor=actor, report_id=info.header.sysid)
+    assert [str(item.sysid) for item in current.attachments] == [image]
+    stale = doctor.post(edit, {**typed, "attachments": image, "revision": info.header.revision})
+    assert stale.status_code in (400, 409), "another tab does not take the image out silently"
+    out = {**typed, "action": f"image_remove:{image}", "attachments": image, "revision": current.header.revision}
+    assert f"image_add:{image}" in doctor.post(edit, out, follow=True).content.decode()
