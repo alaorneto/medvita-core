@@ -269,7 +269,7 @@ def _month_checks(request: HttpRequest, organization_id: UUID, start: date, end:
                 % {"count": pending.open_sessions},
                 "detail": gettext("O dinheiro contado só entra na conferência quando o caixa fecha."),
                 "url": reverse("med_finance:sessions", args=(organization_id,)),
-                "icon": "warning",
+                "icon": "billing",
                 "tone": "warning",
                 "action": gettext("Ver os caixas"),
             }
@@ -287,7 +287,7 @@ def _month_checks(request: HttpRequest, organization_id: UUID, start: date, end:
                 "url": reverse("med_finance:charges", args=(organization_id,))
                 + "?"
                 + urlencode({"status": "draft", "due_from": start.isoformat(), "due_to": end.isoformat()}),
-                "icon": "warning",
+                "icon": "billing",
                 "tone": "warning",
                 "action": gettext("Ver os rascunhos"),
             }
@@ -307,7 +307,7 @@ def _month_checks(request: HttpRequest, organization_id: UUID, start: date, end:
                 "url": reverse("med_finance:bills", args=(organization_id,))
                 + "?"
                 + urlencode({"status": "outstanding", "due_from": start.isoformat(), "due_to": until.isoformat()}),
-                "icon": "warning",
+                "icon": "billing",
                 "tone": "warning",
                 "action": gettext("Abrir as contas"),
             }
@@ -320,7 +320,7 @@ def _month_checks(request: HttpRequest, organization_id: UUID, start: date, end:
                         "title": item.label,
                         "detail": item.detail,
                         "url": item.url,
-                        "icon": "warning",
+                        "icon": "tasks",
                         "tone": "warning",
                         "action": item.action or gettext("Conferir"),
                     }

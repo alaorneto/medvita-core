@@ -86,6 +86,11 @@
 .bills-search .live-search { flex: 1; min-width: 0; }
 /* Stacked on a phone, the label of an amount lines up with the other labels. */
 .table-stack td.amount::before { text-align: left; }
+/* The core stacks the rows of the body only: the row of the total stacks the same way. */
+@media not all and (min-width: 40rem) {
+  .table-stack tfoot { display: block; }
+  .table-stack tfoot tr { padding: 0.75rem 1rem; border-top: 1px solid var(--color-default); }
+}
 @media (max-width: 40rem) { .bills-search { flex-basis: 100%; } }
 .desk-aside { display: grid; gap: 1rem; }
 .desk-session h2 { margin: 0; font-size: 1.0625rem; }
