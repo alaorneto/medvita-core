@@ -46,7 +46,8 @@ def test_the_finance_changes_a_price_from_a_day_on_as_in_the_browser(ready):
         )
     listing = page(finance, url(ready, "settings_prices"))
     assert url(ready, "settings_price", item.sysid) in listing and "Alterar preço" in listing
-    assert 'placeholder="consulta"' in page(finance, url(ready, "settings_price_new"))
+    # The price of a consultation is on its appointment type (#463): an item of the table is something else.
+    assert 'placeholder="curativo"' in page(finance, url(ready, "settings_price_new"))
     html = page(finance, url(ready, "settings_price", item.sysid))
     assert "Histórico de preços" in html and "Inclusão do item" in html
     assert url(ready, "settings_price_change", item.sysid) in html
