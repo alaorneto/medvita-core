@@ -196,15 +196,29 @@ class TimelineEntry:
     url_args: tuple[str, ...] = ()
 
 
+# The apps a clinic starts with (``suite.json``): their setup steps are the ones to follow, in order, and
+# the only ones the counter counts. A step of any other app is turned on whenever the clinic wants (#463).
+CORE_SETUP_APPS = ("med_patients", "med_scheduling", "med_records", "med_finance")
+
+
 @dataclass(frozen=True)
 class SetupStep:
-    """A step of the clinic setup list; ``is_done(actor=...)`` says whether it is complete."""
+    """A step of the clinic setup list; ``is_done(actor=...)`` says whether it is complete.
+
+    ``description`` says in a few words what the step turns on: the assistant shows it with the steps of
+    the add-ons, which are optional and come after the clinic is ready ("Ligue quando quiser").
+    """
 
     code: str
     label: Any
     url_name: str
     is_done: Callable[..., bool]
     order: int = 100
+    description: Any = ""
+
+    @property
+    def optional(self) -> bool:
+        return self.code.split(".", 1)[0] not in CORE_SETUP_APPS
 
 
 CONSENT_PURPOSES = Registry("consent purpose")

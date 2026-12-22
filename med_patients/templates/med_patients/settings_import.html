@@ -1,8 +1,10 @@
 {% extends "med_patients/patients_settings_page.html" %}{% load i18n skeleton_format med_patients_labels med_icons %}{% block title %}{% translate "Importação de pacientes" %} · {{ site_name }}{% endblock %}
 {% block eyebrow %} · <a href="{% url 'med_patients:settings-imports' organization_id %}">{% translate "Importações" %}</a>{% endblock %}
 {% block heading %}{% translate "Importação de pacientes" %}{% endblock %}
-{% block description %}<p class="page-description">{% translate "enviada em" %} {{ batch.created_at|moment }}{% if batch.finished_at %} · {% translate "encerrada em" %} {{ batch.finished_at|moment }}{% endif %}</p>{% endblock %}
+{% block description %}<p class="page-description">{% blocktranslate with day=batch.created_at|moment %}Enviada em {{ day }}.{% endblocktranslate %}{% if batch.finished_at %} {% blocktranslate with day=batch.finished_at|moment %}Encerrada em {{ day }}.{% endblocktranslate %}{% elif batch.status == "validated" and batch.valid_rows %} {% translate "Confira e importe as linhas válidas." %}{% endif %}</p>{% endblock %}
+{% block actions %}{% if batch.refused or batch.status == "validated" and batch.valid_rows %}<nav class="toolbar" aria-label="{% translate "Ações" %}">{% if batch.refused %}<a class="btn btn-secondary" href="{% url 'med_patients:settings-import-report' organization_id batch.sysid %}">{% med_action_icon "download" "size-4" %}{% translate "Baixar relatório (CSV)" %}</a>{% endif %}{% if batch.status == "validated" and batch.valid_rows %}<form method="post" action="{% url 'med_patients:settings-import-apply' organization_id batch.sysid %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}"><button type="submit" class="btn btn-primary">{% med_icon "transfers" "size-4" %}{% blocktranslate count total=batch.valid_rows %}Importar {{ total }} paciente{% plural %}Importar {{ total }} pacientes{% endblocktranslate %}</button></form>{% endif %}</nav>{% endif %}{% endblock %}
 {% block body %}
+{% include "skeleton/web/components/flow-steps.html" with steps=steps only %}
 {# The status region: while a job works on the batch, med_patients.js refreshes it as the "Atualizar" link does. #}
 <section id="import-status" class="mb-6" aria-labelledby="import-status-heading"{% if running %} data-import-poll{% endif %}>
 <h2 id="import-status-heading" class="sr-only">{% translate "Andamento" %}</h2>
@@ -18,25 +20,20 @@
   {% if batch.error_code %}<dt>{% translate "Motivo da falha" %}</dt><dd>{{ batch.error_code|patient_import_failure }}</dd>{% endif %}
 </dl>
 </section>
+{% if batch.status == "validated" and not batch.valid_rows %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhuma linha válida para importar. Corrija as linhas abaixo na planilha ou troque as colunas e confira de novo." %}</div></div>{% endif %}
+{% if batch.refused %}
+<h2 class="section-heading">{% translate "Linhas que não entram" %}</h2>
+<p class="helptext mb-3">{% translate "Corrija estas pessoas na planilha e envie só elas de novo: quem já entrou não é repetido." %}{% with total=batch.refused|length %}{% if total > 200 %} {% blocktranslate with total=total %}Mostrando 200 de {{ total }} linhas do relatório. As demais estão no CSV.{% endblocktranslate %}{% endif %}{% endwith %}</p>
+<div class="table-scroll table-stack mb-6"><table>
+  <caption class="sr-only">{% translate "Linhas que não entram" %}</caption>
+  <thead><tr><th scope="col" class="col-num">{% translate "Linha" %}</th><th scope="col">{% translate "Paciente" %}</th><th scope="col">{% translate "Motivo" %}</th></tr></thead>
+  <tbody>{% for row in batch.refused|slice:":200" %}<tr><td class="col-num" data-label="{% translate "Linha" %}">{{ row.row }}</td><td data-label="{% translate "Paciente" %}">{% if row.name %}<span class="cell-primary">{{ row.name }}</span>{% else %}<span class="text-body-subtle">{% translate "Sem nome na linha" %}</span>{% endif %}</td><td data-label="{% translate "Motivo" %}">{{ row.code|patient_import_reason }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
 {% if mappable %}
 <section class="card mb-6" aria-labelledby="mapping-heading"><h2 id="mapping-heading">{% translate "Colunas do arquivo" %}</h2>
 <form method="post" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}">
 {% include "skeleton/web/components/form-errors.html" %}{% include "med_patients/_fields.html" with summarized=True %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check-circle" "size-4" %}{% translate "Conferir as linhas" %}</button></div></form></section>
-{% endif %}
-{% if batch.status == "validated" %}{% if batch.valid_rows %}
-<form method="post" action="{% url 'med_patients:settings-import-apply' organization_id batch.sysid %}" class="mb-6">{% csrf_token %}<input type="hidden" name="revision" value="{{ batch.revision }}"><button type="submit" class="btn btn-primary">{% med_icon "transfers" "size-4" %}{% blocktranslate count total=batch.valid_rows %}Importar {{ total }} paciente{% plural %}Importar {{ total }} pacientes{% endblocktranslate %}</button></form>
-{% else %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhuma linha válida para importar. Confira o relatório e as colunas." %}</div></div>{% endif %}
-{% endif %}
-{% if batch.report %}
-<h2 class="section-heading">{% translate "Relatório" %}</h2>
-<p class="mb-3"><a href="{% url 'med_patients:settings-import-report' organization_id batch.sysid %}">{% translate "Baixar o relatório (CSV)" %}</a></p>
-{% with total=batch.report|length %}{% if total > 200 %}<p class="helptext mb-3">{% blocktranslate with total=total %}Mostrando 200 de {{ total }} linhas do relatório. As demais estão no CSV.{% endblocktranslate %}</p>{% endif %}{% endwith %}
-{# table-scroll only: dense report of up to 200 rows, read line number against reason #}
-<div class="table-scroll"><table>
-  <caption class="sr-only">{% translate "Linhas não importadas" %}</caption>
-  <thead><tr><th scope="col" class="col-num">{% translate "Linha" %}</th><th scope="col">{% translate "Motivo" %}</th></tr></thead>
-  <tbody>{% for row, code in batch.report|slice:":200" %}<tr><td class="col-num">{{ row }}</td><td>{{ code|patient_import_reason }}</td></tr>{% endfor %}</tbody>
-</table></div>
 {% endif %}
 {% endblock %}

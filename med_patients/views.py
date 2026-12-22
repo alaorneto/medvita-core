@@ -23,7 +23,7 @@ from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, linebreaks
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.utils.safestring import mark_safe
-from django.utils.translation import gettext, gettext_noop
+from django.utils.translation import gettext, gettext_lazy, gettext_noop
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework.response import Response
 
@@ -1231,34 +1231,70 @@ def _profile_initial(request: HttpRequest, form_class: Any) -> dict[str, list[st
     return initial
 
 
+# The functions of the clinic, in the order the assistant shows them: the profile and what it does there.
 SUITE_PROFILES = (
-    "med_patients.physician",
-    "med_patients.health_professional",
-    "med_patients.reception",
-    "med_finance.finance",
-    "med_patients.clinic_admin",
+    ("med_patients.reception", gettext_lazy("Cadastra, marca e recebe; não lê o prontuário")),
+    ("med_patients.physician", gettext_lazy("Atende e escreve no prontuário")),
+    ("med_patients.health_professional", gettext_lazy("Atende em outra profissão e escreve no prontuário")),
+    ("med_finance.finance", gettext_lazy("Contas, preços e relatórios; não lê o prontuário")),
+    ("med_patients.clinic_admin", gettext_lazy("Consulta os cadastros da clínica")),
 )
+CLINICAL_PROFILES = ("med_patients.physician", "med_patients.health_professional")
 
 
 @clinic_page()
 def team_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """Step 1 "Equipe" of the clinic setup assistant (#242): profile groups and who is in each."""
+    """Step 1 "Equipe" of the clinic setup assistant (#242): who does what, by the group of each profile.
+
+    ``action=join`` (#463) puts whoever sets the clinic up in the group Médico, without leaving the
+    page: the owner who also sees patients. The core checks ``access.manage`` and audits it.
+    """
     from skeleton.service_api.access import AccessService
     from skeleton.service_api.organizations import OrganizationService
 
     flow = _setup_flow(request, "med_patients.team")
     access, org = AccessService(), OrganizationService()
+    physicians = access.profile_group(actor=request.user, profile_id=CLINICAL_PROFILES[0])
+    if request.method == "POST":
+        if request.POST.get("action") != "join" or physicians is None:
+            raise Http404
+        try:
+            with transaction.atomic():
+                access.add_group_member(actor=request.user, group_id=physicians.sysid, user_id=request.user.pk)
+        except (Forbidden, NotFound):
+            raise Http404 from None
+        except InvalidInput:
+            messages.error(request, gettext("Não foi possível entrar no grupo. Inclua-se pela tela do grupo."))
+        else:
+            messages.success(request, gettext("Você entrou no grupo %(group)s.") % {"group": physicians.name})
+        return redirect("med_patients:setup-team", organization_id)
     profile_groups = []
-    for profile_id in SUITE_PROFILES:
+    attends = False
+    for profile_id, what in SUITE_PROFILES:
         group = access.profile_group(actor=request.user, profile_id=profile_id)
         if group is None:
             continue
         members = org.members(actor=request.user, group_id=group.sysid, page_size=50).items
-        profile_groups.append({"group": group, "members": members})
+        attends = attends or (
+            profile_id in CLINICAL_PROFILES and any(person.sysid == request.user.pk for person in members)
+        )
+        profile_groups.append(
+            {
+                "group": group,
+                "members": members,
+                "what": what,
+                "needed": profile_id == CLINICAL_PROFILES[0] and not flow.steps[0].done,
+            }
+        )
     return render(
         request,
         "med_patients/setup_team.html",
-        {"organization_id": organization_id, "setup_flow": flow, "profile_groups": profile_groups},
+        {
+            "organization_id": organization_id,
+            "setup_flow": flow,
+            "profile_groups": profile_groups,
+            "join_group": None if attends else physicians,
+        },
     )
 
 
@@ -1637,13 +1673,46 @@ def import_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     return render(
         request,
         "med_patients/settings_import_new.html",
-        _settings_context(organization_id, "imports", form=form, idempotency_key=_key(request)),
+        _settings_context(
+            organization_id, "imports", form=form, idempotency_key=_key(request), steps=_import_steps("sending")
+        ),
         status=status,
     )
 
 
+@require_GET
+@clinic_page()
+def import_model(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The model spreadsheet of the import (#463): the columns the system reads and an invented example row."""
+    from .importer import model_file
+
+    try:
+        registries = _service().registries(actor=request.user)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    if not any(registry.writable for registry in registries):
+        raise Http404
+    response = HttpResponse(model_file(), content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="modelo-pacientes.csv"'
+    return response
+
+
 # A batch in these states is being worked on by a job: its page shows the progress and refreshes (#134).
 IMPORT_RUNNING = ("validating", "importing")
+
+
+# The step of the import each state of the batch is at; a batch that ended has every step behind it.
+IMPORT_STEPS = {"sending": 1, "uploaded": 2, "validating": 3, "validated": 3, "importing": 4, "failed": 4}
+
+
+def _import_steps(state: str) -> list[dict[str, Any]]:
+    """The steps of an import for the core's ``flow-steps.html``, with the one the batch is at."""
+    labels = (gettext("Enviar arquivo"), gettext("Mapear colunas"), gettext("Conferir"), gettext("Importar"))
+    now = IMPORT_STEPS.get(state, len(labels) + 1)
+    return [
+        {"number": number, "label": label, "current": number == now, "done": number < now}
+        for number, label in enumerate(labels, start=1)
+    ]
 
 
 def _import_processed(batch: Any) -> int:
@@ -1657,8 +1726,12 @@ def import_detail(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
         batch = _service().import_status(actor=request.user, batch_id=batch_id)
     except (Forbidden, NotFound, InvalidInput):
         raise Http404 from None
+    from .importer import suggested_mapping
+
+    # A file that follows the model comes with its columns already pointed at their fields (#463).
+    mapping = dict(batch.mapping) or suggested_mapping(batch.columns)
     form = patient_forms.ImportMappingForm(
-        request.POST or None, columns=batch.columns, mapping=dict(batch.mapping), fields=IMPORT_FIELDS
+        request.POST or None, columns=batch.columns, mapping=mapping, fields=IMPORT_FIELDS
     )
     status = 200
     if request.method == "POST":
@@ -1692,6 +1765,7 @@ def import_detail(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
             mappable=batch.status in ("uploaded", "validated"),
             running=batch.status in IMPORT_RUNNING,
             processed=_import_processed(batch),
+            steps=_import_steps(batch.status),
         ),
         status=status,
     )
@@ -1714,9 +1788,11 @@ def import_apply(request: HttpRequest, organization_id: UUID, batch_id: UUID) ->
 
 @clinic_page()
 def import_report(request: HttpRequest, organization_id: UUID, batch_id: UUID) -> HttpResponse:
+    """The rows left out, as a CSV (#463): the row of the file, the name it gives the person and why."""
     import csv
 
     from .importer import safe_cell
+    from .templatetags.med_patients_labels import IMPORT_REASONS
 
     try:
         batch = _service().import_status(actor=request.user, batch_id=batch_id)
@@ -1725,9 +1801,10 @@ def import_report(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = 'attachment; filename="relatorio-importacao.csv"'
     writer = csv.writer(response)
-    writer.writerow([gettext("linha"), gettext("código")])
-    for row, code in batch.report:
-        writer.writerow([row, safe_cell(code)])
+    writer.writerow([gettext("linha"), gettext("paciente"), gettext("motivo"), gettext("código")])
+    for item in batch.refused:
+        reason = IMPORT_REASONS.get(item.code) or gettext("Linha recusada")
+        writer.writerow([item.row, safe_cell(item.name), str(reason), safe_cell(item.code)])
     return response
 
 
@@ -1820,8 +1897,8 @@ def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The clinic setup assistant (#242): the first pending step, in order, or the clinic ready to use.
 
     Each step is a page of the app that owns it and opens only after the steps before it. Once every
-    step is done, this page sums them up with the way into the routine ("Marcar a primeira
-    consulta", "Abrir o caixa"). The Medvita brand is a reminder while the instance shows another
+    step is done, this page offers what can be done now ("Marcar a primeira consulta") and, without
+    any order, what the add-ons turn on (#463). The Medvita brand is a reminder while the instance shows another
     brand: the platform's administrator turns the theme on, never the clinic.
     """
     flow = _setup_flow(request)
@@ -1832,9 +1909,9 @@ def clinic_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             pass
     shortcuts = []
     for name, label, icon in (
-        ("med_scheduling:book", gettext("Marcar a primeira consulta"), "booking"),
-        ("med_finance:desk", gettext("Abrir o caixa"), "cash_desk"),
+        ("med_patients:settings-import-new", gettext("Importar pacientes"), ""),
         ("med_patients:create", gettext("Cadastrar paciente"), "patient"),
+        ("med_scheduling:book", gettext("Marcar a primeira consulta"), "booking"),
     ):
         try:
             shortcuts.append({"url": reverse(name, args=(organization_id,)), "label": label, "icon": icon})

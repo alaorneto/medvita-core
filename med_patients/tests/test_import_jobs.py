@@ -196,3 +196,102 @@ def test_refused_files_and_isolation(ready, subtests):
             service().map_import(
                 actor=actor, batch_id=batch.sysid, mapping=(("CPF", "cpf"),), expected_revision=current.revision
             )
+
+
+def refused_batch(clinic):
+    """One valid row and three left out: a repeated CPF, an invalid date and a row without a name."""
+    cpf = next(valid_cpfs())
+    new_patient(clinic, full_name="Já Cadastrada", cpf=cpf)
+    rows = [
+        ("Ana Válida", "", "1990-01-01"),
+        ("=Bruno  Repetido", cpf, "1990-01-01"),
+        ("Davi Exemplo", "", "31/02/1990"),
+        ("", "", "1990-01-01"),
+    ]
+    batch = start_and_map(clinic, csv_bytes(rows), key="refused")
+    run_pending_jobs()
+    return batch
+
+
+def test_the_report_names_who_was_left_out(ready):
+    """#463: the page and the CSV say the name in the file, for whoever sent it to correct the spreadsheet."""
+    from django.test import Client
+    from django.urls import reverse
+
+    from skeleton.service_api.audit import AuditLogService
+
+    batch = refused_batch(ready)
+    checked = status(ready, batch.sysid)
+    assert [(item.row, item.name) for item in checked.refused] == [
+        (3, "=Bruno Repetido"),
+        (4, "Davi Exemplo"),
+        (5, ""),
+    ]
+    assert checked.report == tuple((item.row, item.code) for item in checked.refused)
+    client = Client()
+    client.force_login(ready.a.reception)
+    page = client.get(reverse("med_patients:settings-import", args=(ready.org_a.pk, batch.sysid))).content.decode()
+    assert "Linhas que não entram" in page and "Davi Exemplo" in page and "Sem nome na linha" in page
+    report = reverse("med_patients:settings-import-report", args=(ready.org_a.pk, batch.sysid))
+    text = client.get(report).content.decode()
+    # A name that starts as a formula goes out as text.
+    assert text.splitlines()[0] == "linha,paciente,motivo,código" and "3,'=Bruno Repetido,CPF" in text
+    other = Client()
+    other.force_login(ready.b.reception)
+    assert other.get(report).status_code == 404
+    # The audit knows the report changed, never whose names it has.
+    with ready.as_user(ready.a.admin) as admin:
+        events = AuditLogService().events(actor=admin).items
+    assert any("importbatch" in str(event).lower() for event in events) and "Davi Exemplo" not in repr(events)
+
+
+def test_a_batch_before_the_names_still_shows_its_report(ready):
+    from ..models import ImportBatch
+
+    batch = refused_batch(ready)
+    with ready.as_user(ready.a.reception):
+        row = ImportBatch.objects.get(pk=batch.sysid)
+        row.report = [[3, "duplicate_cpf"]]
+        row.save(update_fields={"report"})
+    (item,) = status(ready, batch.sysid).refused
+    assert (item.row, item.code, item.name) == (3, "duplicate_cpf", "")
+
+
+def test_anonymizing_a_patient_takes_the_name_out_of_the_reports(ready):
+    cpf = next(valid_cpfs())
+    patient = new_patient(ready, full_name="Bruno Repetido", cpf=cpf)
+    rows = [("Bruno Repetido", cpf, "1990-01-01"), ("Davi Exemplo", "", "31/02/1990")]
+    batch = start_and_map(ready, csv_bytes(rows), key="anonymized")
+    run_pending_jobs()
+    assert [item.name for item in status(ready, batch.sysid).refused] == ["Bruno Repetido", "Davi Exemplo"]
+    with ready.as_user(ready.a.admin) as admin:
+        service().anonymize(actor=admin, patient_id=patient.sysid, expected_revision=patient.revision)
+    assert [item.name for item in status(ready, batch.sysid).refused] == ["", "Davi Exemplo"]
+
+
+def test_the_model_spreadsheet_is_read_as_it_comes(ready):
+    """#463: the file of "Baixar planilha modelo" is accepted, with every column already pointed at its field."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from django.test import Client
+    from django.urls import reverse
+
+    client = Client()
+    client.force_login(ready.a.reception)
+    new = reverse("med_patients:settings-import-new", args=(ready.org_a.pk,))
+    model = reverse("med_patients:settings-import-model", args=(ready.org_a.pk,))
+    assert model in client.get(new).content.decode()
+    raw = client.get(model).content
+    sent = client.post(new, {"file": SimpleUploadedFile("modelo.csv", raw, content_type="text/csv")})
+    form = client.get(sent["Location"]).context["form"]
+    assert "" not in [form[name].value() for name in form.fields]
+    done = client.post(
+        sent["Location"], {name: form[name].value() for name in form.fields} | {"revision": 1}, follow=False
+    )
+    assert done.status_code == 302
+    run_pending_jobs()
+    with ready.as_user(ready.a.reception) as actor:
+        (batch,) = service().imports(actor=actor)
+    assert (batch.valid_rows, batch.error_rows, batch.refused) == (1, 0, ())
+    for user in (ready.a.finance, ready.b.reception):  # Who only reads the registry, and who is of another clinic.
+        client.force_login(user)
+        assert client.get(model).status_code == 404

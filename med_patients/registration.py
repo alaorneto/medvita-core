@@ -265,8 +265,8 @@ def register_imports() -> None:
             ),
             write_fields=(),
             sensitive_fields=(),
-            # The decoded file carries the patients' data until the batch ends.
-            personal_fields=("content",),
+            # The decoded file carries the patients' data until the batch ends; the report, the names left out.
+            personal_fields=("content", "report"),
             expose_api=False,
             access_parent="registry",
             attachments=AttachmentPolicy(max_bytes=IMPORT_MAX_BYTES, types=IMPORT_TYPES),

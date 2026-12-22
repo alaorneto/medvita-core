@@ -64,7 +64,7 @@ def validate_batch(*, actor: Any, batch_id: UUID) -> None:
     from skeleton.service_api import InvalidInput
 
     from .clock import clinic_today
-    from .importer import data_rows, error_code, mapped_values
+    from .importer import data_rows, error_code, mapped_values, row_name
     from .services import clean_patient_values
 
     batch = _batch(actor, batch_id)
@@ -81,16 +81,17 @@ def validate_batch(*, actor: Any, batch_id: UUID) -> None:
     report: list[list[Any]] = []
     valid = skipped = errors = 0
     for number, cells in data_rows(batch.content, batch.delimiter):
+        values = mapped_values(cells, mapping)
         try:
-            clean = clean_patient_values(mapped_values(cells, mapping), partial=False, today=today)
+            clean = clean_patient_values(values, partial=False, today=today)
         except InvalidInput as error:
             errors += 1
-            report.append([number, error_code(dict(error.errors))])
+            report.append([number, error_code(dict(error.errors)), row_name(values)])
             continue
         cpf = clean.get("cpf") or ""
         if cpf and (cpf in existing or cpf in seen):
             skipped += 1
-            report.append([number, "duplicate_cpf"])
+            report.append([number, "duplicate_cpf", row_name(values)])
             continue
         if cpf:
             seen.add(cpf)
