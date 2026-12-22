@@ -476,12 +476,13 @@ def register_token_scopes() -> None:
 
 
 def register_slots() -> None:
-    """The slots of the finance screens (#177, #465): the panels of the charge and of the receipt, and the tabs."""
+    """The slots of the finance screens (#177, #465, #466): panels, tabs and the views of the patient's tab."""
     from .slots import declare_slots
 
     declare_slots()
 
 
+RECURRING_BILLS_JOB = "med_finance.generate_recurring_bills"
 BILL_SEQUENCE = "med_finance.bill"
 BILL_EVENTS = ("created", "paid", "cancelled")
 # The boleto and the invoice of a bill (#233): checked by content by the core's files.
@@ -636,3 +637,18 @@ def register_payables() -> None:
                 owner_app=APP_LABEL,
             )
         )
+
+
+def register_jobs() -> None:
+    """The bills that repeat are created every day (ADR-009), 30 days before they fall due."""
+    from datetime import time
+
+    from skeleton.jobs.periodic import register_periodic
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    from . import jobs
+
+    register_job_type(
+        JobType(code=RECURRING_BILLS_JOB, handler=jobs.generate_recurring_bills, run_as="system", owner_app=APP_LABEL)
+    )
+    register_periodic(RECURRING_BILLS_JOB, RECURRING_BILLS_JOB, daily_at=time(6, 37))

@@ -12,8 +12,12 @@ expected there.
 from __future__ import annotations
 
 import calendar
+import logging
+import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import islice
 from typing import Any
 from uuid import UUID
 
@@ -26,10 +30,14 @@ from skeleton.service_api.files import AttachmentInfo
 from . import common
 from .models import Bill, BillPayment, BillRecurrence, CashDesk, CashSession, PayableWallet, Supplier
 
+logger = logging.getLogger(__name__)
+
 WALLET_TABLE = "med_finance.payablewallet"
 RECURRENCE_HORIZON_DAYS = 30
 MAX_INSTALLMENTS = 120
 MAX_OCCURRENCES_PER_RUN = 200
+# Bills paid in one operation (``pay_bills``), and dates of a plan shown before posting.
+MAX_BILLS_PER_PAYMENT = 50
 
 
 # --------------------------------------------------------------------------------------- DTOs
@@ -146,7 +154,12 @@ class BillDetail:
 
 @dataclass(frozen=True, slots=True)
 class RecurrenceInfo:
-    """A bill that repeats; ``pending`` is how many bills are due to be generated up to 30 days ahead."""
+    """A bill that repeats; ``generated`` counts its bills.
+
+    ``next_due`` is the due date of its next bill from today on, created or not; ``next_new_due`` the one of
+    the next bill still to be created, the first one a change of ``amount`` reaches. Both are ``None`` for a
+    recurrence that is paused, ended or past its end.
+    """
 
     sysid: UUID
     wallet_id: UUID
@@ -164,6 +177,28 @@ class RecurrenceInfo:
     generated_until: date | None
     generated: int
     revision: int
+    next_due: date | None = None
+    next_new_due: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedBill:
+    """One bill of a plan, before anything is posted (#466): its number in the plan, due date and amount."""
+
+    number: int
+    due_date: date
+    amount: int
+
+
+@dataclass(frozen=True, slots=True)
+class BillPaymentInput:
+    """What is paid of one bill in ``pay_bills`` (#466): the principal, its interest and discount, and its revision."""
+
+    bill_id: UUID
+    amount: int
+    expected_revision: int
+    interest_amount: int = 0
+    discount_amount: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,11 +214,17 @@ class DueBucket:
 
 @dataclass(frozen=True, slots=True)
 class PayablesReport:
-    """The balance of the open bills on a day, by due date: overdue by age, due in 7 days, later."""
+    """The balance of the open bills on a day, by due date: overdue by age, due in 7 days, later.
+
+    ``next_7`` of ``buckets`` includes the bills due on the day. ``schedule`` is the same balance in the bands
+    of the page (#466), with the day apart: ``overdue``, ``today``, ``next_7`` (from tomorrow), ``8-30`` and
+    ``31+``.
+    """
 
     as_of: date
     buckets: tuple[DueBucket, ...]
     total: int
+    schedule: tuple[DueBucket, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,6 +434,40 @@ def split_installments(amount: int, count: int) -> list[int]:
     return [share] * (count - 1) + [amount - share * (count - 1)]
 
 
+def _installments(count: object, total: int) -> None:
+    """Refuse a number of installments out of 1 to 120, or one that leaves an installment without a centavo."""
+    if type(count) is not int or not 1 <= count <= MAX_INSTALLMENTS:
+        raise InvalidInput({"installments": [gettext("Use de 1 a 120 parcelas.")]})
+    if count > total:
+        raise InvalidInput({"installments": [gettext("Cada parcela precisa de ao menos um centavo.")]})
+
+
+def _first_day(start_date: object, interval_months: object, end_date: date | None) -> date:
+    """The first day of a recurrence, with its interval and end checked against it."""
+    first = _day(start_date, "start_date")
+    if type(interval_months) is not int or not 1 <= interval_months <= 12:
+        raise InvalidInput({"interval_months": [gettext("Use um intervalo de 1 a 12 meses.")]})
+    if end_date is not None and end_date < first:
+        raise InvalidInput({"end_date": [gettext("Use uma data igual ou depois do início.")]})
+    return first
+
+
+def _bill_match(query: str) -> Any:
+    """The bills of a search (#466): their number, as typed or only its digits, or the supplier's name or document."""
+    from django.db.models import Q
+
+    from .validators import digits
+
+    match = Q(supplier__name__icontains=query)
+    number = re.fullmatch(r"[Pp]?0*(\d{1,8})", query)
+    if number:
+        match |= Q(code=f"P{int(number[1]):08d}")
+    document = digits(query)
+    if len(document) >= 3 and re.fullmatch(r"[\d./\- ]+", query):
+        match |= Q(supplier__document__startswith=document)
+    return match
+
+
 def _wallet(actor: Any, wallet_id: object, *, write: bool = False) -> PayableWallet:
     from .service_api import _default
 
@@ -465,7 +540,11 @@ def _new_bill(
     recurrence: BillRecurrence | None = None,
     origin: tuple[str, str] = ("", ""),
 ) -> Bill:
-    """Number the bill, save it and create its payable title; publishes ``bill_created``."""
+    """Number the bill, save it and create its payable title; publishes ``bill_created``.
+
+    Without an actor (the daily job, ADR-009) it runs only in the system context of the organization: the
+    core refuses the number, the title and the event anywhere else.
+    """
     from skeleton.access.policies import require_parent_action
     from skeleton.service_api.sequences import SequenceService
 
@@ -473,7 +552,8 @@ def _new_bill(
     from .registration import BILL_SEQUENCE
     from .service_api import _ledger_errors
 
-    require_parent_action(Bill, wallet, user=actor, action="create")
+    if actor is not None:
+        require_parent_action(Bill, wallet, user=actor, action="create")
     number = SequenceService().next_number(actor=actor, key=BILL_SEQUENCE)
     bill = Bill(
         sysid=sysid,
@@ -509,48 +589,107 @@ def _new_bill(
     return bill
 
 
-def _occurrences(recurrence: BillRecurrence, until: date) -> list[date]:
-    """The due dates of the recurrence up to ``until`` that have no bill yet, oldest first."""
-    if recurrence.status != BillRecurrence.Status.ACTIVE:
-        return []
-    taken = set(Bill.objects.filter(recurrence=recurrence).values_list("due_date", flat=True))
-    count = len(taken)
-    found: list[date] = []
+def _due_dates(recurrence: BillRecurrence, after: date | None = None) -> Iterator[date]:
+    """The due dates of the recurrence, oldest first, after ``after``, up to its end; the limit of bills is not here."""
     step = 0
-    while len(found) < MAX_OCCURRENCES_PER_RUN:
+    if after is not None and after > recurrence.start_date:
+        months = (after.year - recurrence.start_date.year) * 12 + after.month - recurrence.start_date.month
+        step = max(months // recurrence.interval_months - 1, 0)
+    while True:
         due = add_months(recurrence.start_date, step * recurrence.interval_months, recurrence.day_of_month)
         step += 1
-        if due < recurrence.start_date:
-            continue
-        if due > until or (recurrence.end_date is not None and due > recurrence.end_date):
+        if recurrence.end_date is not None and due > recurrence.end_date:
+            return
+        if due >= recurrence.start_date and (after is None or due > after):
+            yield due
+
+
+def _occurrences(recurrence: BillRecurrence, until: date) -> list[date]:
+    """The due dates of the recurrence up to ``until`` that have no bill yet, oldest first.
+
+    A month has one bill at most, so a day of the month changed since never bills it twice, and what is up to
+    ``generated_until`` is behind it: the months the recurrence was paused are never billed.
+    """
+    if recurrence.status != BillRecurrence.Status.ACTIVE:
+        return []
+    if recurrence.generated_until is not None and recurrence.generated_until >= until:
+        return []
+    taken = {
+        (day.year, day.month) for day in Bill.objects.filter(recurrence=recurrence).values_list("due_date", flat=True)
+    }
+    found: list[date] = []
+    for due in _due_dates(recurrence, recurrence.generated_until):
+        if due > until or len(found) >= MAX_OCCURRENCES_PER_RUN:
             break
-        if due in taken:
+        if (due.year, due.month) in taken:
             continue
-        if recurrence.max_occurrences is not None and count + len(found) >= recurrence.max_occurrences:
+        if recurrence.max_occurrences is not None and len(taken) + len(found) >= recurrence.max_occurrences:
             break
         found.append(due)
     return found
 
 
-def _recurrence_info(row: BillRecurrence) -> RecurrenceInfo:
-    return RecurrenceInfo(
-        row.sysid,
-        row.wallet_id,
-        row.supplier_id,
-        row.supplier.name,
-        row.description,
-        row.category,
-        row.amount,
-        row.day_of_month,
-        row.interval_months,
-        row.start_date,
-        row.end_date,
-        row.max_occurrences,
-        row.status,
-        row.generated_until,
-        Bill.objects.filter(recurrence=row).count(),
-        row.revision,
-    )
+def _recurrence_infos(rows: Iterable[BillRecurrence], today: date) -> tuple[RecurrenceInfo, ...]:
+    """The recurrences with how many bills each created and its next dates, their bills read at once."""
+    from django.db.models import Count, Max, Min, Q
+
+    rows = tuple(rows)
+    open_bills = Q(status__in=(Bill.Status.OPEN, Bill.Status.PARTIALLY_PAID))
+    bills = {
+        item["recurrence_id"]: item
+        for item in Bill.objects.filter(recurrence_id__in=[row.pk for row in rows])
+        .order_by()
+        .values("recurrence_id")
+        .annotate(
+            count=Count("sysid"),
+            last=Max("due_date"),
+            upcoming=Min("due_date", filter=open_bills & Q(due_date__gte=today)),
+        )
+    }
+    found = []
+    for row in rows:
+        known = bills.get(row.pk, {"count": 0, "last": None, "upcoming": None})
+        coming = new = None
+        if row.status == BillRecurrence.Status.ACTIVE:
+            if row.max_occurrences is None or known["count"] < row.max_occurrences:
+                behind = [day for day in (row.generated_until, known["last"]) if day is not None]
+                last = known["last"]
+                new = next(
+                    (
+                        due
+                        for due in _due_dates(row, max(behind, default=None))
+                        if last is None or (due.year, due.month) != (last.year, last.month)
+                    ),
+                    None,
+                )
+            coming = min((day for day in (known["upcoming"], new) if day is not None and day >= today), default=None)
+        found.append(
+            RecurrenceInfo(
+                row.sysid,
+                row.wallet_id,
+                row.supplier_id,
+                row.supplier.name,
+                row.description,
+                row.category,
+                row.amount,
+                row.day_of_month,
+                row.interval_months,
+                row.start_date,
+                row.end_date,
+                row.max_occurrences,
+                row.status,
+                row.generated_until,
+                known["count"],
+                row.revision,
+                coming,
+                new,
+            )
+        )
+    return tuple(found)
+
+
+def _recurrence_info(row: BillRecurrence, today: date) -> RecurrenceInfo:
+    return _recurrence_infos((row,), today)[0]
 
 
 def _recurrence_values(values: dict[str, Any]) -> dict[str, Any]:
@@ -915,10 +1054,7 @@ class PayablesService:
         total = _amount(amount, positive=True)
         due = _day(due_date, "due_date")
         issued = _today(actor) if issue_date is None else _day(issue_date, "issue_date")
-        if type(installments) is not int or not 1 <= installments <= MAX_INSTALLMENTS:
-            raise InvalidInput({"installments": [gettext("Use de 1 a 120 parcelas.")]})
-        if installments > total:
-            raise InvalidInput({"installments": [gettext("Cada parcela precisa de ao menos um centavo.")]})
+        _installments(installments, total)
         number = _text(document_number, "document_number", 60)
         line = _text(barcode, "barcode", 60)
         remark = _text(note, "note", 300)
@@ -951,6 +1087,61 @@ class PayablesService:
             )
         return tuple(bill_info(row) for row in bills)
 
+    @service_method(read_only=True, since="0.32.0")
+    def plan_installments(
+        self, *, actor: Any, amount: int, due_date: date, installments: int
+    ) -> tuple[PlannedBill, ...]:
+        """The installments ``create_bill`` would post, with their dates and amounts (#466); posts nothing.
+
+        Autorização: nenhuma além do contrato (é só o cálculo).
+        Erros: InvalidInput para valor, vencimento ou número de parcelas inválidos.
+        Efeitos: nenhum.
+        """
+        from .service_api import _amount
+
+        total, due = _amount(amount, positive=True), _day(due_date, "due_date")
+        _installments(installments, total)
+        return tuple(
+            PlannedBill(number, add_months(due, number - 1, due.day), share)
+            for number, share in enumerate(split_installments(total, installments), start=1)
+        )
+
+    @service_method(read_only=True, since="0.32.0")
+    def plan_recurrence(
+        self,
+        *,
+        actor: Any,
+        amount: int,
+        day_of_month: int,
+        start_date: date,
+        interval_months: int = 1,
+        end_date: date | None = None,
+        max_occurrences: int | None = None,
+        count: int = 3,
+    ) -> tuple[PlannedBill, ...]:
+        """The first ``count`` bills (up to 24) a recurrence with these values would create (#466); posts nothing.
+
+        Autorização: nenhuma além do contrato (é só o cálculo).
+        Erros: InvalidInput para os mesmos valores que ``create_recurrence`` recusa, ou ``count`` inválido.
+        Efeitos: nenhum.
+        """
+        values = _recurrence_values(
+            {
+                "amount": amount,
+                "day_of_month": day_of_month,
+                "end_date": end_date,
+                "max_occurrences": max_occurrences,
+            }
+        )
+        first = _first_day(start_date, interval_months, values["end_date"])
+        if type(count) is not int or not 1 <= count <= 24:
+            raise InvalidInput({"count": [gettext("Use de 1 a 24 contas.")]})
+        row = BillRecurrence(start_date=first, interval_months=interval_months, **values)
+        limit = min(count, values["max_occurrences"] or count)
+        return tuple(
+            PlannedBill(number, due, row.amount) for number, due in enumerate(islice(_due_dates(row), limit), start=1)
+        )
+
     @service_method(read_only=True, since="0.6.0")
     def bill(self, *, actor: Any, bill_id: UUID) -> BillDetail:
         """A bill with its payments.
@@ -975,15 +1166,19 @@ class PayablesService:
         series: UUID | None = None,
         recurrence_id: UUID | None = None,
         code: str = "",
+        query: str = "",
+        bill_ids: tuple[UUID, ...] | None = None,
         cursor: str | None = None,
         page_size: int = 50,
     ) -> Page[BillInfo]:
         """The bills of the wallets the actor reads, by due date (the oldest first).
 
         ``outstanding`` keeps the bills with a balance to pay (open or partially paid); ``start``
-        and ``end`` bound the due date, both included.
+        and ``end`` bound the due date, both included. ``query`` (#466) finds by the bill's number or
+        by the supplier's name, CPF or CNPJ: a page sends it by ``POST``, never in an address.
+        ``bill_ids`` (#466) keeps up to 50 bills; one the actor does not read is left out.
         Autorização: leitura de cada carteira.
-        Erros: InvalidInput para situação, datas, categoria, número, cursor ou tamanho inválidos.
+        Erros: InvalidInput para situação, datas, categoria, número, busca, cursor ou tamanho inválidos.
         Efeitos: nenhum.
         """
         from skeleton.access.policies import authorized_queryset
@@ -1011,6 +1206,15 @@ class PayablesService:
         code = _text(code, "code", 20)
         if code:
             rows = rows.filter(code=code.upper())
+        if bill_ids is not None:
+            if not isinstance(bill_ids, tuple) or len(bill_ids) > MAX_BILLS_PER_PAYMENT:
+                raise InvalidInput(
+                    {"bill_ids": [gettext("Informe até %(limit)s contas.") % {"limit": MAX_BILLS_PER_PAYMENT}]}
+                )
+            rows = rows.filter(pk__in=[as_uuid(item, field="bill_ids") for item in bill_ids])
+        query = _text(query, "query", 100)
+        if query:
+            rows = rows.filter(_bill_match(query))
         return paginate(
             rows.order_by("due_date", "code", "sysid"),
             convert=bill_info,
@@ -1172,6 +1376,77 @@ class PayablesService:
             _publish_bill(actor, "paid", bill)
         return bill_payment_info(payment)
 
+    @service_method(read_only=False, since="0.32.0")
+    def pay_bills(
+        self,
+        *,
+        actor: Any,
+        payments: tuple[BillPaymentInput, ...],
+        method: str,
+        idempotency_key: str,
+        paid_on: date | None = None,
+        desk_id: UUID | None = None,
+    ) -> tuple[BillPaymentInfo, ...]:
+        """Pay up to 50 bills at once, with the same method and day (#466): all of them or none.
+
+        Each one is a payment of its own, as ``pay_bill`` registers it, so each may be reversed alone. The
+        answer follows the order asked.
+        Autorização: alteração na carteira de cada conta; no dinheiro, também alteração no caixa.
+        Erros: InvalidInput sem contas, com mais de 50, com uma repetida ou com um valor recusado (a chave é a
+        do campo e o texto diz o número da conta); os de ``pay_bill``, com o número da conta em ``detail`` dos
+        ``Conflict``. Recusada uma, nenhuma é paga.
+        Efeitos: os de ``pay_bill`` para cada conta. A mesma chave devolve os pagamentos já registrados.
+        """
+        from django.db import transaction
+
+        key = common.key(idempotency_key)
+        if (
+            not isinstance(payments, tuple)
+            or not 1 <= len(payments) <= MAX_BILLS_PER_PAYMENT
+            or not all(isinstance(item, BillPaymentInput) for item in payments)
+        ):
+            raise InvalidInput(
+                {"payments": [gettext("Escolha de 1 a %(limit)s contas.") % {"limit": MAX_BILLS_PER_PAYMENT}]}
+            )
+        items = {as_uuid(item.bill_id, field="bill_id"): item for item in payments}
+        if len(items) != len(payments):
+            raise InvalidInput({"payments": [gettext("A mesma conta aparece duas vezes.")]})
+        batch = common.deterministic_id("bill-payments", actor, key)
+        found: dict[UUID, BillPaymentInfo] = {}
+        with transaction.atomic():
+            # Always locked in the same order, so two people paying the same bills never wait on each other.
+            for bill_id in sorted(items):
+                item = items[bill_id]
+                try:
+                    found[bill_id] = self.pay_bill(
+                        actor=actor,
+                        bill_id=bill_id,
+                        method=method,
+                        amount=item.amount,
+                        interest_amount=item.interest_amount,
+                        discount_amount=item.discount_amount,
+                        paid_on=paid_on,
+                        desk_id=desk_id,
+                        expected_revision=item.expected_revision,
+                        idempotency_key=f"{batch}:{bill_id}",
+                    )
+                except InvalidInput as error:
+                    if set(error.errors) & {"method", "paid_on"}:
+                        raise  # What is asked once for all of them says nothing about one bill.
+                    code = _bill(actor, bill_id).code
+                    raise InvalidInput(
+                        {name: [f"{code}: {text}" for text in texts] for name, texts in error.errors.items()}
+                    ) from None
+                except Conflict as error:
+                    code = _bill(actor, bill_id).code
+                    detail = (
+                        gettext("a conta mudou desde que a página abriu; confira o que falta pagar.")
+                        if error.code == "stale_revision"
+                        else error.detail
+                    )
+                    raise Conflict(error.code, f"{code}: {detail}") from None
+        return tuple(found[bill_id] for bill_id in items)
+
     @service_method(read_only=False, since="0.6.0")
     def reverse_bill_payment(
         self, *, actor: Any, payment_id: UUID, reason: str, expected_revision: int
@@ -1309,8 +1584,9 @@ class PayablesService:
         key = common.key(idempotency_key)
         sysid = common.deterministic_id("recurrence", actor, key)
         existing = BillRecurrence.objects.filter(pk=sysid).select_related("supplier").first()
+        today = _today(actor)
         if existing is not None:
-            return _recurrence_info(existing)
+            return _recurrence_info(existing, today)
         values = _recurrence_values(
             {
                 "description": description,
@@ -1321,11 +1597,7 @@ class PayablesService:
             }
         )
         kind = _category(category)
-        first = _day(start_date, "start_date")
-        if type(interval_months) is not int or not 1 <= interval_months <= 12:
-            raise InvalidInput({"interval_months": [gettext("Use um intervalo de 1 a 12 meses.")]})
-        if values["end_date"] is not None and values["end_date"] < first:
-            raise InvalidInput({"end_date": [gettext("Use uma data igual ou depois do início.")]})
+        first = _first_day(start_date, interval_months, values["end_date"])
         supplier = common.row(actor, Supplier, supplier_id, field="supplier_id", write=True)
         if not supplier.is_active:
             raise InvalidInput({"supplier_id": [gettext("O fornecedor está desativado.")]})
@@ -1342,13 +1614,12 @@ class PayablesService:
             **values,
         )
         row.save()
-        today = _today(actor)
         _generate(actor, row, today + timedelta(days=RECURRENCE_HORIZON_DAYS), today)
-        return _recurrence_info(row)
+        return _recurrence_info(row, today)
 
     @service_method(read_only=True, since="0.6.0")
     def recurrences(self, *, actor: Any, status: str | None = None) -> tuple[RecurrenceInfo, ...]:
-        """The recurring bills of the wallets the actor reads, by description.
+        """The recurring bills of the wallets the actor reads, by description, each with its next date.
 
         Autorização: leitura de cada carteira.
         Erros: InvalidInput para situação desconhecida.
@@ -1356,12 +1627,14 @@ class PayablesService:
         """
         from skeleton.access.policies import authorized_queryset
 
+        from .service_api import _today
+
         rows = authorized_queryset(BillRecurrence, user=actor, action="read").select_related("supplier")
         if status is not None:
             if status not in BillRecurrence.Status.values:
                 raise InvalidInput({"status": [gettext("Situação desconhecida.")]})
             rows = rows.filter(status=status)
-        return tuple(_recurrence_info(row) for row in rows.order_by("description", "sysid")[:500])
+        return _recurrence_infos(rows.order_by("description", "sysid")[:500], _today(actor))
 
     @service_method(read_only=True, since="0.6.0")
     def recurrence(self, *, actor: Any, recurrence_id: UUID) -> RecurrenceInfo:
@@ -1371,7 +1644,10 @@ class PayablesService:
         Erros: NotFound.
         Efeitos: nenhum.
         """
-        return _recurrence_info(common.row(actor, BillRecurrence, recurrence_id, field="recurrence_id", write=False))
+        from .service_api import _today
+
+        row = common.row(actor, BillRecurrence, recurrence_id, field="recurrence_id", write=False)
+        return _recurrence_info(row, _today(actor))
 
     @service_method(read_only=False, since="0.6.0")
     def update_recurrence(
@@ -1380,7 +1656,8 @@ class PayablesService:
         """Change the description, amount, day, end or limit of a recurrence, or pause, resume or end it.
 
         ``status`` takes ``active``, ``paused`` or ``ended``; an ended recurrence never comes back.
-        The bills already generated do not change.
+        The bills already generated do not change: a new ``amount`` counts from ``next_new_due`` on. Resumed,
+        it creates no bill for the time it was paused.
         Autorização: alteração na carteira.
         Erros: NotFound; Forbidden; InvalidInput para campo desconhecido ou valor inválido;
         Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
@@ -1404,7 +1681,7 @@ class PayablesService:
 
     @service_method(read_only=False, since="0.6.0")
     def resume_recurrence(self, *, actor: Any, recurrence_id: UUID, expected_revision: int) -> RecurrenceInfo:
-        """Resume a paused recurring bill so it generates new bills again, with CAS (#232).
+        """Resume a paused recurring bill so it generates new bills again, with CAS (#232); none for the pause.
 
         Autorização: alteração na carteira.
         Erros: NotFound; Forbidden; Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
@@ -1442,8 +1719,8 @@ class PayablesService:
     def generate_recurring_bills(self, *, actor: Any, until: date | None = None) -> tuple[BillInfo, ...]:
         """Generate the bills of the active recurrences due up to ``until`` (30 days ahead, at most a year).
 
-        Generating again creates nothing that exists: one bill per recurrence and due date. It runs
-        with an actor, from the pages: the core's consumer runs without one and cannot number a bill.
+        Generating again creates nothing that exists: one bill per recurrence and due date. A job of the app
+        does the same every day (ADR-009); this is who does not want to wait for it.
         Autorização: alteração na carteira de cada recorrência (as que o ator só lê ficam de fora).
         Erros: InvalidInput para data inválida ou mais de um ano à frente; Conflict("ledger_rejected").
         Efeitos: cria as contas a pagar e os títulos, e publica ``bill_created`` por conta.
@@ -1468,7 +1745,8 @@ class PayablesService:
     def payables(self, *, actor: Any, as_of: date | None = None) -> PayablesReport:
         """The balance of the open bills by due date: overdue 90+, 61–90, 31–60, 1–30, due in 7 days and later.
 
-        Each bucket says its due dates, so a page lists its bills with ``bills(outstanding=True, start, end)``.
+        ``schedule`` has the same balance with the day itself apart (#466). Each bucket says its due dates, so
+        a page lists its bills with ``bills(outstanding=True, start, end)``.
         Autorização: leitura de cada carteira.
         Erros: InvalidInput para data inválida.
         Efeitos: nenhum.
@@ -1481,8 +1759,10 @@ class PayablesService:
 
         day = _today(actor) if as_of is None else _day(as_of, "as_of")
         bucket = Case(
-            When(due_date__gt=day + timedelta(days=7), then=Value("later")),
-            When(due_date__gte=day, then=Value("next_7")),
+            When(due_date__gt=day + timedelta(days=30), then=Value("31+")),
+            When(due_date__gt=day + timedelta(days=7), then=Value("8-30")),
+            When(due_date__gt=day, then=Value("tomorrow_7")),
+            When(due_date=day, then=Value("today")),
             When(due_date__gte=day - timedelta(days=30), then=Value("1-30")),
             When(due_date__gte=day - timedelta(days=60), then=Value("31-60")),
             When(due_date__gte=day - timedelta(days=90), then=Value("61-90")),
@@ -1497,16 +1777,28 @@ class PayablesService:
             .annotate(total=Sum(F("amount") - F("paid_total")), count=Count("sysid"))
         )
         found = {row["bucket"]: (int(row["total"] or 0), row["count"]) for row in rows}
-        ranges = (
-            ("90+", None, day - timedelta(days=91)),
-            ("61-90", day - timedelta(days=90), day - timedelta(days=61)),
-            ("31-60", day - timedelta(days=60), day - timedelta(days=31)),
-            ("1-30", day - timedelta(days=30), day - timedelta(days=1)),
-            ("next_7", day, day + timedelta(days=7)),
-            ("later", day + timedelta(days=8), None),
+
+        def band(name: str, parts: tuple[str, ...], first: date | None, last: date | None) -> DueBucket:
+            values = [found.get(part, (0, 0)) for part in parts]
+            return DueBucket(name, sum(item[0] for item in values), sum(item[1] for item in values), first, last)
+
+        yesterday, week = day - timedelta(days=1), day + timedelta(days=7)
+        buckets = (
+            band("90+", ("90+",), None, day - timedelta(days=91)),
+            band("61-90", ("61-90",), day - timedelta(days=90), day - timedelta(days=61)),
+            band("31-60", ("31-60",), day - timedelta(days=60), day - timedelta(days=31)),
+            band("1-30", ("1-30",), day - timedelta(days=30), yesterday),
+            band("next_7", ("today", "tomorrow_7"), day, week),
+            band("later", ("8-30", "31+"), week + timedelta(days=1), None),
         )
-        buckets = tuple(DueBucket(name, *found.get(name, (0, 0)), first, last) for name, first, last in ranges)
-        return PayablesReport(day, buckets, sum(item.amount for item in buckets))
+        schedule = (
+            band("overdue", ("90+", "61-90", "31-60", "1-30"), None, yesterday),
+            band("today", ("today",), day, day),
+            band("next_7", ("tomorrow_7",), day + timedelta(days=1), week),
+            band("8-30", ("8-30",), week + timedelta(days=1), day + timedelta(days=30)),
+            band("31+", ("31+",), day + timedelta(days=31), None),
+        )
+        return PayablesReport(day, buckets, sum(item.amount for item in buckets), schedule)
 
     @service_method(read_only=True, since="0.6.0")
     def bill_payments_report(self, *, actor: Any, start: date, end: date) -> BillPaymentsReport:
@@ -1601,8 +1893,11 @@ class PayablesService:
 def _change_recurrence(
     actor: Any, recurrence_id: UUID, values: dict[str, Any], expected_revision: int
 ) -> RecurrenceInfo:
+    from .service_api import _today
+
     status = values.pop("status", None)
     clean = _recurrence_values(values)
+    today = _today(actor)
     if status is not None:
         if status not in BillRecurrence.Status.values:
             raise InvalidInput({"status": [gettext("Situação desconhecida.")]})
@@ -1613,8 +1908,12 @@ def _change_recurrence(
         raise Conflict("ended", gettext("A recorrência foi encerrada."))
     if clean.get("end_date") is not None and clean["end_date"] < row.start_date:
         raise InvalidInput({"end_date": [gettext("Use uma data igual ou depois do início.")]})
+    if row.status == BillRecurrence.Status.PAUSED and clean.get("status") == BillRecurrence.Status.ACTIVE:
+        # The months it was paused are behind it: the daily job never bills them.
+        yesterday = today - timedelta(days=1)
+        clean["generated_until"] = max(row.generated_until or yesterday, yesterday)
     common.apply_changes(row, clean)
-    return _recurrence_info(BillRecurrence.objects.select_related("supplier").get(pk=row.pk))
+    return _recurrence_info(BillRecurrence.objects.select_related("supplier").get(pk=row.pk), today)
 
 
 def _generate(actor: Any, recurrence: BillRecurrence, until: date, today: date) -> list[Bill]:
@@ -1642,6 +1941,38 @@ def _generate(actor: Any, recurrence: BillRecurrence, until: date, today: date) 
             )
         )
     if created:
-        recurrence.generated_until = max(recurrence.generated_until or until, created[-1].due_date)
+        last = created[-1].due_date
+        recurrence.generated_until = max(recurrence.generated_until or last, last)
         recurrence.save(update_fields={"generated_until"})
     return created
+
+
+def generate_due_bills() -> int:
+    """The bills of the active recurrences due in 30 days, for the daily job (ADR-009); how many it created.
+
+    Runs in the system context of one organization, without an actor. Each recurrence goes in a savepoint of
+    its own: a book that refuses one (a locked period) never holds the others, and it is tried again the next
+    day. Only the recurrence's ``sysid`` and the kind of failure go to the log.
+    """
+    from django.db import transaction
+
+    from .service_api import _today
+
+    today = _today(None)
+    until = today + timedelta(days=RECURRENCE_HORIZON_DAYS)
+    count = 0
+    for pk in BillRecurrence.objects.filter(status=BillRecurrence.Status.ACTIVE).values_list("pk", flat=True):
+        try:
+            with transaction.atomic():
+                row = (
+                    BillRecurrence.objects.select_for_update(of=("self",))
+                    .select_related("supplier", "wallet")
+                    .get(pk=pk)
+                )
+                count += len(_generate(None, row, until, today))
+        except (Conflict, InvalidInput) as error:
+            logger.warning(
+                "med_finance.recurrence_not_generated",
+                extra={"recurrence": str(pk), "error": getattr(error, "code", type(error).__name__)},
+            )
+    return count
