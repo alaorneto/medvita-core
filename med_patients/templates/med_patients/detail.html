@@ -2,15 +2,7 @@
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_patients/med_patients.css' %}">{% endblock %}
 {% block content %}
 {% include "med_patients/_patient_header.html" %}
-{# The registration in the sections, labels and widths of its edit form (#162); "—" when empty. #}
-{# Core · Paciente · Cadastro (#321): each section of the registration is a card of its own. #}<div class="patient-registration mb-6">{% include "skeleton/web/components/value-grid.html" with form=reading values=reading_values %}
+{# The registration in the sections, labels and widths of its edit form (#162), each a card (#321), the contact first with its own way to change it (#461); "—" when empty. #}
+<div class="patient-registration mb-6">{% value_groups reading reading_values as groups %}{% for group in groups %}<section class="form-section" aria-labelledby="registration-{{ forloop.counter }}"><div class="patient-section-head"><h2 id="registration-{{ forloop.counter }}" class="form-section-title">{{ group.title }}</h2>{% if forloop.first and contact_url %}<a class="btn btn-soft btn-sm" href="{{ contact_url }}">{% med_action_icon "pencil" "size-4" %}{% translate "Alterar contato" %}</a>{% endif %}</div><dl class="form-grid value-grid">{% for item in group.fields %}<div class="field field-span-{{ item.span }}"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div>{% endfor %}</dl></section>{% endfor %}
 {% if patient.deceased_on %}<dl class="meta-list card"><dt>{% translate "Data do óbito" %}</dt><dd>{{ patient.deceased_on|moment:"date" }}</dd></dl>{% endif %}</div>
-{% if patient.writable and not patient.anonymized_at %}
-{# The status change is rare and one choice registers a death: it waits behind a disclosure (#134); the death still asks for confirmation. #}
-<details class="patient-disclosure card max-w-xl med-patients-no-print"{% if status_form.errors %} open{% endif %}><summary>{% translate "Alterar situação" %}</summary>
-<p class="helptext mt-2">{% translate "Registrar o óbito pede a data e uma confirmação. O prontuário e o histórico continuam guardados." %}</p>
-<form method="post" action="{% url 'med_patients:status' organization_id patient.sysid %}" class="mt-3">{% csrf_token %}<input type="hidden" name="revision" value="{{ patient.revision }}">
-{% include "skeleton/web/components/form-errors.html" with form=status_form %}{% include "med_patients/_fields.html" with form=status_form summarized=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% med_action_icon "check" "size-4" %}{% translate "Atualizar situação" %}</button></div></form></details>
-{% endif %}
 {% endblock %}

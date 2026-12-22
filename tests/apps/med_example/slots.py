@@ -14,6 +14,8 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_patients.summary`` | ``med_example.notes_panel`` (page code ``med_example.notes``) | panel |
 | ``med_patients.header_highlights`` | ``med_example.note_count`` | highlight |
 | ``med_patients.notices`` | ``med_example.keep_notice`` | notice |
+| ``med_patients.actions`` | ``med_example.notes_action`` (page code ``med_example.notes``) | action |
+| ``med_patients.privacy`` | ``med_example.notes_kept`` | panel |
 | ``med_records.clinical_highlights`` | ``med_example.chart_note_count`` | highlight |
 | ``med_records.chart_overview`` | ``med_example.chart_overview`` | panel |
 | ``med_records.encounter_draft_actions`` | ``med_example.draft_look`` | action |
@@ -47,13 +49,13 @@ def _notes(actor: Any, patient_id: UUID) -> tuple[Any, ...]:
 
 
 def _reads_notes(*, actor: Any, patient_id: UUID) -> bool:
-    """``visible`` of the "Notas" tab: who reads the notes about the patient (NotFound hides it)."""
+    """``visible`` of the "Notas" tab and of "Ver notas" in the header: who reads the notes about the patient (NotFound hides it)."""
     _notes(actor, patient_id)
     return True
 
 
 def _note_count(*, actor: Any, patient_id: UUID, request: Any = None) -> dict[str, Any]:
-    """Context of the "Resumo" panel: how many notes, read by the app's own service (NotFound hides it)."""
+    """Context of the "Resumo" and "Privacidade" panels: how many notes, read by the app's own service (NotFound hides it)."""
     return {"note_count": len(_notes(actor, patient_id))}
 
 
@@ -239,6 +241,20 @@ def contributions() -> tuple[Any, ...]:
         ),
         made("med_patients.header_highlights", "med_example.note_count", "Notas de exemplo", context=_note_highlight),
         made("med_patients.notices", "med_example.keep_notice", "Nota para guardar", context=_keep_notice),
+        made(
+            "med_patients.actions",
+            "med_example.notes_action",
+            "Ver notas",
+            visible=_reads_notes,
+            url_name="med_example:notes",
+        ),
+        made(
+            "med_patients.privacy",
+            "med_example.notes_kept",
+            "Notas guardadas",
+            context=_note_count,
+            template="med_example/summary_panel.html",
+        ),
         made(
             "med_records.clinical_highlights",
             "med_example.chart_note_count",

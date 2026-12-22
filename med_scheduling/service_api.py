@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -100,6 +100,7 @@ __all__ = [
     "DayWindowInput",
     "MoveInfo",
     "OpenSlot",
+    "PatientAppointmentsInfo",
     "PatientDayInfo",
     "PeriodCounts",
     "PeriodPlan",
@@ -732,6 +733,16 @@ class CoverageChoice:
 def _planned(row: Any) -> int:
     """The minutes planned for an appointment; a row from before the column says them by its interval."""
     return row.duration_minutes or int((row.ends_at - row.starts_at).total_seconds() // 60)
+
+
+@dataclass(frozen=True, slots=True)
+class PatientAppointmentsInfo:
+    """The agenda of one patient in short (#461): the next appointment, the last three and the missed ones of a year."""
+
+    upcoming: AppointmentInfo | None
+    upcoming_writable: bool
+    recent: tuple[AppointmentInfo, ...]
+    no_shows: int
 
 
 def appointment_info(row: Appointment) -> AppointmentInfo:
@@ -5363,6 +5374,45 @@ class SchedulingService(ServiceAPI):
             writable=row.schedule_id in _writable_schedule_ids(actor),
             moves=tuple(move_info(move) for move in moves.order_by("moved_at", "sysid")[:50]),
             return_of=origin.origin if origin is not None else None,
+        )
+
+    @service_method(read_only=True, since="0.31.0")
+    def patient_appointments_summary(self, *, actor: Any, patient_id: UUID) -> PatientAppointmentsInfo:
+        """What the patient's summary says of the agenda, on the schedules the actor reads (#461).
+
+        ``upcoming`` is the first appointment booked or confirmed that is not over; ``upcoming_writable``
+        whether the actor may reschedule or cancel it. ``recent`` are the last three that already began,
+        or whose patient already arrived, newest first, without the cancelled ones; ``no_shows`` how many
+        times the patient missed an appointment in the last 365 days. Never the notes nor the priority mark.
+        Autorização: leitura do paciente e de cada agenda.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+        from django.utils import timezone as dj_timezone
+
+        from applications.med_patients.service_api import PatientService
+        from skeleton.access.policies import authorized_queryset
+
+        patient = PatientService().summary(actor=actor, patient_id=as_uuid(patient_id, field="patient_id"))
+        now = dj_timezone.now()
+        status = Appointment.Status
+        rows = authorized_queryset(Appointment, user=actor, action="read").filter(patient_id=patient.sysid)
+        upcoming = (
+            rows.filter(status__in=(status.SCHEDULED, status.CONFIRMED), ends_at__gt=now)
+            .order_by("starts_at", "sysid")
+            .first()
+        )
+        recent = rows.exclude(status=status.CANCELLED).filter(
+            Q(starts_at__lte=now) | Q(status__in=(status.ARRIVED, status.IN_PROGRESS))
+        )
+        if upcoming is not None:
+            recent = recent.exclude(pk=upcoming.pk)
+        return PatientAppointmentsInfo(
+            upcoming=appointment_info(upcoming) if upcoming is not None else None,
+            upcoming_writable=upcoming is not None and upcoming.schedule_id in _writable_schedule_ids(actor),
+            recent=tuple(appointment_info(row) for row in recent.order_by("-starts_at", "-sysid")[:3]),
+            no_shows=rows.filter(status=status.NO_SHOW, starts_at__gte=now - timedelta(days=365)).count(),
         )
 
     @service_method(read_only=True, since="0.12.0")

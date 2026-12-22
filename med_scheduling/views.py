@@ -4837,6 +4837,22 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
     )
 
 
+@require_GET
+@practice_page
+def patient_book(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """ "Marcar consulta" of the patient's header (#461, slot ``med_patients.actions``): the booking page with the patient.
+
+    A slot's route gets only the patient's ``sysid`` in its path; the booking page reads it as a parameter.
+    """
+    try:
+        PatientService().summary(actor=request.user, patient_id=patient_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    return redirect(
+        f"{reverse('med_scheduling:book', args=(organization_id,))}?{urlencode({'patient': str(patient_id)})}"
+    )
+
+
 def _after_setup(request: HttpRequest, organization_id: UUID, done_text: str) -> HttpResponse:
     """After this app's step of the clinic setup (#242): on to the assistant, which opens the next pending step."""
     messages.success(request, done_text)

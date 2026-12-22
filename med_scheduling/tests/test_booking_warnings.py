@@ -258,5 +258,6 @@ def test_the_patient_panel_separates_the_state_from_the_schedule(ready):
     # The panel arrives in a region after the page (#311): asked as site.js asks for it.
     region = re.search(r'data-deferred-url="([^"]+med_scheduling\.appointments[^"]+)"', page).group(1)
     page = client.get(region.replace("&amp;", "&"), headers={"X-Skeleton-Fragment": "1"}).content.decode()
-    assert '</span> <span class="cell-secondary">· Agenda da Dra. Ana</span>' in page
-    assert "AgendadaAgenda" not in re.sub(r"<[^>]+>", "", page)
+    # #461: the state beside the hour, the schedule in the fact below it.
+    text = re.sub(r"<[^>]+>", "|", page)
+    assert re.search(r"\|Agendada\|", text) and re.search(r"\|Com quem\|+Dra\. Ana", text)

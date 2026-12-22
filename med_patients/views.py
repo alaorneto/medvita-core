@@ -50,6 +50,7 @@ from .service_api import (
     age_on,
     clinic_today,
 )
+from .templatetags.med_patients_labels import patient_section_title
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 25
@@ -154,36 +155,89 @@ REGISTRATION_TABS = (
     ("guardians", "med_patients:guardians", gettext_noop("Responsáveis"), "guardians"),
     ("coverages", "med_patients:coverages", gettext_noop("Convênios"), "coverages"),
     ("consents", "med_patients:consents", gettext_noop("Consentimentos"), "consents"),
+    # Only for who manages the access to the registry (#461): PatientService.manages_privacy.
+    ("privacy", "med_patients:privacy", gettext_noop("Privacidade"), "privacy"),
 )
-
-
+# The views of the "Resumo" tab (#461): the timeline is one of them.
+SUMMARY_TABS = (
+    ("summary", "med_patients:detail", gettext_noop("Resumo"), "overview"),
+    ("timeline", "med_patients:timeline", gettext_noop("Linha do tempo"), "timeline"),
+)
 REGISTRATION_CODES = frozenset(code for code, *_rest in REGISTRATION_TABS)
+SUMMARY_CODES = frozenset(code for code, *_rest in SUMMARY_TABS)
+# What each view shows, in the header after the patient's data.
+VIEW_DESCRIPTIONS = {
+    "timeline": gettext_noop("Tudo o que foi registrado, do mais recente ao mais antigo"),
+    "guardians": gettext_noop("Quem responde pelo paciente ou o acompanha"),
+    "coverages": gettext_noop("Convênios com validade e carteirinha"),
+    "consents": gettext_noop("O que o paciente autorizou"),
+    "privacy": gettext_noop("Cópia dos dados, restrição de uso e anonimização"),
+}
+
+
+def _edit_action(organization_id: UUID, patient_id: UUID, **marks: Any) -> dict[str, Any]:
+    return {
+        "label": gettext("Alterar cadastro"),
+        "url": reverse("med_patients:edit", args=(organization_id, patient_id)),
+        "icon": "patient_registration",
+        **marks,
+    }
+
+
+def _header_actions(request: HttpRequest, organization_id: UUID, header: Any, active: str) -> list[dict[str, Any]]:
+    """The buttons of the header of this app's pages (#461).
+
+    About the whole patient, what the apps offer to do next (the slot ``med_patients.actions``), the first as
+    the main one; in Cadastro, the change of the registration. Each page of a list adds its own "Incluir …".
+    """
+    own = header.writable and not header.anonymized
+    actions: list[dict[str, Any]] = []
+    if active in SUMMARY_CODES:
+        for action in _service().page_actions(actor=request.user, patient_id=header.sysid):
+            try:
+                url = reverse(action.url_name, args=(organization_id, header.sysid))
+            except NoReverseMatch:
+                continue
+            actions.append({"label": action.label, "url": url, "icon": action.icon, "primary": not actions})
+        if own:
+            actions.append(_edit_action(organization_id, header.sysid, more=len(actions) > 1))
+    elif own and active == "registration":
+        status = {
+            "label": gettext("Alterar situação"),
+            "url": reverse("med_patients:status", args=(organization_id, header.sysid)),
+            "action_icon": "refresh",
+            "more": True,
+        }
+        actions += [status, _edit_action(organization_id, header.sysid, primary=True)]
+    elif own and active != "privacy":
+        actions.append(_edit_action(organization_id, header.sysid))
+    return actions
 
 
 def patient_context(request: HttpRequest, organization_id: UUID, patient: Any, active: str) -> dict[str, Any]:
     """Header and tabs of a patient page (``med_patients/_patient_header.html``, the same in every app).
 
-    A page under Cadastro (``REGISTRATION_TABS``) marks the tab Cadastro and gets the sub-tabs.
+    A page under Cadastro (``REGISTRATION_TABS``) marks the tab Cadastro and gets its views below the tabs;
+    the timeline is a view of Resumo in the same way (#461).
     """
     try:
         header = _service().header(actor=request.user, patient_id=patient.sysid)
     except (NotFound, Forbidden):
         raise Http404 from None
-    actions = []
-    if header.writable and not header.anonymized:
-        actions.append(
-            {
-                "label": gettext("Alterar cadastro"),
-                "url": reverse("med_patients:edit", args=(organization_id, header.sysid)),
-                "icon": "patient_registration",
-            }
-        )
+    tab, views, views_label = active, (), ""
+    if active in REGISTRATION_CODES:
+        tab, views_label = "registration", gettext("Seções do cadastro")
+        private = _service().manages_privacy(actor=request.user, patient_id=header.sysid)
+        views = tuple(view for view in REGISTRATION_TABS if view[0] != "privacy" or private)
+    elif active in SUMMARY_CODES:
+        tab, views, views_label = "summary", SUMMARY_TABS, gettext("Vistas do resumo")
     return {
         "organization_id": organization_id,
         "patient": patient,
         "patient_header": header,
-        "header_actions": actions,
-        "tabs": _tabs(request, organization_id, patient, "registration" if active in REGISTRATION_CODES else active),
+        "header_description": gettext(VIEW_DESCRIPTIONS[active]) if active in VIEW_DESCRIPTIONS else "",
+        "header_actions": _header_actions(request, organization_id, header, active),
+        "tabs": _tabs(request, organization_id, patient, tab),
         "subtabs": [
             {
                 "label": gettext(label),
@@ -191,10 +245,9 @@ def patient_context(request: HttpRequest, organization_id: UUID, patient: Any, a
                 "url": reverse(name, args=(organization_id, header.sysid)),
                 "current": code == active,
             }
-            for code, name, label, icon in REGISTRATION_TABS
-        ]
-        if active in REGISTRATION_CODES
-        else [],
+            for code, name, label, icon in views
+        ],
+        "subtabs_label": views_label,
     }
 
 
@@ -262,6 +315,8 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     page = found.page
     today = clinic_today(actor=request.user)
     kept = {"status": status} if status else {}
+    can_create = any(registry.writable for registry in registries)
+    manages = _manages_access(request)
     next_url = "?" + urlencode({**kept, "cursor": page.next_cursor}) if page.next_cursor and not query else ""
     return render(
         request,
@@ -277,11 +332,15 @@ def patient_list(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             "short_phone": found.kind == "short_phone",
             "status": status or "",
             "statuses": Patient.Status.choices,
-            "can_create": any(registry.writable for registry in registries),
+            "can_create": can_create,
             "has_registry": bool(registries),
-            "can_set_up_clinic": _manages_access(request),
-            # The routine leads to Configurações › Pacientes only by this explicit link (#241).
-            "settings_url": _settings_tab(request, organization_id, registries),
+            # #461: nobody registered yet: the page offers the two ways to begin instead of an empty table.
+            "first_use": bool(registries) and not (page.items or query or status or source.get("cursor")),
+            "can_set_up_clinic": manages,
+            # The routine leads to Configurações › Pacientes only by these explicit links (#241), in the "…" menu
+            # (#461): each for who the page it opens accepts.
+            "import_url": reverse("med_patients:settings-import-new", args=(organization_id,)) if can_create else "",
+            "configure_url": reverse("med_patients:settings-registry", args=(organization_id,)) if manages else "",
         },
     )
 
@@ -293,19 +352,18 @@ def _manages_access(request: HttpRequest) -> bool:
     return "access.manage" in AccessService().capabilities(actor=request.user)
 
 
-def _settings_tab(request: HttpRequest, organization_id: UUID, registries: Any = None) -> str:
+def _settings_tab(request: HttpRequest, organization_id: UUID) -> str:
     """The first tab of Configurações › Pacientes the person opens, or "" (#241).
 
     Cadastro is for who manages the access (as the setup); Importação for who writes in a registry
-    (as the import itself). ``registries`` saves the second call when the caller already has them.
+    (as the import itself).
     """
     if _manages_access(request):
         return reverse("med_patients:settings-registry", args=(organization_id,))
-    if registries is None:
-        try:
-            registries = _service().registries(actor=request.user)
-        except (Forbidden, NotFound):
-            registries = ()
+    try:
+        registries = _service().registries(actor=request.user)
+    except (Forbidden, NotFound):
+        registries = ()
     if any(registry.writable for registry in registries):
         return reverse("med_patients:settings-imports", args=(organization_id,))
     return ""
@@ -313,7 +371,7 @@ def _settings_tab(request: HttpRequest, organization_id: UUID, registries: Any =
 
 @clinic_page()
 def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    form = patient_forms.PatientForm(request.POST or None)
+    form = patient_forms.NewPatientForm(request.POST or None)
     next_url = booking_return(request, organization_id)
     duplicates: tuple[Any, ...] = ()
     same_cpf = False
@@ -367,10 +425,11 @@ def patient_create(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             # Core 03c (#321): the way back above the title.
             "breadcrumbs": [
                 {"label": gettext("Pacientes"), "url": reverse("med_patients:list", args=(organization_id,))},
-                {"label": gettext("Novo paciente")},
+                {"label": gettext("Cadastrar paciente")},
             ],
             "idempotency_key": _key(request),
             "next_url": next_url,
+            "back_url": next_url or reverse("med_patients:list", args=(organization_id,)),
         },
         status=status,
     )
@@ -390,10 +449,8 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
     from django.template.loader import render_to_string
 
     from skeleton.service_api.search import record_recent_access
-    from skeleton.web.fragments import deferred_region_html
-    from skeleton.web.slots import resolve_slot
 
-    from .slots import SUMMARY, icon_of, page_code
+    from .slots import SUMMARY
 
     try:
         summary = _service().summary(actor=request.user, patient_id=patient_id)
@@ -401,13 +458,30 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
         raise Http404 from None
     if request.method == "GET" and not summary.anonymized:
         record_recent_access(actor=request.user, concept="med_patients.patient", ref=summary.sysid)
-    # The core already ran gate, ``visible`` and ``context`` of each panel: the order is the one of
-    # ``summary_panels`` (``order``, then code), without asking ``visible`` again (#283).
+    frame = _request_frame(request)
+    context = patient_context(request, organization_id, summary, "summary")
+    context["panels"] = _slot_panels(request, organization_id, summary.sysid, SUMMARY, frame)
+    # The page gets the same frame as its panels: the context processors run once (#283).
+    return HttpResponse(render_to_string("med_patients/summary.html", {**frame, **context}))
+
+
+def _slot_panels(
+    request: HttpRequest, organization_id: UUID, patient_id: UUID, slot: str, frame: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The panels of a slot of the patient page, drawn or, when deferred, as the region that loads them.
+
+    The core already ran gate, ``visible`` and ``context`` of each panel: the order is the one of
+    ``summary_panels`` (``order``, then code), without asking ``visible`` again (#283).
+    """
+    from skeleton.web.fragments import deferred_region_html
+    from skeleton.web.slots import resolve_slot
+
+    from .slots import icon_of, page_code
+
     resolved = sorted(
-        resolve_slot(request, SUMMARY, patient_id=summary.sysid),
+        resolve_slot(request, slot, patient_id=patient_id),
         key=lambda item: (item.contribution.order, page_code(item.contribution)),
     )
-    frame = _request_frame(request)
     shown = []
     for item in resolved:
         contribution = item.contribution
@@ -416,7 +490,7 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
                 item.deferred_url, request=request, label=gettext("Carregando…"), title=contribution.label
             )
         else:
-            html = _slot_panel_html(request, organization_id, summary.sysid, item, frame)
+            html = _slot_panel_html(organization_id, patient_id, item, slot, frame)
         if html is not None:
             shown.append(
                 {
@@ -427,10 +501,7 @@ def patient_summary(request: HttpRequest, organization_id: UUID, patient_id: UUI
                     "deferred": bool(item.deferred_url),
                 }
             )
-    context = patient_context(request, organization_id, summary, "summary")
-    context["panels"] = shown
-    # The page gets the same frame as its panels: the context processors run once (#283).
-    return HttpResponse(render_to_string("med_patients/summary.html", {**frame, **context}))
+    return shown
 
 
 def _request_frame(request: HttpRequest) -> dict[str, Any]:
@@ -448,18 +519,18 @@ def _request_frame(request: HttpRequest) -> dict[str, Any]:
 
 
 def _slot_panel_html(
-    request: HttpRequest, organization_id: UUID, patient_id: UUID, item: Any, frame: dict[str, Any]
+    organization_id: UUID, patient_id: UUID, item: Any, slot: str, frame: dict[str, Any]
 ) -> str | None:
     """A panel of the slot in this page's frame: its template with the data its ``context`` returned, as the core does."""
     from django.template.loader import render_to_string
 
-    from .slots import BY_NAME, SUMMARY
+    from .slots import BY_NAME
 
     values = {
         **frame,
         **dict(item.data),
         "organization_id": organization_id,
-        "slot": BY_NAME[SUMMARY],
+        "slot": BY_NAME[slot],
         "contribution": item.contribution,
         "patient_id": patient_id,
     }
@@ -485,10 +556,13 @@ def live_patients(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 @clinic_page()
 def patient_detail(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
-    """The "Cadastro" tab: the registration data and, behind a disclosure, the status change."""
+    """The "Cadastro" tab: the registration data, the contact first with its own way to change it (#461)."""
     patient = _patient_or_404(request, patient_id)
-    form = patient_forms.StatusForm(initial={"status": patient.status, "deceased_on": patient.deceased_on})
-    return _detail_page(request, organization_id, patient, form)
+    context = patient_context(request, organization_id, patient, "registration")
+    context["reading"], context["reading_values"] = patient_reading(patient)
+    if patient.writable and not patient.anonymized_at:
+        context["contact_url"] = reverse("med_patients:edit", args=(organization_id, patient_id)) + "?part=contact"
+    return render(request, "med_patients/detail.html", context)
 
 
 def _link(scheme: str, value: str, text: str) -> Any:
@@ -531,23 +605,22 @@ def patient_reading(patient: Any) -> tuple[Any, dict[str, Any]]:
     return form, values
 
 
-def _detail_page(
-    request: HttpRequest, organization_id: UUID, patient: Any, status_form: Any, status: int = 200
-) -> HttpResponse:
-    """The "Cadastro" tab; a refused status change comes back bound, with the disclosure open (#158)."""
-    context = patient_context(request, organization_id, patient, "registration")
-    context["status_form"] = status_form
-    context["reading"], context["reading_values"] = patient_reading(patient)
-    return render(request, "med_patients/detail.html", context, status=status)
-
-
 @clinic_page()
 def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The registration in one page, the contact first (#461).
+
+    ``?part=contact`` puts the cursor on the phone; ``back=summary`` goes back to Resumo, where "Alterar
+    contato" may have been chosen, and anything else to Cadastro.
+    """
     patient = _patient_or_404(request, patient_id)
     if not patient.writable:
         raise Http404
     initial = {name: getattr(patient, name) for name in patient_forms.PatientForm.base_fields}
     form = patient_forms.PatientForm(request.POST or None, initial=initial)
+    if request.method == "GET" and request.GET.get("part") == "contact":
+        form.fields["phone"].widget.attrs["autofocus"] = True
+    back = "summary" if (request.POST.get("back") or request.GET.get("back")) == "summary" else ""
+    back_route = "med_patients:detail" if back else "med_patients:registration"
     status = 200
     if request.method == "POST":
         status = 400
@@ -570,20 +643,22 @@ def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
                 form.add_error(_conflict_field(error), conflict_text(error))
             else:
                 messages.success(request, gettext("Cadastro atualizado."))
-                return redirect("med_patients:registration", organization_id, patient_id)
+                return redirect(back_route, organization_id, patient_id)
+    context = patient_context(request, organization_id, patient, "registration")
     return render(
         request,
         "med_patients/form.html",
         {
-            "organization_id": organization_id,
+            **context,
             "form": form,
-            "patient": patient,
+            "back": back,
+            "back_url": reverse(back_route, args=(organization_id, patient_id)),
             "heading": gettext("Alterar cadastro"),
             "breadcrumbs": [
                 {"label": gettext("Pacientes"), "url": reverse("med_patients:list", args=(organization_id,))},
                 {
                     "label": patient.display_name,
-                    "url": reverse("med_patients:registration", args=(organization_id, patient.sysid)),
+                    "url": reverse("med_patients:detail", args=(organization_id, patient.sysid)),
                 },
                 {"label": gettext("Alterar cadastro")},
             ],
@@ -592,14 +667,35 @@ def patient_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID) 
     )
 
 
-@require_POST
+def _status_page(request: HttpRequest, organization_id: UUID, patient: Any, form: Any, status: int = 200) -> Any:
+    context = patient_context(request, organization_id, patient, "registration")
+    context.update(
+        {
+            "row": patient,
+            "form": form,
+            "heading": gettext("Alterar situação"),
+            "subject": gettext("Um cadastro inativo ou de paciente falecido continua guardado e não recebe consultas."),
+            "submit_label": gettext("Alterar situação"),
+            "submit_icon": "check",
+            "back_url": reverse("med_patients:registration", args=(organization_id, patient.sysid)),
+            "header_actions": [],
+        }
+    )
+    return render(request, "med_patients/row_form.html", context, status=status)
+
+
 @clinic_page()
 def patient_status(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """Make the patient active, inactive or deceased: a page of its own (#461); the death asks to confirm."""
+    if request.method != "POST":
+        patient = _changeable_or_404(request, patient_id)
+        form = patient_forms.StatusForm(initial={"status": patient.status, "deceased_on": patient.deceased_on})
+        return _status_page(request, organization_id, patient, form)
     form = patient_forms.StatusForm(request.POST)
     if form.is_valid() and form.cleaned_data["status"] == "deceased" and not form.cleaned_data["deceased_on"]:
         form.add_error("deceased_on", gettext("Informe a data do óbito."))
     if not form.is_valid():
-        return _detail_page(request, organization_id, _patient_or_404(request, patient_id), form, status=400)
+        return _status_page(request, organization_id, _changeable_or_404(request, patient_id), form, status=400)
     if form.cleaned_data["status"] == "deceased" and request.POST.get("confirmed") != "1":
         from django.urls import reverse
 
@@ -645,7 +741,7 @@ def patient_status(request: HttpRequest, organization_id: UUID, patient_id: UUID
     else:
         messages.success(request, gettext("Situação atualizada."))
         return redirect("med_patients:registration", organization_id, patient_id)
-    return _detail_page(request, organization_id, _patient_or_404(request, patient_id), form, status=400)
+    return _status_page(request, organization_id, _changeable_or_404(request, patient_id), form, status=400)
 
 
 # The list tabs under Cadastro (#149) and the page that adds to each (#241): (template, add label, add route).
@@ -675,7 +771,8 @@ def _child_list(
     patient = _patient_or_404(request, patient_id)
     template, add_label, add_route = CHILD_LISTS[tab]
     context = patient_context(request, organization_id, patient, tab)
-    if patient.writable and not getattr(patient, "anonymized_at", None):
+    context["can_change"] = patient.writable and not getattr(patient, "anonymized_at", None)
+    if context["can_change"]:
         context["header_actions"].append(
             {
                 "label": gettext(add_label),
@@ -735,6 +832,7 @@ def _child_new(
             "heading": gettext(add_label),
             "submit_label": gettext(add_label),
             "submit_icon": "plus",
+            "header_actions": [],
             "idempotency_key": _key(request),
             "back_url": reverse(f"med_patients:{tab}", args=(organization_id, patient_id)),
         }
@@ -824,12 +922,14 @@ ROW_EDITS = {
         "input": GuardianInput,
         "heading": gettext_noop("Alterar o responsável"),
         "done": gettext_noop("Responsável salvo."),
+        "remove": gettext_noop("Remover o responsável"),
     },
     "coverages": {
         "form": patient_forms.CoverageForm,
         "input": CoverageInput,
         "heading": gettext_noop("Alterar o convênio"),
         "done": gettext_noop("Convênio salvo."),
+        "remove": gettext_noop("Remover o convênio"),
     },
 }
 
@@ -891,6 +991,11 @@ def _row_edit(request: HttpRequest, organization_id: UUID, patient_id: UUID, row
             "form": form,
             "heading": gettext(spec["heading"]),
             "submit_label": gettext("Salvar alterações"),
+            "submit_icon": "check",
+            "header_actions": [],
+            # #461: the row of the list opens this page; taking it out is here, after its own confirmation.
+            "remove_url": reverse(f"med_patients:{tab[:-1]}-remove", args=(organization_id, patient_id, row_id)),
+            "remove_label": gettext(spec["remove"]),
             "back_url": back,
         }
     )
@@ -1147,6 +1252,7 @@ def consent_term(request: HttpRequest, organization_id: UUID, patient_id: UUID, 
             "heading": gettext("Anexar o termo"),
             "subject": _purpose_labels(request).get(consent.purpose, consent.purpose),
             "submit_label": gettext("Anexar o termo"),
+            "header_actions": [],
             "multipart": True,
             "back_url": reverse("med_patients:consents", args=(organization_id, patient_id)),
         }
@@ -1200,7 +1306,8 @@ def patient_timeline_entries(request: HttpRequest, organization_id: UUID, patien
                 url = reverse(entry.url_name, args=(organization_id, *entry.url_args))
             except NoReverseMatch:
                 url = ""
-        entries.append({"entry": entry, "url": url})
+        # The app that wrote it (#461): a provider's code starts with its app's label.
+        entries.append({"entry": entry, "url": url, "app": patient_section_title(entry.source.partition(".")[0])})
     # "Mais antigos" opens the tab on the next page, whose region asks for it (a link, never the fragment).
     next_url = f"{back}?{urlencode({'cursor': page.next_cursor})}" if page.next_cursor else ""
     return render_fragment(
@@ -1811,46 +1918,95 @@ def import_report(request: HttpRequest, organization_id: UUID, batch_id: UUID) -
 # ----------------------------------------------------------------------------------- privacy
 
 
-@clinic_page()
-def patient_privacy(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
-    return _privacy_page(request, organization_id, patient_id)
-
-
-def _privacy_page(
-    request: HttpRequest, organization_id: UUID, patient_id: UUID, anonymize_form: Any = None, status: int = 200
-) -> HttpResponse:
-    """The "Privacidade" tab; a refused anonymization comes back with the error on the code (#158)."""
-    patient = _patient_or_404(request, patient_id)
+def _data_report(request: HttpRequest, patient_id: UUID) -> Any:
     try:
-        report = _service().data_report(actor=request.user, patient_id=patient_id)
+        return _service().data_report(actor=request.user, patient_id=patient_id)
     except (Forbidden, NotFound):
         raise Http404 from None
-    vetoes: tuple[str, ...] = ()
+
+
+def _report_contents(report: Any) -> list[dict[str, Any]]:
+    """What the report holds besides the registration, a line per app with how much there is (#461)."""
+    own = len(report.guardians) + len(report.coverages) + len(report.consents)
+    rows = [{"title": gettext("Responsáveis, convênios e consentimentos"), "count": own, "available": True}]
+    for section in report.sections:
+        rows.append(
+            {
+                "title": patient_section_title(section.title),
+                "count": len(section.lines),
+                "available": section.available,
+            }
+        )
+    return rows
+
+
+@require_GET
+@clinic_page()
+def patient_privacy(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """ "Cadastro › Privacidade" (#461): the restriction, what the apps add, the report and, when allowed, the end.
+
+    The retention guards answer now, before the attempt (#134): while one holds, the page says why and until
+    when, and does not offer the anonymization.
+    """
+    from .slots import PRIVACY
+
+    patient = _patient_or_404(request, patient_id)
+    report = _data_report(request, patient_id)
+    holds: tuple[Any, ...] = ()
     if patient.anonymized_at is None:
-        # The guards answer now, before the attempt: a vetoed anonymization shows why instead of the form (#134).
-        vetoes = _service().anonymization_vetoes(actor=request.user, patient_id=patient_id)
+        holds = _service().anonymization_holds(actor=request.user, patient_id=patient_id)
     context = patient_context(request, organization_id, patient, "privacy")
-    labels = {purpose.code: purpose.label for purpose in _service().consent_purposes(actor=request.user)}
+    context["header_actions"] = [
+        {
+            "label": gettext("Imprimir relatório"),
+            "url": reverse("med_patients:privacy-report", args=(organization_id, patient_id)),
+            "icon": "documents",
+            "primary": True,
+        }
+    ]
     context.update(
         {
             "report": report,
-            "labels": labels,
-            "vetoes": vetoes,
-            "anonymize_form": anonymize_form or patient_forms.AnonymizeForm(code=patient.code),
+            "contents": _report_contents(report),
+            "holds": holds,
+            # The longest hold comes first; one without a date hides the day, because nobody knows when it ends.
+            "kept_until": holds[0].until if holds else None,
+            "can_anonymize": patient.anonymized_at is None and not holds and patient.writable,
+            "panels": _slot_panels(request, organization_id, patient.sysid, PRIVACY, _request_frame(request)),
         }
     )
-    return render(request, "med_patients/privacy.html", context, status=status)
+    return render(request, "med_patients/privacy.html", context)
+
+
+@require_GET
+@clinic_page()
+def patient_privacy_report(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The data subject report on a page to print (LGPD art. 18): everything the suite keeps about the patient."""
+    return render(
+        request,
+        "med_patients/privacy_report.html",
+        {
+            "organization_id": organization_id,
+            "patient": _patient_or_404(request, patient_id),
+            "report": _data_report(request, patient_id),
+            "labels": _purpose_labels(request),
+        },
+    )
 
 
 @require_POST
 @clinic_page()
 def patient_restrict(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """Restrict the processing of the patient's data, or lift it: done at once, with "Desfazer" (#461)."""
+    from skeleton.web.undo import undo_message
+
+    restricted = request.POST.get("restricted") == "1"
     try:
         with transaction.atomic():
-            _service().restrict_processing(
+            patient = _service().restrict_processing(
                 actor=request.user,
                 patient_id=patient_id,
-                restricted=request.POST.get("restricted") == "1",
+                restricted=restricted,
                 expected_revision=_revision(request),
             )
     except (Forbidden, NotFound):
@@ -1858,29 +2014,88 @@ def patient_restrict(request: HttpRequest, organization_id: UUID, patient_id: UU
     except Conflict as error:
         messages.error(request, conflict_text(error))
     else:
-        messages.success(request, gettext("Restrição de tratamento atualizada."))
+        undo_message(
+            request,
+            gettext("Tratamento restrito.") if restricted else gettext("Restrição retirada."),
+            reverse("med_patients:restrict", args=(organization_id, patient_id)),
+            fields={"restricted": "0" if restricted else "1", "revision": patient.revision},
+        )
     return redirect("med_patients:privacy", organization_id, patient_id)
 
 
-@require_POST
+def _describe_anonymize(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> Confirmation:
+    """What the anonymization erases, said exactly as ``PatientService.anonymize`` does it (#461)."""
+    patient = _patient_or_404(request, patient_id)
+    return Confirmation(
+        title=gettext("Anonimizar cadastro"),
+        eyebrow=patient.code,
+        subject=patient.display_name,
+        message=gettext("A identificação deste paciente é apagada de vez. Não dá para desfazer."),
+        consequences=(
+            gettext("O nome vira “Paciente anonimizado %(code)s”.") % {"code": patient.code},
+            gettext("O nascimento, o sexo, os documentos, os contatos, o endereço e as observações são apagados."),
+            gettext("Os responsáveis e os convênios saem do cadastro."),
+            gettext("Os consentimentos continuam registrados, sem a anotação de como foram colhidos."),
+            gettext("O cadastro fica inativo e só para consulta."),
+        ),
+        confirm_word=patient.code,
+        submit_label=gettext("Anonimizar cadastro"),
+        cancel_url=reverse("med_patients:privacy", args=(organization_id, patient_id)),
+        hidden={"revision": patient.revision},
+    )
+
+
 @clinic_page()
 def patient_anonymize(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
+    """The confirmation of the anonymization or, while a retention guard holds, why it cannot be done (#461)."""
     patient = _patient_or_404(request, patient_id)
-    form = patient_forms.AnonymizeForm(request.POST, code=patient.code)
-    if not form.is_valid():
-        return _privacy_page(request, organization_id, patient_id, form, status=400)
+    try:
+        holds = _service().anonymization_holds(actor=request.user, patient_id=patient_id)
+    except (Forbidden, NotFound):
+        raise Http404 from None
+    if patient.anonymized_at is not None:
+        return redirect("med_patients:privacy", organization_id, patient_id)
+    if holds:
+        return _anonymize_refused(request, organization_id, patient, holds)
+    if not patient.writable:
+        raise Http404
+    return _anonymize(request, organization_id, patient_id)
+
+
+def _anonymize_refused(request: HttpRequest, organization_id: UUID, patient: Any, holds: Any) -> HttpResponse:
+    privacy = reverse("med_patients:privacy", args=(organization_id, patient.sysid))
+    context = {
+        "organization_id": organization_id,
+        "patient": patient,
+        "holds": holds,
+        "back_url": privacy,
+        "breadcrumbs": [
+            {"label": gettext("Pacientes"), "url": reverse("med_patients:list", args=(organization_id,))},
+            {
+                "label": patient.display_name,
+                "url": reverse("med_patients:detail", args=(organization_id, patient.sysid)),
+            },
+            {"label": gettext("Privacidade"), "url": privacy},
+            {"label": gettext("Anonimizar")},
+        ],
+    }
+    status = 400 if request.method == "POST" else 200
+    return render(request, "med_patients/anonymize_refused.html", context, status=status)
+
+
+@confirmation_step(_describe_anonymize, word=True)
+@require_POST
+def _anonymize(request: HttpRequest, organization_id: UUID, patient_id: UUID) -> HttpResponse:
     try:
         with transaction.atomic():
             _service().anonymize(actor=request.user, patient_id=patient_id, expected_revision=_revision(request))
     except (Forbidden, NotFound):
         raise Http404 from None
     except Conflict as error:
-        if error.code == "stale_revision":
-            messages.error(request, conflict_text(error))
-            return redirect("med_patients:privacy", organization_id, patient_id)
-        form.add_error(None, str(error.detail) if error.code == "retention" else conflict_text(error))
-        return _privacy_page(request, organization_id, patient_id, form, status=400)
-    messages.success(request, gettext("Paciente anonimizado."))
+        # A guard that began to hold in the meantime sends to the page that explains it.
+        messages.error(request, str(error.detail) if error.code == "retention" else conflict_text(error))
+    else:
+        messages.success(request, gettext("Paciente anonimizado."))
     return redirect("med_patients:privacy", organization_id, patient_id)
 
 

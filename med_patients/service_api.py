@@ -49,6 +49,7 @@ from .extension import (
     PORTAL_SCOPES,
     ConsentPurpose,
     PatientSection,
+    RetentionHold,
     SetupStep,
     SummaryPanel,
     TimelineEntry,
@@ -97,6 +98,7 @@ __all__ = [
     "CONTACT_REASONS",
     "NOTICE_REASONS",
     "NoticeResult",
+    "PatientActionInfo",
     "PatientContact",
     "PatientDataReport",
     "PatientHeader",
@@ -110,6 +112,7 @@ __all__ = [
     "PatientSection",
     "PatientSectionInfo",
     "RegistryInfo",
+    "RetentionHold",
     "SetupStep",
     "SetupFlow",
     "SetupFlowStep",
@@ -505,6 +508,17 @@ class ConsentPurposeInfo:
 @dataclass(frozen=True, slots=True)
 class PatientSectionInfo:
     """A tab of the patient page; ``icon`` is the concept its icon draws (#144), empty for none."""
+
+    code: str
+    label: str
+    url_name: str
+    order: int
+    icon: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PatientActionInfo:
+    """A button of the patient's header an app contributes (#461); its route receives ``org`` and ``patient_id``."""
 
     code: str
     label: str
@@ -2325,12 +2339,59 @@ class PatientService(ServiceAPI):
     def page_tabs(self, *, actor: Any, patient_id: UUID) -> tuple[PatientSectionInfo, ...]:
         """Every tab of the patient page, by use (#136): Resumo first (``order`` 0), the sections of
         active apps by their ``order`` (the suite's Consultas 20, Prontuário 30, Financeiro 40), then
-        the app's own Cadastro (50), Linha do tempo (54) and, for who manages access to the registry,
-        Privacidade (55); a section of ``order`` above 55 comes after them. Responsáveis, Convênios
-        and Consentimentos are sub-tabs of Cadastro (#149), so the row holds every tab at once. A page of another app renders the same navigation from it (the route of
-        each tab receives ``org`` and ``patient_id``). A section with ``visible`` shows only when it
-        answers ``True`` for the actor and the patient.
+        the app's own Cadastro (50); a section of a higher ``order`` comes after it. The other pages of
+        the registration are views inside a tab, never tabs of the row (#149, #461): Linha do tempo in
+        Resumo; Responsáveis, Convênios, Consentimentos and Privacidade in Cadastro. A page of another
+        app renders the same navigation from it (the route of each tab receives ``org`` and
+        ``patient_id``). A section with ``visible`` shows only when it answers ``True`` for the actor
+        and the patient.
 
+        Autorização: leitura do cadastro do paciente.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        patient = _readable_ref(actor, patient_id)
+        own = [
+            PatientSectionInfo("summary", gettext("Resumo"), "med_patients:detail", 0, "overview"),
+            PatientSectionInfo(
+                "registration", gettext("Cadastro"), "med_patients:registration", 50, "patient_registration"
+            ),
+        ]
+        sections = _sections(actor, patient.sysid)
+        # Own tabs win a tie: a section of order 50 comes after Cadastro.
+        rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
+        rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
+        return tuple(row for *_key, row in sorted(rows, key=lambda item: item[:3]))
+
+    @service_method(read_only=True, since="0.31.0")
+    def page_actions(self, *, actor: Any, patient_id: UUID) -> tuple[PatientActionInfo, ...]:
+        """What the apps offer to do next with the patient, in order (#461); the first is the main action.
+
+        The contributions to the slot ``med_patients.actions`` of the active apps, whose ``visible``
+        answers ``True`` for the actor and the patient ("Marcar consulta" for who books, "Abrir o
+        prontuário" for who reads a clinical archive). Each is a link: its route receives ``org`` and
+        ``patient_id`` and authorizes again. The "Resumo" and "Linha do tempo" pages show them.
+        Autorização: leitura do cadastro do paciente; cada ação autoriza o que faz.
+        Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
+        Efeitos: nenhum.
+        """
+        patient = _readable_ref(actor, patient_id)
+        return tuple(
+            PatientActionInfo(
+                slots.page_code(contribution),
+                str(contribution.label),
+                contribution.url_name,
+                contribution.order,
+                slots.icon_of(contribution),
+            )
+            for contribution in slots.listed(slots.ACTIONS, actor=actor, patient_id=patient.sysid)
+        )
+
+    @service_method(read_only=True, since="0.31.0")
+    def manages_privacy(self, *, actor: Any, patient_id: UUID) -> bool:
+        """Whether the actor opens the privacy page of the patient: who manages the access to the registry (#461).
+
+        The page is a view of Cadastro only for them; the methods of the page ask the same again.
         Autorização: leitura do cadastro do paciente.
         Erros: NotFound para paciente inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
@@ -2338,22 +2399,9 @@ class PatientService(ServiceAPI):
         from skeleton.service_api.access import AccessService
 
         patient = _readable_ref(actor, patient_id)
-        own = [
-            PatientSectionInfo("summary", gettext("Resumo"), "med_patients:detail", 0, "overview"),
-            PatientSectionInfo(
-                "registration", gettext("Cadastro"), "med_patients:registration", 50, "patient_registration"
-            ),
-            PatientSectionInfo("timeline", gettext("Linha do tempo"), "med_patients:timeline", 54, "timeline"),
-        ]
-        if AccessService().can(
+        return AccessService().can(
             actor=actor, action="manage_access", table_key=REGISTRY_TABLE, record_id=patient.registry_id
-        ):
-            own.append(PatientSectionInfo("privacy", gettext("Privacidade"), "med_patients:privacy", 55, "privacy"))
-        sections = _sections(actor, patient.sysid)
-        # Own tabs win a tie: a section of order 50 comes after Cadastro.
-        rows = [(row.order, 0, index, row) for index, row in enumerate(own)]
-        rows += [(row.order, 1, index, row) for index, row in enumerate(sections)]
-        return tuple(row for *_key, row in sorted(rows, key=lambda item: item[:3]))
+        )
 
     @service_method(read_only=True, since="0.2.0")
     def summary_panels(self, *, actor: Any, patient_id: UUID) -> tuple[SummaryPanelInfo, ...]:
@@ -2746,11 +2794,24 @@ class PatientService(ServiceAPI):
         Erros: NotFound para paciente ilegível; Forbidden para quem lê sem gerir o acesso.
         Efeitos: nenhum.
         """
-        from .extension import retention_vetoes
+        return tuple(hold.reason for hold in self.anonymization_holds(actor=actor, patient_id=patient_id))
+
+    @service_method(read_only=True, since="0.31.0")
+    def anonymization_holds(self, *, actor: Any, patient_id: UUID) -> tuple[RetentionHold, ...]:
+        """``anonymization_vetoes`` with the day each guard stops vetoing (#461), the longest one first.
+
+        ``until`` is counted from the last record known today, so a new record moves it; a guard that
+        only gives its reason, or that failed, has none and comes first, because nobody knows when it ends.
+        Autorização: ``manage_access`` no cadastro.
+        Erros: NotFound para paciente ilegível; Forbidden para quem lê sem gerir o acesso.
+        Efeitos: nenhum.
+        """
+        from .extension import retention_holds
 
         patient = _readable(actor, patient_id)
         _require_privacy_manager(actor, patient)
-        return tuple(retention_vetoes(actor=actor, patient=patient))
+        holds = retention_holds(actor=actor, patient=patient)
+        return tuple(sorted(holds, key=lambda hold: hold.until or date.max, reverse=True))
 
     @service_method(read_only=False, since="0.1.0")
     def anonymize(self, *, actor: Any, patient_id: UUID, expected_revision: int) -> PatientInfo:
