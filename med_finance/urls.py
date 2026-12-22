@@ -40,6 +40,9 @@ urlpatterns = [
     path("accounting/trial-balance/", views_accounting.trial_balance_view, name="accounting_trial_balance"),
     path("accounting/income-statement/", views_accounting.income_statement_view, name="accounting_income_statement"),
     path("accounting/cash-flow/", views_accounting.cash_flow_view, name="accounting_cash_flow"),
+    # The files of the month for the accountant (#466), all in one download or one by one.
+    path("accounting/files/", views_accounting.month_files_view, name="accounting_files"),
+    path("accounting/files/<str:filename>/", views_accounting.month_file_view, name="accounting_file"),
     path("accounting/statement/", views_accounting.account_statement_view, name="accounting_statement"),
     path("patients/<uuid:patient_id>/", views.patient_section, name="patient_section"),
     # Accounts payable (#230-#234): a container of its own, read by the Financeiro only by default.
@@ -47,6 +50,7 @@ urlpatterns = [
     path("bills/", views_payables.bills_view, name="bills"),
     path("bills/new/", views_payables.bill_new, name="bill_new"),
     path("bills/generate/", views_payables.bills_generate, name="bills_generate"),
+    path("bills/pay/", views_payables.bills_pay, name="bills_pay"),
     path("bills/<uuid:bill_id>/", views_payables.bill_view, name="bill"),
     path(
         "bills/<uuid:bill_id>/files/<uuid:attachment_id>/",
@@ -60,9 +64,11 @@ urlpatterns = [
     ),
     path("bills/<uuid:bill_id>/<slug:action>/", views_payables.bill_action, name="bill_action"),
     path("suppliers/", views_payables.suppliers_view, name="suppliers"),
+    path("suppliers/new/", views_payables.supplier_new, name="supplier_new"),
     path("suppliers/<uuid:supplier_id>/", views_payables.supplier_view, name="supplier"),
     path("recurrences/", views_payables.recurrences_view, name="recurrences"),
     path("recurrences/<uuid:recurrence_id>/", views_payables.recurrence_view, name="recurrence"),
+    path("recurrences/<uuid:recurrence_id>/end/", views_payables.recurrence_end, name="recurrence_end"),
     path("reports/payables/", views_payables.payables_report_view, name="payables_report"),
     path("reports/bill-payments/", views_payables.bill_payments_report_view, name="bill_payments_report"),
     path(

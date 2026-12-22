@@ -1,0 +1,13 @@
+{% load i18n med_finance_format skeleton_format med_icons %}
+<div class="table-scroll table-stack mb-4"><table><caption class="sr-only">{% translate "Balancete do período" %}</caption>
+<thead><tr><th scope="col">{% translate "Conta" %}</th><th scope="col" class="amount col-num">{% translate "Saldo anterior" %}</th><th scope="col" class="amount col-num">{% translate "Débito" %}</th><th scope="col" class="amount col-num">{% translate "Crédito" %}</th><th scope="col" class="amount col-num">{% translate "Saldo final" %}</th></tr></thead>
+<tbody>{% for item in rows %}<tr>
+<td data-label="{% translate "Conta" %}"><a class="cell-primary" href="{{ item.statement_url }}">{% if item.row.is_group %}<strong>{{ item.row.name }}</strong>{% else %}{{ item.row.name }}{% endif %}</a><span class="cell-secondary" translate="no">{{ item.row.code }}</span></td>
+<td class="amount col-num" data-label="{% translate "Saldo anterior" %}">{{ item.row.opening|brl }}</td>
+<td class="amount col-num" data-label="{% translate "Débito" %}">{{ item.row.debit|brl }}</td>
+<td class="amount col-num" data-label="{% translate "Crédito" %}">{{ item.row.credit|brl }}</td>
+<td class="amount col-num" data-label="{% translate "Saldo final" %}">{% if item.row.is_group %}<strong>{{ item.row.closing|brl }}</strong>{% else %}{{ item.row.closing|brl }}{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma conta no livro.") icon="trial_balance"|concept_icon app_icon_markup="trial_balance"|med_icon_shapes %}{% endfor %}</tbody>
+<tfoot><tr><th scope="row" colspan="2">{% translate "Total" %}</th><td class="amount col-num" data-label="{% translate "Débito" %}"><strong>{{ report.total_debit|brl }}</strong></td><td class="amount col-num" data-label="{% translate "Crédito" %}"><strong>{{ report.total_credit|brl }}</strong></td><td data-label="{% translate "Saldo final" %}">—</td></tr></tfoot>
+</table></div>
+<p class="helptext">{% translate "O total soma só as contas que recebem lançamentos. Abra uma conta para ver a razão dela." %}</p>

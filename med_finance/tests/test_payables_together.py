@@ -5,7 +5,6 @@ from datetime import date, timedelta
 import pytest
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
-from skeleton.tenancy.context import system_context
 
 from ..models import Bill, BillPayment
 from ..service_api import BillPaymentInput, FinanceService
@@ -258,9 +257,9 @@ def test_the_daily_job_creates_each_bill_once_and_only_of_active_recurrences(rea
     from django.utils import timezone
 
     with mock.patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(days=12)):
-        with system_context(organization_id=ready.org_b.pk, reason="test:job"):
+        with ready.as_system(ready.org_b):
             assert generate_recurring_bills() == 0
-        with system_context(organization_id=ready.org_a.pk, reason="test:job"):
+        with ready.as_system(ready.org_a):
             assert generate_recurring_bills() == 1
             assert generate_recurring_bills() == 0
             (bill,) = Bill.objects.all()

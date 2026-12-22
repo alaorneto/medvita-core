@@ -264,7 +264,7 @@ def test_accounting_pages_visibility_statements_and_validation(activity, subtest
         entries_resp = finance.get(url(clinic, "accounting_entries"))
         assert entries_resp.status_code == 200
         entries_html = entries_resp.content.decode()
-        entries_body = entries_html.split('<article class="print-page">', 1)[1]
+        entries_body = entries_html.split("<article>", 1)[1]
         assert "Suprimento de caixa" in entries_body and "Sangria de caixa" in entries_body
         assert "Conta a receber" in entries_body and "Estorno" in entries_body
         assert 'method="post"' not in entries_body
@@ -272,14 +272,14 @@ def test_accounting_pages_visibility_statements_and_validation(activity, subtest
 
         detail_resp = finance.get(url(clinic, "accounting_entry", reversal_entry.sysid))
         assert detail_resp.status_code == 200
-        detail_body = detail_resp.content.decode().split('<article class="print-page">', 1)[1]
+        detail_body = detail_resp.content.decode().split("<article>", 1)[1]
         assert "Ver lançamento estornado" in detail_body and "Partidas" in detail_body
         assert 'method="post"' not in detail_body
         assert finance.post(url(clinic, "accounting_entry", reversal_entry.sysid)).status_code == 405
 
         for route in ("accounting_trial_balance", "accounting_income_statement", "accounting_cash_flow"):
             resp = finance.get(url(clinic, route))
-            body = resp.content.decode().split('<article class="print-page">', 1)[1]
+            body = resp.content.decode().split("<article>", 1)[1]
             assert resp.status_code == 200 and 'method="post"' not in body, route
             assert finance.post(url(clinic, route)).status_code == 405, route
 
@@ -290,7 +290,7 @@ def test_accounting_pages_visibility_statements_and_validation(activity, subtest
         stmt_query = urlencode({"account": str(cash_account.sysid), "start": start.isoformat(), "end": end.isoformat()})
         stmt_resp = finance.get(f"{url(clinic, 'accounting_statement')}?{stmt_query}")
         assert stmt_resp.status_code == 200
-        stmt_body = stmt_resp.content.decode().split('<article class="print-page">', 1)[1]
+        stmt_body = stmt_resp.content.decode().split("<article>", 1)[1]
         assert cash_account.code in stmt_body and "Saldo anterior" in stmt_body and 'method="post"' not in stmt_body
 
     with subtests.test("inverted period, over 366 days or invalid date returns 400 on the field"):
