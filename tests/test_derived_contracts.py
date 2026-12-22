@@ -180,6 +180,7 @@ def test_return_request_follows_the_schedule(skeleton_db):
         "laborderitem",
         "labresultset",
         "labresult",
+        "labresultseen",
     ],
 )
 def test_records_tables_follow_the_archive(skeleton_db, table):
@@ -194,6 +195,7 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         LabOrder,
         LabOrderItem,
         LabResult,
+        LabResultSeen,
         LabResultSet,
         Medication,
         PatientChart,
@@ -214,6 +216,7 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         "laborderitem": LabOrderItem,
         "labresultset": LabResultSet,
         "labresult": LabResult,
+        "labresultseen": LabResultSeen,
     }
     scenario = build_service_scenario(models[table], slug=f"derived-{table}")
 
@@ -349,6 +352,16 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         row.save()
         return row
 
+    def make_lab_result_seen(archive):
+        row = LabResultSeen(
+            organization=archive.organization,
+            result_set=make_lab_result_set(archive),
+            person=archive.owner,
+            seen_at=datetime(2026, 1, 6, tzinfo=UTC),
+        )
+        row.save()
+        return row
+
     makers = {
         "patientchart": make_chart,
         "encounter": make_encounter,
@@ -362,6 +375,7 @@ def test_records_tables_follow_the_archive(skeleton_db, table):
         "laborderitem": make_lab_order_item,
         "labresultset": make_lab_result_set,
         "labresult": make_lab_result,
+        "labresultseen": make_lab_result_seen,
     }
     assert_derived_access_contract(
         child_model=models[table], make_anchor=make_archive, make_child=makers[table], scenario=scenario

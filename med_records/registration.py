@@ -533,7 +533,7 @@ def register_lab_results() -> None:
     from skeleton.sequences.registry import SequenceSpec, register_sequence
     from skeleton.system.registry import SealPolicy, TableSpec, register
 
-    from .models import LabResult, LabResultSet
+    from .models import LabResult, LabResultSeen, LabResultSet
 
     register(
         TableSpec(
@@ -612,6 +612,19 @@ def register_lab_results() -> None:
             access_parent="result_set",
         )
     )
+    register(
+        TableSpec(
+            model=LabResultSeen,
+            description=_("Marca de visto de quem pediu o exame num conjunto de resultados: quem viu e quando."),
+            label=_("Resultados vistos"),
+            scope="organization",
+            read_fields=("result_set", "person", "seen_at"),
+            write_fields=(),
+            sensitive_fields=(),
+            expose_api=False,
+            access_parent="result_set",
+        )
+    )
     register_sequence(
         SequenceSpec(key=LAB_RESULTS_SEQUENCE, period="none", template="R{number:08d}", owner_app=APP_LABEL)
     )
@@ -621,6 +634,43 @@ def register_lab_results() -> None:
             table_key="med_records.labresultset",
             payload_fields=("code", "chart", "patient", "status", "supersedes", "seal_digest"),
             owner_app=APP_LABEL,
+        )
+    )
+
+
+LAB_RESULTS_NOTIFICATION = "med_records.lab_results_ready"
+
+
+def lab_results_link(user, row) -> str | None:
+    """The page of the results the notice is about: only the organization and the ``sysid``.
+
+    The core calls it after it re-authorized the person's read of the set, and the page asks for the
+    clinical read again (ADR-007).
+    """
+    from django.urls import reverse
+
+    if not row.target_sysid:
+        return None
+    return reverse("med_records:lab_results", args=(row.organization_id, row.target_sysid))
+
+
+def register_notifications() -> None:
+    """ "Resultado de exame disponível", to who ordered the exam (#464): the set's code, never exam, value or patient."""
+    from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
+
+    register_notification_type(
+        NotificationType(
+            code=LAB_RESULTS_NOTIFICATION,
+            label="Resultado de exame disponível",  # A plain string: the core inbox returns it as is.
+            payload_fields=("code",),
+            target_table_key="med_records.labresultset",
+            owner_app=APP_LABEL,
+            group_key="lab_results:{target}",
+            open_url=lab_results_link,
+            description=_("Quando outra pessoa confirma o resultado de um exame que você pediu."),
+            fields=(NotificationField("code", _("Código do conjunto de resultados")),),
+            title=_("Resultado de exame disponível: {code}"),
+            body=_("Um exame que você pediu tem resultado, no conjunto {code}. Ele está em Exames novos."),
         )
     )
 

@@ -28,6 +28,7 @@ class MedRecordsConfig(AppConfig):
         registration.register_documents()
         registration.register_lab_orders()
         registration.register_lab_results()
+        registration.register_notifications()
         registration.register_reports()
         registration.register_access_log()
         registration.register_token_scopes()

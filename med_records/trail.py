@@ -60,29 +60,38 @@ def record_accesses(actor: Any, chart: Any, action: str, targets: list[Any]) -> 
     The same row and the same five-minute window as ``record_access``; a page that reads twenty
     encounters costs one query (plus a row for each target not read in the window), not twenty.
     """
+    record_chart_accesses(actor, action, [(chart, target) for target in targets])
+
+
+def record_chart_accesses(actor: Any, action: str, reads: list[tuple[Any, Any]]) -> None:
+    """Record the reads of targets of several charts, ``(chart, target)``, with one query for the lines there are (#464).
+
+    The same rows as ``record_accesses``: a list with the results of many patients costs one check,
+    not one for each chart.
+    """
     from skeleton.tenancy.context import current_context
 
     from .models import AccessLog
 
-    if not targets:
+    if not reads:
         return
     now = timezone.now()
     origin, client_id = request_origin(current_context().source or "")
-    table = targets[0]._meta.label_lower
+    table = reads[0][1]._meta.label_lower
     recent = set(
         AccessLog.objects.filter(
-            chart_id=chart.pk,
+            chart_id__in={chart.pk for chart, _target in reads},
             actor_id=actor.pk,
             action=action,
             target_app="",
             target_table=table,
-            target_id__in=[target.pk for target in targets],
+            target_id__in=[target.pk for _chart, target in reads],
             origin=origin,
             client_id=client_id,
             at__gte=now - DEDUPLICATION,
         ).values_list("target_id", flat=True)
     )
-    for target in targets:
+    for chart, target in reads:
         if target.pk in recent:
             continue
         recent.add(target.pk)

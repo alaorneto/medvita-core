@@ -27,7 +27,7 @@
       "med_records"
     ],
     "leaves": [
-      "0039_access_log_portal_origin"
+      "0041_record_infrastructure"
     ]
   },
   "name": "Prontuário",
@@ -89,16 +89,16 @@
     "default_enabled": false,
     "document_templates": [
       {
-        "slug": "laudo",
-        "path": "document_templates/laudo"
+        "path": "document_templates/laudo",
+        "slug": "laudo"
       },
       {
-        "slug": "atendimento",
-        "path": "document_templates/atendimento"
+        "path": "document_templates/atendimento",
+        "slug": "atendimento"
       },
       {
-        "slug": "documento",
-        "path": "document_templates/documento"
+        "path": "document_templates/documento",
+        "slug": "documento"
       }
     ],
     "documentation_root": "docs",
