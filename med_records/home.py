@@ -27,7 +27,9 @@ def _service() -> Any:
 
 
 def writes_an_archive(*, actor: Any, organization_id: Any = None) -> bool:
-    return any(archive.writable for archive in _service().archives(actor=actor))
+    from .service_api import writes_clinically
+
+    return writes_clinically(actor)
 
 
 def _drafts(actor: Any) -> tuple[Any, ...]:
