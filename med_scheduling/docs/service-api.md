@@ -1,6 +1,6 @@
 # API de serviços: Agenda médica
 
-Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/service-api.md).
+Referência de `SchedulingService` (`applications.med_scheduling.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -287,6 +287,14 @@ Make one day of a schedule follow the weekly grid again, with the schedule's rev
 - **Autorização:** alteração na agenda.
 - **Erros:** NotFound; Forbidden; InvalidInput para dia que já passou; Conflict("stale_revision", "plan_conflicts", "plan_changed").
 - **Efeitos:** exclui logicamente os períodos do dia (os tipos deles antes), move as consultas confirmadas na lista como em ``set_day_exception`` e dá revisão nova à agenda.
+
+#### `clinic_contacts(*, actor, practice_id=None) -> tuple[ClinicContact, ...]`
+
+How the patient reaches the clinic (#462), for the foot of the pages a patient opens.
+
+- **Autorização:** leitura do consultório; no portal, o acesso externo ativo da pessoa; ou em ``system_context`` (``actor=None``), o de um link público já conferido.
+- **Erros:** InvalidInput para um ``practice_id`` que não é identificador; NotFound para o inexistente, de outra organização ou ilegível, e no portal sem acesso externo ativo.
+- **Efeitos:** nenhum.
 
 #### `complete(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
@@ -1006,6 +1014,7 @@ What a notice to the patient says of an appointment (#295): when, where and with
 | `billing_code` | `str` |
 | `professional_id` | `UUID | None` |
 | `coverage_id` | `UUID | None` |
+| `arrival_number` | `int | None` |
 
 ### `AppointmentTypeInfo`
 
@@ -1145,6 +1154,22 @@ Deprecated (#245): the core calendar has no member pages any more.
 |---|---|
 | `calendar_path` | `str` |
 | `subscription_path` | `str` |
+
+### `ClinicContact`
+
+How a patient reaches the clinic (#462): what the practice already prints for them, and nothing else.
+
+| Campo | Tipo |
+|---|---|
+| `practice_id` | `UUID` |
+| `name` | `str` |
+| `address` | `str` |
+| `city` | `str` |
+| `state` | `str` |
+| `place` | `str` |
+| `phone` | `str` |
+| `phone_url` | `str` |
+| `map_url` | `str` |
 
 ### `CompletionWarning`
 
@@ -1739,11 +1764,19 @@ Payload: `code`, `schedule`, `patient` (o `sysid`, em texto), `appointment_type`
 
 Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pessoa: `actor=None` dentro de `system_context`, na organização do evento (#293). Os métodos abaixo aceitam esse ator e recusam uma pessoa (`Forbidden`) quando são "pelo paciente" ou listas; os de leitura aceitam também um ator, com a leitura da agenda. O contato do paciente sai do `PatientService.contact_for`, nunca daqui.
 
-- **`appointment_notice`** (#295): situação, início e fim, modalidade, agenda, profissional e os dados da clínica (nome, endereço, telefone, fuso). Nunca a observação nem dado clínico. Um tipo de atendimento marcado `discreet` sai com `type_label` vazio, para que o nome ("Psiquiatria") não vá a um WhatsApp.
+- **`appointment_notice`** (#295): situação, início e fim, modalidade, agenda, profissional e os dados da clínica (nome, endereço, telefone, fuso). Nunca a observação nem dado clínico. Numa sessão por ordem de chegada, `arrival_number` é o número pelo qual o paciente é chamado, depois da chegada (#462). Um tipo de atendimento marcado `discreet` sai com `type_label` vazio, para que o nome ("Psiquiatria") não vá a um WhatsApp.
 - **`confirm_by_patient` e `cancel_by_patient`** (#296): a resposta do paciente pelo link da mensagem, que o núcleo já conferiu. `expected_starts_at` é o horário que a mensagem mostrou: se a consulta mudou, `Conflict("rescheduled")`; chegada, em atendimento ou concluída, `Conflict("invalid_transition")`; já começada, `Conflict("started")`. A consulta grava a origem `patient_link` (sem pessoa em `confirmed_by_id`) e a página mostra "pelo paciente, pela mensagem". Confirmar de novo devolve a mesma consulta.
 - **`waitlist_offer_candidates` e `book_from_waitlist_by_patient`** (#298): só com a opção da agenda "Oferecer vagas canceladas à lista de espera" (`offer_waitlist`, desligada por padrão, `Conflict("offer_disabled")`), que é a decisão da recepção da invariante 6. A lista vem na ordem da espera; o primeiro aceite marca a consulta (`booked_via="patient_link"`) e a entrada vira marcada, e o seguinte recebe `Conflict("slot_taken")`. Entrada vencida é `Conflict("expired")`; de outra agenda, `NotFound`.
 - **`return_notice`** (#299): data-alvo, situação do pedido e se o paciente já tem consulta marcada na agenda depois do pedido.
 - **`inactive_patients`** (#301): ids dos pacientes cuja última consulta realizada é anterior a `since` e que não têm consulta por vir, paginados até 100 e filtrados por `PatientService.notice_candidates` (fora anonimizado, falecido e restrito).
+
+## Falar com a clínica, nas páginas do paciente
+
+`clinic_contacts(actor=..., practice_id=None)` (#462) diz como o paciente fala com a clínica e chega a ela, sem depender de uma consulta: serve a um membro, à pessoa externa do portal (basta o acesso ativo, sem paciente ligado) e a um link público (`actor=None` em `system_context`). Devolve uma tupla de `ClinicContact`: o consultório de `practice_id`, ou todos os da organização (o padrão primeiro), para a página listar quando houver mais de um. Traz só o que a clínica já imprime para o paciente (nome, endereço, cidade, estado e telefone), nunca um profissional, o email, o CNPJ nem outra configuração.
+
+- `phone` é o telefone como gravado no consultório (só os dígitos, num número brasileiro) e `phone_url`, o `tel:` pronto para o link; `place` é o endereço com a cidade numa linha.
+- `map_url` ("Como chegar") é uma busca no Google Maps por `https://`, montada no servidor só com o nome e o endereço do próprio consultório; vazia sem endereço. Nada vai ao serviço de mapas antes do toque da pessoa. Quem desenha o link por conta própria usa `target="_blank" rel="noopener noreferrer"`, para não enviar o endereço da página do paciente.
+- O pé da página já está pronto no include `med_scheduling/templates/med_scheduling/_clinic_contact.html` ([como usar](../../docs/extension-points.md#pé-das-páginas-do-paciente)).
 
 ## Pontos de extensão
 
@@ -1751,7 +1784,7 @@ Uma app que avisa o paciente roda num job ou num consumidor de evento, sem pesso
 
 ## Encaixe da consulta
 
-A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+A consulta declara um encaixe do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/extending.md#encaixes-de-interface), #177), em `interface_slots.py` (o `slots.py` da app é a conta dos horários livres). Outra app contribui com `contribute(SlotContribution(slot="med_scheduling.appointment_actions", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1819,3 +1852,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.32.0 | Resumo do paciente (#461): `patient_appointments_summary` (`PatientAppointmentsInfo`): a próxima consulta, se o ator pode mudá-la, as últimas e as faltas em 12 meses |
 | 0.32.0 | Recepção e remarcação (#462): `period_bookings` (`PeriodBookings`) e `block_schedules` (`BlockedPeriod`), o bloqueio que mostra quem está marcado; `rescheduling` (`RescheduleEntry`) e `mark_contact`; `reschedule(notify_patient=False)` com o job `med_scheduling.reschedule_notice`; `actions_by_appointment` (`AppointmentActions`) e `row_marks` (`RowMarkInfo`, `RowMark`, `register_row_marks`), em lote; `period_text`; `created_by_id` e `created_at` no fim de `BlockInfo`, com padrão; o encaixe `med_scheduling.tabs`, e `med_scheduling.turn_highlights` também no Dia e na página da consulta; a notificação `med_scheduling.reschedule_requested` |
 | 0.32.0 | Configuração da agenda (#463): `type_prices` e `set_type_price` (`TypePrices`, `TypePrice`) pelo registry `register_type_pricing` (`TypePricing`); `code` passa a ser opcional em `add_appointment_type`: sem ele, o código e, no tipo particular, o código de cobrança saem do nome; `online_readiness` (`OnlineReadiness`, `OnlineKind`) e o registry `register_booking_portal` (`BookingPortal`, `BookingPortalStatus`); `professional_pending` (`ProfessionalPending`) |
+| 0.32.0 | Páginas do paciente (#462): `clinic_contacts` (`ClinicContact`), o telefone, o endereço e o "Como chegar" da clínica para membro, portal e link público, com o include `med_scheduling/templates/med_scheduling/_clinic_contact.html`; `arrival_number` no fim de `AppointmentNotice`, com padrão `None` |

@@ -1,6 +1,6 @@
 # API de serviços: Prontuário
 
-Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/service-api.md).
+Referência de `RecordsService` (`applications.med_records.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -280,6 +280,14 @@ The active allergies of the patient whose substance the actor's draft document c
 - **Erros:** NotFound; Forbidden para quem não é o autor; Conflict("issued") para documento emitido.
 - **Efeitos:** nenhum.
 
+#### `document_header(*, actor, document_id) -> DocumentHeader`
+
+The header of one document, without its text, as ``documents`` gives it (#477).
+
+- **Autorização:** leitura do arquivo do prontuário.
+- **Erros:** NotFound para documento inexistente, de outra organização ou ilegível.
+- **Efeitos:** nenhum (sem o texto, nada fica na trilha).
+
 #### `document_panels(*, actor, document_id) -> tuple[PanelInfo, ...]`
 
 The panels other apps add to an issued document, in order; only active apps.
@@ -421,7 +429,7 @@ Whether the ICD-10 catalog is loaded: without it, a diagnosis is typed as code a
 Issue the actor's draft document: photograph the author, seal it and publish ``document_issued``.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
-- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
+- **Erros:** NotFound; Forbidden; Conflict("empty") sem texto; Conflict("allergy") quando o título ou o texto cita a substância de uma alergia ativa do paciente (palavra inteira, sem acento nem caixa, #198) que não está em ``confirmed_allergy_ids``: o detalhe leva só os ``sysid`` das alergias, nunca a substância; Conflict("professional_required") sem ficha de profissional com conselho; Conflict("issued") ou Conflict("stale_revision"); Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477); InvalidInput para ``confirmed_allergy_ids`` que não são identificadores.
 - **Efeitos:** grava data de emissão, nome, conselho e as alergias citadas que o autor confirmou, sela e publica o evento (sem título, texto nem alergia).
 
 #### `issue_document_pdf(*, actor, document_id, idempotency_key) -> PdfInfo`
@@ -430,7 +438,7 @@ Queue the PDF of an issued document (#402), rendered by the core's job.
 
 - **Autorização:** leitura do arquivo do prontuário.
 - **Erros:** NotFound; Conflict("not_issued") para rascunho.
-- **Efeitos:** registra a impressão na trilha e grava o documento pendente do núcleo. A mesma chave devolve o mesmo documento.
+- **Efeitos:** registra a impressão na trilha, grava o documento pendente do núcleo e publica ``med_records.document_pdf_requested`` (código, prontuário e paciente). A mesma chave devolve o mesmo documento, sem publicar de novo.
 
 #### `issue_encounter_pdf(*, actor, encounter_id, idempotency_key) -> PdfInfo`
 
@@ -757,7 +765,7 @@ Rename a clinical archive, with CAS (#219): the page of the archives that exist.
 Start a draft that replaces an issued document, with the same kind, title and text.
 
 - **Autorização:** alteração no arquivo do documento, e ser o autor dele ou gerir o acesso do arquivo (#218): um colega que escreve no mesmo arquivo não substitui o documento de outro.
-- **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho.
+- **Erros:** NotFound; Forbidden; Conflict("not_issued") para documento em rascunho; Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477).
 - **Efeitos:** cria o rascunho com ``replaces``. A mesma chave devolve o mesmo rascunho.
 
 #### `report(*, actor, report_id, printing=False) -> ReportInfo`
@@ -909,7 +917,7 @@ Change an allergy (its status, for example), with CAS; the audit keeps the histo
 Change the title and text of the actor's draft document, with CAS.
 
 - **Autorização:** alteração no arquivo; só o autor do rascunho.
-- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision").
+- **Erros:** NotFound; Forbidden; InvalidInput; Conflict("issued") ou Conflict("stale_revision"); Conflict("app_inactive") para um tipo com editor próprio cuja app está desativada (#477).
 - **Efeitos:** grava o que mudou.
 
 #### `update_lab_marker(*, actor, marker_id, changes, expected_revision) -> LabMarkerInfo`
@@ -1181,6 +1189,7 @@ A kind of clinical document. ``default_body`` may use {{patient_name}}, {{date}}
 | `label` | `Any` |
 | `default_body` | `Any` |
 | `notice` | `Any` |
+| `editor` | `str` |
 
 ### `DocumentPanel`
 
@@ -1897,15 +1906,40 @@ One section of an encounter template: ``data`` are ``(field, value)`` pairs.
 |---|---|---|
 | `med_records.encounter_signed` | `sign_encounter` | `code`, `chart`, `patient`, `kind`, `occurred_at`, `seal_digest` |
 | `med_records.document_issued` | `issue_document` | `code`, `chart`, `patient`, `kind`, `seal_digest` |
+| `med_records.document_pdf_requested` | `issue_document_pdf`, só no pedido novo (a chave repetida não publica) | `code`, `chart`, `patient` |
 | `med_records.items_consumed` | `sign_encounter`, um por item consumido | `encounter`, `provider`, `item_ref`, `quantity`, `lot` |
 | `med_records.lab_order_issued` | `issue_lab_order` (depois do `document_issued` do pedido de exame) | `code`, `chart`, `patient`, `document`, `seal_digest` |
 | `med_records.lab_results_confirmed` | `confirm_lab_results` | `code`, `chart`, `patient`, `status`, `supersedes` (o `sysid` do conjunto corrigido, vazio no primeiro), `seal_digest` |
 
 Nunca conteúdo clínico, título de documento, indicação clínica, marcador pedido, resultado, faixa nem nome do paciente. O `kind` de `document_issued` é o código registrado do tipo de documento (`<app_label>.<nome>`): `med_records.certificate`, `med_records.simple_prescription` e os outros básicos, ou o de outra app, que assim sabe o que foi emitido sem ler o prontuário.
 
+**Quando o PDF existe (#464).** `document_pdf_requested` diz que o PDF foi pedido, não que ficou pronto: o núcleo o gera depois, num job. Quem só pode agir com o PDF pronto (avisar o paciente, por exemplo) espera por ele num job próprio com limite de tentativas:
+
+1. O consumidor enfileira um job da app com `run_as="actor"`, pelo `enqueue` do próprio `JobType`, com `actor=envelope.actor_id` (quem pediu o PDF), `organization_id=envelope.organization_id` e o `sysid` do documento no payload.
+2. O job chama `document_pdfs(actor=actor, document_id=...)`. Com um PDF `available`, age; com `pending` ou `rendering`, lança uma exceção para tentar de novo; só com `failed`, ou com `NotFound` (quem pediu perdeu a leitura do prontuário), termina sem agir.
+
+O job roda como a pessoa porque os PDFs do núcleo só são lidos por quem lê o registro: `document_pdfs` recusa `actor=None`. Quem pede o PDF duas vezes com chaves diferentes publica dois eventos; o consumidor que avisa uma vez só guarda isso pelo documento.
+
 ## Pontos de extensão
 
 `register_section_type(SectionType(...))` e `register_document_kind(DocumentKind(...))`, reexportadas por este módulo e chamadas no `ready()` da app que se pluga (código `<app_label>.<nome>` da própria app; uma versão nova de um tipo de seção convive com as antigas).
+
+### Documento com editor próprio
+
+Um tipo de documento com regras que só a app dona conhece (a receita com medicamento de controle especial) declara a tela que o escreve (#477, desde 0.32.0):
+
+```python
+register_document_kind(
+    DocumentKind("med_prescription.prescription", _("Receita"), editor="med_prescription:document_editor")
+)
+```
+
+- `editor` é `<app>:<rota>`, sempre uma rota da app do código (`ValueError` fora disso). A rota recebe, por posição, a organização e o `sysid` do documento, e a app encontra o registro dela a partir dele. Sem `editor`, nada muda: o editor de texto comum escreve o tipo.
+- A mesma rota recebe um **rascunho** (continuar, revisar e emitir) e um **documento emitido** (substituir). Ela autoriza por si: responde 404 a quem não lê o documento, confere o autor do rascunho e, no emitido, `DocumentInfo.can_replace`. O `GET` nunca grava: a substituição começa num `POST` da tela da app.
+- O tipo sai de "Novo documento", de "Outro documento" no atendimento e dos modelos de texto. Quem o oferece é a app, por exemplo no encaixe `med_records.chart_actions`. Um modelo antigo do tipo continua na lista de modelos, para ser desativado, e não é mais oferecido.
+- As páginas comuns de editar, emitir e substituir levam ao editor no `GET` e recusam o `POST` com 409, sem gravar. "Meus rascunhos", o prontuário, o atendimento e a página do documento apontam para o editor.
+- A app continua a gravar por `draft_document`, `update_document`, `issue_document` e `replace_document`: o editor vale para as telas, não para o código dela.
+- Com a app desativada (ou o tipo não registrado por nenhuma app), o rascunho fica só para leitura e `update_document`, `issue_document` e `replace_document` respondem `Conflict("app_inactive")`. O documento emitido continua lido, impresso, em PDF e conferido pelo selo.
 
 `register_encounter_panel(EncounterPanel(code, label, template | url_name, order, visible, context))` e `register_document_panel(DocumentPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-do-prontuário) `med_records.encounter_panels` e `med_records.document_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_encounter` ou `<code>_document` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., encounter_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. Um painel de link (`url_name`) vira um painel desenhado por `med_records/templates/med_records/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`. Só o `sysid` chega ao painel, nunca conteúdo clínico: o que ele mostra vem do serviço da app dona. `register_consumable_provider(code, provider)` oferece itens para registrar como consumidos no atendimento: `provider(*, actor)` devolve os `ConsumableItem(ref, label, unit)` que o ator pode escolher (até 200), autorizados pelo serviço da app dona. O atendimento guarda uma fotografia do item, e a assinatura publica `items_consumed` com a referência, nunca a descrição.
 
@@ -1931,7 +1965,7 @@ Nunca conteúdo clínico, título de documento, indicação clínica, marcador p
 
 ## Encaixes do prontuário
 
-As telas do prontuário declaram doze encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+As telas do prontuário declaram doze encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/extending.md#encaixes-de-interface), #176) onde o médico decide. Outra app contribui com `contribute(SlotContribution(slot="med_records.<nome>", ...))` no `ready()` dela, só pelo nome do encaixe, sem importar esta app; o núcleo mostra a contribuição só com as duas apps ativas na organização, para quem passa na porta e no `visible`, e roda cada `context` isolado no contexto da requisição. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1986,4 +2020,4 @@ As rotas de `/api/v1/o/<org>/apps/med_records/` estão em `docs/spec.md` (seçã
 | 0.28.0 | Nota da app no documento emitido (#445): `register_document_note` |
 | 0.29.0 | Leitura pronta das seções (#457): `section_reading`, `record_kind_label` e os DTOs `SectionReading` e `SectionLine` |
 | 0.4.0 | Depreciados (#178), saem na 0.5.0: `register_encounter_panel` (use `med_records.encounter_panels`) e `register_document_panel` (use `med_records.document_panels`), que viram envelopes do encaixe com `DeprecationWarning`; `encounter_panels` e `document_panels` passam a listar só os encaixes, e o template de um painel não recebe mais `panel` |
-| 0.32.0 | Exames que chegaram (#464): `new_lab_results`, `ordered_lab_results`, `mark_lab_results_seen`, `lab_previous_results` e `lab_order_results`, os DTOs `NewLabResults`, `OrderedLabResults` e `LabOrderResult`; `order_code`, `ordered_by_actor` e `seen_at` no fim de `LabResultSetInfo`, com padrão; a notificação `med_records.lab_results_ready` a quem pediu o exame. Rotina: `previous_encounter` (o atendimento assinado anterior), `access_log_people` e os filtros `person_id` e `since` de `access_log`, `updated_at` no fim de `EncounterHeader`, com padrão. Encaixes `med_records.work_tabs`, `med_records.drafts`, `med_records.template_tabs`, `med_records.chart_actions`, `med_records.encounter_draft_panels` e `med_records.sign_review` |
+| 0.32.0 | Exames que chegaram (#464): `new_lab_results`, `ordered_lab_results`, `mark_lab_results_seen`, `lab_previous_results` e `lab_order_results`, os DTOs `NewLabResults`, `OrderedLabResults` e `LabOrderResult`; `order_code`, `ordered_by_actor` e `seen_at` no fim de `LabResultSetInfo`, com padrão; a notificação `med_records.lab_results_ready` a quem pediu o exame. Rotina: `previous_encounter` (o atendimento assinado anterior), `access_log_people` e os filtros `person_id` e `since` de `access_log`, `updated_at` no fim de `EncounterHeader`, com padrão. Encaixes `med_records.work_tabs`, `med_records.drafts`, `med_records.template_tabs`, `med_records.chart_actions`, `med_records.encounter_draft_panels` e `med_records.sign_review`. Evento `med_records.document_pdf_requested`, para quem espera o PDF do documento. Editor próprio (#477): `editor` no fim de `DocumentKind`, com padrão, `document_header` (o cabeçalho de um documento, sem o texto nem leitura na trilha) e `Conflict("app_inactive")` ao gravar um documento de um tipo com editor cuja app está desativada |

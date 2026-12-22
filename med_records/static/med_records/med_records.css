@@ -51,6 +51,11 @@
 .clinical-strip-allergies { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; margin-top: 0.5rem; color: var(--color-fg-danger-strong); }
 .clinical-strip-allergies > svg { align-self: center; }
 .clinical-strip-allergies > p { margin: 0; }
+/* #464: the page did not give the allergies: a warning, never "none". */
+.clinical-strip-unknown { border-color: var(--color-warning-medium); background: var(--color-warning-soft); }
+.clinical-strip-missing { display: flex; align-items: flex-start; gap: 0.5rem; margin-top: 0.5rem; color: var(--color-fg-warning); }
+.clinical-strip-missing > p { margin: 0; }
+.clinical-strip-missing a { color: inherit; text-decoration: underline; }
 .clinical-strip-list { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: 0; padding: 0; list-style: none; }
 .clinical-strip-list li { overflow-wrap: anywhere; }
 .clinical-strip-severe strong { letter-spacing: 0.02em; }

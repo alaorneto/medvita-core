@@ -35,6 +35,11 @@ AREAS = (
     ("Prontuário", "med_records:settings"),
     ("Financeiro e notas", "med_finance:settings"),
 )
+LIBRARY_SCREENS = (
+    ("skeleton_calendar", "settings", "Calendário"),
+    ("skeleton_ledger", "settings", "Livro contábil"),
+    ("skeleton_ledger", "accounts", "Plano de contas"),
+)
 LIBRARY_CARDS = [("Calendário", "skeleton_calendar"), ("Livro contábil", "skeleton_ledger")]
 
 # Where the hub of each app leads the administrator: its first tab.
@@ -65,6 +70,14 @@ def rail_of(response, label):
         if str(heading["label"]) == label:
             return [(str(entry["label"]), entry["url"]) for entry in heading["entries"]]
     return None
+
+
+def library_screens(response):
+    """The individual library screens behind the overview cards."""
+    return next(
+        (group["items"] for group in response.context["groups"] if group.get("list") and str(group["label"]) == "Apps"),
+        [],
+    )
 
 
 def library_cards(response):
@@ -103,7 +116,15 @@ def test_the_administrator_sees_the_menu_and_each_opens_in_the_settings_area(cli
     tab = client_for(clinic.a.admin).get(reverse("med_patients:settings-registry", args=(clinic.org_a.pk,)))
     link = tab.content.decode().partition(f'<a href="{area["url"]}">')[2].partition("</a>")[0]
     assert str(area["icon_svg"]) in link
+    libraries = library_screens(page_of_hub)
+    expected = [
+        (label, get_app(app).label, entry_url(app, screen, clinic.org_a.pk)) for app, screen, label in LIBRARY_SCREENS
+    ]
+    assert [(item["label"], item["description"], item["url"]) for item in libraries] == expected
     assert library_cards(page_of_hub) == LIBRARY_CARDS
+    html = page_of_hub.content.decode()
+    for label, page in AREAS:
+        assert f'href="{reverse(page, args=(clinic.org_a.pk,))}"' in html, label
     admin = client_for(clinic.a.admin)
     for app, screen, _label, page in SCREENS:
         url = entry_url(app, screen, clinic.org_a.pk)
@@ -125,7 +146,8 @@ def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clini
     with clinic.app_disabled("med_finance"):
         # The four apps go off together (skeleton#1150), and the libraries with the apps that use them.
         page_of_hub = hub(clinic.a.admin, clinic.org_a.pk)
-        assert rail_of(page_of_hub, "Medvita") is None and library_cards(page_of_hub) == []
+        assert rail_of(page_of_hub, "Medvita") is None
+        assert library_screens(page_of_hub) == library_cards(page_of_hub) == []
         assert client_for(clinic.a.finance).get(prices).status_code == 403
     areas = rail_of(hub(clinic.a.admin, clinic.org_a.pk), "Medvita")
     assert [label for label, _url in areas] == [label for label, _page in AREAS]

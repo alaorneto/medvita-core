@@ -149,6 +149,7 @@ def test_the_clinic_templates_list_new_edit_and_deactivate(ready):
     deactivate = url(ready, "settings_template_deactivate", shared.sysid)
     asked = in_settings(doctor.get(deactivate))
     assert "Desativar o modelo" in asked and "Atestado médico" in asked
+    assert f'href="{url(ready, "settings_templates")}" aria-current="page"' in asked, "the tabs of the area stay"
     with ready.as_user(ready.a.doctor) as actor:
         current = next(item for item in RecordsService().templates(actor=actor) if item.sysid == shared.sysid)
     assert doctor.post(deactivate, {"revision": current.revision}).status_code == 302

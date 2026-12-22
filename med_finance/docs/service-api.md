@@ -1,6 +1,6 @@
 # API de serviços: Financeiro
 
-Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/service-api.md).
+Referência de `FinanceService` (`applications.med_finance.service_api`). O contrato geral está na [API de serviços do núcleo](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/service-api.md).
 
 ## Visão geral
 
@@ -96,12 +96,12 @@ The bill payments of a period of days (the day paid, both included, up to 366 da
 - **Erros:** NotFound para quem não lê carteira nenhuma; InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
 - **Efeitos:** nenhum.
 
-#### `bills(*, actor, status=None, outstanding=False, start=None, end=None, supplier_id=None, category='', series=None, recurrence_id=None, code='', cursor=None, page_size=50) -> Page[BillInfo]`
+#### `bills(*, actor, status=None, outstanding=False, start=None, end=None, supplier_id=None, category='', series=None, recurrence_id=None, code='', query='', bill_ids=None, cursor=None, page_size=50) -> Page[BillInfo]`
 
 The bills of the wallets the actor reads, by due date (the oldest first).
 
 - **Autorização:** leitura de cada carteira.
-- **Erros:** InvalidInput para situação, datas, categoria, número, cursor ou tamanho inválidos.
+- **Erros:** InvalidInput para situação, datas, categoria, número, busca, cursor ou tamanho inválidos.
 - **Efeitos:** nenhum.
 
 #### `bills_for_origin(*, actor, origin_app, origin_key) -> tuple[BillInfo, ...]`
@@ -464,6 +464,14 @@ The cash desks of the organization for whom manages their access (#219), the def
 - **Erros:** Forbidden sem a capacidade.
 - **Efeitos:** nenhum.
 
+#### `month_pending(*, actor, start, end) -> MonthPendingInfo`
+
+What of a period still needs a look before its files go to the accountant (#466).
+
+- **Autorização:** leitura de um caixa e do livro dele; caixas e contas a pagar, os que o ator lê.
+- **Erros:** NotFound sem leitura do caixa ou do livro; InvalidInput para período inválido.
+- **Efeitos:** nenhum.
+
 #### `open_session(*, actor, desk_id=None, opening_amount=0, idempotency_key) -> SessionInfo`
 
 Open a session of the cash desk with the cash in the drawer.
@@ -504,6 +512,14 @@ Pay a bill, all or part of it, and settle its title from the book account of the
 - **Erros:** NotFound; Forbidden; InvalidInput para forma, valor acima do saldo, juros, desconto maior que o valor ou data no futuro; Conflict("not_open") para conta paga ou cancelada; Conflict("no_open_session") no dinheiro sem caixa aberto; Conflict("insufficient_cash") no dinheiro acima do esperado no caixa; Conflict("stale_revision") com a revisão da conta; Conflict("ledger_rejected"). Recusado, nada muda.
 - **Efeitos:** grava o pagamento e a baixa no livro, atualiza o total pago e a situação, publica ``bill_payment_registered`` e, ao quitar, ``bill_paid``. A mesma chave devolve o já registrado.
 
+#### `pay_bills(*, actor, payments, method, idempotency_key, paid_on=None, desk_id=None) -> tuple[BillPaymentInfo, ...]`
+
+Pay up to 50 bills at once, with the same method and day (#466): all of them or none.
+
+- **Autorização:** alteração na carteira de cada conta; no dinheiro, também alteração no caixa.
+- **Erros:** InvalidInput sem contas, com mais de 50, com uma repetida ou com um valor recusado (a chave é a do campo e o texto diz o número da conta); os de ``pay_bill``, com o número da conta em ``detail`` dos ``Conflict``. Recusada uma, nenhuma é paga.
+- **Efeitos:** os de ``pay_bill`` para cada conta. A mesma chave devolve os pagamentos já registrados.
+
 #### `payables(*, actor, as_of=None) -> PayablesReport`
 
 The balance of the open bills by due date: overdue 90+, 61–90, 31–60, 1–30, due in 7 days and later.
@@ -534,6 +550,22 @@ What came in and went out between two local days, both included, up to 366 (#460
 
 - **Autorização:** leitura de cada caixa e de cada carteira; sem nenhum, o valor é ``None``.
 - **Erros:** InvalidInput para data inválida, fim antes do início ou período acima de 366 dias.
+- **Efeitos:** nenhum.
+
+#### `plan_installments(*, actor, amount, due_date, installments) -> tuple[PlannedBill, ...]`
+
+The installments ``create_bill`` would post, with their dates and amounts (#466); posts nothing.
+
+- **Autorização:** nenhuma além do contrato (é só o cálculo).
+- **Erros:** InvalidInput para valor, vencimento ou número de parcelas inválidos.
+- **Efeitos:** nenhum.
+
+#### `plan_recurrence(*, actor, amount, day_of_month, start_date, interval_months=1, end_date=None, max_occurrences=None, count=3) -> tuple[PlannedBill, ...]`
+
+The first ``count`` bills (up to 24) a recurrence with these values would create (#466); posts nothing.
+
+- **Autorização:** nenhuma além do contrato (é só o cálculo).
+- **Erros:** InvalidInput para os mesmos valores que ``create_recurrence`` recusa, ou ``count`` inválido.
 - **Efeitos:** nenhum.
 
 #### `portal_receipt(*, actor, receipt_id) -> ReceiptInfo`
@@ -658,7 +690,7 @@ A recurring bill.
 
 #### `recurrences(*, actor, status=None) -> tuple[RecurrenceInfo, ...]`
 
-The recurring bills of the wallets the actor reads, by description.
+The recurring bills of the wallets the actor reads, by description, each with its next date.
 
 - **Autorização:** leitura de cada carteira.
 - **Erros:** InvalidInput para situação desconhecida.
@@ -706,7 +738,7 @@ Rename a cash desk, with CAS (#219); its book, accounts and access stay as they 
 
 #### `resume_recurrence(*, actor, recurrence_id, expected_revision) -> RecurrenceInfo`
 
-Resume a paused recurring bill so it generates new bills again, with CAS (#232).
+Resume a paused recurring bill so it generates new bills again, with CAS (#232); none for the pause.
 
 - **Autorização:** alteração na carteira.
 - **Erros:** NotFound; Forbidden; Conflict("ended") para recorrência encerrada; Conflict("stale_revision").
@@ -1016,6 +1048,18 @@ A payment of a bill; ``outflow`` is what left the account: amount + interest - d
 | `reversed_by_id` | `UUID | None` |
 | `reverse_reason` | `str` |
 | `revision` | `int` |
+
+### `BillPaymentInput`
+
+What is paid of one bill in ``pay_bills`` (#466): the principal, its interest and discount, and its revision.
+
+| Campo | Tipo |
+|---|---|
+| `bill_id` | `UUID` |
+| `amount` | `int` |
+| `expected_revision` | `int` |
+| `interest_amount` | `int` |
+| `discount_amount` | `int` |
 
 ### `BillPaymentLine`
 
@@ -1456,6 +1500,39 @@ One line of the check of a cash session (#214): what the method should have, wha
 | `amount` | `int` |
 | `count` | `int` |
 
+### `MonthCheck`
+
+What still needs a look before the month goes to the accountant (#466), with where it is settled.
+
+| Campo | Tipo |
+|---|---|
+| `label` | `Any` |
+| `url` | `str` |
+| `detail` | `Any` |
+| `action` | `Any` |
+
+### `MonthFile`
+
+A file of the month for the accountant (#466): on its own, or with the others in one download.
+
+| Campo | Tipo |
+|---|---|
+| `filename` | `str` |
+| `label` | `Any` |
+| `read` | `Callable[[], bytes]` |
+| `detail` | `Any` |
+
+### `MonthPendingInfo`
+
+What of a period still needs a look before its files go to the accountant (#466).
+
+| Campo | Tipo |
+|---|---|
+| `open_sessions` | `int` |
+| `draft_charges` | `int` |
+| `overdue_bills` | `int` |
+| `overdue_amount` | `int` |
+
 ### `MovementInfo`
 
 | Campo | Tipo |
@@ -1512,6 +1589,7 @@ The balance of the open bills on a day, by due date: overdue by age, due in 7 da
 | `as_of` | `date` |
 | `buckets` | `tuple[DueBucket, ...]` |
 | `total` | `int` |
+| `schedule` | `tuple[DueBucket, ...]` |
 
 ### `PaymentBreakdown`
 
@@ -1606,6 +1684,16 @@ What came in and went out in a period of days (#460), net of the reversals.
 | `end` | `date` |
 | `received` | `int | None` |
 | `paid` | `int | None` |
+
+### `PlannedBill`
+
+One bill of a plan, before anything is posted (#466): its number in the plan, due date and amount.
+
+| Campo | Tipo |
+|---|---|
+| `number` | `int` |
+| `due_date` | `date` |
+| `amount` | `int` |
 
 ### `PriceChangeInfo`
 
@@ -1751,7 +1839,7 @@ The payments received in a period of local days (#216), with the breakdowns of t
 
 ### `RecurrenceInfo`
 
-A bill that repeats; ``pending`` is how many bills are due to be generated up to 30 days ahead.
+A bill that repeats; ``generated`` counts its bills.
 
 | Campo | Tipo |
 |---|---|
@@ -1771,6 +1859,8 @@ A bill that repeats; ``pending`` is how many bills are due to be generated up to
 | `generated_until` | `date | None` |
 | `generated` | `int` |
 | `revision` | `int` |
+| `next_due` | `date | None` |
+| `next_new_due` | `date | None` |
 
 ### `ReportLine`
 
@@ -1935,19 +2025,21 @@ Nunca nome nem documento do paciente, do pagador ou do fornecedor (o fornecedor 
 
 `register_charge_panel(ChargePanel(code, label, template | url_name, order, visible, context))` e `register_receipt_panel(ReceiptPanel(...))` estão **depreciadas desde 0.4.0 e saem na 0.5.0 (#178): use os [encaixes](#encaixes-da-conta-e-do-recibo) `med_finance.charge_panels` e `med_finance.receipt_panels`.** Até lá, cada uma emite `DeprecationWarning` com o nome do encaixe e converte o DTO na contribuição equivalente: `<code>_charge` ou `<code>_receipt` (um código pode ter painel nas duas páginas sem colisão), com o rótulo, a `order` e o `visible` do DTO; o `context(actor=..., charge_id=...)` antigo roda sem a requisição (sem `context`, o template sai sem valores próprios); o código na página (`data-panel`, `PanelInfo.code`) continua `code`. O código é `<app_label>.<nome>` da app que registra; código repetido com outro painel ou fora do formato é recusado (`ValueError`). Um painel de link (`url_name`) vira um painel desenhado por `med_finance/templates/med_finance/_panel_link.html`: "Abrir", para a rota da app com a organização e o `sysid` por posição, como antes. O template recebe o que o encaixe dá (`organization_id`, `slot`, `contribution`, o `sysid` e o mapeamento do `context`, sem conversão para texto), não mais `panel`.
 
-`register_payment_link(code, provider)`, `register_charge_notices(code, provider)` e `register_payment_consequence(code, provider)` (#465), reexportadas e chamadas no `ready()` da app dona do dado. `code` é `<app>.<nome>`; o provedor só roda com a app ativa na organização, autoriza pelo serviço dela e lê, sem gravar. O que falha some e vai para o log pelo código e pelo tipo do erro.
+`register_payment_link(code, provider)`, `register_charge_notices(code, provider)` e `register_payment_consequence(code, provider)` (#465), `register_month_checks(code, provider)` e `register_month_files(code, provider)` (#466), reexportadas e chamadas no `ready()` da app dona do dado. `code` é `<app>.<nome>`; o provedor só roda com a app ativa na organização, autoriza pelo serviço dela e lê, sem gravar. O que falha some e vai para o log pelo código e pelo tipo do erro.
 
 | Registro | Provedor | Devolve | Onde aparece |
 |---|---|---|---|
 | `register_payment_link` | `(*, actor, charge_id)` | `PaymentLink(url, expires_at)` ou `None` | O texto de "Cobrar" |
 | `register_charge_notices` | `(*, actor, charge_ids)`, as contas da página de uma vez | `SentNotice(charge_id, sent_at, channel, label)` | O último aviso na lista e o histórico em "Cobrar" |
 | `register_payment_consequence` | `(*, actor, payment_id)` | `PaymentConsequence(effects, follow_ups)` ou `None` | A confirmação do estorno: o que acontece e o que falta a pessoa fazer |
+| `register_month_checks` (#466) | `(*, actor, start, end)` | Uma lista de `MonthCheck(label, url, detail, action)` | Resultado, "Falta conferir antes de enviar": o que ainda pede conferência no período, sem paciente; roda com a página, então é uma contagem ou duas |
+| `register_month_files` (#466) | `(*, actor, start, end)` | Uma lista de `MonthFile(filename, label, read, detail)` | Resultado, os arquivos do mês e o ZIP; `read()` roda só no download e devolve os bytes; o nome é minúsculo, sem espaço e sem dado de pessoa |
 
 `charge_panels` e `receipt_panels` autorizam pela leitura do caixa (quem não lê a conta recebe `NotFound`, e a página, 404) e listam as contribuições aos encaixes com o filtro do núcleo (apps ativas na organização, porta e `visible`), cada uma com os pares que o `context` dela devolve, rodado sem a requisição; um `visible` ou `context` que falha, ou um `context` sem nada a mostrar, deixa só aquele painel de fora e é registrado no log pelo código e pelo tipo do erro. Um painel de link de `register_receipt_panel` ou `register_charge_panel` sai com `url_name` e `template` vazio, como antes. As páginas não usam esses métodos: rodam os encaixes pelo núcleo.
 
 ## Encaixes da conta e do recibo
 
-O financeiro declara quatro encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.42.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
+O financeiro declara cinco encaixes do núcleo ([encaixes de interface](https://github.com/alaorneto/skeleton/blob/v0.43.0/docs/extending.md#encaixes-de-interface), #177). Outra app contribui com `contribute(SlotContribution(slot="med_finance.<nome>", ...))` no `ready()` dela, só pelo nome, sem importar esta app. Nome, tipo e sujeito são contrato público desta app: renomear exige depreciação e versão *major*.
 
 | Encaixe | Tipo | Sujeito | Limite | Onde aparece |
 |---|---|---|---|---|
@@ -1955,6 +2047,7 @@ O financeiro declara quatro encaixes do núcleo ([encaixes de interface](https:/
 | `med_finance.charge_side_panels` | `panel` | `charge_id` | 6 | Coluna ao lado da conta (#465): o que só informa, como a nota fiscal |
 | `med_finance.receipt_panels` | `panel` | `receipt_id` | 12 | Coluna ao lado do recibo, por `order`; nunca na impressão (substitui `register_receipt_panel`) |
 | `med_finance.tabs` | `tab` | `organization_id` | 2 | Abas do Financeiro, entre "Contas a pagar" e "Recibos de pagamento" (#465) |
+| `med_finance.patient_views` | `tab` | `patient_id` | 3 | Segundo nível da aba Financeiro do paciente, depois de "Contas" (#466); sem contribuição, não aparece. A página da vista desenha o cabeçalho do paciente e inclui `med_finance/templates/med_finance/_patient_views.html` |
 
 - **Quem vê:** as páginas já exigem a leitura do caixa (quem não lê a conta ou o recibo recebe 404), então o painel só aparece para quem lê o caixa; a contribuição ainda autoriza o que mostra pelo serviço da própria app (default deny), com as duas apps ativas na organização.
 - **Moldura:** os painéis dos encaixes ficam na moldura da página (`data-panel` com o nome da contribuição, ou o código do DTO de um registry depreciado), por `order` e depois pelo nome; o template recebe o mapeamento do `context`, `organization_id`, `slot`, `contribution` e o `charge_id` (ou `receipt_id`). Só o `sysid` chega ao painel.
@@ -1992,3 +2085,4 @@ As rotas de `/api/v1/o/<org>/apps/med_finance/` estão em `docs/spec.md` (seçã
 | 0.32.0 | Receber, cobrar e conferir (#465): `charges_overview`, `charge_notices`, `reminder_draft`, `send_reminder`, `receipt_draft`, `send_receipt`, `reversal_check`, `day_appointments`, `insured_appointments` e `insured_count`, com os DTOs deles; `open_total` e `unbilled` no fim de `ClosingCheck`, `charges(oldest_due_first=)` e `receivables(ranges=)`, tudo com padrão; os encaixes `med_finance.charge_side_panels` e `med_finance.tabs`; `med_finance.charge_panels` passa a ficar logo depois de "Receber" e `med_finance.receipt_panels`, ao lado do recibo; `register_payment_link`, `register_charge_notices` e `register_payment_consequence` |
 | 0.32.0 | Recepção (#462), sem mudar serviço: a marca `med_finance.payment` ("Falta pagar", com o valor) nas consultas da Recepção (`register_row_marks` da agenda); "A receber hoje" some quando não há nada a receber |
 | 0.32.0 | Reajustar vários preços (#463): `change_prices` (`PriceChangeInput`), vários itens a partir do mesmo dia, todos ou nenhum. O financeiro registra os preços dos tipos de atendimento em `register_type_pricing` da agenda |
+| 0.32.0 | Contas a pagar e relatórios (#466): `pay_bills` (`BillPaymentInput`), `plan_installments` e `plan_recurrence` (`PlannedBill`), `month_pending` (`MonthPendingInfo`); `bills(query=, bill_ids=)`, `schedule` no fim de `PayablesReport` e `next_due` e `next_new_due` no fim de `RecurrenceInfo`, com padrão; uma recorrência passa a ter no máximo uma conta por mês, retomada não cobra a pausa, e o job diário `med_finance.generate_recurring_bills` cria as próximas; o encaixe `med_finance.patient_views`; `register_month_checks` (`MonthCheck`) e `register_month_files` (`MonthFile`) |

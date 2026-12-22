@@ -93,3 +93,103 @@ for (const input of document.querySelectorAll("input[data-mask]")) {
   input.addEventListener("input", () => apply(false));
   input.addEventListener("blur", () => apply(true));
 }
+
+const inReais = (value) => (value / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+// Contas a pagar (#466): how many bills are marked and how much they add up to, before paying them
+// together. The marks belong to the form by their `form` attribute, so it works without this script.
+for (const form of document.querySelectorAll("form[data-marked-form]")) {
+  const text = form.querySelector("[data-marked-text]");
+  const submit = form.querySelector("[data-marked-submit]");
+  const clear = form.querySelector("[data-marked-clear]");
+  const hint = text.textContent;
+  const marks = () => [...document.querySelectorAll(`input[type="checkbox"][form="${form.id}"]`)];
+  const tell = () => {
+    const marked = marks().filter((box) => box.checked);
+    const total = marked.reduce((sum, box) => sum + Number(box.dataset.amount), 0);
+    const words = marked.length === 1 ? text.dataset.one : text.dataset.many;
+    text.textContent = marked.length ? `${marked.length} ${words} · ${inReais(total)}` : hint;
+    submit.querySelector("span").textContent =
+      marked.length === 1 ? submit.dataset.one : submit.dataset.many.replace("%n", String(marked.length));
+    submit.hidden = clear.hidden = !marked.length;
+    form.classList.toggle("has-marks", marked.length > 0);
+  };
+  document.addEventListener("change", (event) => {
+    if (event.target.matches(`input[form="${form.id}"]`)) tell();
+  });
+  clear.addEventListener("click", () => {
+    for (const box of marks()) box.checked = false;
+    tell();
+  });
+  // The live search swaps the table, and its marks with it. Only the page's own children are watched:
+  // the text this bar writes is deeper, so it never wakes the watcher.
+  const table = document.getElementById("bill-table");
+  if (table) new MutationObserver(tell).observe(table.parentElement, { childList: true });
+  window.addEventListener("pageshow", tell);
+  tell();
+}
+
+// Registrar pagamentos (#466): what leaves the account as the values change; the server adds it again.
+for (const form of document.querySelectorAll("form[data-pay-many]")) {
+  const said = form.querySelector("[data-pay-total]");
+  const inputs = [...form.querySelectorAll('input[name$="-amount"], input[name$="-interest_amount"]')];
+  const tell = () => {
+    const values = inputs.map((input) => (input.value.trim() ? cents(input.value) : 0));
+    said.textContent = values.includes(null)
+      ? ""
+      : `${said.dataset.label}: ${inReais(values.reduce((sum, value) => sum + value, 0))}`;
+  };
+  for (const input of inputs) input.addEventListener("input", tell);
+  tell();
+}
+
+// Nova conta a pagar (#466): the installments or the next dates follow what is typed. The server
+// calculates them and posts nothing; without this script the button "Ver as contas antes" does the same.
+for (const form of document.querySelectorAll("form[data-bill-form]")) {
+  const plan = document.getElementById("bill-plan");
+  const post = form.querySelector("[data-post-button] span");
+  form.querySelector("[data-plan-button]").hidden = true;
+  const mode = () => (form.querySelector('input[name="mode"]:checked') || {}).value;
+  const rename = () => {
+    for (const template of form.querySelectorAll("template[data-label-for]")) {
+      const input = form.elements.namedItem(template.dataset.labelFor);
+      const label = input && form.querySelector(`label[for="${input.id}"]`);
+      if (label && template.dataset.mode === mode()) label.firstChild.textContent = template.innerHTML;
+    }
+  };
+  const say = () => {
+    const shown = plan.querySelector("[data-post-label]");
+    if (shown) post.textContent = shown.dataset.postLabel;
+  };
+  let waiting = 0;
+  let asked = 0;
+  const ask = async () => {
+    const turn = ++asked;
+    const body = new FormData(form);
+    body.set("preview", "region");
+    try {
+      const answer = await fetch(window.location.pathname, { method: "POST", body, credentials: "same-origin" });
+      const html = answer.ok ? await answer.text() : null;
+      // An answer that a newer question overtook, or a page that is not the plan (a sign-in), is dropped.
+      if (html === null || turn !== asked || !html.includes("data-post-label")) return;
+      plan.innerHTML = html;
+      say();
+    } catch {
+      // Offline: what is on the page stays, and posting still says what is wrong.
+    }
+  };
+  const later = () => {
+    clearTimeout(waiting);
+    waiting = setTimeout(ask, 350);
+  };
+  const follows = ["mode", "amount", "installments", "due_date", "day_of_month", "interval_months", "end_date"];
+  const changed = (event) => {
+    if (!follows.includes(event.target.name)) return;
+    if (event.target.name === "mode") rename();
+    later();
+  };
+  form.addEventListener("input", changed);
+  form.addEventListener("change", changed);
+  rename();
+  say();
+}

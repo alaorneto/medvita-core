@@ -24,6 +24,7 @@ class MedFinanceConfig(AppConfig):
         registration.register_receipts()
         registration.register_charge_notices()
         registration.register_payables()
+        registration.register_jobs()
         from . import home, integration
 
         integration.register()

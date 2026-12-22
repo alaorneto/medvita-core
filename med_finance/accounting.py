@@ -27,6 +27,16 @@ ACCOUNTING_MAX_DAYS = 366
 
 
 @dataclass(frozen=True, slots=True)
+class MonthPendingInfo:
+    """What of a period still needs a look before its files go to the accountant (#466)."""
+
+    open_sessions: int
+    draft_charges: int
+    overdue_bills: int
+    overdue_amount: int
+
+
+@dataclass(frozen=True, slots=True)
 class LedgerBookInfo:
     """The clinic's default ledger book, as read through ``FinanceService`` (#246)."""
 
@@ -250,6 +260,48 @@ def _row_dto(row: Any) -> LedgerReportRow:
 
 class AccountingService:
     """Read-only methods of ``FinanceService`` on the clinic's default ledger book (#246)."""
+
+    @service_method(read_only=True, since="0.32.0")
+    def month_pending(self, *, actor: Any, start: date, end: date) -> MonthPendingInfo:
+        """What of a period still needs a look before its files go to the accountant (#466).
+
+        Cash desks opened on a day of the period before today and never closed, charges due in it still in
+        draft (not in the book yet) and bills due in it and before today with something left to pay. Each
+        count is of what the actor reads.
+        Autorização: leitura de um caixa e do livro dele; caixas e contas a pagar, os que o ator lê.
+        Erros: NotFound sem leitura do caixa ou do livro; InvalidInput para período inválido.
+        Efeitos: nenhum.
+        """
+        from datetime import time, timedelta
+
+        from django.db.models import Count, F, Sum
+
+        from skeleton.access.policies import authorized_queryset
+
+        from .models import Bill, CashSession, Charge
+        from .service_api import _today, _zone
+
+        first, last = _period(start, end)
+        self.ledger_book(actor=actor)  # Who does not read the book gets nothing to check.
+        today = _today(actor)
+        yesterday = min(last, today - timedelta(days=1))
+        zone = _zone(actor)
+        sessions = authorized_queryset(CashSession, user=actor, action="read").filter(
+            status=CashSession.Status.OPEN,
+            opened_at__gte=datetime.combine(first, time(0), tzinfo=zone),
+            opened_at__lt=datetime.combine(yesterday + timedelta(days=1), time(0), tzinfo=zone),
+        )
+        drafts = authorized_queryset(Charge, user=actor, action="read").filter(
+            status=Charge.Status.DRAFT, due_date__gte=first, due_date__lte=last
+        )
+        overdue = (
+            authorized_queryset(Bill, user=actor, action="read")
+            .filter(
+                status__in=(Bill.Status.OPEN, Bill.Status.PARTIALLY_PAID), due_date__gte=first, due_date__lte=yesterday
+            )
+            .aggregate(count=Count("sysid"), amount=Sum(F("amount") - F("paid_total")))
+        )
+        return MonthPendingInfo(sessions.count(), drafts.count(), overdue["count"], int(overdue["amount"] or 0))
 
     @service_method(read_only=True, since="0.8.0")
     def ledger_book(self, *, actor: Any) -> LedgerBookInfo:

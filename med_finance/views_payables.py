@@ -8,7 +8,6 @@ category only.
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -29,28 +28,27 @@ from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
 
 from . import forms as finance_forms
+from . import month_files
 from .models import Bill
 from .service_api import FinanceService
 from .views import (
     CONFIRM_TEMPLATE,
-    _cell,
     _context,
     _errors,
     _key,
-    _month,
     _people,
     _profile_initial,
-    _reais,
     _report_period,
     _revision,
     _search_term,
     _setup_flow,
     confirmation_page,
+    csv_response,
+    report_page,
 )
 from .views import conflict_text as charge_conflict_text
 
 OUTSTANDING = "outstanding"
-BILL_CODE = r"[Pp]?\d{1,8}"
 ATTACHMENT_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
 
 
@@ -191,10 +189,10 @@ def payables_setup(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 @clinic_page()
 def bills_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The bills to pay, by due date, filtered by status, due dates and category (query string).
+    """The bills to pay, by due date (#466): what is owed opens the page; filters go in the query string.
 
-    The search by the bill's number goes by POST, as in the charges (#215). Without a wallet, an access
-    manager goes to the setup step; anyone else gets 404.
+    The search by supplier or number goes by POST, as in the charges (#215), and looks in every bill. Without
+    a wallet, an access manager goes to the setup step; anyone else gets 404.
     """
     from skeleton.service_api.access import AccessService
 
@@ -206,17 +204,12 @@ def bills_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     categories = _categories(request)
     statuses = ((OUTSTANDING, gettext("A pagar (em aberto ou parcial)")), *Bill.Status.choices)
     query = _search_term(request)
-    searched: dict[str, Any] = {}
-    if query:
-        if not re.fullmatch(BILL_CODE, query):
-            messages.error(request, gettext("Busque pelo número da conta, como P00000012."))
-            return redirect("med_finance:bills", organization_id)
-        searched["code"] = "P" + re.sub(r"\D", "", query).zfill(8)
     form = finance_forms.BillsFilterForm(request.GET or None, statuses=statuses, categories=categories, auto_id="%s")
     valid = form.is_valid() if form.is_bound else True
     if not form.is_bound:
         form.cleaned_data = {}
-    status = form.value("status") or ""
+    typed = any(request.GET.get(name) is not None for name in ("status", "due_from", "due_to", "category"))
+    status = form.value("status") or ("" if typed or query else OUTSTANDING)
     due_from, due_to = form.value("due_from"), form.value("due_to")
     category = form.value("category") or ""
     try:
@@ -227,9 +220,9 @@ def bills_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             start=due_from,
             end=due_to,
             category=category,
+            query=query,
             cursor=None if query else request.GET.get("cursor") or None,
             page_size=50,
-            **searched,
         )
     except InvalidInput:
         raise Http404 from None
@@ -238,99 +231,214 @@ def bills_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     if page.next_cursor and not query:
         next_url = "?" + "&".join(part for part in (filters, urlencode({"cursor": page.next_cursor})) if part)
     today = timezone.localdate()
+    chips = _bills_chips("" if query else filters, today)
     return render(
         request,
         "med_finance/bills.html",
         _context(
             organization_id,
-            rows=[_bill_row(bill, today) for bill in page.items],
+            bills=page.items,
+            today=today,
             stats=_bills_stats(request, today),
-            chips=_bills_chips(filters, today),
-            page=page,
+            chips=chips,
             filter_form=form,
-            filtered=bool(filters) or bool(query) or not valid,
+            # A filter no chip says: the form opens on it.
+            filtered=not valid or (typed and not any(chip["current"] for chip in chips)),
+            chosen=next((str(chip["key"]) for chip in chips if chip["current"]), ""),
             next_url=next_url,
             query=query,
+            more_found=bool(query and page.next_cursor),
             writable=any(item.writable for item in wallets),
-            pending=_service().pending_recurring_bills(actor=request.user),
-            overdue_query=_bills_query(status=OUTSTANDING, due_to=today - timedelta(days=1)),
-            week_query=_bills_query(status=OUTSTANDING, due_from=today, due_to=today + timedelta(days=7)),
         ),
         status=200 if valid else 400,
     )
 
 
-def _bill_row(bill: Any, today: Any) -> dict[str, Any]:
-    """A bill of the list with how far its due date is (Core 06b, #323): "Hoje", "Em 3 dias", "Há 2 dias"."""
-    days = (bill.due_date - today).days
-    if bill.status not in ("open", "partially_paid"):
-        when = ""
-    elif days == 0:
-        when = gettext("Hoje")
-    elif days > 0:
-        when = ngettext("Em %(count)d dia", "Em %(count)d dias", days) % {"count": days}
-    else:
-        when = ngettext("Há %(count)d dia", "Há %(count)d dias", -days) % {"count": -days}
-    outstanding = bill.status in ("open", "partially_paid")
-    return {"bill": bill, "when": when, "due_today": days == 0 and outstanding, "overdue": days < 0 and outstanding}
-
-
 def _bills_stats(request: HttpRequest, today: Any) -> list[dict[str, Any]]:
-    """The three counts over the list (Core 06b, #323): overdue, due in 7 days and paid this month, each a filter."""
-    from django.urls import reverse
-
+    """Overdue, due today, due in the next 7 days and paid this month, each a filter of the list (#466)."""
     from .templatetags.med_finance_format import brl
 
     report = _service().payables(actor=request.user, as_of=today)
-    overdue = [item for item in report.buckets if item.name in ("1-30", "31-60", "61-90", "90+")]
-    week = next(item for item in report.buckets if item.name == "next_7")
+    bands = {item.name: item for item in report.schedule}
     month = _service().bill_payments_report(actor=request.user, start=today.replace(day=1), end=today)
-    base = reverse("med_finance:bills", args=(request.resolver_match.kwargs["organization_id"],))
-    overdue_count = sum(item.count for item in overdue)
-    paid_count = len(month.lines)
+    organization_id = request.resolver_match.kwargs["organization_id"]
+    base = reverse("med_finance:bills", args=(organization_id,))
+    paid = sum(item.count for item in month.by_method)
+
+    def owed(key: str, label: str) -> dict[str, Any]:
+        band = bands[key]
+        return {
+            "key": key,
+            "label": label,
+            "value": brl(band.amount),
+            "hint": ngettext("%(count)d conta", "%(count)d contas", band.count) % {"count": band.count},
+            "href": f"{base}?{_bills_query(status=OUTSTANDING, due_from=band.due_from, due_to=band.due_to)}",
+        }
+
     return [
+        owed("overdue", gettext("Vencidas")),
+        owed("today", gettext("Vencem hoje")),
+        owed("next_7", gettext("Próximos 7 dias")),
         {
-            "label": gettext("Vencidas"),
-            "value": brl(sum(item.amount for item in overdue)),
-            "hint": ngettext("%(count)d conta", "%(count)d contas", overdue_count) % {"count": overdue_count},
-            "href": f"{base}?{_bills_query(status=OUTSTANDING, due_to=today - timedelta(days=1))}",
-            "key": "overdue",
-        },
-        {
-            "label": gettext("Vencem em 7 dias"),
-            "value": brl(week.amount),
-            "hint": ngettext("%(count)d conta", "%(count)d contas", week.count) % {"count": week.count},
-            "href": f"{base}?{_bills_query(status=OUTSTANDING, due_from=today, due_to=today + timedelta(days=7))}",
-            "key": "week",
-        },
-        {
+            "key": "paid",
             "label": gettext("Pagas no mês"),
             "value": brl(month.net),
-            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", paid_count) % {"count": paid_count},
-            "href": "",
-            "key": "paid",
+            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", paid) % {"count": paid},
+            "href": reverse("med_finance:bill_payments_report", args=(organization_id,)),
         },
     ]
 
 
 def _bills_chips(filters: str, today: Any) -> list[dict[str, Any]]:
-    """The quick filters of the list (Core 06b, #323), each a link that turns itself on or off."""
+    """The quick filters of the list (#466), one of them always the one shown when no other filter is on."""
     options = (
-        (gettext("A vencer"), _bills_query(status=OUTSTANDING, due_from=today)),
-        (gettext("Vencidas"), _bills_query(status=OUTSTANDING, due_to=today - timedelta(days=1))),
-        (gettext("Esta semana"), _bills_query(status=OUTSTANDING, due_from=today, due_to=today + timedelta(days=7))),
-        (gettext("Pagas"), _bills_query(status=Bill.Status.PAID)),
+        ("outstanding", gettext("A pagar"), _bills_query(status=OUTSTANDING)),
+        ("due", gettext("Vencidas e hoje"), _bills_query(status=OUTSTANDING, due_to=today)),
+        (
+            "week",
+            gettext("Próximos 7 dias"),
+            _bills_query(status=OUTSTANDING, due_from=today + timedelta(days=1), due_to=today + timedelta(days=7)),
+        ),
+        ("paid", gettext("Pagas"), _bills_query(status=Bill.Status.PAID)),
     )
-    return [
-        {"label": label, "url": "?" if filters == query else f"?{query}", "current": filters == query}
-        for label, query in options
+    return [{"key": key, "label": label, "url": f"?{q}", "current": filters == q} for key, label, q in options]
+
+
+# ------------------------------------------------------------------------ several bills at once (#466)
+
+
+def _marked_bills(request: HttpRequest, values: Any) -> tuple[Any, ...]:
+    """The bills marked in the list, by due date; 404 for one that is not a bill the actor reads."""
+    try:
+        marked = tuple(dict.fromkeys(UUID(value) for value in values))
+    except ValueError:
+        raise Http404 from None
+    if not marked:
+        return ()
+    try:
+        rows = _service().bills(actor=request.user, bill_ids=marked, page_size=50).items
+    except InvalidInput as error:
+        messages.error(request, _errors(error))
+        return ()
+    if len(rows) != len(marked):
+        raise Http404
+    return rows
+
+
+@clinic_page()
+def bills_pay(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Register the payment of the bills marked in the list: the method and the day are asked once (#466).
+
+    The address has only the bills' ``sysid``. All the payments are registered together, or none is.
+    """
+    from .service_api import BillPaymentInput
+    from .templatetags.med_finance_format import brl
+
+    if not any(item.writable for item in _wallets(request)):
+        raise Http404
+    posted = request.method == "POST"
+    marked = _marked_bills(request, (request.POST if posted else request.GET).getlist("bill"))
+    owed = [bill for bill in marked if bill.status in ("open", "partially_paid")]
+    if not owed or (posted and len(owed) != len(marked)):
+        messages.info(request, gettext("Marque na lista as contas que ainda têm o que pagar."))
+        return redirect("med_finance:bills", organization_id)
+    form = finance_forms.BillsPaymentForm(request.POST if posted else None)
+    row_forms = [
+        finance_forms.BillPaymentRowForm(
+            request.POST if posted else None,
+            prefix=str(bill.sysid),
+            initial={"amount": bill.balance, "revision": bill.revision},
+        )
+        for bill in owed
     ]
+    status = 200
+    if posted:
+        status = 400
+        if all([form.is_valid(), *(item.is_valid() for item in row_forms)]):
+            paid: list[Any] = []
+            payments = tuple(
+                BillPaymentInput(
+                    bill_id=bill.sysid,
+                    amount=item.cleaned_data["amount"],
+                    interest_amount=item.cleaned_data["interest_amount"],
+                    expected_revision=item.cleaned_data["revision"],
+                )
+                for bill, item in zip(owed, row_forms, strict=True)
+            )
+            if _bills_run(
+                form,
+                lambda: paid.extend(
+                    _service().pay_bills(
+                        actor=request.user,
+                        payments=payments,
+                        method=form.cleaned_data["method"],
+                        paid_on=form.cleaned_data["paid_on"],
+                        idempotency_key=_key(request),
+                    )
+                ),
+            ):
+                total = sum(item.outflow for item in paid)
+                messages.success(
+                    request,
+                    ngettext(
+                        "%(count)d pagamento registrado, no total de %(amount)s.",
+                        "%(count)d pagamentos registrados, no total de %(amount)s.",
+                        len(paid),
+                    )
+                    % {"count": len(paid), "amount": brl(total)},
+                )
+                return redirect("med_finance:bills", organization_id)
+    suppliers = {
+        item.sysid: item
+        for item in _service().suppliers_by_id(
+            actor=request.user, supplier_ids=tuple({bill.supplier_id for bill in owed})
+        )
+    }
+    return render(
+        request,
+        "med_finance/bills_pay.html",
+        _context(
+            organization_id,
+            rows=[
+                {"bill": bill, "form": item, "supplier": suppliers.get(bill.supplier_id)}
+                for bill, item in zip(owed, row_forms, strict=True)
+            ],
+            total=sum(bill.balance for bill in owed),
+            form=form,
+            today=timezone.localdate(),
+            idempotency_key=_key(request) if posted else uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
+def _bills_run(form: Any, action: Any) -> bool:
+    """Run the payment of several bills: every refusal already says which bill, so it goes above the form."""
+    try:
+        with transaction.atomic():
+            action()
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except InvalidInput as error:
+        finance_forms.apply_service_errors(form, error)
+        return False
+    except Conflict as error:
+        form.add_error(None, _bill_conflict(error))
+        return False
+    return True
+
+
+def _bill_conflict(error: Conflict) -> str:
+    """The refusal of one of several bills, in this page's words, with the number the service put before it."""
+    code, _colon, _rest = str(error.detail).partition(": ")
+    text = PAYABLE_CONFLICTS.get(error.code)
+    return f"{code}: {text}" if text is not None and code else str(error.detail)
 
 
 @require_POST
 @clinic_page()
 def bills_generate(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """ "Gerar as próximas": the bills of the active recurrences due in 30 days (#232); generating again creates none."""
+    """ "Gerar agora": the bills of the active recurrences due in 30 days (#232), without waiting for the daily job."""
     created: tuple[Any, ...] = ()
     try:
         with transaction.atomic():
@@ -344,61 +452,161 @@ def bills_generate(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     else:
         if created:
             messages.success(
-                request, gettext("%(count)s contas a pagar geradas das recorrentes.") % {"count": len(created)}
+                request,
+                ngettext(
+                    "%(count)d conta a pagar criada das que se repetem.",
+                    "%(count)d contas a pagar criadas das que se repetem.",
+                    len(created),
+                )
+                % {"count": len(created)},
             )
         else:
-            messages.info(request, gettext("Nenhuma conta recorrente a gerar nos próximos 30 dias."))
+            messages.info(request, gettext("Nenhuma conta que se repete a gerar nos próximos 30 dias."))
     return redirect("med_finance:bills", organization_id)
+
+
+PLAN_REGION = "region"
+
+
+def _bill_plan(request: HttpRequest, form: Any) -> dict[str, Any]:
+    """The bills the form would post, with dates and amounts, before anything is posted (#466).
+
+    Needs only the amount and the dates; with one of them wrong or missing there is nothing to show yet.
+    """
+    mode = form.shown_mode
+    if not form.is_bound or mode == form.ONCE:
+        return {"mode": mode}
+    form.is_valid()
+    values = form.cleaned_data
+    try:
+        if mode == form.INSTALLMENTS:
+            plan = _service().plan_installments(
+                actor=request.user,
+                amount=values["amount"],
+                due_date=values["due_date"],
+                installments=values["installments"],
+            )
+        else:
+            plan = _service().plan_recurrence(
+                actor=request.user,
+                amount=values["amount"],
+                day_of_month=values["day_of_month"],
+                start_date=values["due_date"],
+                interval_months=values["interval_months"],
+                end_date=values.get("end_date"),
+            )
+    except (KeyError, InvalidInput):
+        return {"mode": mode}
+    return {"mode": mode, "bills": plan, "total": sum(item.amount for item in plan)}
 
 
 @clinic_page()
 def bill_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """A new bill to pay, or N installments of it (#231, #232)."""
+    """A new bill to pay (#231, #466): once, in installments (#232) or every month, answered first.
+
+    ``preview`` shows the bills that would be posted and posts nothing: the page asks for that region alone
+    as the values change, and the button "Ver as contas" does it without JavaScript.
+    """
+    from .templatetags.med_finance_format import brl
+
     wallets = _wallets(request)
     if not any(item.writable for item in wallets):
         raise Http404
     suppliers = _supplier_choices(request)
+    preview = request.POST.get("preview", "")
+    asked = request.GET.get("mode", "")
     form = finance_forms.BillForm(
         request.POST or None,
         suppliers=suppliers,
         categories=_categories(request),
-        initial={"supplier": request.GET.get("supplier", ""), "installments": 1},
+        initial={
+            "supplier": request.GET.get("supplier", ""),
+            "mode": asked if asked in dict(finance_forms.BillForm.MODES) else finance_forms.BillForm.ONCE,
+        },
     )
+    if preview == PLAN_REGION:
+        return render(
+            request,
+            "med_finance/_bill_plan.html",
+            {"organization_id": organization_id, "plan": _bill_plan(request, form)},
+        )
     status = 200
-    if request.method == "POST":
+    if request.method == "POST" and not preview:
         status = 400
-        created: list[Any] = []
         if form.is_valid():
             values = form.cleaned_data
-            if _form_run(
-                form,
-                lambda: created.extend(
-                    _service().create_bill(
-                        actor=request.user,
-                        supplier_id=UUID(values["supplier"]),
-                        description=values["description"],
-                        category=values["category"],
-                        amount=values["amount"],
-                        due_date=values["due_date"],
-                        issue_date=values["issue_date"],
-                        installments=values["installments"],
-                        document_number=values["document_number"],
-                        barcode=values["barcode"],
-                        note=values["note"],
-                        idempotency_key=_key(request),
+            created: list[Any] = []
+            if values["mode"] == form.MONTHLY:
+                if _form_run(form, lambda: created.append(_create_recurrence(request, values))):
+                    recurrence = created[0]
+                    messages.success(
+                        request,
+                        gettext(
+                            "Conta de todo mês lançada. Cada conta aparece em Contas a pagar 30 dias antes do vencimento."
+                        ),
                     )
-                ),
-            ):
+                    return redirect("med_finance:recurrence", organization_id, recurrence.sysid)
+            elif _form_run(form, lambda: created.extend(_create_bills(request, values))):
                 if len(created) > 1:
-                    messages.success(request, gettext("%(count)s parcelas lançadas.") % {"count": len(created)})
-                    return redirect("med_finance:bill", organization_id, created[0].sysid)
-                messages.success(request, gettext("Conta a pagar lançada."))
+                    messages.success(
+                        request,
+                        gettext("%(count)s parcelas lançadas, de %(first)s a %(last)s.")
+                        % {
+                            "count": len(created),
+                            "first": f"{created[0].due_date:%d/%m/%Y}",
+                            "last": f"{created[-1].due_date:%d/%m/%Y}",
+                        },
+                    )
+                else:
+                    messages.success(
+                        request,
+                        gettext("Conta a pagar de %(amount)s lançada.") % {"amount": brl(created[0].amount)},
+                    )
                 return redirect("med_finance:bill", organization_id, created[0].sysid)
     return render(
         request,
         "med_finance/bill_new.html",
-        _context(organization_id, form=form, has_suppliers=bool(suppliers), idempotency_key=uuid.uuid4().hex),
+        _context(
+            organization_id,
+            form=form,
+            has_suppliers=bool(suppliers),
+            plan=_bill_plan(request, form),
+            labels={"amount": form.AMOUNT_LABELS, "due_date": form.DATE_LABELS},
+            idempotency_key=_key(request) if request.method == "POST" else uuid.uuid4().hex,
+        ),
         status=status,
+    )
+
+
+def _create_bills(request: HttpRequest, values: dict[str, Any]) -> Any:
+    return _service().create_bill(
+        actor=request.user,
+        supplier_id=UUID(values["supplier"]),
+        description=values["description"],
+        category=values["category"],
+        amount=values["amount"],
+        due_date=values["due_date"],
+        issue_date=values["issue_date"],
+        installments=values["installments"],
+        document_number=values["document_number"],
+        barcode=values["barcode"],
+        note=values["note"],
+        idempotency_key=_key(request),
+    )
+
+
+def _create_recurrence(request: HttpRequest, values: dict[str, Any]) -> Any:
+    return _service().create_recurrence(
+        actor=request.user,
+        supplier_id=UUID(values["supplier"]),
+        description=values["description"],
+        category=values["category"],
+        amount=values["amount"],
+        day_of_month=values["day_of_month"],
+        start_date=values["due_date"],
+        interval_months=values["interval_months"],
+        end_date=values["end_date"],
+        idempotency_key=_key(request),
     )
 
 
@@ -420,10 +628,14 @@ def bill_view(
     upload_error: str = "",
     status: int = 200,
 ) -> HttpResponse:
-    """A bill: its payments, pay, reverse, cancel and its files (the boleto, the invoice)."""
+    """A bill (#466): how to pay it first, then its payments, its files and what ends it."""
     try:
         detail = _service().bill(actor=request.user, bill_id=bill_id)
         attachments = _service().bill_attachments(actor=request.user, bill_id=bill_id)
+        supplier = _service().supplier(actor=request.user, supplier_id=detail.bill.supplier_id)
+        recurrence = None
+        if detail.bill.recurrence_id is not None:
+            recurrence = _service().recurrence(actor=request.user, recurrence_id=detail.bill.recurrence_id)
     except (NotFound, Forbidden):
         raise Http404 from None
     bill = detail.bill
@@ -438,7 +650,12 @@ def bill_view(
             organization_id,
             detail=detail,
             bill=bill,
+            supplier=supplier,
+            recurrence=recurrence,
+            today=timezone.localdate(),
+            owed=bill.status in ("open", "partially_paid"),
             series=series,
+            series_total=sum(item.amount for item in series),
             people=people,
             attachments=attachments,
             upload_error=upload_error,
@@ -465,17 +682,25 @@ def _describe_bill_cancel(request: HttpRequest, organization_id: UUID, bill_id: 
     bill = detail.bill
     if not detail.writable or bill.status == "cancelled" or bill.paid_total:
         raise Http404
+    consequences = [
+        gettext("A conta sai de Contas a pagar e o título é cancelado no livro."),
+        gettext("Ela fica guardada como cancelada, com o motivo. Isso não se desfaz."),
+    ]
+    if bill.installment_count > 1:
+        consequences.append(gettext("As outras parcelas continuam como estão."))
     return Confirmation(
-        title=gettext("Cancelar a conta a pagar"),
+        title=gettext("Cancelar conta a pagar"),
         eyebrow=bill.code,
         subject=bill.description,
-        message=gettext("A conta deixa de ser cobrada e fica guardada como cancelada. Isso não se desfaz."),
-        submit_label=gettext("Cancelar a conta a pagar"),
+        message="",
+        consequences=tuple(consequences),
+        submit_label=gettext("Cancelar conta a pagar"),
         cancel_url=reverse("med_finance:bill", args=(organization_id, bill_id)),
         hidden={"revision": bill.revision},
         reason_label=gettext("Motivo do cancelamento"),
         reason_required=True,
         template=CONFIRM_TEMPLATE,
+        context={"organization_id": organization_id, "section": "payables"},
     )
 
 
@@ -661,42 +886,43 @@ def bill_payment_reverse(request: HttpRequest, organization_id: UUID, bill_id: U
 
 @clinic_page()
 def suppliers_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The suppliers; a new one; the search by name or document goes by POST."""
+    """The suppliers, each with its Pix key (#466); the search by name or document goes by POST."""
     wallets = _wallets(request)
-    writable = any(item.writable for item in wallets)
-    query = ""
-    form = finance_forms.SupplierForm()
-    status = 200
-    if request.method == "POST" and request.POST.get("form") == "search":
-        query = (request.POST.get("q") or "").strip()[:100]
-    elif request.method == "POST":
-        if not writable:
-            raise Http404
-        form = finance_forms.SupplierForm(request.POST)
-        created: list[Any] = []
-        if form.is_valid():
-            values = form.cleaned_data
-            if _form_run(
-                form,
-                lambda: created.append(
-                    _service().add_supplier(actor=request.user, idempotency_key=_key(request), **values)
-                ),
-            ):
-                messages.success(request, gettext("Fornecedor incluído."))
-                return redirect("med_finance:supplier", organization_id, created[0].sysid)
-        status = 400
-    rows = _service().suppliers(actor=request.user, query=query)
+    query = _search_term(request)
     return render(
         request,
         "med_finance/suppliers.html",
         _context(
             organization_id,
-            suppliers=rows,
+            suppliers=_service().suppliers(actor=request.user, query=query),
             query=query,
-            form=form,
-            writable=writable,
-            idempotency_key=uuid.uuid4().hex,
+            writable=any(item.writable for item in wallets),
         ),
+    )
+
+
+@clinic_page()
+def supplier_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """A new supplier, on a page of its own (#466); saved, it opens with "Nova conta a pagar" a click away."""
+    if not any(item.writable for item in _wallets(request)):
+        raise Http404
+    form = finance_forms.SupplierForm(request.POST or None)
+    status = 200
+    if request.method == "POST":
+        status = 400
+        created: list[Any] = []
+        if form.is_valid() and _form_run(
+            form,
+            lambda: created.append(
+                _service().add_supplier(actor=request.user, idempotency_key=_key(request), **form.cleaned_data)
+            ),
+        ):
+            messages.success(request, gettext("Fornecedor cadastrado."))
+            return redirect("med_finance:supplier", organization_id, created[0].sysid)
+    return render(
+        request,
+        "med_finance/supplier_new.html",
+        _context(organization_id, form=form, idempotency_key=_key(request) if status == 400 else uuid.uuid4().hex),
         status=status,
     )
 
@@ -759,7 +985,14 @@ def supplier_view(request: HttpRequest, organization_id: UUID, supplier_id: UUID
     return render(
         request,
         "med_finance/supplier.html",
-        _context(organization_id, supplier=supplier, form=form, writable=writable, bills=bills),
+        _context(
+            organization_id,
+            supplier=supplier,
+            form=form,
+            writable=writable,
+            bills=bills,
+            today=timezone.localdate(),
+        ),
         status=status,
     )
 
@@ -769,82 +1002,177 @@ def supplier_view(request: HttpRequest, organization_id: UUID, supplier_id: UUID
 
 @clinic_page()
 def recurrences_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The bills that repeat, and a new one (its bills due in 30 days are generated at once)."""
+    """The bills that repeat, each with its next date (#466); a new one is made in "Nova conta a pagar"."""
     wallets = _wallets(request)
-    writable = any(item.writable for item in wallets)
-    form = finance_forms.RecurrenceForm(
-        request.POST or None,
-        suppliers=_supplier_choices(request),
-        categories=_categories(request),
-        initial={"interval_months": 1, "start_date": timezone.localdate()},
-    )
-    status = 200
     if request.method == "POST":
-        if not writable:
-            raise Http404
-        status = 400
-        created: list[Any] = []
-        if form.is_valid():
-            values = dict(form.cleaned_data)
-            values["supplier_id"] = UUID(values.pop("supplier"))
-            values["interval_months"] = values["interval_months"] or 1
-            if _form_run(
-                form,
-                lambda: created.append(
-                    _service().create_recurrence(actor=request.user, idempotency_key=_key(request), **values)
-                ),
-            ):
-                messages.success(request, gettext("Conta recorrente incluída."))
-                return redirect("med_finance:recurrence", organization_id, created[0].sysid)
+        # The form lived here before 0.32.0.
+        return redirect(f"{reverse('med_finance:bill_new', args=(organization_id,))}?mode=monthly")
     return render(
         request,
         "med_finance/recurrences.html",
         _context(
             organization_id,
             recurrences=_service().recurrences(actor=request.user),
-            form=form,
+            writable=any(item.writable for item in wallets),
+        ),
+    )
+
+
+def _recurrence_or_404(request: HttpRequest, recurrence_id: UUID) -> Any:
+    try:
+        return _service().recurrence(actor=request.user, recurrence_id=recurrence_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+
+
+def _new_amount(request: HttpRequest, recurrence: Any, form: Any) -> bool:
+    """Change the amount of the bills still to be created, with CAS, and say from when and by how much."""
+    from .templatetags.med_finance_format import brl
+
+    if not form.is_valid():
+        return False
+    amount = form.cleaned_data["amount"]
+    changed: list[Any] = []
+    if not _form_run(
+        form,
+        lambda: changed.append(
+            _service().update_recurrence(
+                actor=request.user,
+                recurrence_id=recurrence.sysid,
+                changes=(("amount", amount),),
+                expected_revision=_revision(request),
+            )
+        ),
+    ):
+        return False
+    since = changed[0].next_new_due
+    text = gettext("As próximas contas passam de %(old)s para %(new)s.") % {
+        "old": brl(recurrence.amount),
+        "new": brl(amount),
+    }
+    if since is not None:
+        text += " " + gettext("A primeira com o novo valor vence em %(day)s.") % {"day": f"{since:%d/%m/%Y}"}
+    messages.success(request, text)
+    return True
+
+
+@clinic_page()
+def recurrence_view(request: HttpRequest, organization_id: UUID, recurrence_id: UUID) -> HttpResponse:
+    """A bill that repeats (#466): its next date, the amount of the next ones, its bills; pause and resume it."""
+    writable = any(item.writable for item in _wallets(request))
+    recurrence = _recurrence_or_404(request, recurrence_id)
+    form = finance_forms.RecurrenceAmountForm(initial={"amount": recurrence.amount})
+    status = 200
+    if request.method == "POST":
+        if not writable:
+            raise Http404
+        if "amount" in request.POST:
+            form = finance_forms.RecurrenceAmountForm(request.POST)
+            if _new_amount(request, recurrence, form):
+                return redirect("med_finance:recurrence", organization_id, recurrence_id)
+            status = 400
+        else:
+            wanted = request.POST.get("status", "")
+            if wanted == "ended":  # Definitive: the confirmation says what it does first.
+                return redirect("med_finance:recurrence_end", organization_id, recurrence_id)
+            if wanted not in ("active", "paused"):
+                raise Http404
+            _run(
+                request,
+                lambda: _service().update_recurrence(
+                    actor=request.user,
+                    recurrence_id=recurrence_id,
+                    changes=(("status", wanted),),
+                    expected_revision=_revision(request),
+                ),
+                gettext("Conta retomada: as próximas voltam a ser criadas.")
+                if wanted == "active"
+                else gettext("Conta pausada: nenhuma nova é criada até você retomar."),
+            )
+            return redirect("med_finance:recurrence", organization_id, recurrence_id)
+    bills = _service().bills(actor=request.user, recurrence_id=recurrence_id, page_size=60).items
+    return render(
+        request,
+        "med_finance/recurrence.html",
+        _context(
+            organization_id,
+            recurrence=recurrence,
+            bills=bills,
             writable=writable,
-            idempotency_key=uuid.uuid4().hex,
+            form=form,
+            today=timezone.localdate(),
         ),
         status=status,
     )
 
 
-@clinic_page()
-def recurrence_view(request: HttpRequest, organization_id: UUID, recurrence_id: UUID) -> HttpResponse:
-    """A recurring bill: its bills, and pause, resume or end it."""
-    wallets = _wallets(request)
-    writable = any(item.writable for item in wallets)
-    try:
-        recurrence = _service().recurrence(actor=request.user, recurrence_id=recurrence_id)
-    except (NotFound, Forbidden):
-        raise Http404 from None
-    if request.method == "POST":
-        wanted = request.POST.get("status", "")
-        if not writable or wanted not in ("active", "paused", "ended"):
-            raise Http404
-        done = {
-            "active": gettext("Recorrência retomada."),
-            "paused": gettext("Recorrência pausada."),
-            "ended": gettext("Recorrência encerrada."),
-        }[wanted]
-        _run(
-            request,
-            lambda: _service().update_recurrence(
-                actor=request.user,
-                recurrence_id=recurrence_id,
-                changes=(("status", wanted),),
-                expected_revision=_revision(request),
-            ),
-            done,
+def _describe_recurrence_end(request: HttpRequest, organization_id: UUID, recurrence_id: UUID) -> Any:
+    """Ending is definitive (#466): what stops, what stays, and that pausing is enough for a while."""
+    from .templatetags.med_finance_format import brl, recurrence_rule
+
+    writable = any(item.writable for item in _wallets(request))
+    recurrence = _recurrence_or_404(request, recurrence_id)
+    if not writable or recurrence.status == "ended":
+        raise Http404
+    page = reverse("med_finance:recurrence", args=(organization_id, recurrence_id))
+    consequences = [gettext("Nenhuma conta nova é criada.")]
+    if recurrence.generated:
+        consequences.append(
+            ngettext(
+                "A conta já criada continua como está.",
+                "As %(count)d contas já criadas continuam como estão.",
+                recurrence.generated,
+            )
+            % {"count": recurrence.generated}
         )
-        return redirect("med_finance:recurrence", organization_id, recurrence_id)
-    bills = _service().bills(actor=request.user, recurrence_id=recurrence_id, page_size=60).items
-    return render(
-        request,
-        "med_finance/recurrence.html",
-        _context(organization_id, recurrence=recurrence, bills=bills, writable=writable),
+    consequences.append(gettext("Encerrada, ela não volta: para retomar, lance outra."))
+    return Confirmation(
+        title=gettext("Encerrar a conta que se repete"),
+        eyebrow=recurrence.description,
+        subject=gettext("%(supplier)s · %(amount)s · %(rule)s")
+        % {
+            "supplier": recurrence.supplier_name,
+            "amount": brl(recurrence.amount),
+            "rule": recurrence_rule(recurrence).lower(),
+        },
+        message="",
+        consequences=tuple(consequences),
+        submit_label=gettext("Encerrar recorrência"),
+        cancel_url=page,
+        hidden={"revision": recurrence.revision},
+        template=CONFIRM_TEMPLATE,
+        context={
+            "organization_id": organization_id,
+            "section": "payables",
+            "instead": {
+                "url": page,
+                "label": gettext("Pausar por enquanto"),
+                "icon": "player-pause",
+                "fields": (("status", "paused"), ("revision", recurrence.revision)),
+            }
+            if recurrence.status == "active"
+            else None,
+        },
     )
+
+
+@clinic_page()
+@confirmation_step(_describe_recurrence_end)
+@require_POST
+def recurrence_end(request: HttpRequest, organization_id: UUID, recurrence_id: UUID) -> HttpResponse:
+    if not any(item.writable for item in _wallets(request)):
+        raise Http404
+    _run(
+        request,
+        lambda: _service().update_recurrence(
+            actor=request.user,
+            recurrence_id=recurrence_id,
+            changes=(("status", "ended"),),
+            expected_revision=_revision(request),
+        ),
+        gettext("Conta encerrada: nenhuma nova será criada."),
+    )
+    return redirect("med_finance:recurrence", organization_id, recurrence_id)
 
 
 # ------------------------------------------------------------------------------------ reports
@@ -852,16 +1180,14 @@ def recurrence_view(request: HttpRequest, organization_id: UUID, recurrence_id: 
 
 @clinic_page()
 def payables_report_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The bills to pay by due date (#234); each bucket links to its bills."""
+    """What is left to pay by due date (#234, #466), the day itself apart; each band links to its bills."""
     _wallets(request)
     report = _service().payables(actor=request.user)
-    buckets = [
-        {"bucket": item, "query": _bills_query(status=OUTSTANDING, due_from=item.due_from, due_to=item.due_to)}
-        for item in report.buckets
+    bands = [
+        {"band": item, "query": _bills_query(status=OUTSTANDING, due_from=item.due_from, due_to=item.due_to)}
+        for item in report.schedule
     ]
-    return render(
-        request, "med_finance/payables_report.html", _context(organization_id, report=report, buckets=buckets)
-    )
+    return render(request, "med_finance/payables_report.html", _context(organization_id, report=report, bands=bands))
 
 
 def _payments_report(request: HttpRequest, start: Any, end: Any) -> Any:
@@ -873,110 +1199,63 @@ def _payments_report(request: HttpRequest, start: Any, end: Any) -> Any:
 
 @clinic_page()
 def bill_payments_report_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The bill payments of a period (#234): paid, interest, discount, reversed and net, with breakdowns."""
+    """What the clinic paid in a period (#234, #466): every total and breakdown is the net the list shows."""
+    from .templatetags.med_finance_format import brl
+
     _wallets(request)
     form, start, end = _report_period(request)
-    report = _payments_report(request, start, end) if start is not None else None
-    today = timezone.localdate()
-    shortcuts = [
-        {
-            "label": label,
-            "query": urlencode({"start": first.isoformat(), "end": last.isoformat()}),
-            "current": report is not None and (report.start, report.end) == (first, last),
-        }
-        for label, (first, last) in (
-            (gettext("Este mês"), _month(today)),
-            (gettext("Mês passado"), _month(today, back=1)),
-        )
-    ]
-    query = urlencode({"start": start.isoformat(), "end": end.isoformat()}) if report is not None else ""
-    return render(
+
+    def body() -> dict[str, Any]:
+        report = _payments_report(request, start, end)
+        count = sum(item.count for item in report.by_method)
+        stats = [
+            {
+                "key": "net",
+                "label": gettext("Saída"),
+                "value": brl(report.net),
+                "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", count) % {"count": count},
+            },
+            {
+                "key": "interest",
+                "label": gettext("Juros e multa"),
+                "value": brl(report.interest),
+                "hint": gettext("pagos a mais, já na saída"),
+            },
+            {
+                "key": "discount",
+                "label": gettext("Descontos"),
+                "value": brl(report.discount),
+                "hint": gettext("pagos a menos, já na saída"),
+            },
+        ]
+        if report.reversed:
+            stats.append(
+                {
+                    "key": "reversed",
+                    "label": gettext("Estornado"),
+                    "value": brl(report.reversed),
+                    "hint": gettext("já fora da saída"),
+                }
+            )
+        return {"report": report, "stats": stats, "breakdowns": month_files.bill_payments_breakdowns(report)}
+
+    return report_page(
         request,
-        "med_finance/bill_payments_report.html",
-        _context(
-            organization_id,
-            form=form,
-            report=report,
-            shortcuts=shortcuts,
-            query=query,
-            breakdowns=_breakdowns(report) if report is not None else (),
-        ),
-        status=200 if report is not None else 400,
+        organization_id,
+        template="med_finance/bill_payments_report.html",
+        body_template="med_finance/_bill_payments_body.html",
+        title=gettext("Pagamentos"),
+        form=form,
+        period=(start, end),
+        body=body,
     )
-
-
-def _breakdowns(report: Any) -> tuple[tuple[str, Any], ...]:
-    """The breakdowns of the bill payments report, with their titles: the page and the CSV use the same."""
-    return (
-        (gettext("Por categoria"), report.by_category),
-        (gettext("Por forma de pagamento"), report.by_method),
-        (gettext("Por fornecedor"), report.by_supplier),
-    )
-
-
-PAYMENTS_CSV_COLUMNS = (
-    gettext_lazy("Pago em"),
-    gettext_lazy("Conta a pagar"),
-    gettext_lazy("Fornecedor"),
-    gettext_lazy("Categoria"),
-    gettext_lazy("Forma de pagamento"),
-    gettext_lazy("Situação"),
-    gettext_lazy("Valor"),
-    gettext_lazy("Juros e multa"),
-    gettext_lazy("Desconto"),
-    gettext_lazy("Saída"),
-)
 
 
 @clinic_page()
 def bill_payments_report_csv(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The bill payments report as CSV: the same lines and totals as the page; the file name has the period only."""
-    import csv
-    import io
-
-    from .templatetags.med_finance_format import expense_category, finance_label
-
     _wallets(request)
-    form, start, end = _report_period(request)
+    _form, start, end = _report_period(request)
     if start is None:
         return bill_payments_report_view(request, organization_id=organization_id)
-    report = _payments_report(request, start, end)
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
-    writer.writerow([str(column) for column in PAYMENTS_CSV_COLUMNS])
-    for line in report.lines:
-        writer.writerow(
-            [
-                line.paid_on.strftime("%d/%m/%Y"),
-                _cell(line.bill_code),
-                _cell(line.supplier_name),
-                _cell(expense_category(line.category)),
-                finance_label(line.method, "bill_method"),
-                finance_label(line.status, "bill_payment_status"),
-                _reais(line.amount),
-                _reais(line.interest_amount),
-                _reais(line.discount_amount),
-                _reais(line.outflow),
-            ]
-        )
-    writer.writerow([])
-    for label, amount in (
-        (gettext("Pago (principal)"), report.paid),
-        (gettext("Juros e multa"), report.interest),
-        (gettext("Descontos"), report.discount),
-        (gettext("Saída (bruta)"), report.outflow),
-        (gettext("Estornado"), report.reversed),
-        (gettext("Saída líquida"), report.net),
-    ):
-        writer.writerow([label, _reais(amount)])
-    for title, rows in _breakdowns(report):
-        writer.writerow([])
-        writer.writerow([title, gettext("Pagamentos"), gettext("Saída líquida")])
-        for item in rows:
-            writer.writerow([_cell(item.label), item.count, _reais(item.amount)])
-    if report.more:
-        writer.writerow([])
-        writer.writerow([gettext("Linhas limitadas às primeiras; os totais contam todos os pagamentos.")])
-    response = HttpResponse("﻿" + buffer.getvalue(), content_type="text/csv; charset=utf-8")
-    response["Content-Disposition"] = f'attachment; filename="pagamentos-{start.isoformat()}-a-{end.isoformat()}.csv"'
-    return response
+    return csv_response(month_files.bill_payments_csv(_payments_report(request, start, end)), "pagamentos", start, end)

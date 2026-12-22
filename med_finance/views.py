@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -26,6 +27,7 @@ from skeleton.web.confirm import Confirmation, confirmation_step
 
 from . import forms as finance_forms
 from .extension import third_party_origins
+from .month_files import cell as _cell
 from .service_api import ChargeItemInput, FinanceService
 from .slots import CHARGE_PANELS, CHARGE_SIDE_PANELS, RECEIPT_PANELS
 
@@ -2703,6 +2705,83 @@ def _report_period(request: HttpRequest) -> tuple[Any, Any, Any]:
     return form, form.cleaned_data["start"], form.cleaned_data["end"]
 
 
+# Past a month and a half of reports, the page comes first and the numbers after it (#466).
+REPORT_NOW_DAYS = 31
+
+
+def period_shortcuts(start: Any, end: Any, *, today: Any, extra: Any = None) -> list[dict[str, Any]]:
+    """The usual periods of a report as chips: "Este mês", "Mês anterior" and "Este ano" (#465, #466)."""
+    from django.utils.http import urlencode
+
+    return [
+        {
+            "label": label,
+            "url": "?" + urlencode({**(extra or {}), "start": first.isoformat(), "end": last.isoformat()}),
+            "current": (start, end) == (first, last),
+        }
+        for label, (first, last) in (
+            (gettext("Este mês"), _month(today)),
+            (gettext("Mês anterior"), _month(today, back=1)),
+            (gettext("Este ano"), (today.replace(month=1, day=1), today.replace(month=12, day=31))),
+        )
+    ]
+
+
+def report_page(
+    request: HttpRequest,
+    organization_id: UUID,
+    *,
+    template: str,
+    body_template: str,
+    title: str,
+    form: Any,
+    period: tuple[Any, Any],
+    body: Callable[[], dict[str, Any]],
+    **extra: Any,
+) -> HttpResponse:
+    """A report of a period (#466): the shell with its period, and ``body_template`` with what ``body()`` reads.
+
+    A period of up to a month comes with the page. A longer one never holds it: the page shows the period at
+    once and a deferred region asks this same address for the numbers. ``all=1`` is the whole page in one
+    answer, for who has no JavaScript. A wrong period answers 400 with the error on its field.
+    """
+    from django.utils import timezone
+    from django.utils.http import urlencode
+
+    from skeleton.web.fragments import deferred_region_html, is_fragment_request, render_fragment
+
+    start, end = period
+    query = urlencode({"start": start.isoformat(), "end": end.isoformat()}) if start is not None else ""
+    context = _context(
+        organization_id,
+        form=form,
+        start=start,
+        end=end,
+        query=query,
+        period_query=query,
+        body_template=body_template,
+        shortcuts=period_shortcuts(start, end, today=timezone.localdate()),
+        **extra,
+    )
+    if start is None:
+        return render(request, template, context, status=400)
+    if is_fragment_request(request):
+        return render_fragment(request, body_template, {**context, **body()}, title=title)
+    if (end - start).days < REPORT_NOW_DAYS or request.GET.get("all") == "1":
+        return render(request, template, {**context, **body(), "ready": True})
+    context["body_region"] = deferred_region_html(
+        f"{request.path}?{query}&all=1", request=request, label=gettext("Somando o período…"), title=title
+    )
+    return render(request, template, context)
+
+
+def csv_response(content: bytes, name: str, start: Any, end: Any) -> HttpResponse:
+    """A report as a file: only the subject and the period in its name, no patient or supplier (AGENTS.md)."""
+    response = HttpResponse(content, content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{name}-{start.isoformat()}-a-{end.isoformat()}.csv"'
+    return response
+
+
 def _receipts_report(request: HttpRequest, start: Any, end: Any) -> Any:
     """The receipts report by the service; 404 for who reads no cash desk (#216)."""
     if not _service().desks(actor=request.user):
@@ -2720,163 +2799,76 @@ def receipts_report_view(request: HttpRequest, organization_id: UUID) -> HttpRes
     The period travels in the query string (dates only); this month without one. Who reads a cash
     desk opens it, as the daily summary: the reception and the finance team in the default setup.
     """
-    from django.utils import timezone
-    from django.utils.http import urlencode
-
-    from .templatetags.med_finance_format import brl
-
     if not _service().desks(actor=request.user):
         raise Http404
     form, start, end = _report_period(request)
-    report = _receipts_report(request, start, end) if start is not None else None
-    today = timezone.localdate()
-    shortcuts = []
-    for label, (first, last) in (
-        (gettext("Este mês"), _month(today)),
-        (gettext("Mês anterior"), _month(today, back=1)),
-        (gettext("Este ano"), (today.replace(month=1, day=1), today.replace(month=12, day=31))),
-    ):
-        shortcuts.append(
-            {
-                "label": label,
-                "url": "?" + urlencode({"start": first.isoformat(), "end": last.isoformat()}),
-                "current": report is not None and (report.start, report.end) == (first, last),
-            }
-        )
-    query = urlencode({"start": start.isoformat(), "end": end.isoformat()}) if report is not None else ""
-    stats = []
-    if report is not None:
-        reversals = sum(1 for line in report.lines if line.status == "reversed")
-        payments = sum(item.count for item in report.by_method)
-        stats = [
-            {
-                "key": "received",
-                "label": gettext("Recebido"),
-                "value": brl(report.net),
-                "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", payments) % {"count": payments},
-            },
-            {
-                "key": "reversed",
-                "label": gettext("Estornado"),
-                "value": brl(report.reversed),
-                # The lines may be cut, and then their count is not the period's.
-                "hint": ""
-                if report.truncated
-                else ngettext("%(count)d pagamento", "%(count)d pagamentos", reversals) % {"count": reversals},
-            },
-            {
-                "key": "issued",
-                "label": gettext("Contas emitidas"),
-                "value": report.charges_issued,
-                "hint": brl(report.charged),
-            },
-            {
-                "key": "cancelled",
-                "label": gettext("Contas canceladas"),
-                "value": report.cancelled,
-                "hint": brl(report.cancelled_total),
-            },
-        ]
-    return render(
+
+    def body() -> dict[str, Any]:
+        report = _receipts_report(request, start, end)
+        return {"report": report, "stats": _receipts_stats(report)}
+
+    return report_page(
         request,
-        "med_finance/receipts_report.html",
-        _context(organization_id, form=form, report=report, shortcuts=shortcuts, query=query, stats=stats),
-        status=200 if report is not None else 400,
+        organization_id,
+        template="med_finance/receipts_report.html",
+        body_template="med_finance/_receipts_body.html",
+        title=gettext("Recebimentos"),
+        form=form,
+        period=(start, end),
+        body=body,
     )
 
 
-# The columns of the CSV of the receipts report (#216): the charge's code, never the patient.
-CSV_COLUMNS = (
-    gettext_lazy("Data"),
-    gettext_lazy("Hora"),
-    gettext_lazy("Conta"),
-    gettext_lazy("Forma de pagamento"),
-    gettext_lazy("Situação"),
-    gettext_lazy("Profissional"),
-    gettext_lazy("Tipo de atendimento"),
-    gettext_lazy("Valor"),
-)
-# A cell starting with one of these is read as a formula by a spreadsheet: it goes with a quote before.
-FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+def _receipts_stats(report: Any) -> list[dict[str, Any]]:
+    from .templatetags.med_finance_format import brl
 
-
-def _cell(value: Any) -> str:
-    text = str(value)
-    return "'" + text if text.startswith(FORMULA_START) else text
-
-
-def _reais(amount: int) -> str:
-    """Centavos as the number a Brazilian spreadsheet reads: "1234,56", with no sign of the currency."""
-    sign = "-" if amount < 0 else ""
-    return f"{sign}{abs(amount) // 100},{abs(amount) % 100:02d}"
+    reversals = sum(1 for line in report.lines if line.status == "reversed")
+    payments = sum(item.count for item in report.by_method)
+    return [
+        {
+            "key": "received",
+            "label": gettext("Recebido"),
+            "value": brl(report.net),
+            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", payments) % {"count": payments},
+        },
+        {
+            "key": "reversed",
+            "label": gettext("Estornado"),
+            "value": brl(report.reversed),
+            # The lines may be cut, and then their count is not the period's.
+            "hint": ""
+            if report.truncated
+            else ngettext("%(count)d pagamento", "%(count)d pagamentos", reversals) % {"count": reversals},
+        },
+        {
+            "key": "issued",
+            "label": gettext("Contas emitidas"),
+            "value": report.charges_issued,
+            "hint": brl(report.charged),
+        },
+        {
+            "key": "cancelled",
+            "label": gettext("Contas canceladas"),
+            "value": report.cancelled,
+            "hint": brl(report.cancelled_total),
+        },
+    ]
 
 
 @clinic_page()
 def receipts_report_csv(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The receipts report as CSV (#216): the same lines and totals as the page, no patient data.
 
-    Separated by semicolons, amounts with a decimal comma, UTF-8 with the mark a spreadsheet looks for.
-    The name of the file has the period only. A wrong period answers 400, as the page.
+    A wrong period answers 400, as the page.
     """
-    import csv
-    import io
-
-    from django.utils import timezone
-
-    from .templatetags.med_finance_format import finance_label
+    from .month_files import receipts_csv
 
     if not _service().desks(actor=request.user):
         raise Http404
-    form, start, end = _report_period(request)
+    _form, start, end = _report_period(request)
     if start is None:
         return receipts_report_view(request, organization_id=organization_id)
-    report = _receipts_report(request, start, end)
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
-    writer.writerow([str(column) for column in CSV_COLUMNS])
-    for line in report.lines:
-        local = timezone.localtime(line.received_at)
-        writer.writerow(
-            [
-                local.strftime("%d/%m/%Y"),
-                local.strftime("%H:%M"),
-                _cell(line.charge_code),
-                finance_label(line.method, "method"),
-                finance_label(line.status, "payment_status"),
-                _cell(line.professional),
-                _cell(line.kind),
-                _reais(line.amount),
-            ]
-        )
-    writer.writerow([])
-    for label, amount in (
-        (gettext("Recebido (bruto)"), report.gross),
-        (gettext("Estornado"), report.reversed),
-        (gettext("Líquido"), report.net),
-    ):
-        writer.writerow([label, _reais(amount)])
-    for title, rows in (
-        (
-            gettext("Por forma de pagamento"),
-            [(finance_label(item.method, "method"), item) for item in report.by_method],
-        ),
-        (gettext("Por profissional"), [(_cell(item.label), item) for item in report.by_professional]),
-        (gettext("Por tipo de atendimento"), [(_cell(item.label), item) for item in report.by_kind]),
-    ):
-        writer.writerow([])
-        writer.writerow([title, gettext("Pagamentos"), gettext("Líquido")])
-        for label, item in rows:
-            writer.writerow([label, item.count, _reais(item.amount)])
-    writer.writerow([])
-    writer.writerow([gettext("Contas emitidas"), report.charges_issued, _reais(report.charged)])
-    writer.writerow([gettext("Contas canceladas"), report.cancelled, _reais(report.cancelled_total)])
-    if report.truncated:
-        writer.writerow([])
-        writer.writerow([gettext("Linhas limitadas às primeiras; os totais contam todos os pagamentos.")])
-    response = HttpResponse("\ufeff" + buffer.getvalue(), content_type="text/csv; charset=utf-8")
-    # Only the period in the name of the file: no patient, no professional (AGENTS.md).
-    response["Content-Disposition"] = f'attachment; filename="recebimentos-{start.isoformat()}-a-{end.isoformat()}.csv"'
-    return response
+    return csv_response(receipts_csv(_receipts_report(request, start, end)), "recebimentos", start, end)
 
 
 # The buckets of "Por atraso" (#465): the first week, the first month and what is older.

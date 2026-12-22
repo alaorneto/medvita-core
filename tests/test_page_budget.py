@@ -8,14 +8,16 @@ feels it, so this test measures the pages here.
 
 The clinic gets the demonstration data of ``tools/demo_data.py`` (professionals, 40 patients, two
 weeks of agenda, encounters and charges). Then each person of the clinic opens the home page and the
-configuration of each app and follows their links, as far as they go inside the four apps. A *page*
+configuration of each app and follows their links and redirects, as far as they go inside the four apps. A *page*
 is what the core counts: a ``GET`` answered with HTML that is not a region asked by ``site.js``. One
 URL of each route is measured per person: requested once to warm up, then ``REPEAT`` times, and the
 median must stay within the budget. A route over it is measured once more before it counts, so a
 passing hiccup of the machine does not fail the test. The search page and palette run the suite's
 signals on POST, outside the crawl, so we measure both explicitly with the same demo data (#393, #394).
 The organization's home (#460) is a page of the core with the boxes of the apps: we measure it too, and
-each deferred box in its own request, which the person also waits for.
+each deferred box in its own request, which the person also waits for. The pages of an encounter hang from a
+draft, an order or a collection that the demonstration data does not have: a second test opens them by
+address, on the full chart of ``tests/clinical_day.py`` (#464).
 
 Time is measured only with the machine to itself: under ``pytest -n`` the test is skipped, and the
 CI runs it alone after the suite (``.github/workflows/ci.yml``).
@@ -34,11 +36,13 @@ import statistics
 import time
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from datetime import time as clock
 from functools import partial
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from urllib.parse import urldefrag, urlsplit
 
@@ -48,6 +52,7 @@ from django.http import HttpResponse
 from django.test import Client
 from django.urls import Resolver404, resolve, reverse
 
+from .clinical_day import prepare_day
 from .journey import set_up_containers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +89,11 @@ pytestmark = pytest.mark.skipif(
 KNOWN_OVER: dict[str, int] = {}
 # Shown with ``pytest -s``: every page above this share of the budget, for the evidence of a change.
 REPORT_SHARE = 0.8
+
+
+# The views of the exams in the chart, and the address of a region that ``site.js`` asks for.
+LAB_VIEWS = ("evolution", "orders", "results", "reports")
+REGION = re.compile(r'data-deferred-url="([^"]+)"')
 
 
 class _Links(HTMLParser):
@@ -156,6 +166,9 @@ def crawl(user, organization_id) -> dict[str, float]:
             continue
         seen.add(path)
         response = client.get(path)
+        if response.status_code == 302:
+            # An entry that takes the person to the page of their routine (#464), or to the first tab they open.
+            queue.append(urldefrag(response["Location"])[0])
         if not is_page(response):
             continue
         timings[route] = measured_ms(partial(client.get, path))
@@ -176,14 +189,24 @@ def crawl(user, organization_id) -> dict[str, float]:
     return timings
 
 
-def test_every_page_of_the_apps_answers_within_the_budget(clinic):
+def early(today: date) -> Any:
+    """Early on the day: the arrivals of the queue are registered on their day (#205)."""
+    return mock.patch("django.utils.timezone.now", return_value=datetime.combine(today, clock(7), tzinfo=demo.SP))
+
+
+@pytest.fixture
+def today(clinic) -> date:
+    """The clinic with the demonstration data, whose queue is of this day."""
     side = clinic.a
     set_up_containers(clinic, side)
-    today = datetime.now(demo.SP).date()
-    # Early on the day: the arrivals of the queue are registered on their day (#205).
-    with mock.patch("django.utils.timezone.now", return_value=datetime.combine(today, clock(7), tzinfo=demo.SP)):
-        demo.run(side.organization, side.admin, confirm=True, today=today)
+    day = datetime.now(demo.SP).date()
+    with early(day):
+        demo.run(side.organization, side.admin, confirm=True, today=day)
+    return day
 
+
+def test_every_page_of_the_apps_answers_within_the_budget(clinic, today):
+    side = clinic.a
     budget = budget_ms()
     reached: dict[str, set[str]] = {}
     timings: list[tuple[float, str, str]] = []
@@ -213,3 +236,52 @@ def test_every_page_of_the_apps_answers_within_the_budget(clinic):
         f"{person} {route}: {ms:.0f} ms" for ms, person, route in timings if ms > budget and route not in KNOWN_OVER
     ]
     assert not over, f"Pages over the {budget} ms budget:\n" + "\n".join(over)
+
+
+def test_the_pages_of_an_encounter_answer_within_the_budget(clinic, today):
+    """What a doctor has open all day (#464): the encounter, its documents, the orders and the results."""
+    side = clinic.a
+    with early(today):
+        day = prepare_day(clinic, side, today)
+    pages = (
+        ("med_patients:detail", day.patient, ""),
+        ("med_records:patient_section", day.patient, ""),
+        *(("med_records:patient_labs", day.patient, f"?view={view}") for view in LAB_VIEWS),
+        ("med_records:lists", day.chart, ""),
+        ("med_records:encounter_new", day.chart, ""),
+        ("med_records:document_new", day.chart, ""),
+        ("med_records:lab_results_new", day.chart, ""),
+        ("med_records:encounter", day.signed, ""),
+        ("med_records:encounter_edit", day.draft, ""),
+        ("med_records:encounter_edit", day.draft, "?add=med_records.evolution"),
+        ("med_records:encounter_sign", day.draft, ""),
+        ("med_records:document", day.document, ""),
+        ("med_records:document_edit", day.document_draft, ""),
+        ("med_records:document_issue", day.document_draft, ""),
+        ("med_records:lab_order", day.order, ""),
+        ("med_records:lab_order_edit", day.order_draft, ""),
+        ("med_records:lab_order_issue", day.order_draft, ""),
+        ("med_records:lab_results", day.results, ""),
+        ("med_records:lab_results_edit", day.results_draft, ""),
+        ("med_records:lab_results_confirm", day.results_draft, ""),
+    )
+    client = Client()
+    client.force_login(side.doctor)
+    timings = []
+    regions: dict[str, str] = {}
+    for route, record_id, query in pages:
+        path = reverse(route, args=(side.pk, record_id)) + query
+        response = client.get(path)
+        assert is_page(response), (route, query, response.status_code)
+        timings.append((measured_ms(partial(client.get, path)), f"{route}{query}"))
+        for source in REGION.findall(response.content.decode()):
+            regions[unescape(source)] = f"{route}{query}"
+    # What comes after the page is also waited for: each deferred region, in its own request.
+    for source, page in regions.items():
+        elapsed = measured_ms(partial(client.get, source, headers={FRAGMENT_HEADER: "1"}))
+        timings.append((elapsed, f"region {resolve(urlsplit(source).path).view_name} of {page}"))
+    assert any("encounter_previous" in name for _, name in timings), sorted(regions)
+    timings.sort(reverse=True)
+    print(*(f"{ms:6.1f} ms  doctor {name}" for ms, name in timings), sep="\n")
+    over = [f"{name}: {ms:.0f} ms" for ms, name in timings if ms > budget_ms()]
+    assert not over, f"Pages over the {budget_ms()} ms budget:\n" + "\n".join(over)
