@@ -106,6 +106,14 @@ One health plan card by its id: the card an appointment was booked by (#450).
 - **Erros:** NotFound para carteirinha inexistente, removida, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `coverage_names(*, actor, coverage_ids) -> tuple[CoverageName, ...]`
+
+The operator and the plan of up to 200 cards in one read, in the order asked (alaorneto/medvita-core#465).
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `coverages(*, actor, patient_id) -> tuple[CoverageInfo, ...]`
 
 Health plan cards of a patient, the primary one first.
@@ -546,6 +554,16 @@ A purpose of data processing a patient may consent to (beyond care itself).
 | `holder_name` | `str` |
 | `valid_until` | `date | None` |
 | `is_primary` | `bool` |
+
+### `CoverageName`
+
+The operator and the plan of a health plan card, for a list; never the card number nor the holder.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `insurer_name` | `str` |
+| `plan_name` | `str` |
 
 ### `GuardianInfo`
 
@@ -1015,3 +1033,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
+| 0.31.0 | Convênio na exportação do financeiro (#465): `coverage_names` lê a operadora e o plano de até 200 carteirinhas de uma vez, sem o número |

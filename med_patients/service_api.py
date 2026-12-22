@@ -81,6 +81,7 @@ __all__ = [
     "ConsentPurposeInfo",
     "CoverageInfo",
     "CoverageInput",
+    "CoverageName",
     "GuardianInfo",
     "GuardianInput",
     "ImportStatus",
@@ -405,6 +406,15 @@ def coverage_info(row: PatientCoverage) -> CoverageInfo:
         row.is_primary,
         row.revision,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CoverageName:
+    """The operator and the plan of a health plan card, for a list; never the card number nor the holder."""
+
+    sysid: UUID
+    insurer_name: str
+    plan_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1685,6 +1695,28 @@ class PatientService(ServiceAPI):
             raise NotFound()
         _patient_for_notice(actor, row.patient_id)
         return coverage_info(row)
+
+    @service_method(read_only=True, since="0.31.0")
+    def coverage_names(self, *, actor: Any, coverage_ids: tuple[UUID, ...]) -> tuple[CoverageName, ...]:
+        """The operator and the plan of up to 200 cards in one read, in the order asked (alaorneto/medvita-core#465).
+
+        A card that does not exist, was removed, is of another organization or that the actor does not
+        read is left out, the same way for all.
+        Autorização: leitura do cadastro de cada paciente.
+        Erros: InvalidInput para mais de 200 identificadores ou identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.policies import authorized_queryset
+
+        if not isinstance(coverage_ids, tuple) or len(coverage_ids) > MAX_SUMMARIES:
+            raise InvalidInput({"coverage_ids": [gettext("Informe até 200 carteirinhas.")]})
+        wanted = tuple(dict.fromkeys(as_uuid(item, field="coverage_ids") for item in coverage_ids))
+        if not wanted:
+            return ()
+        rows = {
+            row.pk: row for row in authorized_queryset(PatientCoverage, user=actor, action="read").filter(pk__in=wanted)
+        }
+        return tuple(CoverageName(pk, rows[pk].insurer_name, rows[pk].plan_name) for pk in wanted if pk in rows)
 
     @service_method(read_only=False, since="0.1.0")
     def add_coverage(
