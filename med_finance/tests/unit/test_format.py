@@ -92,7 +92,7 @@ def test_badge_shows_the_finance_label():
 
 
 def test_aging_buckets_have_labels():
-    assert set(LABELS["aging"]) == {"current", "1-30", "31-60", "61-90", "90+"}
+    assert {"current", "1-7", "8-30", "30+", "1-30", "31-60", "61-90", "90+"} == set(LABELS["aging"])
     assert finance_label("1-30", "aging") == "1–30 dias"
     assert finance_label("90+", "aging") == "Mais de 90 dias"
     assert finance_label("other", "nowhere") == "other"

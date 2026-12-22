@@ -21,12 +21,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from applications.med_patients.service_api import MoneyField, PatientService, clinic_page
-from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.web.confirm import Confirmation, confirmation_step
 
 from . import forms as finance_forms
+from .extension import third_party_origins
 from .service_api import ChargeItemInput, FinanceService
-from .slots import CHARGE_PANELS, RECEIPT_PANELS
+from .slots import CHARGE_PANELS, CHARGE_SIDE_PANELS, RECEIPT_PANELS
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ def confirmation_page(
             "hidden": sorted(confirmation.hidden.items()),
             "reason_label": confirmation.reason_label,
             "reason_required": confirmation.reason_required,
+            "consequences": confirmation.consequences,
             "error": error,
             **confirmation.context,
         },
@@ -83,6 +85,8 @@ def _people(request: HttpRequest, ids: Any) -> dict[str, str]:
 
 
 def conflict_text(error: Conflict) -> str:
+    if error.code == "cannot_notify":
+        return notice_refusal(str(error.detail))
     texts = {
         "stale_revision": gettext("O registro mudou desde que a página abriu. Atualize a página e tente de novo."),
         "session_already_open": gettext("Este caixa já tem uma sessão aberta."),
@@ -91,6 +95,11 @@ def conflict_text(error: Conflict) -> str:
         "no_open_session": gettext("Abra o caixa antes de receber."),
         "not_open": gettext("Só uma conta em aberto recebe pagamento."),
         "has_payments": gettext("Estorne os pagamentos antes de cancelar a conta."),
+        "has_write_offs": gettext("Estorne as baixas antes de cancelar a conta."),
+        "write_offs_not_enabled": gettext(
+            "O caixa ainda não tem a conta de baixas no livro. Peça a quem administra a clínica para ativá-la em "
+            "Configurações › Financeiro › Caixas."
+        ),
         "receipt_not_voided": gettext("Anule o recibo antes de estornar o pagamento."),
         "ledger_rejected": gettext("O livro contábil recusou o lançamento (período travado ou conta não vinculada)."),
         "already_set_up": gettext("O financeiro já foi configurado nesta organização."),
@@ -101,7 +110,24 @@ def conflict_text(error: Conflict) -> str:
 
 
 # Conflicts whose message the service writes with what the page cannot know (the code repeated, #212).
-DETAILED_CONFLICTS = ("duplicate_code", "appointment_charged")
+DETAILED_CONFLICTS = ("duplicate_code", "appointment_charged", "third_party", "receipt_voided", "reversed")
+
+
+def notice_refusal(reason: str) -> str:
+    """Why a notice does not go to the patient (#465), and what to do about it."""
+    texts = {
+        "no_consent": gettext("O paciente não autorizou receber avisos. Registre o consentimento de contato na ficha."),
+        "guardian_required": gettext(
+            "O paciente é menor de idade e a ficha não tem responsável com contato. Cadastre o responsável."
+        ),
+        "no_channel": gettext("A ficha não tem o contato que o paciente prefere. Complete o cadastro."),
+        "no_sender": gettext("Nenhum envio está ligado para o canal que o paciente prefere. Fale com o paciente."),
+        "phone": gettext("O paciente prefere ligação. Ligue para ele: o sistema não registra a chamada."),
+        "restricted": gettext("Os dados deste paciente estão com uso restrito: nenhum aviso é enviado."),
+        "deceased": gettext("O paciente consta como falecido: nenhum aviso é enviado."),
+        "anonymized": gettext("Os dados deste paciente foram anonimizados: não há contato."),
+    }
+    return texts.get(reason, gettext("Não foi possível enviar o aviso a este paciente."))
 
 
 def _errors(error: InvalidInput) -> str:
@@ -191,16 +217,36 @@ UNBILLED_DAYS_DESK = 60
 UNBILLED_DAYS_PATIENT = 365
 
 
-def _unbilled(request: HttpRequest, *, days: int, patient_id: UUID | None = None, limit: int = 20) -> list[Any]:
-    """The appointments seen and not billed, with the patient, read by the services (#213); none on a refusal."""
-    from datetime import timedelta
+def _midnight(day: Any) -> Any:
+    """The start of a clinic day, with its time zone."""
+    from datetime import datetime, time
 
     from django.utils import timezone
 
+    return timezone.make_aware(datetime.combine(day, time(0)))
+
+
+def _seen_since(days: int) -> Any:
+    """The start of the window of the appointments seen: the same moment for every reader of a page (one read)."""
+    from datetime import timedelta
+
+    return _midnight(_today() - timedelta(days=days))
+
+
+def _insured(request: HttpRequest, *, days: int, patient_id: UUID | None = None) -> int:
+    """How many health plan appointments the list of the ones without a charge leaves out (#465)."""
+    try:
+        return _service().insured_count(actor=request.user, patient_id=patient_id, start=_seen_since(days))
+    except (NotFound, Forbidden, InvalidInput):
+        return 0
+
+
+def _unbilled(request: HttpRequest, *, days: int, patient_id: UUID | None = None, limit: int = 20) -> list[Any]:
+    """The appointments seen and not billed, with the patient, read by the services (#213); none on a refusal."""
     # Seen is the state, not the clock: no end, an appointment concluded early still shows.
     try:
         rows = _service().unbilled_appointments(
-            actor=request.user, patient_id=patient_id, start=timezone.now() - timedelta(days=days), limit=limit
+            actor=request.user, patient_id=patient_id, start=_seen_since(days), limit=limit
         )
     except (NotFound, Forbidden, InvalidInput):
         return []
@@ -244,16 +290,40 @@ def _form_run(form: Any, action: Any) -> bool:
 # ------------------------------------------------------------------------------------ desk
 
 
+def _closings(request: HttpRequest, sessions: Any, desks: Any = ()) -> list[dict[str, Any]]:
+    """The closed sessions with the desk and who closed each, one lookup for all (#465)."""
+    names = {item.sysid: item.name for item in desks}
+    closed = [item for item in sessions if item.status == "closed"]
+    people = _people(request, [item.closed_by_id for item in closed])
+    return [
+        {"session": item, "closed_by": people.get(str(item.closed_by_id), ""), "desk": names.get(item.desk_id, "")}
+        for item in closed
+    ]
+
+
+def _last_closing(closing: Any) -> str:
+    """What the last closing counted (#465), said beside the change fund of the opening."""
+    from .templatetags.med_finance_format import brl, session_day
+
+    if closing is None or closing.counted_amount is None:
+        return ""
+    return gettext("O último caixa fechou na %(day)s, com %(amount)s em dinheiro.") % {
+        "day": session_day(closing.closed_at),
+        "amount": brl(closing.counted_amount),
+    }
+
+
 @clinic_page()
 def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = None, status: int = 200) -> HttpResponse:
-    """The cash desk of the day: the session, its totals and movements, and the charges open until today.
+    """The cash desk today (#465): who still pays, what is not a charge yet, and whether the last closings matched.
 
-    The list is the desk's charges with a balance to receive due today or earlier (#132), not the last ones created.
-    Closed, the desk has one form, "Abrir o caixa"; open, the summary leads to "Suprimento ou sangria" and
-    "Fechar o caixa", each on its own page (#239).
+    Closed, the desk has one form, "Abrir o caixa"; open, "Fechar o caixa" and "Suprimento ou sangria" are each on
+    its own page (#239).
     """
     from django.urls import reverse
     from django.utils import timezone
+
+    from .templatetags.med_finance_format import brl, session_day
 
     desks = _service().desks(actor=request.user)
     if not desks:
@@ -266,46 +336,43 @@ def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = N
     session = _service().current_session(actor=request.user, desk_id=desk.sysid)
     report = _service().session_report(actor=request.user, session_id=session.sysid) if session else None
     today = timezone.localdate()
-    page = _service().charges(actor=request.user, desk_id=desk.sysid, outstanding=True, end=today, page_size=30)
+    page = _service().charges(
+        actor=request.user, desk_id=desk.sysid, outstanding=True, start=today, end=today, page_size=30
+    )
     charges = page.items
     names = _patients(request, [item.patient_id for item in charges])
-    from .templatetags.med_finance_format import brl
-
+    origins = {}
+    if any(item.appointment_id for item in charges):
+        origins = {item.appointment_id: item for item in _service().day_appointments(actor=request.user, date=today)}
     summary = _service().daily_summary(actor=request.user, date=today, desk_id=desk.sysid)
+    overview = _service().charges_overview(actor=request.user)
     payments = sum(item.count for item in summary.by_method)
-    # Core 06 (#323): the day at a glance, each count with what it is.
+    charges_url = reverse("med_finance:charges", args=(organization_id,))
     stats = [
         {
             "key": "received",
             "label": gettext("Recebido hoje"),
             "value": brl(summary.received),
-            "icon": "credit-card",
             "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", payments) % {"count": payments},
         },
         {
             "key": "open",
-            "label": gettext("Em aberto hoje"),
+            "label": gettext("A receber hoje"),
             "value": brl(summary.open_due_total),
-            "icon": "clock",
             "hint": ngettext("%(count)d conta", "%(count)d contas", summary.open_due) % {"count": summary.open_due},
         },
         {
-            "key": "session",
-            "label": gettext("Sessão do caixa"),
-            "value": gettext("Aberta") if session else gettext("Fechada"),
-            "icon": "lock",
-            "hint": (
-                gettext("Desde %(time)s") % {"time": f"{timezone.localtime(session.opened_at):%H:%M}"}
-                if session
-                else gettext("Abra para receber em dinheiro")
-            ),
+            "key": "overdue",
+            "label": gettext("Vencidas"),
+            "value": brl(overview.overdue_total),
+            "hint": ngettext("%(count)d conta", "%(count)d contas", overview.overdue_count)
+            % {"count": overview.overdue_count},
+            "href": f"{charges_url}?show=overdue",
         },
     ]
-    weekday = date_format(today, "l").lower()
-    breadcrumbs = [
-        {"label": gettext("Financeiro"), "url": reverse("med_finance:desk", args=(organization_id,))},
-        {"label": f"{weekday}, {date_format(today, 'SHORT_DATE_FORMAT')}"},
-    ]
+    # One more than shown: the open session, if any, comes first.
+    recent = _service().sessions(actor=request.user, desk_id=desk.sysid, page_size=4).items
+    closings = _closings(request, recent)[:3]
     total_by_method = sum(item.amount for item in report.by_method) if report else 0
     methods = [
         {"item": item, "share": round(item.amount * 100 / total_by_method) if total_by_method else 0}
@@ -319,20 +386,107 @@ def desk_view(request: HttpRequest, organization_id: UUID, *, open_form: Any = N
             desk=desk,
             session=session,
             report=report,
+            now=session_day(timezone.now()),
+            opened_today=bool(session) and timezone.localtime(session.opened_at).date() == today,
             stats=stats,
-            breadcrumbs=breadcrumbs,
             methods=methods,
-            charges=[{"charge": item, "patient": names.get(item.patient_id)} for item in charges],
+            cash_received=sum(item.amount for item in report.by_method if item.method == "cash") if report else 0,
+            charges=[
+                {"charge": item, "patient": names.get(item.patient_id), "origin": origins.get(item.appointment_id)}
+                for item in charges
+            ],
             more_charges=bool(page.next_cursor),
-            outstanding_query=_charges_query(status=OUTSTANDING, due_to=today),
+            today_query=_charges_query(status=OUTSTANDING, due_from=today, due_to=today),
+            overdue_count=overview.overdue_count,
             unbilled=_unbilled(request, days=UNBILLED_DAYS_DESK),
             unbilled_days=UNBILLED_DAYS_DESK,
+            insured=_insured(request, days=UNBILLED_DAYS_DESK),
+            closings=closings,
             idempotency_key=uuid.uuid4().hex,
             configure_url=_configure_url(request, organization_id),
+            prices_url=_prices_url(request, organization_id),
             # A refused opening comes back bound and replaces the empty form (#154).
-            open_form=open_form or finance_forms.OpenSessionForm(),
+            open_form=open_form
+            or finance_forms.OpenSessionForm(last_closing=_last_closing(closings[0]["session"] if closings else None)),
         ),
         status=status,
+    )
+
+
+# The columns of the health plan appointments by operator (#465): the appointment's code, never the patient.
+INSURED_COLUMNS = (
+    gettext_lazy("Operadora"),
+    gettext_lazy("Plano"),
+    gettext_lazy("Data"),
+    gettext_lazy("Hora"),
+    gettext_lazy("Consulta"),
+    gettext_lazy("Profissional"),
+    gettext_lazy("Código de cobrança"),
+)
+
+
+@require_GET
+@clinic_page()
+def insured_csv(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """The health plan appointments of the desk's window, by operator, as CSV (#465): no patient data.
+
+    They never become a charge here: whoever bills the operator finds each one by the appointment's code.
+    """
+    import csv
+    import io
+
+    from django.utils import timezone
+
+    try:
+        rows = _service().insured_appointments(actor=request.user, start=_seen_since(UNBILLED_DAYS_DESK))
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\r\n")
+    writer.writerow([str(column) for column in INSURED_COLUMNS])
+    for item in rows:
+        local = timezone.localtime(item.starts_at)
+        writer.writerow(
+            [
+                _cell(item.insurer_name or gettext("Operadora não informada")),
+                _cell(item.plan_name),
+                local.strftime("%d/%m/%Y"),
+                local.strftime("%H:%M"),
+                _cell(item.code),
+                _cell(item.professional_name),
+                _cell(item.billing_code),
+            ]
+        )
+    response = HttpResponse("\ufeff" + buffer.getvalue(), content_type="text/csv; charset=utf-8")
+    first, last = _seen_since(UNBILLED_DAYS_DESK).date(), _today()
+    # Only the period in the name of the file: no patient, no operator (AGENTS.md).
+    response["Content-Disposition"] = f'attachment; filename="convenios-{first.isoformat()}-a-{last.isoformat()}.csv"'
+    return response
+
+
+@clinic_page()
+def sessions_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
+    """Every closing of the desk, newest first (#465): what was expected, counted and left over, and who closed."""
+    from django.utils.http import urlencode
+
+    desks = _service().desks(actor=request.user)
+    if not desks:
+        raise Http404
+    try:
+        page = _service().sessions(
+            actor=request.user, desk_id=desks[0].sysid, cursor=request.GET.get("cursor") or None, page_size=30
+        )
+    except InvalidInput:
+        raise Http404 from None
+    return render(
+        request,
+        "med_finance/sessions.html",
+        _context(
+            organization_id,
+            desk=desks[0],
+            closings=_closings(request, page.items),
+            next_url="?" + urlencode({"cursor": page.next_cursor}) if page.next_cursor else "",
+        ),
     )
 
 
@@ -352,6 +506,15 @@ def _configure_url(request: HttpRequest, organization_id: UUID) -> str:
 
     if _manages_access(request):
         return reverse("med_finance:settings_desks", args=(organization_id,))
+    if any(item.writable for item in _service().price_lists(actor=request.user)):
+        return reverse("med_finance:settings_prices", args=(organization_id,))
+    return ""
+
+
+def _prices_url(request: HttpRequest, organization_id: UUID) -> str:
+    """The price list, for who changes it (#465); anyone else sees no link."""
+    from django.urls import reverse
+
     if any(item.writable for item in _service().price_lists(actor=request.user)):
         return reverse("med_finance:settings_prices", args=(organization_id,))
     return ""
@@ -461,17 +624,86 @@ def _close_methods(report: Any) -> tuple[str, ...]:
     return (*finance_forms.CHECKED_METHODS, *others)
 
 
+def _closing_confirmation(request: HttpRequest, organization_id: UUID, check: Any, hidden: Any) -> Confirmation:
+    """What closing records and leaves behind (#214, #465): the check, the money not received yet and the outcome."""
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from .templatetags.med_finance_format import brl, session_day
+
+    desk_url = reverse("med_finance:desk", args=(organization_id,))
+    pending = []
+    if check.open_charges:
+        pending.append(
+            {
+                "title": ngettext("%(count)d conta em aberto", "%(count)d contas em aberto", check.open_charges)
+                % {"count": check.open_charges},
+                "detail": gettext("%(amount)s, com vencimento até hoje") % {"amount": brl(check.open_total)},
+                "action": {
+                    "label": gettext("Ver contas"),
+                    "url": f"{reverse('med_finance:charges', args=(organization_id,))}?"
+                    + _charges_query(status=OUTSTANDING, due_to=_today()),
+                },
+            }
+        )
+    if check.unbilled:
+        count = len(check.unbilled)
+        names = _patients(request, [item.patient_id for item in check.unbilled])
+        details = []
+        for item in check.unbilled[:3]:
+            patient = names.get(item.patient_id)
+            who = patient.display_name if patient else item.code
+            text = f"{who}, {timezone.localtime(item.starts_at):%H:%M}"
+            details.append(f"{text} · {brl(item.amount)}" if item.amount is not None else text)
+        pending.append(
+            {
+                "title": ngettext(
+                    "%(count)d atendimento de hoje sem conta", "%(count)d atendimentos de hoje sem conta", count
+                )
+                % {"count": count},
+                "detail": "; ".join(details) + ("…" if count > len(details) else ""),
+                "action": {"label": gettext("Gerar a conta"), "url": f"{desk_url}#unbilled-heading"},
+            }
+        )
+    difference = check.conference[0].difference
+    consequences = [gettext("Este caixa para de receber; para receber de novo, você abre outro.")]
+    if difference:
+        consequences.append(
+            gettext("A diferença de %(amount)s em dinheiro fica registrada no fechamento.")
+            % {"amount": brl(abs(difference))}
+        )
+    if check.open_charges:
+        consequences.append(gettext("As contas em aberto continuam em aberto."))
+    now = timezone.localtime(timezone.now())
+    return Confirmation(
+        title=gettext("Fechar o caixa"),
+        subject=gettext("Confira antes de fechar. %(day)s, %(time)s.")
+        % {"day": session_day(now).capitalize(), "time": f"{now:%H:%M}"},
+        message="",
+        submit_label=gettext("Fechar o caixa"),
+        cancel_url=desk_url,
+        hidden=hidden,
+        consequences=tuple(consequences),
+        template=CONFIRM_TEMPLATE,
+        context={
+            "organization_id": organization_id,
+            "section": "desk",
+            "pending": pending,
+            "conference": check.conference,
+            "note": hidden["note"],
+            "submit_icon": "cash_desk",
+        },
+    )
+
+
 @clinic_page()
 def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
     """Close the session on its own page (#239), in two steps (#119): the check by method, then the close.
 
-    The first step (#214) shows, for cash and each other method, expected, informed and difference,
-    warns of the desk's charges still open and repeats the note; the second closes.
+    The first step (#214) shows, for cash and each other method, expected, informed and difference, what is
+    still to receive (the desk's open charges and today's appointments with no charge, #465) and the note;
+    the second closes.
     """
-    from django.urls import reverse
-
-    from .templatetags.med_finance_format import brl
-
     template = "med_finance/session_close.html"
     desk, report = _writable_session(request, session_id)
     if report.session.status != "open":
@@ -496,17 +728,6 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
         except InvalidInput as error:
             finance_forms.apply_service_errors(form, error)
             return _session_page(request, organization_id, template, desk, report, form, 400)
-        cash = check.conference[0]
-        if cash.difference == 0:
-            outcome = gettext("O caixa fecha sem diferença.")
-        elif cash.difference > 0:
-            outcome = gettext("Sobram %(amount)s.") % {"amount": brl(cash.difference)}
-        else:
-            outcome = gettext("Faltam %(amount)s.") % {"amount": brl(-cash.difference)}
-        message = gettext(
-            "Esperado em dinheiro: %(expected)s. Contado: %(counted)s. %(outcome)s "
-            "Fechado, o caixa não recebe mais pagamentos nem movimentos."
-        ) % {"expected": brl(cash.expected), "counted": brl(counted), "outcome": outcome}
         hidden = {
             "confirmed": "1",
             "revision": request.POST.get("revision", ""),
@@ -515,23 +736,7 @@ def session_close(request: HttpRequest, organization_id: UUID, session_id: UUID)
         }
         for method in form.methods:
             hidden[f"counted_{method}"] = request.POST.get(f"counted_{method}", "")
-        confirmation = Confirmation(
-            title=gettext("Fechar o caixa"),
-            message=message,
-            submit_label=gettext("Fechar o caixa"),
-            cancel_url=reverse("med_finance:desk", args=(organization_id,)),
-            hidden=hidden,
-            template=CONFIRM_TEMPLATE,
-            context={
-                "conference": check.conference,
-                "open_charges": check.open_charges,
-                "open_charges_url": f"{reverse('med_finance:charges', args=(organization_id,))}?"
-                + _charges_query(status=OUTSTANDING, due_to=_today()),
-                "note": form.cleaned_data["note"],
-                "back_label": gettext("Voltar ao caixa"),
-            },
-        )
-        return confirmation_page(request, confirmation)
+        return confirmation_page(request, _closing_confirmation(request, organization_id, check, hidden))
     try:
         with transaction.atomic():
             _service().close_session(
@@ -570,6 +775,7 @@ def _session_closed(request: HttpRequest, organization_id: UUID, session_id: UUI
 
 @clinic_page()
 def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) -> HttpResponse:
+    """A cash session (#465): the check of its closing, how the expected cash was reached, and what happened in it."""
     try:
         report = _service().session_report(actor=request.user, session_id=session_id)
     except (NotFound, Forbidden):
@@ -577,19 +783,28 @@ def session_view(request: HttpRequest, organization_id: UUID, session_id: UUID) 
     from .templatetags.med_finance_format import brl
 
     session = report.session
-    closing = {"counted_amount": brl(session.counted_amount), "note": session.note}
     # Who opened and who closed (#196): they may differ; one lookup, a former member shows as unavailable.
     people = _people(request, (session.opened_by_id, session.closed_by_id))
+    desk = next((item for item in _service().desks(actor=request.user) if item.sysid == session.desk_id), None)
+    stats = []
+    if session.status == "closed":
+        hint = ""
+        if session.difference:
+            hint = gettext("faltaram") if session.difference < 0 else gettext("sobraram")
+        stats = [
+            {"key": "expected", "label": gettext("Dinheiro esperado"), "value": brl(session.expected_amount)},
+            {"key": "counted", "label": gettext("Dinheiro contado"), "value": brl(session.counted_amount)},
+            {"key": "difference", "label": gettext("Diferença"), "value": brl(session.difference), "hint": hint},
+        ]
     return render(
         request,
         "med_finance/session.html",
         _context(
             organization_id,
             report=report,
-            opening_reading=finance_forms.OpenSessionForm(),
-            opening_values={"opening_amount": brl(session.opening_amount)},
-            closing_reading=finance_forms.CloseSessionForm(),
-            closing_values=closing,
+            desk=desk,
+            stats=stats,
+            cash_received=sum(item.amount for item in report.by_method if item.method == "cash"),
             people=people,
         ),
     )
@@ -654,17 +869,63 @@ def _search_term(request: HttpRequest) -> str:
     return request.POST.get("q", "").strip()[:100]
 
 
+# The quick filters of the charges page (#465): what is late first, then what falls due, what came in, everything.
+CHARGE_VIEWS = ("overdue", "soon", "paid", "all")
+SOON_DAYS = 7
+
+
+def _charges_view_of(request: HttpRequest, query: str) -> str:
+    """The quick filter asked: the overdue ones when nothing is, every charge for a search, "" for typed filters.
+
+    A link with ``status`` or due dates (the closing, the receivables by days overdue, an old bookmark)
+    keeps filtering by them.
+    """
+    if query:
+        return "all"
+    asked = request.GET.get("show", "")
+    if asked in CHARGE_VIEWS:
+        return asked
+    return "" if any(name in request.GET for name in ("status", "due_from", "due_to")) else "overdue"
+
+
+def _charges_view_filter(show: str, today: Any) -> dict[str, Any]:
+    """The arguments of ``FinanceService.charges`` of a quick filter."""
+    from datetime import timedelta
+
+    if show == "overdue":
+        return {"outstanding": True, "end": today - timedelta(days=1), "oldest_due_first": True}
+    if show == "soon":
+        end = today + timedelta(days=SOON_DAYS)
+        return {"outstanding": True, "start": today, "end": end, "oldest_due_first": True}
+    # What was written off did not come in: a charge closed that way is in "Todas" and under its own status.
+    return {"status": "paid"} if show == "paid" else {}
+
+
+def _last_notices(request: HttpRequest, charges: Any) -> dict[UUID, Any]:
+    """The last notice sent about each charge that still has something to receive, in one read (#465)."""
+    ids = tuple(item.sysid for item in charges if item.balance)[:50]
+    found: dict[UUID, Any] = {}
+    for item in _service().charge_notices(actor=request.user, charge_ids=ids) if ids else ():
+        if item.kind != "receipt":  # A receipt sent is not a reminder.
+            found.setdefault(item.charge_id, item)
+    return found
+
+
 @clinic_page()
 def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
-    """The charges, filtered by status ("A receber" too) and due dates; the filter travels in the query string.
+    """Who owes, for how long and when they were last told (#465): opens on the overdue charges, the oldest first.
 
-    The search by patient (name, CPF, code or phone) or by the charge's number goes by POST (#215).
+    The filter travels in the query string; the search by patient (name, CPF, code or phone) or by the
+    charge's number goes by POST (#215) and looks in every charge.
     """
     import re
 
+    from django.urls import reverse
+    from django.utils import timezone
     from django.utils.http import urlencode
 
     from .models import Charge
+    from .templatetags.med_finance_format import brl
 
     query = _search_term(request)
     searched: dict[str, Any] = {}
@@ -673,49 +934,202 @@ def charges_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             searched["code"] = "C" + re.sub(r"\D", "", query).zfill(8)
         else:
             searched["patient_ids"] = _search_patients(request, query)
+    today = timezone.localdate()
+    show = _charges_view_of(request, query)
     statuses = ((OUTSTANDING, gettext("A receber (em aberto ou parcial)")), *Charge.Status.choices)
-    form = finance_forms.ChargesFilterForm(request.GET or None, statuses=statuses, auto_id="%s")
+    form = finance_forms.ChargesFilterForm(
+        request.GET if not show else None, statuses=statuses, initial={"status": ""}, auto_id="%s"
+    )
     valid = form.is_valid() if form.is_bound else True
     if not form.is_bound:
         form.cleaned_data = {}
     status = form.value("status") or ""
     due_from = form.value("due_from")
     due_to = form.value("due_to")
+    if show:
+        wanted = _charges_view_filter(show, today)
+        filters = urlencode({"show": show})
+    else:
+        outstanding = status == OUTSTANDING
+        wanted = {
+            "status": None if status in ("", OUTSTANDING) else status,
+            "outstanding": outstanding,
+            "start": due_from,
+            "end": due_to,
+            "oldest_due_first": outstanding,
+        }
+        filters = _charges_query(status=status, due_from=due_from, due_to=due_to) or urlencode({"show": "all"})
     try:
         page = _service().charges(
             actor=request.user,
-            status=None if status in ("", OUTSTANDING) else status,
-            outstanding=status == OUTSTANDING,
-            start=due_from,
-            end=due_to,
             cursor=None if query else request.GET.get("cursor") or None,
             page_size=50,
+            **wanted,
             **searched,
         )
     except InvalidInput:
         raise Http404 from None
     names = _patients(request, [item.patient_id for item in page.items])
-    filters = _charges_query(status=status, due_from=due_from, due_to=due_to)
-    next_url = ""
-    if page.next_cursor and not query:
-        next_url = "?" + "&".join(part for part in (filters, urlencode({"cursor": page.next_cursor})) if part)
+    notices = _last_notices(request, page.items)
+    writable = {item.sysid for item in _service().desks(actor=request.user) if item.writable}
+    third_party = third_party_origins()
+    overview = _service().charges_overview(actor=request.user)
+    late = ""
+    if overview.oldest_due is not None:
+        days = (today - overview.oldest_due).days
+        late = ngettext("a mais antiga há %(days)d dia", "a mais antiga há %(days)d dias", days) % {"days": days}
+    overdue_hint = ngettext("%(count)d conta", "%(count)d contas", overview.overdue_count) % {
+        "count": overview.overdue_count
+    }
+    soon_hint = ngettext("%(count)d conta", "%(count)d contas", overview.soon_count) % {"count": overview.soon_count}
+    if overview.due_today:
+        soon_hint += " · " + ngettext("%(count)d vence hoje", "%(count)d vencem hoje", overview.due_today) % {
+            "count": overview.due_today
+        }
+    stats = [
+        {
+            "key": "overdue",
+            "label": gettext("Vencidas"),
+            "value": brl(overview.overdue_total),
+            "hint": f"{overdue_hint} · {late}" if late else overdue_hint,
+        },
+        {
+            "key": "soon",
+            "label": gettext("Vencem em 7 dias"),
+            "value": brl(overview.soon_total),
+            "hint": soon_hint,
+        },
+        {
+            "key": "received",
+            "label": gettext("Recebidas no mês"),
+            "value": brl(overview.received),
+            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", overview.received_count)
+            % {"count": overview.received_count},
+        },
+    ]
+    base = reverse("med_finance:charges", args=(organization_id,))
+    chips = [
+        {"label": label, "url": f"{base}?show={value}", "current": show == value and not query}
+        for value, label in (
+            ("overdue", gettext("Vencidas")),
+            ("soon", gettext("Vencem em 7 dias")),
+            ("paid", gettext("Recebidas")),
+            ("all", gettext("Todas")),
+        )
+    ]
     return render(
         request,
         "med_finance/charges.html",
         _context(
             organization_id,
-            page=page,
-            status=status,
-            due_from=due_from,
-            due_to=due_to,
+            show=show,
+            stats=stats,
+            chips=chips,
+            today=today,
             query=query,
             more_found=bool(query and page.next_cursor),
-            filtered=bool(filters) or bool(query) or not valid,
+            typed=not show,
             filter_form=form,
-            next_url=next_url,
-            rows=[{"charge": item, "patient": names.get(item.patient_id)} for item in page.items],
+            prices_url=_prices_url(request, organization_id),
+            next_url=f"?{filters}&{urlencode({'cursor': page.next_cursor})}" if page.next_cursor and not query else "",
+            rows=[
+                {
+                    "charge": item,
+                    "patient": names.get(item.patient_id),
+                    "notice": notices.get(item.sysid),
+                    "can_remind": bool(item.balance)
+                    and item.desk_id in writable
+                    and item.origin_app not in third_party,
+                }
+                for item in page.items
+            ],
         ),
         status=200 if valid else 400,
+    )
+
+
+# Where "Cobrar" goes back to: a name, never an address the page was given.
+REMIND_BACK = ("charges", "charge")
+
+
+def _notice_history(request: HttpRequest, charge_id: UUID, *, receipt_id: UUID | None = None) -> list[dict[str, Any]]:
+    """The notices already sent about a charge, with who sent each (#465); of one receipt, only its own."""
+    found = [
+        item
+        for item in _service().charge_notices(actor=request.user, charge_ids=(charge_id,))
+        if (item.receipt_id == receipt_id if receipt_id else item.kind != "receipt")
+    ]
+    people = _people(request, [item.sent_by_id for item in found])
+    return [{"notice": item, "sent_by": people.get(str(item.sent_by_id), "")} for item in found]
+
+
+@clinic_page()
+def charge_remind(request: HttpRequest, organization_id: UUID, charge_id: UUID) -> HttpResponse:
+    """ "Cobrar" (#465): what the patient receives, the notices already sent, and one button that sends it.
+
+    The text is the server's, with the live payment link when an app gives one; the channel is the one the
+    patient prefers. When the notice cannot go, the page says why and what to do instead.
+    """
+    from django.urls import reverse
+
+    from .templatetags.med_finance_format import finance_label
+
+    back = request.POST.get("back") or request.GET.get("back", "")
+    back = back if back in REMIND_BACK else "charge"
+    charge_url = reverse("med_finance:charge", args=(organization_id, charge_id))
+    back_url = reverse("med_finance:charges", args=(organization_id,)) if back == "charges" else charge_url
+    error, status = "", 200
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                sent = _service().send_reminder(
+                    actor=request.user,
+                    charge_id=charge_id,
+                    expected_revision=_revision(request),
+                    idempotency_key=_key(request),
+                )
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as refused:
+            error, status = _errors(refused), 400
+        except Conflict as refused:
+            error, status = conflict_text(refused), 400
+        except Unavailable:
+            error, status = gettext("O envio falhou agora. Nada foi enviado; tente de novo em instantes."), 503
+        else:
+            messages.success(
+                request,
+                gettext("Cobrança enviada por %(channel)s.")
+                % {"channel": finance_label(sent.channel, "notice_channel")},
+            )
+            return redirect(back_url)
+    try:
+        charge = _service().charge(actor=request.user, charge_id=charge_id).charge
+        draft = _service().reminder_draft(actor=request.user, charge_id=charge_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as refused:
+        # Paid or cancelled meanwhile, or not the patient's to pay: the charge says what it is.
+        messages.error(request, error or conflict_text(refused))
+        return redirect(charge_url)
+    return render(
+        request,
+        "med_finance/charge_remind.html",
+        _context(
+            organization_id,
+            charge=charge,
+            patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
+            today=_today(),
+            draft=draft,
+            refusal="" if draft.allowed else notice_refusal(draft.reason),
+            history=_notice_history(request, charge.sysid),
+            error=error,
+            back=back,
+            back_url=back_url,
+            charge_url=charge_url,
+            idempotency_key=uuid.uuid4().hex,
+        ),
+        status=status,
     )
 
 
@@ -818,7 +1232,7 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 "label": label,
                 "current": mode == value,
             }
-            for value, label in (("table", gettext("Item da tabela")), ("free", gettext("Descrição livre")))
+            for value, label in (("table", gettext("Da tabela de preços")), ("free", gettext("Item avulso")))
         )
     return render(
         request,
@@ -838,7 +1252,7 @@ def charge_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
             can_add=len(rows) < finance_forms.MAX_ITEMS,
             item_errors=item_errors,
             unbilled=unbilled,
-            unbilled_days=UNBILLED_DAYS_PATIENT,
+            insured=_insured(request, days=UNBILLED_DAYS_PATIENT, patient_id=patient.sysid) if patient else 0,
             can_charge=desks[0].writable,
             idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
         ),
@@ -877,6 +1291,7 @@ def charge_view(
         detail = _service().charge(actor=request.user, charge_id=charge_id)
         payments = _service().payments(actor=request.user, charge_id=charge_id)
         receipts = _service().receipts(actor=request.user, charge_id=charge_id).items
+        write_offs = _service().write_offs(actor=request.user, charge_id=charge_id)
     except (NotFound, Forbidden):
         raise Http404 from None
     charge = detail.charge
@@ -885,13 +1300,13 @@ def charge_view(
 
         record_recent_access(actor=request.user, concept="med_finance.charge", ref=charge.sysid)
     receipt_of = {item.payment_id: item for item in receipts}
+    origin = _service().charge_appointment(actor=request.user, charge_id=charge.sysid)
     # #148: an open charge is received only with its desk open; closed, the page offers to open it.
     receiving = detail.writable and charge.status in ("open", "partially_paid")
     session = _service().current_session(actor=request.user, desk_id=charge.desk_id) if receiving else None
     desk = None
     if receiving and session is None:
         desk = next((item for item in _service().desks(actor=request.user) if item.sysid == charge.desk_id), None)
-    panels = _panels(request, organization_id, CHARGE_PANELS, charge_id=charge.sysid)
     return render(
         request,
         "med_finance/charge.html",
@@ -899,22 +1314,31 @@ def charge_view(
             organization_id,
             detail=detail,
             charge=charge,
-            origin=_service().charge_appointment(actor=request.user, charge_id=charge.sysid),
+            origin=origin,
+            today=_today(),
+            # #465: whoever changes the desk charges the patient; an operator's charge is not the patient's.
+            can_remind=receiving and charge.origin_app not in third_party_origins(),
             patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
-            payer_reading=finance_forms.ChargeForm(
-                initial={"payer_name": charge.payer_name, "payer_document": charge.payer_document}
-            ),
             payments=[{"payment": item, "receipt": receipt_of.get(item.sysid)} for item in payments],
+            write_offs=write_offs,
             payment_form=payment_form
             or finance_forms.PaymentForm(initial={"amount": f"{charge.balance // 100},{charge.balance % 100:02d}"}),
             reason_form=finance_forms.ReasonForm(),
             idempotency_key=uuid.uuid4().hex,
-            panels=panels,
+            panels=_panels(request, organization_id, CHARGE_PANELS, charge_id=charge.sysid),
+            side_panels=_panels(request, organization_id, CHARGE_SIDE_PANELS, charge_id=charge.sysid),
             desk_closed=receiving and session is None,
             can_open_desk=desk is not None and desk.writable,
             open_form=open_form or finance_forms.OpenSessionForm(),
-            # Who cancelled the charge (#214), beside when and why.
-            people=_people(request, (charge.cancelled_by_id,)) if charge.status == "cancelled" else {},
+            # Who cancelled the charge (#214) or wrote its balance off (#468), beside when and why.
+            people=_people(
+                request,
+                (
+                    charge.cancelled_by_id,
+                    *(item.written_off_by_id for item in write_offs),
+                    *(item.reversed_by_id for item in write_offs),
+                ),
+            ),
         ),
         status=status,
     )
@@ -923,27 +1347,34 @@ def charge_view(
 def _describe_charge_action(request: HttpRequest, organization_id: UUID, charge_id: UUID, action: str) -> Any:
     from django.urls import reverse
 
+    from .templatetags.med_finance_format import brl
+
     if action != "cancel":
         return None
     try:
         charge = _service().charge(actor=request.user, charge_id=charge_id).charge
     except (NotFound, Forbidden):
         raise Http404 from None
-    if charge.status in ("cancelled", "paid") or charge.balance != charge.total:
+    if charge.status in ("cancelled", "paid", "written_off") or charge.paid_total or charge.written_off_total:
         raise Http404
     patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
     return Confirmation(
-        title=gettext("Cancelar a conta"),
-        eyebrow=charge.code,
-        subject=patient.display_name if patient else "",
-        message=gettext("A conta deixa de cobrar o paciente e fica guardada como cancelada. Isso não se desfaz."),
-        submit_label=gettext("Cancelar a conta"),
+        title=gettext("Cancelar conta"),
+        subject=f"{patient.display_name} · {charge.code}" if patient else charge.code,
+        message="",
+        consequences=(
+            gettext("A conta %(code)s, de %(amount)s, deixa de cobrar o paciente.")
+            % {"code": charge.code, "amount": brl(charge.total)},
+            gettext("Ela continua guardada, marcada como cancelada."),
+        ),
+        submit_label=gettext("Cancelar conta"),
         cancel_url=reverse("med_finance:charge", args=(organization_id, charge_id)),
         hidden={"revision": charge.revision},
         reason_label=gettext("Motivo do cancelamento"),
         reason_required=True,
-        # #214: "Cancelar a conta" and "Voltar", never two "Cancelar" of opposite meanings.
+        # #214: "Cancelar conta" and "Voltar", never two "Cancelar" of opposite meanings.
         template=CONFIRM_TEMPLATE,
+        context={"organization_id": organization_id, "section": "charges"},
     )
 
 
@@ -1040,8 +1471,13 @@ def _payment_of(request: HttpRequest, charge_id: UUID, payment_id: UUID) -> Any:
 
 
 def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUID) -> Confirmation:
-    """The reversal in one step (#214): the receipt of the payment is voided with the same reason."""
+    """The reversal in one step (#214), after saying what it does (#465): only the lines of this payment.
+
+    The balance back on the charge, the receipt voided with it, what the other apps keep of it (the invoice, the
+    health receipt) and the cash session already closed; then what is left for the person: giving the money back.
+    """
     from django.urls import reverse
+    from django.utils import timezone
 
     from .templatetags.med_finance_format import brl, finance_label
 
@@ -1049,32 +1485,51 @@ def _describe_reverse(request: HttpRequest, organization_id: UUID, payment_id: U
     payment = _payment_of(request, charge_id, payment_id)
     try:
         charge = _service().charge(actor=request.user, charge_id=charge_id).charge
+        check = _service().reversal_check(actor=request.user, payment_id=payment_id)
     except (NotFound, Forbidden):
         raise Http404 from None
-    receipt = _receipt_of(request, charge_id, payment_id)
+    except Conflict as error:  # Reversed between the two reads.
+        raise Http404 from error
     patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
-    subject = f"{finance_label(payment.method, 'method')} · {brl(payment.amount)}"
+    amount = brl(payment.amount)
+    subject = gettext("%(method)s de %(amount)s recebido em %(day)s.") % {
+        "method": finance_label(payment.method, "method"),
+        "amount": amount,
+        "day": f"{timezone.localtime(payment.received_at):%d/%m/%Y}",
+    }
     if patient is not None:
         subject = f"{patient.display_name} · {subject}"
-    if receipt is not None and not receipt.voided:
-        message = gettext(
-            "O recibo %(number)s é anulado e o pagamento estornado, com o mesmo motivo, de uma vez. O valor volta "
-            "a ficar em aberto na conta e sai do caixa em que foi recebido; o recibo e o pagamento continuam "
-            "guardados, marcados."
-        ) % {"number": receipt.number}
-    else:
-        message = gettext("O valor volta a ficar em aberto na conta e sai do caixa em que foi recebido.")
+    consequences = [
+        gettext("%(amount)s voltam a ficar em aberto na conta %(code)s.") % {"amount": amount, "code": charge.code}
+    ]
+    if check.receipt_number:
+        consequences.append(
+            gettext("O recibo %(number)s é anulado e continua guardado.") % {"number": check.receipt_number}
+        )
+    consequences += check.effects
+    if check.session_closed_on is not None:
+        consequences.append(
+            gettext("O caixa de %(day)s já fechou e continua como está.") % {"day": f"{check.session_closed_on:%d/%m}"}
+        )
+    money = gettext("O sistema só registra o estorno. Devolva %(amount)s ao paciente.") % {"amount": amount}
     return Confirmation(
-        title=gettext("Estornar o pagamento"),
-        eyebrow=gettext("Conta a receber %(code)s") % {"code": charge.code},
+        title=gettext("Estornar pagamento"),
         subject=subject,
-        message=message,
-        submit_label=gettext("Estornar o pagamento"),
+        message="",
+        consequences=tuple(consequences),
+        submit_label=gettext("Estornar pagamento"),
         cancel_url=reverse("med_finance:charge", args=(organization_id, charge_id)),
         hidden={"revision": payment.revision, "charge": charge_id},
         reason_label=gettext("Motivo do estorno"),
         reason_required=True,
         template=CONFIRM_TEMPLATE,
+        context={
+            "organization_id": organization_id,
+            "section": "charges",
+            "follow_ups": (*check.follow_ups, money) if check.follow_ups else (),
+            "money_text": "" if check.follow_ups else money,
+            "submit_icon": "reversal",
+        },
     )
 
 
@@ -1102,7 +1557,124 @@ def payment_reverse(request: HttpRequest, organization_id: UUID, payment_id: UUI
     return redirect("med_finance:charge", organization_id, charge_id)
 
 
-# Where "Cancelar" of the confirmation of "Receber" goes back to: a name, never an address the page was given.
+@clinic_page()
+def charge_write_off(request: HttpRequest, organization_id: UUID, charge_id: UUID) -> HttpResponse:
+    """ "Baixar o saldo" on its own page (#468): how much will not be received and why; saved, back to the charge."""
+    from .templatetags.med_finance_format import brl
+
+    try:
+        detail = _service().charge(actor=request.user, charge_id=charge_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    charge = detail.charge
+    if not detail.writable:
+        raise Http404
+    if charge.status not in ("open", "partially_paid"):
+        messages.info(request, gettext("Esta conta não tem saldo a baixar."))
+        return redirect("med_finance:charge", organization_id, charge_id)
+    form = finance_forms.WriteOffForm(
+        request.POST if request.method == "POST" else None,
+        initial={"amount": f"{charge.balance // 100},{charge.balance % 100:02d}"},
+    )
+    status = 200
+    if request.method == "POST":
+        status = 400
+        if form.is_valid() and _form_run(
+            form,
+            lambda: _service().write_off_charge(
+                actor=request.user,
+                charge_id=charge_id,
+                amount=form.cleaned_data["amount"],
+                reason=form.cleaned_data["reason"],
+                expected_revision=_revision(request),
+                idempotency_key=_key(request),
+            ),
+        ):
+            messages.success(
+                request, gettext("Baixa de %(amount)s registrada.") % {"amount": brl(form.cleaned_data["amount"])}
+            )
+            return redirect("med_finance:charge", organization_id, charge_id)
+    return render(
+        request,
+        "med_finance/charge_write_off.html",
+        _context(
+            organization_id,
+            charge=charge,
+            patient=_patients(request, [charge.patient_id]).get(charge.patient_id),
+            form=form,
+            # A refused page keeps the revision it was opened with: changed since, it is refused again.
+            revision=_revision(request) if request.method == "POST" else charge.revision,
+            idempotency_key=(request.POST.get("idempotency_key") or "")[:150] or uuid.uuid4().hex,
+        ),
+        status=status,
+    )
+
+
+def _describe_write_off_reverse(request: HttpRequest, organization_id: UUID, write_off_id: UUID) -> Confirmation:
+    """The reversal of a write-off (#468), after saying what it does: the balance back, nothing of the payments."""
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from .templatetags.med_finance_format import brl
+
+    charge_id = _uuid(request.GET.get("charge") or request.POST.get("charge", ""))
+    try:
+        charge = _service().charge(actor=request.user, charge_id=charge_id).charge
+        write_offs = _service().write_offs(actor=request.user, charge_id=charge_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    row = next((item for item in write_offs if item.sysid == write_off_id), None)
+    if row is None or row.status != "registered":
+        raise Http404
+    patient = _patients(request, [charge.patient_id]).get(charge.patient_id)
+    amount = brl(row.amount)
+    subject = gettext("Baixa de %(amount)s feita em %(day)s.") % {
+        "amount": amount,
+        "day": f"{timezone.localtime(row.written_off_at):%d/%m/%Y}",
+    }
+    return Confirmation(
+        title=gettext("Estornar a baixa"),
+        subject=f"{patient.display_name} · {subject}" if patient else subject,
+        message="",
+        consequences=(
+            gettext("%(amount)s voltam a ficar em aberto na conta %(code)s.") % {"amount": amount, "code": charge.code},
+            gettext("A baixa continua guardada, marcada como estornada."),
+            gettext("Os pagamentos e os recibos da conta não mudam."),
+        ),
+        submit_label=gettext("Estornar a baixa"),
+        cancel_url=reverse("med_finance:charge", args=(organization_id, charge_id)),
+        hidden={"revision": row.revision, "charge": charge_id},
+        reason_label=gettext("Motivo do estorno"),
+        reason_required=True,
+        template=CONFIRM_TEMPLATE,
+        context={"organization_id": organization_id, "section": "charges", "submit_icon": "reversal"},
+    )
+
+
+@clinic_page()
+@confirmation_step(_describe_write_off_reverse)
+@require_POST
+def write_off_reverse(request: HttpRequest, organization_id: UUID, write_off_id: UUID) -> HttpResponse:
+    """Reverse a write-off from its line on the charge (#468)."""
+    form = finance_forms.ReasonForm(request.POST, limit=200)
+    charge_id = _uuid(request.POST.get("charge", ""))
+    if not form.is_valid():
+        confirmation = _describe_write_off_reverse(request, organization_id, write_off_id)
+        return confirmation_page(request, confirmation, error=form.error(), status=400)
+    _run(
+        request,
+        lambda: _service().reverse_write_off(
+            actor=request.user,
+            write_off_id=write_off_id,
+            reason=form.cleaned_data["reason"],
+            expected_revision=_revision(request),
+        ),
+        gettext("Baixa estornada."),
+    )
+    return redirect("med_finance:charge", organization_id, charge_id)
+
+
+# Where "Receber" goes back to when it cannot bill: a name, never an address the page was given.
 COLLECT_BACK = ("appointment", "desk", "new")
 
 
@@ -1123,13 +1695,17 @@ def _collect_back(request: HttpRequest, organization_id: UUID, billing: Any) -> 
 @require_POST
 @clinic_page()
 def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -> HttpResponse:
-    """ "Receber" of an appointment (a POST since #131), in two steps (#213): what it bills, then the charge.
+    """ "Receber" or "Gerar a conta" of an appointment (a POST since #131): the charge, open at Receber (#465).
 
-    The first POST shows the item and the price the charge will have and creates nothing; the
-    confirmation creates the charge linked to the appointment and says "Conta a receber criada.". An
-    appointment with a live charge goes straight to it. A GET answers 405 and creates nothing.
+    One step: the charge is created with the item and the price of the appointment's kind and the page opens
+    where the money is received; the item and the amount are there to check, and a charge with no payment is
+    cancelled from the same page. An appointment with a live charge goes straight to it. The key is the
+    appointment's, so two clicks never make two charges. A GET answers 405 and creates nothing.
     """
-    from .templatetags.med_finance_format import brl
+    from django.urls import reverse
+
+    def receive(charge_id: UUID) -> HttpResponse:
+        return redirect(f"{reverse('med_finance:charge', args=(organization_id, charge_id))}#pay-heading")
 
     try:
         billing = _service().appointment_billing(actor=request.user, appointment_id=appointment_id)
@@ -1137,32 +1713,15 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
         raise Http404 from None
     if billing.charge_id is not None:
         messages.info(request, gettext("Esta consulta já tem a conta %(code)s.") % {"code": billing.charge_code})
-        return redirect("med_finance:charge", organization_id, billing.charge_id)
+        return receive(billing.charge_id)
     back = _collect_back(request, organization_id, billing)
-    if request.POST.get("confirmed") != "1":
-        if billing.amount is None:
-            message = gettext(
-                "O código de cobrança %(code)s não tem preço ativo na tabela: inclua ou reative o item em "
-                "Configurações › Financeiro › Tabela de preços."
-            ) % {"code": billing.billing_code}
-            messages.error(request, message)
-            return redirect(back)
-        appointment = billing.appointment
-        patient = _patients(request, [billing.patient_id]).get(billing.patient_id)
-        confirmation = Confirmation(
-            title=gettext("Criar a conta da consulta"),
-            eyebrow=appointment.code,
-            subject=patient.display_name if patient else "",
-            message=gettext(
-                "A conta sai com 1x %(item)s, %(amount)s, ligada à consulta %(appointment)s. "
-                "Depois de criada, você recebe nela."
-            )
-            % {"item": billing.description, "amount": brl(billing.amount), "appointment": appointment.code},
-            submit_label=gettext("Criar a conta"),
-            cancel_url=back,
-            hidden={"confirmed": "1", "back": request.POST.get("back", "")},
-        )
-        return confirmation_page(request, confirmation)
+    if billing.amount is None:
+        message = gettext(
+            "O código de cobrança %(code)s não tem preço ativo na tabela: inclua ou reative o item em "
+            "Configurações › Financeiro › Tabela de preços."
+        ) % {"code": billing.billing_code}
+        messages.error(request, message)
+        return redirect(back)
     try:
         with transaction.atomic():
             detail = _service().charge_for_appointment(
@@ -1176,8 +1735,8 @@ def collect(request: HttpRequest, organization_id: UUID, appointment_id: UUID) -
     except Conflict as error:
         messages.error(request, conflict_text(error))
         return redirect(back)
-    messages.success(request, gettext("Conta a receber criada."))
-    return redirect("med_finance:charge", organization_id, detail.charge.sysid)
+    messages.success(request, gettext("Conta %(code)s criada. Confira o item e receba.") % {"code": detail.charge.code})
+    return receive(detail.charge.sysid)
 
 
 # ------------------------------------------------------------------------------------ receipts
@@ -1190,20 +1749,95 @@ def _receipt(request: HttpRequest, receipt_id: UUID) -> Any:
         raise Http404 from None
 
 
+# How long after issuing it a receipt is "recebido agora", with the way back to the reception (#465).
+JUST_RECEIVED_MINUTES = 30
+
+
+def _just_received(request: HttpRequest, receipt: Any) -> bool:
+    """Whether this browser session has just issued the receipt."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    if receipt.voided or request.session.get(JUST_RECEIVED_KEY) != str(receipt.sysid):
+        return False
+    return timezone.now() - receipt.issued_at < timedelta(minutes=JUST_RECEIVED_MINUTES)
+
+
 @clinic_page()
 def receipt_view(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
+    """The receipt, and what follows it (#465): the invoice (another app's panel), sending it, the reception."""
+    from django.urls import reverse
+
     receipt = _receipt(request, receipt_id)
-    panels = _panels(request, organization_id, RECEIPT_PANELS, receipt_id=receipt.sysid)
+    just_received = _just_received(request, receipt)
     return render(
         request,
         "med_finance/receipt.html",
         _context(
             organization_id,
             receipt=receipt,
-            reason_form=finance_forms.ReasonForm(),
-            idempotency_key=uuid.uuid4().hex,
-            panels=panels,
+            just_received=just_received,
+            # Only for who opens the reception: the practice is what it reads first.
+            reception_url=reverse("med_scheduling:reception", args=(organization_id,))
+            if just_received and _practice(request) is not None
+            else "",
+            can_send=not receipt.voided and any(item.writable for item in _service().desks(actor=request.user)),
+            sent=_notice_history(request, receipt.charge_id, receipt_id=receipt.sysid),
+            panels=_panels(request, organization_id, RECEIPT_PANELS, receipt_id=receipt.sysid),
         ),
+    )
+
+
+@clinic_page()
+def receipt_send(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> HttpResponse:
+    """ "Enviar o recibo" (#465): what the patient receives, then one button that sends it."""
+    from django.urls import reverse
+
+    from .templatetags.med_finance_format import finance_label
+
+    receipt = _receipt(request, receipt_id)
+    back_url = reverse("med_finance:receipt", args=(organization_id, receipt_id))
+    error, status = "", 200
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                sent = _service().send_receipt(actor=request.user, receipt_id=receipt_id, idempotency_key=_key(request))
+        except (NotFound, Forbidden):
+            raise Http404 from None
+        except InvalidInput as refused:
+            error, status = _errors(refused), 400
+        except Conflict as refused:
+            error, status = conflict_text(refused), 400
+        except Unavailable:
+            error, status = gettext("O envio falhou agora. Nada foi enviado; tente de novo em instantes."), 503
+        else:
+            messages.success(
+                request,
+                gettext("Recibo enviado por %(channel)s.") % {"channel": finance_label(sent.channel, "notice_channel")},
+            )
+            return redirect(back_url)
+    try:
+        draft = _service().receipt_draft(actor=request.user, receipt_id=receipt_id)
+    except (NotFound, Forbidden):
+        raise Http404 from None
+    except Conflict as refused:
+        messages.error(request, error or conflict_text(refused))
+        return redirect(back_url)
+    return render(
+        request,
+        "med_finance/receipt_send.html",
+        _context(
+            organization_id,
+            receipt=receipt,
+            draft=draft,
+            refusal="" if draft.allowed else notice_refusal(draft.reason),
+            history=_notice_history(request, receipt.charge_id, receipt_id=receipt.sysid),
+            error=error,
+            back_url=back_url,
+            idempotency_key=uuid.uuid4().hex,
+        ),
+        status=status,
     )
 
 
@@ -1219,11 +1853,14 @@ def _practice(request: HttpRequest) -> Any:
 
 # The receipts issued in this browser session and not printed yet: their first print is the original (#215).
 ISSUED_KEY = "med_finance.issued_receipts"
+# The receipt this browser session received last (#465): its page leads back to the reception.
+JUST_RECEIVED_KEY = "med_finance.just_received"
 
 
 def _mark_issued(request: HttpRequest, receipt_id: UUID) -> None:
     issued = [item for item in request.session.get(ISSUED_KEY, []) if item != str(receipt_id)][-19:]
     request.session[ISSUED_KEY] = [*issued, str(receipt_id)]
+    request.session[JUST_RECEIVED_KEY] = str(receipt_id)
 
 
 def _first_print(request: HttpRequest, receipt_id: UUID) -> bool:
@@ -1298,21 +1935,27 @@ def receipts_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 def _describe_void(request: HttpRequest, organization_id: UUID, receipt_id: UUID) -> Confirmation:
     from django.urls import reverse
 
+    from .templatetags.med_finance_format import brl
+
     receipt = _receipt(request, receipt_id)
     if receipt.voided:
         raise Http404
     return Confirmation(
-        title=gettext("Anular o recibo"),
-        eyebrow=gettext("Recibo %(number)s") % {"number": receipt.number},
-        message=gettext(
-            "O recibo continua guardado, marcado como anulado, e o número não volta. "
-            "Depois de anulado, o pagamento pode ser estornado."
+        title=gettext("Anular recibo"),
+        subject=gettext("Recibo %(number)s, de %(amount)s.")
+        % {"number": receipt.number, "amount": brl(receipt.amount)},
+        message="",
+        consequences=(
+            gettext("O recibo continua guardado, marcado como anulado, e o número não volta."),
+            gettext("O pagamento continua registrado: para desfazê-lo, estorne-o na conta."),
         ),
-        submit_label=gettext("Anular o recibo"),
+        submit_label=gettext("Anular recibo"),
         cancel_url=reverse("med_finance:receipt", args=(organization_id, receipt_id)),
         hidden={"idempotency_key": uuid.uuid4().hex},
         reason_label=gettext("Motivo da anulação"),
         reason_required=True,
+        template=CONFIRM_TEMPLATE,
+        context={"organization_id": organization_id, "section": "receipts"},
     )
 
 
@@ -1695,6 +2338,7 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
         navigation.append(
             {"label": tab.label, "icon": tab.icon, "url": url, "current": tab.code == "med_finance.account"}
         )
+    writable = {item.sysid for item in _service().desks(actor=request.user) if item.writable}
     # The patient header is the one of med_patients (#136); this tab adds its main action.
     new_charge = f"{reverse('med_finance:charge_new', args=(organization_id,))}?{urlencode({'patient': patient.sysid})}"
     return render(
@@ -1708,7 +2352,11 @@ def patient_section(request: HttpRequest, organization_id: UUID, patient_id: UUI
                 {"label": gettext("Nova conta a receber"), "url": new_charge, "primary": True, "action_icon": "plus"}
             ],
             tabs=navigation,
-            charges=_service().charges(actor=request.user, patient_id=patient_id, page_size=100).items,
+            charges=[
+                {"charge": item, "receivable": bool(item.balance) and item.desk_id in writable}
+                for item in _service().charges(actor=request.user, patient_id=patient_id, page_size=100).items
+            ],
+            today=_today(),
             balance=_service().patient_balance(actor=request.user, patient_id=patient_id),
         ),
     )
@@ -1905,6 +2553,20 @@ def settings_desks(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
+@require_POST
+@clinic_page()
+def settings_desk_write_offs(request: HttpRequest, organization_id: UUID, desk_id: UUID) -> HttpResponse:
+    """Give a desk set up before 0.31.0 the book account of the write-offs (#468); back to Caixas."""
+    if desk_id not in {desk.sysid for desk in _managed_desks(request)}:
+        raise Http404
+    _run(
+        request,
+        lambda: _service().enable_write_offs(actor=request.user, desk_id=desk_id),
+        gettext("O caixa já pode baixar o saldo de contas."),
+    )
+    return redirect("med_finance:settings_desks", organization_id)
+
+
 @never_cache
 @clinic_page()
 def settings_desk(request: HttpRequest, organization_id: UUID, desk_id: UUID) -> HttpResponse:
@@ -1957,16 +2619,58 @@ def daily_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
     from django.utils import timezone
 
+    from .templatetags.med_finance_format import brl
+
     day = _query_date(request, "date") or timezone.localdate()
-    if not _service().desks(actor=request.user):
+    desks = _service().desks(actor=request.user)
+    if not desks:
         raise Http404
     summary = _service().daily_summary(actor=request.user, date=day)
+    start, end = _midnight(day), _midnight(day + timedelta(days=1))
+    sessions = [
+        item
+        for desk in desks
+        for item in _service()
+        .sessions(actor=request.user, desk_id=desk.sysid, start=start, end=end, page_size=10)
+        .items
+    ]
+    try:
+        unbilled = _service().unbilled_appointments(actor=request.user, start=start, end=end, limit=200)
+    except (NotFound, Forbidden):
+        unbilled = ()
+    payments = sum(item.count for item in summary.by_method)
+    stats = [
+        {
+            "key": "received",
+            "label": gettext("Recebido"),
+            "value": brl(summary.received),
+            "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", payments) % {"count": payments},
+        },
+        {"key": "reversed", "label": gettext("Estornado"), "value": brl(summary.reversed)},
+        {
+            "key": "open",
+            "label": gettext("Contas do dia em aberto"),
+            "value": brl(summary.open_due_total),
+            "hint": ngettext("%(count)d conta", "%(count)d contas", summary.open_due) % {"count": summary.open_due},
+        },
+    ]
     return render(
         request,
         "med_finance/daily.html",
         _context(
             organization_id,
             summary=summary,
+            stats=stats,
+            weekday=date_format(day, "l").capitalize(),
+            # #465: whether that day's cash matched and who closed it; one still open says so.
+            closings=_closings(request, sessions, desks),
+            open_sessions=[
+                {"session": item, "desk": next((desk.name for desk in desks if desk.sysid == item.desk_id), "")}
+                for item in sessions
+                if item.status != "closed"
+            ],
+            unbilled_count=len(unbilled),
+            unbilled_total=sum(item.amount or 0 for item in unbilled),
             previous_day=day - timedelta(days=1),
             next_day=day + timedelta(days=1),
             today=timezone.localdate(),
@@ -2019,6 +2723,8 @@ def receipts_report_view(request: HttpRequest, organization_id: UUID) -> HttpRes
     from django.utils import timezone
     from django.utils.http import urlencode
 
+    from .templatetags.med_finance_format import brl
+
     if not _service().desks(actor=request.user):
         raise Http404
     form, start, end = _report_period(request)
@@ -2027,20 +2733,54 @@ def receipts_report_view(request: HttpRequest, organization_id: UUID) -> HttpRes
     shortcuts = []
     for label, (first, last) in (
         (gettext("Este mês"), _month(today)),
-        (gettext("Mês passado"), _month(today, back=1)),
+        (gettext("Mês anterior"), _month(today, back=1)),
+        (gettext("Este ano"), (today.replace(month=1, day=1), today.replace(month=12, day=31))),
     ):
         shortcuts.append(
             {
                 "label": label,
-                "query": urlencode({"start": first.isoformat(), "end": last.isoformat()}),
+                "url": "?" + urlencode({"start": first.isoformat(), "end": last.isoformat()}),
                 "current": report is not None and (report.start, report.end) == (first, last),
             }
         )
     query = urlencode({"start": start.isoformat(), "end": end.isoformat()}) if report is not None else ""
+    stats = []
+    if report is not None:
+        reversals = sum(1 for line in report.lines if line.status == "reversed")
+        payments = sum(item.count for item in report.by_method)
+        stats = [
+            {
+                "key": "received",
+                "label": gettext("Recebido"),
+                "value": brl(report.net),
+                "hint": ngettext("%(count)d pagamento", "%(count)d pagamentos", payments) % {"count": payments},
+            },
+            {
+                "key": "reversed",
+                "label": gettext("Estornado"),
+                "value": brl(report.reversed),
+                # The lines may be cut, and then their count is not the period's.
+                "hint": ""
+                if report.truncated
+                else ngettext("%(count)d pagamento", "%(count)d pagamentos", reversals) % {"count": reversals},
+            },
+            {
+                "key": "issued",
+                "label": gettext("Contas emitidas"),
+                "value": report.charges_issued,
+                "hint": brl(report.charged),
+            },
+            {
+                "key": "cancelled",
+                "label": gettext("Contas canceladas"),
+                "value": report.cancelled,
+                "hint": brl(report.cancelled_total),
+            },
+        ]
     return render(
         request,
         "med_finance/receipts_report.html",
-        _context(organization_id, form=form, report=report, shortcuts=shortcuts, query=query),
+        _context(organization_id, form=form, report=report, shortcuts=shortcuts, query=query, stats=stats),
         status=200 if report is not None else 400,
     )
 
@@ -2139,12 +2879,16 @@ def receipts_report_csv(request: HttpRequest, organization_id: UUID) -> HttpResp
     return response
 
 
+# The buckets of "Por atraso" (#465): the first week, the first month and what is older.
+AGING_RANGES = (7, 30)
+
+
 @clinic_page()
 def receivables_view(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     """The receivables by days overdue; each bucket links to its charges on the charges page (#132)."""
     if not _service().desks(actor=request.user):
         raise Http404
-    report = _service().receivables(actor=request.user)
+    report = _service().receivables(actor=request.user, ranges=AGING_RANGES)
     buckets = [
         {
             "bucket": item,
@@ -2152,4 +2896,8 @@ def receivables_view(request: HttpRequest, organization_id: UUID) -> HttpRespons
         }
         for item in report.buckets
     ]
-    return render(request, "med_finance/receivables.html", _context(organization_id, report=report, buckets=buckets))
+    return render(
+        request,
+        "med_finance/receivables.html",
+        _context(organization_id, report=report, buckets=buckets, count=sum(item.count for item in report.buckets)),
+    )

@@ -1,26 +1,25 @@
 {% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Resumo do dia" %} · {{ site_name }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}"><script src="{% static 'med_finance/med_finance.js' %}" defer></script>{% endblock %}
 {% block content %}
-<article class="print-page">
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Relatórios" %}</p><h1>{% translate "Resumo do dia" %}</h1><p class="page-description">{{ summary.date|moment:"date" }}</p></div>
+<article>
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Resumo do dia" %}</h1><p class="page-description">{{ weekday }}, {{ summary.date|moment:"date" }}.</p></div>
 <nav class="toolbar" aria-label="{% translate "Ações" %}"><button type="button" class="btn btn-secondary" data-print hidden>{% med_icon "documents" "size-4" %}{% translate "Imprimir" %}</button></nav></div>
-{% with section="reports" %}{% include "med_finance/_nav.html" %}{% endwith %}
-{% with current="daily" %}{% include "med_finance/_reports_nav.html" %}{% endwith %}
+{% with section="desk" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% with current="daily" %}{% include "med_finance/_desk_nav.html" %}{% endwith %}
 <nav class="day-nav med-finance-no-print mb-4" aria-label="{% translate "Outros dias" %}"><a href="?date={{ previous_day.isoformat }}" rel="prev">{% med_action_icon "chevron-left" "size-4" %}{% blocktranslate with day=previous_day|moment:"date" %}Dia anterior ({{ day }}){% endblocktranslate %}</a>{% if summary.date != today %}<a href="?">{% med_icon "calendar" "size-4" %}{% translate "Hoje" %}</a>{% endif %}<a href="?date={{ next_day.isoformat }}" rel="next">{% med_action_icon "chevron-right" "size-4" %}{% blocktranslate with day=next_day|moment:"date" %}Dia seguinte ({{ day }}){% endblocktranslate %}</a></nav>
 <form method="get" class="filter-bar med-finance-no-print"><div class="field"><label for="date">{% translate "Dia" %}</label><input id="date" type="date" name="date" value="{{ summary.date.isoformat }}"></div><div class="filter-actions"><button type="submit" class="btn btn-secondary">{% med_action_icon "eye" "size-4" %}{% translate "Ver" %}</button></div></form>
-<dl class="meta-list">
-{% for item in summary.by_method %}<dt>{{ item.method|finance_label:"method" }} ({{ item.count }})</dt><dd class="amount">{{ item.amount|brl }}</dd>{% endfor %}
-{# #216: gross, reversed and net side by side, so the reversal is never taken off twice. #}
-<dt>{% translate "Recebido (bruto)" %}</dt><dd class="amount">{{ summary.gross|brl }}</dd>
-<dt>{% translate "Estornado" %}</dt><dd class="amount">{{ summary.reversed|brl }}</dd>
-<dt>{% translate "Líquido" %}</dt><dd class="amount"><strong>{{ summary.received|brl }}</strong></dd>
-<dt>{% translate "Contas emitidas" %}</dt><dd class="amount">{{ summary.charges_created }}</dd>
-<dt>{% translate "Valor das contas emitidas" %}</dt><dd class="amount">{{ summary.charged|brl }}</dd>
-<dt>{% translate "Contas canceladas" %}</dt><dd class="amount">{{ summary.cancelled }} · {{ summary.cancelled_total|brl }}</dd>
-<dt>{% translate "Contas do dia em aberto" %}</dt><dd class="amount">{{ summary.open_due }}</dd>
-</dl>
-<p class="helptext mt-4">{% translate "Líquido é o recebido (bruto) menos o estornado; as formas de pagamento somam o líquido. Um estorno conta no dia em que o pagamento foi recebido. As contas emitidas não incluem as canceladas, que aparecem à parte." %}</p>
-{% reads_ledger as show_ledger %}{% if show_ledger %}<p class="helptext mt-2 med-finance-no-print">{% url 'med_finance:accounting_entries' organization_id as accounting_url %}{% blocktranslate with url=accounting_url %}Os lançamentos e demonstrativos do livro (balancete, resultado, fluxo de caixa e razão) estão em <a href="{{ url }}">Contabilidade</a>.{% endblocktranslate %}</p>{% endif %}
-<p class="helptext mt-2 med-finance-no-print">{% translate "Para imprimir, use a impressão do navegador (Ctrl+P): sai só o resumo, sem a navegação." %}</p>
+<dl class="stat-grid desk-stats">{% for stat in stats %}{% include "skeleton/web/components/stat.html" with label=stat.label value=stat.value hint=stat.hint key=stat.key %}{% endfor %}</dl>
+{# #465: whether that day's cash matched, who closed it and the way to the closing. #}
+<h2 class="section-heading">{% translate "Fechamento do caixa" %}</h2>
+{% if closings or open_sessions %}<ul class="pending-list mb-6">{% for row in closings %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{{ row.desk }}</span><span class="pending-detail">{% if row.closed_by %}{% blocktranslate with who=row.closed_by at=row.session.closed_at|moment %}Fechado por {{ who }} em {{ at }}{% endblocktranslate %}{% else %}{% blocktranslate with at=row.session.closed_at|moment %}Fechado em {{ at }}{% endblocktranslate %}{% endif %}</span></span>{% with state=row.session.difference|difference_state %}{{ state.0|status_badge:state.1 }}{% endwith %}<a class="btn btn-soft btn-sm shrink-0 med-finance-no-print" href="{% url 'med_finance:session' organization_id row.session.sysid %}">{% med_action_icon "eye" "size-4" %}{% translate "Ver fechamento" %}</a></li>{% endfor %}{% for row in open_sessions %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{{ row.desk }}</span><span class="pending-detail">{% blocktranslate with at=row.session.opened_at|moment %}Aberto em {{ at }} e ainda não fechado{% endblocktranslate %}</span></span><a class="btn btn-soft btn-sm shrink-0 med-finance-no-print" href="{% url 'med_finance:session' organization_id row.session.sysid %}">{% med_action_icon "eye" "size-4" %}{% translate "Ver o caixa" %}</a></li>{% endfor %}</ul>{% else %}<p class="helptext mb-6">{% translate "Nenhum caixa foi aberto neste dia." %}</p>{% endif %}
+<h2 class="section-heading">{% translate "Por forma de pagamento" %}</h2>
+<div class="table-scroll table-stack mb-6"><table><caption class="sr-only">{% translate "Recebido por forma de pagamento" %}</caption>
+<thead><tr><th scope="col">{% translate "Forma" %}</th><th scope="col" class="amount col-num">{% translate "Pagamentos" %}</th><th scope="col" class="amount col-num">{% translate "Recebido" %}</th></tr></thead>
+<tbody>{% for item in summary.by_method %}<tr><th scope="row" data-label="{% translate "Forma" %}">{{ item.method|finance_label:"method" }}</th><td class="amount col-num" data-label="{% translate "Pagamentos" %}">{{ item.count }}</td><td class="amount col-num" data-label="{% translate "Recebido" %}">{{ item.amount|brl }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum recebimento neste dia.") icon="payment"|concept_icon app_icon_markup="payment"|med_icon_shapes %}{% endfor %}</tbody>
+{% if summary.by_method %}<tfoot><tr><th scope="row" colspan="2">{% translate "Total" %}</th><td class="amount col-num" data-label="{% translate "Recebido" %}"><strong>{{ summary.received|brl }}</strong></td></tr></tfoot>{% endif %}</table></div>
+<h2 class="section-heading">{% translate "Contas do dia" %}</h2>
+<dl class="meta-list mb-6"><dt>{% translate "Contas emitidas" %}</dt><dd>{{ summary.charges_created }} · {{ summary.charged|brl }}</dd><dt>{% translate "Contas canceladas" %}</dt><dd>{{ summary.cancelled }}{% if summary.cancelled %} · {{ summary.cancelled_total|brl }}{% endif %}</dd><dt>{% translate "Atendidos sem conta" %}</dt><dd>{{ unbilled_count }}{% if unbilled_count %} · {{ unbilled_total|brl }} <a class="med-finance-no-print" href="{% url 'med_finance:desk' organization_id %}#unbilled-heading">{% translate "Gerar a conta" %}</a>{% endif %}</dd></dl>
+{# #216: received is the net, so the reversal is never taken off twice. #}
+<p class="helptext">{% translate "Recebido já desconta os estornos. O estorno conta no dia em que o pagamento foi recebido. As contas emitidas não incluem as canceladas." %}</p>
 </article>
 {% endblock %}

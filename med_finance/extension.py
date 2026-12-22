@@ -8,6 +8,13 @@ called in ``ready()`` of the app that plugs in.
   origin registered again with something else is refused (``ValueError``).
 - ``register_bill_origin`` does the same for the bills to pay, through
   ``FinanceService.create_bill(origin_app=...)`` (the payout of Medvita Business, for example).
+- ``register_payment_link`` gives the reminder of a charge the online payment link of an app, and
+  ``register_charge_notices`` the notices an app already sent of the charges (#465).
+- ``register_payment_consequence`` says what reversing a payment does to what an app keeps of it
+  (the invoice, the health receipt), before the person confirms (#465).
+
+The providers of the last three run only while their app is active in the organization, in a
+savepoint: one that is refused or fails gives nothing, logged by code and error type.
 
 The panels of the charge and of the receipt go through the core's slots (``slots.py``, #177). The
 DTOs ``ChargePanel`` and ``ReceiptPanel`` stay here for the deprecated ``register_charge_panel`` and
@@ -17,12 +24,17 @@ Their codes are ``<app_label>.<name>`` of the calling app (``check_code``).
 
 from __future__ import annotations
 
+import logging
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
+from uuid import UUID
+
+logger = logging.getLogger(__name__)
 
 _LABEL = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _CODE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
@@ -87,6 +99,97 @@ def register_bill_origin(origin: BillOrigin) -> BillOrigin:
 
 def bill_origin(app_label: str) -> BillOrigin | None:
     return _bill_origins.get(app_label)
+
+
+# ------------------------------------------------------------- what other apps know of a charge (#465)
+
+
+@dataclass(frozen=True)
+class PaymentLink:
+    """A live online payment link of a charge: its ``https://`` address and until when it takes a payment."""
+
+    url: str
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class SentNotice:
+    """A notice an app already sent of a charge (an automatic step, for example): when, how and what.
+
+    ``channel`` is ``whatsapp``, ``email`` or ``phone``; ``label`` a short text of the app ("Cobrança
+    automática"). Never the message, the contact or the patient's name.
+    """
+
+    charge_id: UUID
+    sent_at: datetime
+    channel: str
+    label: Any
+
+
+@dataclass(frozen=True)
+class PaymentConsequence:
+    """What reversing a payment does to what an app keeps of it: ``effects``, and ``follow_ups`` left to the person."""
+
+    effects: tuple[Any, ...] = ()
+    follow_ups: tuple[Any, ...] = ()
+
+
+# kind of provider -> code -> callable
+_providers: dict[str, dict[str, Callable[..., Any]]] = {"link": {}, "notices": {}, "consequence": {}}
+
+
+def _register(kind: str, code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
+    check_code(kind, code, _caller_label())
+    if not callable(provider):
+        raise ValueError(f"{kind}: the provider of {code!r} is a callable.")
+    if _providers[kind].get(code, provider) != provider:
+        raise ValueError(f"{kind}: {code!r} is already registered.")
+    _providers[kind][code] = provider
+    return provider
+
+
+def register_payment_link(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
+    """``provider(*, actor, charge_id)`` gives the live ``PaymentLink`` of the charge, or ``None``."""
+    return _register("link", code, provider)
+
+
+def register_charge_notices(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
+    """``provider(*, actor, charge_ids)`` gives the ``SentNotice`` of up to 50 charges, read at once."""
+    return _register("notices", code, provider)
+
+
+def register_payment_consequence(code: str, provider: Callable[..., Any]) -> Callable[..., Any]:
+    """``provider(*, actor, payment_id)`` gives a ``PaymentConsequence``, or ``None`` when there is nothing to say."""
+    return _register("consequence", code, provider)
+
+
+def has_providers(kind: str) -> bool:
+    return bool(_providers[kind])
+
+
+def provided(kind: str, *, actor: Any, **arguments: Any) -> list[Any]:
+    """What the providers of ``kind`` of the active apps answer, by code; a refusal or a failure gives nothing."""
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    from skeleton.service_api import Forbidden, NotFound, Unavailable
+    from skeleton.service_api.applications import ApplicationService
+
+    found = []
+    for code, provider in sorted(_providers[kind].items()):
+        if not ApplicationService().is_enabled(actor=actor, app_id=code.split(".", 1)[0]):
+            continue
+        try:
+            with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+                answer = provider(actor=actor, **arguments)
+        except (PermissionDenied, NotFound, Forbidden, Unavailable):
+            continue
+        except Exception as exc:  # noqa: BLE001 - one app's failure never breaks the finance page
+            logger.warning("med_finance.contribution_failed", extra={"contribution": code, "error": type(exc).__name__})
+            continue
+        if answer is not None:
+            found.append(answer)
+    return found
 
 
 @dataclass(frozen=True)
@@ -166,3 +269,15 @@ def isolated_origins() -> Iterator[dict[str, ChargeOrigin]]:
     finally:
         _origins.clear()
         _origins.update(saved)
+
+
+@contextmanager
+def isolated_providers() -> Iterator[None]:
+    """Tests only: the providers registered inside the block are undone afterwards."""
+    saved = {kind: dict(items) for kind, items in _providers.items()}
+    try:
+        yield
+    finally:
+        for kind, items in saved.items():
+            _providers[kind].clear()
+            _providers[kind].update(items)

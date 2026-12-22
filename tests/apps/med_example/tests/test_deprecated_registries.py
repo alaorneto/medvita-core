@@ -268,7 +268,11 @@ def test_finance_panels_of_the_old_registries_and_their_link(ready):
             )
         reception = client_for(clinic.a.reception)
         html = html_of(reception.get(reverse("med_finance:charge", args=(org, charge_id))))
-        assert re.findall(r'data-panel="([a-z_.]+)"', html) == ["med_example.fiscal", "med_example.legacy"]
+        assert re.findall(r'data-panel="([a-z_.]+)"', html) == [
+            "med_example.fiscal",
+            "med_example.legacy",
+            "med_example.fiscal_side",
+        ]
         assert f"Situação de exemplo: Antiga · {charge_id}" in html
         html = html_of(reception.get(reverse("med_finance:receipt", args=(org, receipt.sysid))))
         link = reverse("med_example:receipt_look", args=(org, receipt.sysid))

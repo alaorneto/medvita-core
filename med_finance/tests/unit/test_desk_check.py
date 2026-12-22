@@ -36,7 +36,7 @@ def test_the_closing_form_asks_each_method_and_leaves_out_the_blank_ones():
     )
     assert form.is_valid(), form.errors
     assert form.counted_by_method() == (("pix", 20000),)
-    assert str(form.fields["counted_pix"].label) == "Pix informado"
+    assert str(form.fields["counted_pix"].label) == "Pix"
     assert [name for name, _span in form.sections[0][1]][-1] == "note"
 
 

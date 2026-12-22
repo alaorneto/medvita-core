@@ -25,7 +25,9 @@ nothing, and a link carries only the organization and the subject's ``sysid``.
 | ``med_scheduling.appointment_actions`` | ``med_example.look`` | action (POST) |
 | ``med_scheduling.appointment_panels`` | ``med_example.appointment_notes`` | panel |
 | ``med_finance.charge_panels`` | ``med_example.fiscal`` | panel |
+| ``med_finance.charge_side_panels`` | ``med_example.fiscal_side`` | panel |
 | ``med_finance.receipt_panels`` | ``med_example.receipt`` | panel |
+| ``med_finance.tabs`` | ``med_example.finance_tab`` | tab |
 | ``med_patients.home_pending`` | ``med_example.home_board`` | panel (rows of a list) |
 | ``med_patients.home_to_finish`` | ``med_example.home_to_finish`` | panel (rows of a list) |
 | ``med_patients.home_month`` | ``med_example.home_month`` | highlight |
@@ -171,6 +173,17 @@ def _receipt(*, actor: Any, receipt_id: UUID, request: Any = None) -> dict[str, 
 
     FinanceService().receipt(actor=actor, receipt_id=receipt_id)
     return {"receipt_id": receipt_id}
+
+
+def _reads_a_desk(*, actor: Any, organization_id: UUID) -> bool:
+    """``visible`` of the tab of the finance (#465): who reads a cash desk."""
+    from applications.med_finance.service_api import FinanceService
+    from skeleton.service_api.organizations import OrganizationService
+
+    # The subject is the organization itself: another one than the context's shows nothing.
+    if OrganizationService().current(actor=actor).sysid != organization_id:
+        return False
+    return bool(FinanceService().desks(actor=actor))
 
 
 # --------------------------------------------------------------------------- the home (#460)
@@ -321,6 +334,20 @@ def contributions() -> tuple[Any, ...]:
             "Nota de exemplo",
             context=_fiscal_situation,
             template="med_example/charge_panel.html",
+        ),
+        made(
+            "med_finance.charge_side_panels",
+            "med_example.fiscal_side",
+            "Resumo fiscal de exemplo",
+            context=_fiscal_situation,
+            template="med_example/charge_panel.html",
+        ),
+        made(
+            "med_finance.tabs",
+            "med_example.finance_tab",
+            "Conferência de exemplo",
+            visible=_reads_a_desk,
+            url_name="med_example:notes_home",
         ),
         made(
             "med_finance.receipt_panels",

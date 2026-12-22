@@ -114,6 +114,14 @@ One health plan card by its id: the card an appointment was booked by (#450).
 - **Erros:** NotFound para carteirinha inexistente, removida, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `coverage_names(*, actor, coverage_ids) -> tuple[CoverageName, ...]`
+
+The operator and the plan of up to 200 cards in one read, in the order asked (alaorneto/medvita-core#465).
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `coverages(*, actor, patient_id) -> tuple[CoverageInfo, ...]`
 
 Health plan cards of a patient, the primary one first.
@@ -595,6 +603,16 @@ A purpose of data processing a patient may consent to (beyond care itself).
 | `valid_until` | `date | None` |
 | `is_primary` | `bool` |
 
+### `CoverageName`
+
+The operator and the plan of a health plan card, for a list; never the card number nor the holder.
+
+| Campo | Tipo |
+|---|---|
+| `sysid` | `UUID` |
+| `insurer_name` | `str` |
+| `plan_name` | `str` |
+
 ### `GuardianInfo`
 
 | Campo | Tipo |
@@ -1038,7 +1056,7 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 |---|---|
 | `register_consent_purpose(ConsentPurpose(code, label, description, utility_notices=False))` | Finalidade de consentimento. A opção `utility_notices` permite o uso por `send_notice` |
 | `register_notice_sender(channel, sender)` | Registra a fila de avisos da app para `phone`, `whatsapp` ou `email` (#409) |
-| `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve `RetentionHold(reason, until)` (desde 0.31.0, #461: `until` é o dia em que deixa de vetar, se nada novo for registrado), o motivo em texto ou `None`, e roda no contexto da organização do chamador. Uma guarda que falha também veta |
+| `register_retention_guard(code, guard)` | Veto à exclusão ou anonimização; `guard(patient_id=...)` devolve `RetentionHold(reason, until)` (desde 0.32.0, #461: `until` é o dia em que deixa de vetar, se nada novo for registrado), o motivo em texto ou `None`, e roda no contexto da organização do chamador. Uma guarda que falha também veta |
 | `register_patient_section(PatientSection(code, label, url_name, order, visible, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.tabs`.** Ainda acrescenta a aba, como a contribuição `<code>_tab` ao encaixe (rótulo, rota, `order`, `visible` e ícone do DTO; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. A rota recebe `organization_id` e `patient_id` pelo nome (o check `skeleton.E056` do núcleo confere) |
 | `register_summary_panel(SummaryPanel(code, label, template, order, visible, context, icon))` | **Depreciada desde 0.4.0, sai na 0.5.0 (#178): use o encaixe `med_patients.summary`.** Ainda acrescenta o painel à aba Resumo, como a contribuição `<code>_panel` ao encaixe (rótulo, template, `order`, `visible` e ícone do DTO; o `context(actor=..., patient_id=...)` antigo roda sem a requisição, e um painel sem `context` desenha o template sem valores próprios; o código na página continua `code`), e emite `DeprecationWarning` com o nome do encaixe. O template recebe o que o encaixe dá (`organization_id`, `patient_id`, `slot`, `contribution` e o mapeamento), não mais `panel` |
 | `register_timeline_provider(code, provider)` | Itens da linha do tempo: `provider(*, actor, patient_id, before, limit)` devolve até `limit` `TimelineEntry` com `at <= before` (ou os mais recentes, com `before=None`), já autorizados; o título nunca leva dado de saúde |
@@ -1049,7 +1067,7 @@ Funções reexportadas por este módulo, chamadas no `ready()` da app que se plu
 
 Um provedor que levanta exceção não derruba a página: a falha vai para o log só com o código da contribuição e o tipo do erro, e a linha do tempo lista o provedor em `unavailable`.
 
-**Relógio da clínica (#217).** `clinic_timezone(actor=...)` devolve o `ClinicTimezone` (`name`, o nome IANA; `source`, `"clinic"`, `"organization"` ou `"instance"`; `provider`, o código do provedor quando é da clínica) em que as páginas da suíte mostram as horas: o do primeiro provedor de `register_clinic_timezone`, senão o padrão da organização (`OrganizationSettings.default_timezone` do núcleo), senão o da instância (`SKELETON_DEFAULT_TIMEZONE`, UTC). Não autoriza nada além do vínculo e nunca levanta erro: na falta de um, vale o seguinte. No portal do núcleo (contexto externo) vale o mesmo relógio: a ativação das apps é lida pela organização do contexto e a agenda dá o fuso do consultório padrão (#415). `clinic_page(admin=False, capability=None)` é o `tenant_page` do núcleo com esse fuso ativo durante a view e a renderização da resposta (lido uma vez por requisição); toda página das quatro apps o usa, e a biblioteca de templates `med_clock` dá o filtro `zone_label` ("America/Sao_Paulo, UTC−3") para documento selado e impressão. `clinic_today(actor=...)` é o dia de hoje nesse relógio: a data de negócio (vencimento e pagamento de conta, vigência de preço, coleta de exame, óbito, idade) que os serviços usam dentro e fora de uma página (API REST, evento, tarefa), porque `timezone.localdate()` só é o da clínica enquanto uma `clinic_page` roda. Os DTOs e a API REST continuam em UTC (ADR-004 de [`adr.md`](adr.md)).
+**Relógio da clínica (#217).** `clinic_timezone(actor=...)` devolve o `ClinicTimezone` (`name`, o nome IANA; `source`, `"clinic"`, `"organization"` ou `"instance"`; `provider`, o código do provedor quando é da clínica) em que as páginas da suíte mostram as horas: o do primeiro provedor de `register_clinic_timezone`, senão o padrão da organização (`OrganizationSettings.default_timezone` do núcleo), senão o da instância (`SKELETON_DEFAULT_TIMEZONE`, UTC). Não autoriza nada além do vínculo e nunca levanta erro: na falta de um, vale o seguinte. No portal do núcleo (contexto externo) vale o mesmo relógio: a ativação das apps é lida pela organização do contexto e a agenda dá o fuso do consultório padrão (#415). `clinic_page(admin=False, capability=None)` é o `tenant_page` do núcleo com esse fuso ativo durante a view e a renderização da resposta (lido uma vez por requisição); toda página das quatro apps o usa, e a biblioteca de templates `med_clock` dá o filtro `zone_label` ("America/Sao_Paulo, UTC−3") para documento selado e impressão. `clinic_today(actor=...)` é o dia de hoje nesse relógio: a data de negócio (vencimento e pagamento de conta, vigência de preço, coleta de exame, óbito, idade) que os serviços usam dentro e fora de uma página (API REST, evento, tarefa), porque `timezone.localdate()` só é o da clínica enquanto uma `clinic_page` roda. Os DTOs e a API REST continuam em UTC (ADR-004 de [`adr.md`](adr.md)). Num job, num consumidor e num link público a chamada é `clinic_timezone(actor=None)`, no contexto da organização, e dá o fuso do consultório padrão (#473). O provedor recebe então `actor=None`.
 
 **Número com unidade e máscara (#350).** `UnitInput(unit="", prefix="", mask="integer", decimals=0, minimum=None, maximum=None, example="", range_text=None)` é o widget de todo número com formato da suíte (sinais vitais e medidas do prontuário, valores de exame, dias de retorno, minutos da agenda, reais do financeiro): desenha a unidade depois do número ("°C", "min") ou o prefixo antes ("R$") dentro da caixa do campo, como texto que não é digitado nem enviado e que o campo aponta (`aria-describedby`), o exemplo como `placeholder` e o `inputmode` do teclado numérico. As máscaras (`integer`, `decimal`, `money`, `pressure`) e a conferência da faixa ao sair do campo, com a mensagem do servidor (`range_text`; vazio não confere), estão em `static/med_patients/fields.js`, opcional: sem ele a página funciona e o servidor confere tudo. `range_hint(mask, decimals, minimum, maximum)` dá a ajuda do formato ("Com vírgula, até 1 casa decimal, de 30 a 45."). É interface compartilhada, como `clinic_page`: as outras apps o importam daqui, nunca de `fields.py`.
 
@@ -1142,7 +1160,8 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.24.0 | Inscrição pelo portal (#429): `recognize_portal_patient`, só em `system_context`: o único paciente vivo e ativo com o e-mail (sem diferença de maiúsculas) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.26.0 | Totem (#437): `recognize_patient`, só em `system_context`: o único paciente vivo e ativo com o CPF (pontos e traço ignorados) e a data de nascimento, ou `None`, sem dizer por quê |
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
-| 0.31.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
-| 0.31.0 | Telas do paciente (#461): encaixes `med_patients.actions` e `med_patients.privacy`; `page_actions` (`PatientActionInfo`), `manages_privacy` e `anonymization_holds` (`RetentionHold`, que uma guarda de retenção pode devolver no lugar do texto). `page_tabs` deixa de listar `timeline` e `privacy`, que viram vistas de Resumo e de Cadastro nas mesmas rotas |
+| 0.32.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
+| 0.32.0 | Convênio na exportação do financeiro (#465): `coverage_names` lê a operadora e o plano de até 200 carteirinhas de uma vez, sem o número |
+| 0.32.0 | Telas do paciente (#461): encaixes `med_patients.actions` e `med_patients.privacy`; `page_actions` (`PatientActionInfo`), `manages_privacy` e `anonymization_holds` (`RetentionHold`, que uma guarda de retenção pode devolver no lugar do texto). `page_tabs` deixa de listar `timeline` e `privacy`, que viram vistas de Resumo e de Cadastro nas mesmas rotas |
 | 0.32.0 | Recepção e remarcação (#462): `phones` (`PatientPhone`) e `coverages_by_id`, em lote, para as listas da agenda; `notice_route` (`NoticeRoute`): se a clínica pode avisar o paciente para uma finalidade, e por qual canal, sem o endereço |
 | 0.32.0 | Configuração da clínica (#463): `optional` no fim de `SetupFlow`, `optional` e `description` no fim de `SetupFlowStep` e de `SetupStepInfo` e `description` em `SetupStep`, com padrão: o passo de um add-on não é contado nem bloqueia; `ImportRefusal` e `refused` no fim de `ImportStatus`, com padrão: a linha, o código e o nome de quem ficou de fora da importação, e `names_removed`, quando os nomes já foram apagados (30 dias); `MoneyField`, o campo de reais das telas da suíte |

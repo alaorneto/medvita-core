@@ -1,14 +1,19 @@
 """The interface slots of the finance screens (#177): the panels other apps put on them through the core.
 
-``med_finance`` declares two slots of the core (``skeleton.system.slots``) in ``ready()``; any app
+``med_finance`` declares four slots of the core (``skeleton.system.slots``) in ``ready()``; any app
 fills them with ``contribute(SlotContribution(slot="med_finance.<slug>", ...))`` by name only,
 without importing this app. The names, kinds and subjects are the public contract of the app
 (``docs/service-api.md``): renaming one silently switches its contributions off.
 
 | Slot | Kind | Subject | Where |
 |---|---|---|---|
-| ``med_finance.charge_panels`` | panel | ``charge_id`` | End of the charge page |
-| ``med_finance.receipt_panels`` | panel | ``receipt_id`` | End of the receipt page (never on the printout) |
+| ``med_finance.charge_panels`` | panel | ``charge_id`` | Charge page, right after "Receber" (#465) |
+| ``med_finance.charge_side_panels`` | panel | ``charge_id`` | Side column of the charge page (#465) |
+| ``med_finance.receipt_panels`` | panel | ``receipt_id`` | Side column of the receipt page (never on the printout) |
+| ``med_finance.tabs`` | tab | ``organization_id`` | Tabs of the finance, after "Contas a pagar" (#465) |
+
+"Pagamento online", which receives, belongs beside "Receber"; what is only told of the charge (the
+invoice, the health receipt) belongs in the side column.
 
 The subject is only the ``sysid``. The pages already require reading the cash desk (who does not
 read it gets 404), so a panel shows only to who reads it; each contribution still authorizes what
@@ -43,7 +48,9 @@ APP_LABEL = "med_finance"
 FAILED_EVENT = "med_finance.contribution_failed"
 
 CHARGE_PANELS = "med_finance.charge_panels"
+CHARGE_SIDE_PANELS = "med_finance.charge_side_panels"
 RECEIPT_PANELS = "med_finance.receipt_panels"
+TABS = "med_finance.tabs"
 
 SLOTS = (
     Slot(
@@ -52,9 +59,19 @@ SLOTS = (
         kind="panel",
         subject=("charge_id",),
         label=gettext_lazy("Painéis da conta"),
-        description=gettext_lazy("Painéis no fim da página da conta."),
+        description=gettext_lazy("Painéis da página da conta, logo depois de Receber."),
         audience="member",
         limit=12,
+    ),
+    Slot(
+        name=CHARGE_SIDE_PANELS,
+        owner_app="med_finance",
+        kind="panel",
+        subject=("charge_id",),
+        label=gettext_lazy("Painéis ao lado da conta"),
+        description=gettext_lazy("Painéis da coluna ao lado da conta: a nota fiscal, por exemplo."),
+        audience="member",
+        limit=6,
     ),
     Slot(
         name=RECEIPT_PANELS,
@@ -62,9 +79,19 @@ SLOTS = (
         kind="panel",
         subject=("receipt_id",),
         label=gettext_lazy("Painéis do recibo"),
-        description=gettext_lazy("Painéis no fim da página do recibo; nunca na impressão."),
+        description=gettext_lazy("Painéis da coluna ao lado do recibo; nunca na impressão."),
         audience="member",
         limit=12,
+    ),
+    Slot(
+        name=TABS,
+        owner_app="med_finance",
+        kind="tab",
+        subject=("organization_id",),
+        label=gettext_lazy("Abas do financeiro"),
+        description=gettext_lazy("Abas depois de Contas a pagar: a conciliação, por exemplo."),
+        audience="member",
+        limit=2,
     ),
 )
 BY_NAME = {slot.name: slot for slot in SLOTS}
@@ -75,7 +102,7 @@ LINK_TEMPLATE = "med_finance/_panel_link.html"
 
 
 def declare_slots() -> None:
-    """Called in ``ready()``: the two slots of the finance screens."""
+    """Called in ``ready()``: the slots of the finance screens."""
     from skeleton.system.slots import declare_slot
 
     for slot in SLOTS:

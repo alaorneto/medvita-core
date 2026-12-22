@@ -22,6 +22,9 @@ from zoneinfo import ZoneInfo
 from applications.med_finance.service_api import FinanceService
 from applications.med_patients.service_api import PatientInput, PatientService
 from applications.med_records.service_api import RecordsService
+
+# For the tests of the example app: a package of an app imports only the service API of another one (E019).
+from applications.med_records.tests.helpers import grant_admin_reading as grant_admin_reading
 from applications.med_scheduling.service_api import AvailabilityRuleInput, SchedulingService
 
 SP = ZoneInfo("America/Sao_Paulo")

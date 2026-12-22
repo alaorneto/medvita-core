@@ -9,6 +9,7 @@ from django.utils.html import format_html
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
+from ..forms import NewPatientForm
 from ..models import Consent, ImportBatch, Patient, PatientGuardian
 
 register = template.Library()
@@ -238,3 +239,9 @@ def patient_contacts(patient: object) -> str:
     phones = [patient_phone(getattr(patient, name, "")) for name in ("phone", "phone_secondary")]
     parts = [*phones, str(getattr(patient, "email", "") or "")]
     return " · ".join(part for part in parts if part) or "—"
+
+
+@register.filter
+def with_folds(groups: list[dict[str, object]], form: NewPatientForm) -> list[dict[str, object]]:
+    """The groups after the first, each with its hint and whether it comes open (``NewPatientForm.folded``)."""
+    return [{"group": group, **fold} for group, fold in zip(groups[1:], form.folded(), strict=True)]

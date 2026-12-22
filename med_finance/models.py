@@ -182,6 +182,8 @@ class Charge(OrganizationRecord):
         OPEN = "open", gettext_lazy("Em aberto")
         PARTIALLY_PAID = "partially_paid", gettext_lazy("Parcialmente paga")
         PAID = "paid", gettext_lazy("Paga")
+        # Nothing left to receive, part of it written off (#468): never "Paga".
+        WRITTEN_OFF = "written_off", gettext_lazy("Encerrada com baixa")
         CANCELLED = "cancelled", gettext_lazy("Cancelada")
 
     desk = models.ForeignKey(CashDesk, on_delete=models.PROTECT, related_name="+")
@@ -192,6 +194,8 @@ class Charge(OrganizationRecord):
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
     total = models.PositiveBigIntegerField(default=0)
     paid_total = models.PositiveBigIntegerField(default=0)
+    # What will not be received (#468), the sum of the registered write-offs; never part of ``paid_total``.
+    written_off_total = models.PositiveBigIntegerField(default=0)
     due_date = models.DateField()
     origin_app = models.CharField(max_length=40, blank=True)
     origin_key = models.CharField(max_length=80, blank=True)
@@ -317,6 +321,38 @@ class Payment(OrganizationRecord):
         ordering = ("received_at", "sysid")
 
 
+class ChargeWriteOff(OrganizationRecord):
+    """Part of a charge's balance the clinic will not receive (#468): a settlement without money in the ledger.
+
+    It is not a payment: it has no method, session or receipt and is never counted as received. A
+    wrong one is reversed, never edited, and the charge has the balance again.
+    """
+
+    class Status(models.TextChoices):
+        REGISTERED = "registered", gettext_lazy("Registrada")
+        REVERSED = "reversed", gettext_lazy("Estornada")
+
+    charge = models.ForeignKey(Charge, on_delete=models.PROTECT, related_name="+")
+    amount = models.PositiveBigIntegerField()
+    reason = models.CharField(max_length=200)
+    written_off_at = models.DateTimeField()
+    written_off_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.REGISTERED)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversed_by = models.ForeignKey(
+        "sk_accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    reverse_reason = models.CharField(max_length=200, blank=True)
+    ledger_settlement = models.UUIDField(null=True, blank=True)
+    immutable_fields = ("charge_id", "amount", "reason", "written_off_at", "written_off_by_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(condition=Q(amount__gte=1), name="med_finance_write_off_amount"),
+        ]
+        ordering = ("written_off_at", "sysid")
+
+
 class Receipt(SealableMixin, OrganizationRecord):
     """The receipt of one payment: numbered without gaps per year and sealed at issue; it never changes.
 
@@ -380,6 +416,40 @@ class ReceiptVoid(OrganizationRecord):
 
     class Meta(OrganizationRecord.Meta):
         ordering = ("voided_at", "sysid")
+
+
+class ChargeNotice(OrganizationRecord):
+    """That a notice about a charge left to the patient (#465): the reminder of it or its receipt.
+
+    When, by whom and on which channel; never the text, the contact or anything the patient answered.
+    """
+
+    class Kind(models.TextChoices):
+        REMINDER = "reminder", gettext_lazy("Cobrança")
+        RECEIPT = "receipt", gettext_lazy("Recibo")
+
+    class Channel(models.TextChoices):
+        WHATSAPP = "whatsapp", gettext_lazy("WhatsApp")
+        EMAIL = "email", gettext_lazy("e-mail")
+        PHONE = "phone", gettext_lazy("telefone")
+
+    charge = models.ForeignKey(Charge, on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    receipt = models.ForeignKey(Receipt, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    channel = models.CharField(max_length=12, choices=Channel.choices)
+    sent_at = models.DateTimeField()
+    sent_by = models.ForeignKey("sk_accounts.User", on_delete=models.PROTECT, related_name="+")
+    immutable_fields = ("charge_id", "kind", "receipt_id", "channel", "sent_at", "sent_by_id")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(kind="receipt", receipt__isnull=False) | Q(kind="reminder", receipt__isnull=True),
+                name="med_finance_charge_notice_kind",
+            ),
+        ]
+        indexes = [models.Index(fields=("charge", "sent_at"), name="med_finance_charge_notice")]
+        ordering = ("-sent_at", "sysid")
 
 
 # ------------------------------------------------------------------------------ accounts payable

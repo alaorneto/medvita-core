@@ -9,8 +9,8 @@
   },
   "conflicts": {},
   "dependencies": {
-    "io.medvita.patients": ">=0.30.0,<0.31.0",
-    "io.medvita.scheduling": ">=0.30.0,<0.31.0",
+    "io.medvita.patients": ">=0.31.0,<0.32.0",
+    "io.medvita.scheduling": ">=0.31.0,<0.32.0",
     "org.skeleton.ledger": ">=0.42.0,<0.43.0"
   },
   "description": "Financeiro do consultório: tabela de preços, caixa, contas a receber do paciente, pagamentos, recibos e contas a pagar.",
@@ -28,7 +28,7 @@
       "med_finance"
     ],
     "leaves": [
-      "0024_record_infrastructure"
+      "0028_record_infrastructure"
     ]
   },
   "name": "Financeiro",
@@ -176,5 +176,5 @@
     "urls": "applications.med_finance.urls"
   },
   "suite": "io.medvita.core",
-  "version": "0.30.0"
+  "version": "0.31.1"
 }

@@ -3580,7 +3580,7 @@ class SchedulingService(ServiceAPI):
 
         return request_memo("med_scheduling.practice", actor.pk, load)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def agenda_use(self, *, actor: Any) -> AgendaUse:
         """What the agenda is to the actor (#460): whether it attends, books at the desk or manages.
 
@@ -5734,7 +5734,7 @@ class SchedulingService(ServiceAPI):
         pk = as_uuid(appointment_id, field="appointment_id")
         return request_memo(DETAIL_MEMO, pk, lambda: _details(actor, [_appointment(actor, pk)])[pk])
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def patient_appointments_summary(self, *, actor: Any, patient_id: UUID) -> PatientAppointmentsInfo:
         """What the patient's summary says of the agenda, on the schedules the actor reads (#461).
 
@@ -6068,7 +6068,7 @@ class SchedulingService(ServiceAPI):
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 31 dias por vez.")]})
         return _agenda_days(actor, start_date, end_date, schedule_ids)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def to_reschedule(self, *, actor: Any, limit: int = 200) -> tuple[BlockedAppointment, ...]:
         """The appointments still to happen that a block of their schedule covers, the nearest first (#460).
 
@@ -6168,7 +6168,7 @@ class SchedulingService(ServiceAPI):
         common.apply_changes(row, {"contact_outcome": outcome, "contacted_at": dj_timezone.now() if outcome else None})
         return appointment_info(row)
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def open_slot(self, *, actor: Any, date: date) -> OpenSlot | None:
         """The first free time of the day that somebody on the waitlist wants, with how many do (#460).
 
@@ -6221,7 +6221,7 @@ class SchedulingService(ServiceAPI):
                 return OpenSlot(slot.schedule_id, slot.starts_at, slot.ends_at, fits)
         return None
 
-    @service_method(read_only=True, since="0.31.0")
+    @service_method(read_only=True, since="0.32.0")
     def period_counts(self, *, actor: Any, start_date: date, end_date: date) -> PeriodCounts:
         """How many appointments the days between two local dates have, by what became of them (#460).
 

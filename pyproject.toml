@@ -9,8 +9,8 @@ testpaths = [
     "tests/apps/med_example/tests",
     "tests",
 ]
-# The reference app is collected by its own test path, under the name Django loads it with.
-norecursedirs = ["tests/apps", ".*", "node_modules", "*.egg", "venv", ".venv"]
+# Never exclude tests/apps: pytest 9 drops a test path inside another ("tests"), so the reference app would not run.
+norecursedirs = [".*", "node_modules", "*.egg", "venv", ".venv"]
 # Importa os testes de cada app como applications.<pacote>.tests.*, o nome com que o Django carregou a app.
 addopts = "-p skeleton.testing.host.pytest_plugin"
 # WhiteNoise looks for collected static files, which tests never collect.

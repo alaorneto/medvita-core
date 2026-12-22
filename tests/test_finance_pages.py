@@ -46,6 +46,7 @@ def test_the_finance_changes_a_price_from_a_day_on_as_in_the_browser(ready):
         )
     listing = page(finance, url(ready, "settings_prices"))
     assert url(ready, "settings_price", item.sysid) in listing and "Alterar preço" in listing
+    # The price of a consultation is on its appointment type (#463): an item of the table is something else.
     assert 'placeholder="curativo"' in page(finance, url(ready, "settings_price_new"))
     html = page(finance, url(ready, "settings_price", item.sysid))
     assert "Histórico de preços" in html and "Inclusão do item" in html
@@ -112,25 +113,16 @@ def seen(ready, patient, **values):
         )
 
 
-def test_receber_on_the_appointment_asks_before_creating_the_charge(ready):
-    """B10: "Receber" shows the item and the price, then creates the charge linked to the appointment."""
+def test_receber_on_the_appointment_opens_its_charge_at_receive(ready):
+    """#465: "Receber" creates the charge linked to the appointment and opens it at "Receber", in one step."""
     patient = new_patient(ready, full_name="Fernanda Receber")
     appointment = book(ready, patient)
     reception = client_for(ready.a.reception)
     appointment_page = reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid))
-    asked = submit(reception, appointment_page, "Receber")
-    assert asked.status_code == 200
-    html = asked.content.decode()
-    assert "Criar a conta" in html and "1x Consulta C1" in html and brl(25000) in html
-    with ready.as_user(ready.a.reception) as actor:
-        assert not FinanceService().charges(actor=actor, patient_id=patient.sysid).items
-    from applications.med_records.tests.browser import payload
-
-    action, data = payload(html, "Criar a conta")
-    done = reception.post(action or url(ready, "collect", appointment.sysid), data)
-    assert done.status_code == 302 and "/charges/" in done["Location"]
+    done = submit(reception, appointment_page, "Receber")
+    assert done.status_code == 302 and done["Location"].endswith("#pay-heading")
     charge_page = page(reception, done["Location"])
-    assert "Conta a receber criada." in charge_page and "Consulta de origem" in charge_page
+    assert "Confira o item e receba." in charge_page and "Consulta C1" in charge_page and brl(25000) in charge_page
     assert appointment.code in charge_page and "Dra. Ana" in charge_page and "CRM-SP 123456" in charge_page
     with ready.as_user(ready.a.reception) as actor:
         (charge,) = FinanceService().charges(actor=actor, patient_id=patient.sysid).items
@@ -147,19 +139,13 @@ def test_the_finance_sees_what_was_seen_and_not_billed_and_bills_it(ready):
     )
     assert appointment.code in day or "Roberto Sem Conta" in day
     desk = page(finance, url(ready, "desk"))
-    assert "Atendimentos realizados sem conta" in desk and appointment.code in desk and "Roberto Sem Conta" in desk
-    asked = submit(finance, url(ready, "desk"), f"Gerar a conta {appointment.code}")
-    assert asked.status_code == 200 and "Criar a conta" in asked.content.decode()
-    from applications.med_records.tests.browser import payload
-
-    action, data = payload(asked.content.decode(), "Criar a conta")
-    assert data["back"] == "desk"
-    done = finance.post(action or url(ready, "collect", appointment.sysid), data)
+    assert "Atendidos sem conta" in desk and appointment.code in desk and "Roberto Sem Conta" in desk
+    done = submit(finance, url(ready, "desk"), f"Gerar a conta {appointment.code}")
     assert done.status_code == 302
     charge_page = page(finance, done["Location"])
-    assert "Conta a receber criada." in charge_page
+    assert "Confira o item e receba." in charge_page
     assert reverse("med_scheduling:appointment", args=(ready.org_a.pk, appointment.sysid)) in charge_page
-    assert appointment.code not in page(finance, url(ready, "desk")).split("Atendimentos realizados sem conta")[1]
+    assert appointment.code not in page(finance, url(ready, "desk")).split("Atendidos sem conta")[1]
 
 
 def test_the_new_charge_lists_the_patient_appointments_and_links_the_one_chosen(ready):
@@ -174,7 +160,7 @@ def test_the_new_charge_lists_the_patient_appointments_and_links_the_one_chosen(
     done = submit(
         finance,
         new,
-        "Criar e confirmar a conta",
+        "Criar e confirmar conta",
         {"item-0-code": "C1", "item-0-quantity": "1", "appointment": str(appointment.sysid)},
     )
     assert done.status_code == 302, done.status_code
@@ -237,7 +223,7 @@ def test_the_first_print_is_the_original_and_the_next_ones_the_second_copy(ready
     assert received.status_code == 302 and "/receipts/" in received["Location"]
     receipt_page = page(reception, received["Location"])
     assert "390.533.447-05" in receipt_page and "em 2 parcelas" in receipt_page
-    assert "Pagamento parcial da conta" in receipt_page and brl(15000) in receipt_page
+    assert "Pagamento em parte da conta" in receipt_page and brl(15000) in receipt_page
     receipt_id = received["Location"].rstrip("/").split("/")[-1]
     original = page(reception, url(ready, "receipt_print", receipt_id))
     assert "2ª via" not in original and "Assinatura de quem recebeu" in original

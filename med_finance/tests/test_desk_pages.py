@@ -104,11 +104,12 @@ def test_the_desk_lists_the_charges_open_until_today(ready):
             idempotency_key="paid",
         )
     page = assert_safe(client_for(ready.a.reception).get(url(ready, "desk")))
-    listed = page.split("Contas a receber em aberto até hoje")[1]
-    assert due_today.code in listed and overdue.code in listed
-    assert later.code not in listed and draft.code not in listed and paid.code not in listed
-    query = markup.escape(f"status=outstanding&due_to={today.isoformat()}")
-    assert f"{url(ready, 'charges')}?{query}" in page
+    # #465: who still pays today, to receive on the row; what is late leads to the receivables.
+    listed = page.split("Para receber hoje")[1]
+    assert due_today.code in listed and f"{url(ready, 'charge', due_today.sysid)}#pay-heading" in listed
+    for other in (overdue, later, draft, paid):
+        assert other.code not in listed
+    assert f"{url(ready, 'charges')}?show=overdue" in page
 
 
 def test_charges_filters_and_a_filter_without_result(ready):
@@ -144,13 +145,10 @@ def test_receivables_buckets_link_to_their_charges(ready):
     current = _charge(ready, patient, "current")
     client = client_for(ready.a.reception)
     page = assert_safe(client.get(url(ready, "receivables")))
-    query = markup.escape(
-        "status=outstanding"
-        f"&due_from={(today - timedelta(days=60)).isoformat()}&due_to={(today - timedelta(days=31)).isoformat()}"
-    )
+    query = markup.escape(f"status=outstanding&due_to={(today - timedelta(days=31)).isoformat()}")
     link = f"{url(ready, 'charges')}?{query}"
     assert link in page
-    assert "61–90 dias</a>" not in page  # An empty bucket has nothing to open.
+    assert "De 1 a 7 dias</a>" not in page  # An empty bucket has nothing to open.
     listed = assert_safe(client.get(markup.unescape(link)))
     assert overdue.code in listed and current.code not in listed
 
@@ -162,7 +160,7 @@ def test_daily_report_walks_day_by_day_and_prints_without_navigation(ready):
     assert f'href="?date={(day - timedelta(days=1)).isoformat()}" rel="prev"' in page
     assert f'href="?date={(day + timedelta(days=1)).isoformat()}" rel="next"' in page
     assert 'class="day-nav med-finance-no-print' in page and 'class="filter-bar med-finance-no-print"' in page
-    assert '<article class="print-page">' in page and "data-print hidden" in page
+    assert "data-print hidden" in page
     assert client.get(url(ready, "daily") + "?date=amanha").status_code == 404
 
 

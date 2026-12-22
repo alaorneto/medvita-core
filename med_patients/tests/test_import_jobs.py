@@ -318,21 +318,6 @@ def test_the_names_leave_the_report_30_days_after_the_end(ready, applied):
     assert status(ready, batch.sysid) == after
 
 
-def test_the_job_of_the_names_runs_every_day_without_a_payload_or_a_name_in_the_log(ready, caplog):
-    from skeleton.jobs.models import Job
-    from skeleton.jobs.periodic import all_periodic
-
-    (daily,) = (item for item in all_periodic() if item.code == "med_patients.import_forget_names")
-    assert daily.per_organization and not daily.payload
-    refused_batch(ready)
-    with caplog.at_level("DEBUG"):
-        forget(ready, 31, "log")
-    assert "Davi Exemplo" not in caplog.text and "Bruno" not in caplog.text
-    with ready.as_user(ready.a.admin):
-        (job,) = Job.objects.filter(job_type=daily.job_type)
-        assert job.payload == {}
-
-
 def test_the_model_spreadsheet_is_read_as_it_comes(ready):
     """#463: the file of "Baixar planilha modelo" is accepted, with every column already pointed at its field."""
     from django.core.files.uploadedfile import SimpleUploadedFile

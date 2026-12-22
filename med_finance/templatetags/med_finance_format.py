@@ -1,9 +1,26 @@
 """Template filters of the finance app: centavos as reais (``{{ amount|brl }}``) and labels of codes."""
 
-from django import template
-from django.utils.translation import gettext_lazy
+from __future__ import annotations
 
-from ..models import Bill, BillPayment, BillRecurrence, CashMovement, CashSession, Charge, Payment
+from datetime import date, datetime
+from typing import Any
+
+from django import template
+from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.translation import gettext, gettext_lazy, ngettext
+
+from ..models import (
+    Bill,
+    BillPayment,
+    BillRecurrence,
+    CashMovement,
+    CashSession,
+    Charge,
+    ChargeNotice,
+    ChargeWriteOff,
+    Payment,
+)
 
 register = template.Library()
 
@@ -12,11 +29,13 @@ CHOICES = {
     "method": Payment.Method,
     "movement": CashMovement.Kind,
     "payment_status": Payment.Status,
+    "write_off_status": ChargeWriteOff.Status,
     "session_status": CashSession.Status,
     "bill_status": Bill.Status,
     "bill_method": BillPayment.Method,
     "bill_payment_status": BillPayment.Status,
     "recurrence_status": BillRecurrence.Status,
+    "notice_channel": ChargeNotice.Channel,
 }
 # Labels of codes that are not model choices: the aging buckets of the receivables report.
 LABELS = {
@@ -26,6 +45,10 @@ LABELS = {
         "31-60": gettext_lazy("31–60 dias"),
         "61-90": gettext_lazy("61–90 dias"),
         "90+": gettext_lazy("Mais de 90 dias"),
+        # The page's own buckets (#465).
+        "1-7": gettext_lazy("De 1 a 7 dias"),
+        "8-30": gettext_lazy("De 8 a 30 dias"),
+        "30+": gettext_lazy("Mais de 30 dias"),
     },
     # The buckets of the bills to pay (#234): overdue by age, then what falls due.
     "due": {
@@ -79,7 +102,10 @@ TONES = {
     ("charge_status", "open"): "warning",
     ("charge_status", "partially_paid"): "warning",
     ("charge_status", "paid"): "success",
+    ("charge_status", "written_off"): "neutral",
     ("charge_status", "cancelled"): "neutral",
+    ("write_off_status", "registered"): "neutral",
+    ("write_off_status", "reversed"): "neutral",
     ("session_status", "open"): "brand",
     ("session_status", "closed"): "neutral",
     ("payment_status", "registered"): "success",
@@ -178,6 +204,62 @@ def month_label(value: object) -> str:
     return str(value or "")
 
 
+@register.simple_tag
+def charge_state(charge: Any, today: date) -> tuple[str, str]:
+    """The state of a charge as a person reads it (#465): how late it is while there is something to receive.
+
+    The core state code of the tone and the label ("Vencida há 12 dias", "Vence hoje", "Em aberto"), for the
+    core's badge: ``{% charge_state charge today as state %}{{ state.0|status_badge:state.1 }}``.
+    """
+    # Only an open charge has a balance (``ChargeInfo``): a draft or a cancelled one is never late.
+    if charge.balance and charge.due_date < today:
+        days = (today - charge.due_date).days
+        label = ngettext("Vencida há %(days)s dia", "Vencida há %(days)s dias", days) % {"days": days}
+        return STATE_TONE_CODE["danger"], label
+    if charge.balance and charge.due_date == today:
+        return STATE_TONE_CODE["warning"], gettext("Vence hoje")
+    return finance_state(charge.status, "charge_status"), finance_label(charge.status, "charge_status")
+
+
+@register.filter
+def difference_state(difference: object) -> tuple[str, str]:
+    """What the count of a method said (#465), as the state and the label of the core's badge.
+
+    "Bateu", "Faltaram R$ 50,00", "Sobraram R$ 5,00" or "Não conferido".
+    """
+    if difference is None:
+        return STATE_TONE_CODE["neutral"], gettext("Não conferido")
+    amount = int(difference)
+    if not amount:
+        return STATE_TONE_CODE["success"], gettext("Bateu")
+    text = gettext("Faltaram %(amount)s") if amount < 0 else gettext("Sobraram %(amount)s")
+    return STATE_TONE_CODE["warning"], text % {"amount": brl(abs(amount))}
+
+
+@register.filter
+def session_day(moment: datetime) -> str:
+    """The day of a cash session as the desk says it: "sexta, 18/12"."""
+    local = timezone.localtime(moment)
+    return f"{date_format(local, 'l').lower().removesuffix('-feira')}, {local:%d/%m}"
+
+
+@register.simple_tag(takes_context=True)
+def finance_tabs(context: template.Context) -> list[dict[str, Any]]:
+    """The tabs other apps add to the finance after "Contas a pagar" (slot ``med_finance.tabs``, #465)."""
+    from skeleton.web.slots import resolve_slot
+
+    from ..slots import TABS
+
+    request, organization_id = context.get("request"), context.get("organization_id")
+    if request is None or organization_id is None or not getattr(request.user, "is_authenticated", False):
+        return []
+    return [
+        {"label": item.contribution.label, "url": item.url, "current": request.path.startswith(item.url)}
+        for item in resolve_slot(request, TABS, organization_id=organization_id)
+        if item.enabled and item.url
+    ]
+
+
 @register.simple_tag(takes_context=True)
 def reads_ledger(context: template.Context) -> bool:
     """Whether the person reads the clinic's default ledger book: the Contabilidade section shows only then (#246)."""
@@ -197,6 +279,27 @@ def reads_ledger(context: template.Context) -> bool:
         except (NotFound, Forbidden, Unavailable):
             memo = False
         request._med_finance_reads_ledger = memo
+    return memo
+
+
+@register.simple_tag(takes_context=True)
+def reads_desk(context: template.Context) -> bool:
+    """Whether the person reads a cash desk: the tabs that only a desk opens show only then (#465)."""
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return False
+    memo = getattr(request, "_med_finance_reads_desk", None)
+    if memo is None:
+        from skeleton.service_api import Forbidden, Unavailable
+
+        from ..service_api import FinanceService
+
+        try:
+            memo = bool(FinanceService().desks(actor=user))
+        except (Forbidden, Unavailable):
+            memo = False
+        request._med_finance_reads_desk = memo
     return memo
 
 

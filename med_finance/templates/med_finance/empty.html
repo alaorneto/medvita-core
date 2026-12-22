@@ -1,5 +1,7 @@
-{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Financeiro" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n static med_finance_format skeleton_format med_icons %}{% block title %}{% translate "Financeiro" %} · {{ site_name }}{% endblock %}
+{% block extrahead %}<link rel="stylesheet" href="{% static 'med_finance/med_finance.css' %}">{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Financeiro" %}</p><h1>{% translate "Caixa" %}</h1></div></div>
-{% if manager %}{% url 'med_patients:clinic_setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum caixa que você possa ver.") hint=_("O caixa e a tabela de preços são passos da configuração da clínica.") action_url=setup_url action_label=_("Continuar a configuração da clínica") %}{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum caixa que você possa ver.") hint=_("Peça a quem administra a organização acesso a um caixa.") %}{% endif %}
+<div class="page-header"><div class="min-w-0"><h1>{% translate "Caixa" %}</h1></div></div>
+{% with section="desk" %}{% include "med_finance/_nav.html" %}{% endwith %}
+{% if manager %}{% url 'med_patients:clinic_setup' organization_id as setup_url %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum caixa que você possa ver") hint=_("O caixa e a tabela de preços são passos da configuração da clínica.") action_url=setup_url action_label=_("Continuar configuração da clínica") %}{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum caixa que você possa ver") hint=_("Peça acesso a quem administra a clínica.") %}{% endif %}
 {% endblock %}

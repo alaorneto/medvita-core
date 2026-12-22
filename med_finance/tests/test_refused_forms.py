@@ -44,7 +44,7 @@ def test_a_long_reason_is_told_on_the_confirmation(ready):  # noqa: F811
     )
     assert response.status_code == 400
     html = response.content.decode()
-    assert "Use até 200 caracteres." in html and "Cancelar a conta" in html
+    assert "Use até 200 caracteres." in html and "Cancelar conta" in html
     assert "Informe o motivo." not in html
     with ready.as_user(ready.a.reception) as actor:
         assert FinanceService().charge(actor=actor, charge_id=charge.sysid).charge.status != "cancelled"

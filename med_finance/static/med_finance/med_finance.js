@@ -21,6 +21,29 @@ for (const select of document.querySelectorAll("select[data-payment-method]")) {
   fold();
 }
 
+// The change (#465): what was handed over minus the amount, said beside the field as it is typed. Only
+// a look: the server calculates the change it records.
+const cents = (text) => {
+  const clean = text.replace(/[R$\s.]/g, "");
+  return /^\d+(,\d{1,2})?$/.test(clean) ? Math.round(Number(clean.replace(",", ".")) * 100) : null;
+};
+for (const tendered of document.querySelectorAll("input[data-change-label]")) {
+  const amount = tendered.form && tendered.form.elements.namedItem("amount");
+  if (!amount) continue;
+  const said = document.createElement("p");
+  said.className = "payment-change";
+  said.setAttribute("role", "status");
+  (tendered.closest(".form-field") || tendered.parentElement).append(said);
+  const tell = () => {
+    const [due, given] = [cents(amount.value), cents(tendered.value)];
+    const change = due === null || given === null ? -1 : given - due;
+    const value = (change / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    said.textContent = change >= 0 ? `${tendered.dataset.changeLabel}: ${value}` : "";
+  };
+  for (const input of [amount, tendered]) input.addEventListener("input", tell);
+  tell();
+}
+
 // Printing: a button that opens the browser's print dialog, shown only when this script runs.
 for (const button of document.querySelectorAll("button[data-print]")) {
   button.hidden = false;
