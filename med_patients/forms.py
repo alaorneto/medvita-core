@@ -197,17 +197,14 @@ class NewPatientForm(PatientForm):
     )
 
     def folded(self) -> list[dict[str, object]]:
-        """The sections after the first: the group of the core's layout, its hint and whether it comes open."""
-        from skeleton.web.form_layout import form_layout
+        """The sections after the first: the hint of each and whether it comes open.
 
-        groups = form_layout(self)[1:]
+        The page joins them to the groups of the core's ``form_layout`` filter (``with_folds``): the function
+        behind that filter is not a public surface of the core.
+        """
         return [
-            {
-                "group": group,
-                "hint": hint,
-                "open": any(item["bound"].errors or self._typed(item["bound"]) for item in group["fields"]),
-            }
-            for group, hint in zip(groups, self.hints, strict=True)
+            {"hint": hint, "open": any(self[name].errors or self._typed(self[name]) for name, _span in fields)}
+            for (_title, fields), hint in zip(self.sections[1:], self.hints, strict=True)
         ]
 
     def _typed(self, bound: forms.BoundField) -> bool:
