@@ -52,6 +52,7 @@ O `med_patients` gera o relatório dos dados de um paciente (cadastro, responsá
 - A geração do relatório não altera dado e por isso não entra na auditoria do núcleo: fica só no log estruturado da aplicação, com os identificadores do paciente e de quem gerou.
 - O relatório automático não traz o conteúdo clínico integral: a cópia do prontuário é entregue pelo profissional, pela impressão dos registros.
 - A anonimização é irreversível e só acontece fora dos prazos de guarda declarados pelas apps.
+- O relatório de uma importação guarda o nome de quem ficou de fora, para a clínica saber quem cadastrar ([#463](https://github.com/alaorneto/medvita-core/issues/463)). Só quem lê o cadastro o abre, o nome sai redigido na auditoria e a anonimização de um paciente tira o nome dele dos relatórios. O nome de quem nunca chegou a ser cadastrado fica no relatório.
 
 ### Prontuário assinado
 
