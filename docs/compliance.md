@@ -19,7 +19,7 @@ O que o produto faz e o que não faz em relação às normas que se aplicam a um
 
 | Classe | Onde se declara | Efeito | Exemplos |
 |---|---|---|---|
-| Dado pessoal | `TableSpec.personal_fields` | Legível pela API; `[REDACTED]` na auditoria | nome, CPF, RG, CNS, telefone, email, endereço, nome da mãe |
+| Dado pessoal | `TableSpec.personal_fields` | Legível pela API; `[REDACTED]` na auditoria | nome, CPF, RG, CNS, telefone, email, endereço, nome da mãe, nome de quem ficou fora de uma importação (até 30 dias) |
 | Dado sensível (saúde) | `TableSpec.sensitive_fields` | `[REDACTED]` na auditoria; fora de eventos e de DTOs, salvo método que documente | conteúdo das seções da evolução, texto de documento clínico, alergia, medicamento, CID, observações da consulta, recado e motivo da dispensa do pedido de retorno (#203), marca de prioridade na fila, descrição de um item consumido no atendimento |
 
 - Payload de evento, snapshot de notificação e título de evento da agenda nunca levam dado pessoal nem de saúde: levam `sysid`, código comercial e situação.
@@ -52,6 +52,7 @@ O `med_patients` gera o relatório dos dados de um paciente (cadastro, responsá
 - A geração do relatório não altera dado e por isso não entra na auditoria do núcleo: fica só no log estruturado da aplicação, com os identificadores do paciente e de quem gerou.
 - O relatório automático não traz o conteúdo clínico integral: a cópia do prontuário é entregue pelo profissional, pela impressão dos registros.
 - A anonimização é irreversível e só acontece fora dos prazos de guarda declarados pelas apps.
+- O relatório de uma importação guarda o nome de quem ficou de fora, para a clínica saber quem cadastrar ([#463](https://github.com/alaorneto/medvita-core/issues/463)). Só quem lê o cadastro o abre, o nome sai redigido na auditoria e a anonimização de um paciente tira o nome dele dos relatórios. Trinta dias depois do fim da importação, o job diário `med_patients.import_forget_names` tira todos os nomes do relatório; a linha e o motivo ficam, e a página diz que os nomes foram apagados. Uma importação conferida e nunca aplicada conta da última mudança. O job só alcança o relatório: o arquivo enviado segue a retenção de anexos do núcleo, e roda só nas organizações com a app ligada.
 
 ### Prontuário assinado
 

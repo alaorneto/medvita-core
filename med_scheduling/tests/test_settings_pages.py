@@ -89,7 +89,6 @@ CONCEPTS = {
         "settings-type-new",
         "Novo tipo de atendimento",
         {
-            "type-code": "retorno",
             "type-name": "Retorno",
             "type-duration_minutes": "20",
             "type-payment_kind": "private",
@@ -466,25 +465,23 @@ def test_the_steps_create_the_practice_the_professionals_the_kinds_and_the_sched
         (doctor,) = read("professionals")
         assert doctor.display_name == "Dra. Lia" and read("schedules") == ()
         html = page_of(admin.get(professionals))
-        assert "Dra. Lia" in html and "Outro profissional" in html
+        assert "Dra. Lia" in html and "Incluir outro profissional" in html
     types = setup_url(clinic, "setup-types")
     with subtests.test("a kind, suggested as Consulta"):
         html = page_of(admin.get(types))
         assert re.search(r'name="type-name"[^>]*value="Consulta"', html)
         data = {
-            "type-code": "consulta",
             "type-name": "Consulta",
             "type-duration_minutes": "30",
             "type-payment_kind": "private",
             "type-color": "blue",
-            "type-billing_code": "consulta",
             "idempotency_key": "t1",
         }
         response = admin.post(types, data)
         assert (response.status_code, response["Location"]) == (302, types)
         assert [kind.name for kind in read("appointment_types")] == ["Consulta"]
         html = page_of(admin.get(types))
-        assert "Outro tipo de atendimento" in html and not re.search(r'name="type-name"[^>]*value="Consulta"', html)
+        assert "Incluir outro tipo" in html and not re.search(r'name="type-name"[^>]*value="Consulta"', html)
     schedules = setup_url(clinic, "setup-schedules")
     with subtests.test("the schedule of the professional with its weekly hours"):
         html = page_of(admin.get(schedules))
@@ -511,7 +508,7 @@ def test_the_steps_create_the_practice_the_professionals_the_kinds_and_the_sched
             assert service.schedule(actor=actor, schedule_id=created.sysid).writable
     with subtests.test("done: every professional has a schedule, and no form is left"):
         html = page_of(admin.get(schedules))
-        assert "Dra. Lia: Segunda 08:00–12:00; Quarta 08:00–12:00" in html
+        assert "Dra. Lia" in html and "Segunda 08:00–12:00; Quarta 08:00–12:00" in html
         assert 'name="schedule-professional"' not in html
         from applications.med_patients.service_api import PatientService
 

@@ -121,7 +121,9 @@ def test_every_configuration_page_opens_with_the_settings_menu(clinic, ready):
     opened = []
     for app in APPS:
         for name, parameters in settings_routes(app):
-            if not parameters <= set(known) or name.endswith(("remove", "deactivate", "reactivate", "apply")):
+            if not parameters <= set(known) or name.endswith(
+                ("remove", "deactivate", "reactivate", "apply", "import-model")  # The model is a file, not a page.
+            ):
                 continue
             url = reverse(
                 f"{app}:{name}", kwargs={"organization_id": clinic.org_a.pk, **{key: known[key] for key in parameters}}

@@ -112,9 +112,7 @@ def test_team_step_blocks_until_someone_is_in_a_clinical_group(clinic):
     blocked = admin.get(reverse("med_patients:setup", args=(organization.pk,)))
     assert blocked.status_code == 302 and blocked["Location"] == team_url
     team_html = admin.get(team_url).content.decode()
-    assert (
-        f"Passo 1 de {len(STEPS)}" in team_html and "Ninguém ainda" in team_html and "Conferir novamente" in team_html
-    )
+    assert f"Passo 1 de {len(STEPS)}" in team_html and "Ninguém ainda" in team_html and "Falta uma pessoa" in team_html
     with acting_as(owner, organization, source="test:setup") as actor:
         group = AccessGroup.objects.get(profile_id="med_patients.physician")
         membership = Membership.objects.get(user=owner, is_active=True)
@@ -152,7 +150,8 @@ def test_the_assistant_ends_with_a_clinic_that_books_and_receives(clinic):
     html = ready.content.decode()
     assert ready.status_code == 200 and "Clínica pronta para usar" in html
     assert reverse("med_scheduling:book", args=(side.pk,)) in html
-    assert reverse("med_finance:desk", args=(side.pk,)) in html
+    assert reverse("med_patients:settings-import-new", args=(side.pk,)) in html
+    assert f"Os {len(STEPS)} passos estão feitos" in html and "Ligue quando quiser" not in html
     with clinic.as_user(side.admin) as actor:
         assert not PatientService().setup_progress(actor=actor).pending
 

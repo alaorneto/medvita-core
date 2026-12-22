@@ -1,10 +1,11 @@
 {% extends "med_scheduling/settings_schedule.html" %}{% load i18n med_icons %}
 {% block tab %}
 <h2 class="section-heading">{% translate "Acesso da agenda" %}</h2>
-<p class="helptext mb-4">{% translate "Quem marca e quem só consulta esta agenda. A mudança vale para a agenda e para o calendário dela, juntos, a partir da próxima página aberta. O dono da agenda (o profissional) sempre marca." %}</p>
+<p class="helptext mb-4">{% translate "Quem marca e quem só consulta esta agenda. A mudança vale para a agenda e para o calendário dela, juntos, a partir da próxima página aberta." %}</p>
 <dl class="meta-list mb-6">
-<dt>{% translate "Grupos que marcam" %}</dt><dd>{% for name in writer_names %}{{ name }}{% if not forloop.last %}, {% endif %}{% empty %}{% translate "Nenhum grupo: só o dono marca." %}{% endfor %}</dd>
-<dt>{% translate "Grupos que só consultam" %}</dt><dd>{% for name in reader_names %}{{ name }}{% if not forloop.last %}, {% endif %}{% empty %}{% translate "Nenhum grupo." %}{% endfor %}</dd>
+<dt>{% translate "Sempre marca" %}</dt><dd>{% if owner_name %}{% blocktranslate with name=owner_name %}{{ name }}, na própria agenda{% endblocktranslate %}{% else %}{% translate "Quem criou a agenda" %}{% endif %}</dd>
+<dt>{% translate "Grupos que marcam" %}</dt><dd>{% for name in writer_names %}{{ name }}{% if not forloop.last %}, {% endif %}{% empty %}{% translate "Nenhum grupo" %}{% endfor %}</dd>
+<dt>{% translate "Grupos que só consultam" %}</dt><dd>{% for name in reader_names %}{{ name }}{% if not forloop.last %}, {% endif %}{% empty %}{% translate "Nenhum grupo" %}{% endfor %}</dd>
 {% if access.writer_user_ids %}<dt>{% translate "Pessoas que marcam" %}</dt><dd>{% blocktranslate count counter=access.writer_user_ids|length %}{{ counter }} pessoa, que continua como está.{% plural %}{{ counter }} pessoas, que continuam como estão.{% endblocktranslate %}</dd>{% endif %}
 </dl>
 <form method="post" class="card mb-6" action="{% url 'med_scheduling:settings-schedule-access' organization_id schedule.sysid %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ access.revision }}">

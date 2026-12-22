@@ -526,22 +526,22 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
     new = url(ready, "settings-type-new")
     with subtests.test("the list leads to the page of a new kind"):
         html = assert_safe(client.get(types))
-        assert new in html and "Novo tipo de atendimento" in html and 'name="type-code"' not in html
-        assert 'name="type-code"' in assert_safe(client.get(new))
+        assert new in html and "Novo tipo de atendimento" in html and 'name="type-name"' not in html
+        form = assert_safe(client.get(new))
+        # Nobody types a code (#463): the service makes it from the name.
+        assert 'name="type-name"' in form and "code" not in re.findall(r'name="type-([a-z_]+)"', form)
     with subtests.test("a kind without a name is refused on its field"):
-        response = client.post(new, {"type-code": "x", "type-name": "", "type-duration_minutes": "20"})
+        response = client.post(new, {"type-name": "", "type-duration_minutes": "20"})
         assert response.status_code == 400 and response.context["form"].errors["name"]
-        assert 'href="#id_type-name"' in response.content.decode() and "x" not in kinds(ready)
+        assert 'href="#id_type-name"' in response.content.decode() and len(kinds(ready)) == 1
     with subtests.test("added with how it is paid for"):
         response = client.post(
             new,
             {
-                "type-code": "unimed",
                 "type-name": "Unimed",
                 "type-duration_minutes": "20",
                 "type-payment_kind": "insurance",
                 "type-color": "green",
-                "type-billing_code": "",
                 "idempotency_key": "page-type",
             },
         )
@@ -563,7 +563,6 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
         "duration_minutes": "15",
         "payment_kind": "courtesy",
         "color": "teal",
-        "billing_code": "U1",
         "is_active": "on",
     }
     with subtests.test("changed"):
@@ -576,7 +575,7 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
             15,
             "courtesy",
             kind.color,
-            "U1",
+            kind.billing_code,
         )
         assert saved.is_active and saved.code == "unimed"
     with subtests.test("a duration out of range shows the error and changes nothing"):
@@ -603,7 +602,7 @@ def test_a_kind_is_added_and_changed_through_the_settings_pages(ready, subtests)
         assert edit not in listed and new not in listed and "Unimed" in listed
         assert reader.get(edit).status_code == 404 and reader.get(new).status_code == 404
         assert reader.post(edit, {**values, "revision": current.revision}).status_code == 404
-        refused = {"type-code": "outro", "type-name": "Outro", "type-duration_minutes": "20", "idempotency_key": "r"}
+        refused = {"type-name": "Outro", "type-duration_minutes": "20", "idempotency_key": "r"}
         assert reader.post(new, refused).status_code == 404
         assert kinds(ready)["unimed"] == current and "outro" not in kinds(ready)
     with subtests.test("another organization and an unknown kind"):
@@ -1567,7 +1566,7 @@ def test_the_council_by_region_on_the_settings_page(ready, subtests):
             row.council_number, row.council_state = "54321", "SP"
             row.save()
         html = assert_safe(admin.get(listed))
-        assert "CRN-SP 54321" in html and "Informe a região do conselho" in html
+        assert "CRN-SP 54321" in html and "Falta a região do CRN" in html
 
 
 def test_each_calendar_has_its_own_subscription_link(ready, subtests):

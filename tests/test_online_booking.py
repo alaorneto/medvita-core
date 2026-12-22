@@ -255,7 +255,7 @@ def test_the_pages_publish_the_schedule_and_offer_the_kind(ready):
     reception.force_login(ready.a.reception)
     online = reverse("med_scheduling:settings-schedule-online", args=(org, ready.schedule.sysid))
     page = reception.get(online).content.decode()
-    assert "Agendamento online" in page and "Publicada no portal do paciente" in page
+    assert "Para o paciente conseguir marcar" in page and "Publicada" in page and "Tirar do portal" in page
     with ready.as_user(ready.a.reception) as actor:
         current = service.schedule(actor=actor, schedule_id=ready.schedule.sysid)
     response = reception.post(online, {"min_notice_hours": "48", "horizon_days": "15", "revision": current.revision})

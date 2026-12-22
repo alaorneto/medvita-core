@@ -65,6 +65,14 @@ def scheduling_label(value: object, kind: str) -> str:
 
 
 @register.filter
+def reais(amount: object) -> str:
+    """Integer cents as money: ``123456`` is ``R$ 1.234,56``, the sign and the number never on two lines (#463)."""
+    from applications.med_patients.service_api import MoneyField
+
+    return f"R$\u00a0{MoneyField.shown(amount)}" if type(amount) is int else ""
+
+
+@register.filter
 def scheduling_state(value: object, kind: str) -> str:
     """The core state code with this app's tone: {{ code|scheduling_state:"status"|status_badge:label }}."""
     return STATE_TONE_CODE[TONES.get((kind, str(value)), "neutral")]
