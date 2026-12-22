@@ -122,6 +122,14 @@ Health plan cards of a patient, the primary one first.
 - **Erros:** NotFound para paciente inexistente, de outra organização ou ilegível.
 - **Efeitos:** nenhum.
 
+#### `coverages_by_id(*, actor, coverage_ids) -> tuple[CoverageInfo, ...]`
+
+Up to 200 health plan cards by id in one read (#462): the cards the appointments of a day were booked by.
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
+- **Efeitos:** nenhum.
+
 #### `create(*, actor, data, registry_id=None, idempotency_key=None) -> PatientInfo`
 
 Register a patient in a registry (the default one when not given).
@@ -258,6 +266,14 @@ Of ``patient_ids``, the patients a notice may consider (#301): alive, active, no
 - **Erros:** InvalidInput para identificador inválido ou mais de 200.
 - **Efeitos:** nenhum.
 
+#### `notice_route(*, actor, patient_id, purpose) -> NoticeRoute`
+
+Whether ``send_notice`` would reach the patient now and by which channel (#462): a page says it before asking.
+
+- **Autorização:** leitura do cadastro do paciente.
+- **Erros:** NotFound para paciente ilegível; InvalidInput para finalidade não registrada ou de app desativada.
+- **Efeitos:** nenhum. Nunca devolve o contato.
+
 #### `page_actions(*, actor, patient_id) -> tuple[PatientActionInfo, ...]`
 
 What the apps offer to do next with the patient, in order (#461); the first is the main action.
@@ -280,6 +296,14 @@ Tabs and shortcuts other apps add to the patient page, in order; only active app
 
 - **Autorização:** vínculo ativo do ator; cada aba autoriza a própria página.
 - **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
+#### `phones(*, actor, patient_ids) -> tuple[PatientPhone, ...]`
+
+The phone of up to 200 patients, for a list where the clinic calls them (#462), in the order asked.
+
+- **Autorização:** leitura do cadastro de cada paciente.
+- **Erros:** InvalidInput para mais de 200 identificadores ou identificador inválido.
 - **Efeitos:** nenhum.
 
 #### `portal_guardians(*, actor, patient_id) -> tuple[PortalGuardian, ...]`
@@ -634,6 +658,17 @@ Outcome of a utility notice request. No address, phone, message or provider resp
 | `reason` | `str` |
 | `duplicate` | `bool` |
 
+### `NoticeRoute`
+
+How a utility notice would go to the patient now (#462): the channel, or why it would not go.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `allowed` | `bool` |
+| `reason` | `str` |
+| `channel` | `str` |
+
 ### `PatientActionInfo`
 
 A button of the patient's header an app contributes (#461); its route receives ``org`` and ``patient_id``.
@@ -774,6 +809,15 @@ What ``lookup`` found: ``kind`` is how the query was read (``"all"``, ``"cpf"``,
 |---|---|
 | `kind` | `str` |
 | `page` | `Page[PatientHit]` |
+
+### `PatientPhone`
+
+The phone the clinic calls a patient on (#462), for the lists of the front desk.
+
+| Campo | Tipo |
+|---|---|
+| `patient_id` | `UUID` |
+| `phone` | `str` |
 
 ### `PatientSection`
 
@@ -1080,3 +1124,4 @@ Payload dos eventos de paciente só com `code`, `status` e `registry` (o `sysid`
 | 0.29.0 | Faturar o convênio (#450): `coverage` lê uma carteirinha pelo identificador, também com `actor=None` em `system_context` |
 | 0.31.0 | Início por perfil (#460): `person_greeting`, `clinic_greeting`, `day_text` e `clinic_local`; os encaixes `med_patients.home_pending`, `med_patients.home_to_finish` e `med_patients.home_month`; a seção de configuração `med_patients.clinic` com as sete áreas dela |
 | 0.31.0 | Telas do paciente (#461): encaixes `med_patients.actions` e `med_patients.privacy`; `page_actions` (`PatientActionInfo`), `manages_privacy` e `anonymization_holds` (`RetentionHold`, que uma guarda de retenção pode devolver no lugar do texto). `page_tabs` deixa de listar `timeline` e `privacy`, que viram vistas de Resumo e de Cadastro nas mesmas rotas |
+| 0.32.0 | Recepção e remarcação (#462): `phones` (`PatientPhone`) e `coverages_by_id`, em lote, para as listas da agenda; `notice_route` (`NoticeRoute`): se a clínica pode avisar o paciente para uma finalidade, e por qual canal, sem o endereço |
