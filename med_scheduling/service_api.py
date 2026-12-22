@@ -69,6 +69,7 @@ __all__ = [
     "PublicSchedule",
     "PublicType",
     "APP_ID",
+    "AgendaUse",
     "ARRIVED_ELSEWHERE",
     "CHECK_IN_UNDO_MINUTES",
     "AppointmentAction",
@@ -79,6 +80,7 @@ __all__ = [
     "AvailabilityRuleInfo",
     "AvailabilityRuleInput",
     "BlockInfo",
+    "BlockedAppointment",
     "CalendarEntry",
     "CalendarFeedLink",
     "CalendarPages",
@@ -87,7 +89,9 @@ __all__ = [
     "DayException",
     "DayWindowInput",
     "MoveInfo",
+    "OpenSlot",
     "PatientDayInfo",
+    "PeriodCounts",
     "PeriodPlan",
     "PlanConflict",
     "PracticeInfo",
@@ -119,6 +123,88 @@ __all__ = [
 
 
 # --------------------------------------------------------------------------------------- DTOs
+
+
+@dataclass(frozen=True, slots=True)
+class AgendaUse:
+    """What the agenda is to the actor (#460): who attends, who is at the front desk, who manages.
+
+    Only presentation: the menu and the home choose what to show by it; every page and method keeps
+    authorizing on its own. It comes from the access of the person, never from the name of a role.
+    ``professional_id`` and ``display_name`` are of the active professional linked to the person;
+    ``own_schedule_ids`` are its active schedules and ``desk_schedule_ids`` those of others (or of a
+    room) the person changes. ``front_desk``: books for others, being in the group of the profile
+    Recepção or, out of it, neither a professional nor who manages the access, who writes every
+    schedule by the role. ``manages`` is the capability ``access.manage``.
+    """
+
+    professional_id: UUID | None
+    display_name: str
+    own_schedule_ids: tuple[UUID, ...]
+    desk_schedule_ids: tuple[UUID, ...]
+    front_desk: bool
+    manages: bool
+
+    @property
+    def attends(self) -> bool:
+        return bool(self.own_schedule_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedAppointment:
+    """An appointment still to happen inside a block of its schedule (#460): the patient needs another time."""
+
+    appointment: AppointmentInfo
+    block_id: UUID
+    block_starts_at: datetime
+    block_ends_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSlot:
+    """The first free time of a day somebody on the waitlist wants (#460): how many fit it, never who."""
+
+    schedule_id: UUID
+    starts_at: datetime
+    ends_at: datetime
+    waiting: int
+
+
+@dataclass(frozen=True, slots=True)
+class PeriodCounts:
+    """The appointments of a period of local days by what became of them (#460); ``booked`` leaves out the cancelled."""
+
+    booked: int
+    completed: int
+    no_show: int
+    cancelled: int
+
+
+RECEPTION_PROFILE = "med_patients.reception"
+
+
+def _agenda_use(actor: Any) -> AgendaUse:
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.service_api.access import AccessService
+
+    access, service = AccessService(), SchedulingService()
+    manages = "access.manage" in access.capabilities(actor=actor)
+    try:
+        schedules = service.schedules(actor=actor)
+    except (Forbidden, PermissionDenied):
+        schedules = ()
+    professional = service.my_professional(actor=actor)
+    mine = professional.sysid if professional is not None else None
+    own = tuple(item.sysid for item in schedules if mine is not None and item.professional_id == mine)
+    desk = tuple(item.sysid for item in schedules if item.writable and item.sysid not in own)
+    front_desk = bool(desk) and professional is None and not manages
+    if desk and not front_desk:
+        group = access.profile_group(actor=actor, profile_id=RECEPTION_PROFILE)
+        front_desk = group is not None and group.sysid in {item.sysid for item in access.my_groups(actor=actor)}
+    return AgendaUse(
+        mine, professional.display_name if professional is not None else "", own, desk, front_desk, manages
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -3053,6 +3139,17 @@ class SchedulingService(ServiceAPI):
 
         return request_memo("med_scheduling.practice", actor.pk, load)
 
+    @service_method(read_only=True, since="0.31.0")
+    def agenda_use(self, *, actor: Any) -> AgendaUse:
+        """What the agenda is to the actor (#460): whether it attends, books at the desk or manages.
+
+        Only presentation: the menu and the home show each person what it uses.
+        Autorização: vínculo ativo do ator; só as agendas que ele lê.
+        Erros: nenhum além do contrato.
+        Efeitos: nenhum.
+        """
+        return request_memo("med_scheduling.agenda_use", actor.pk, lambda: _agenda_use(actor))
+
     @service_method(read_only=False, since="0.1.0")
     def update_practice(
         self, *, actor: Any, changes: tuple[tuple[str, Scalar], ...], expected_revision: int
@@ -5284,6 +5381,136 @@ class SchedulingService(ServiceAPI):
         if (end_date - start_date).days >= MAX_AGENDA_DAYS:
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 31 dias por vez.")]})
         return _agenda_days(actor, start_date, end_date, schedule_ids)
+
+    @service_method(read_only=True, since="0.31.0")
+    def to_reschedule(self, *, actor: Any, limit: int = 200) -> tuple[BlockedAppointment, ...]:
+        """The appointments still to happen that a block of their schedule covers, the nearest first (#460).
+
+        Only of the schedules the actor books in: who only reads one does not resolve it. An
+        appointment leaves the list when it is moved or cancelled, or when the block is removed.
+        Autorização: alteração em cada agenda.
+        Erros: InvalidInput para ``limit`` fora de 1 a 200.
+        Efeitos: nenhum.
+        """
+        from django.db.models import DateTimeField, OuterRef, Subquery, UUIDField
+        from django.utils import timezone as dj_timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise InvalidInput({"limit": [gettext("Informe um limite de 1 a 200.")]})
+        writable = _writable_schedule_ids(actor)
+        if not writable:
+            return ()
+        covering = (
+            authorized_queryset(ScheduleBlock, user=actor, action="read")
+            .filter(schedule_id=OuterRef("schedule_id"), starts_at__lt=OuterRef("ends_at"))
+            .filter(ends_at__gt=OuterRef("starts_at"))
+            .order_by("starts_at", "sysid")
+        )
+        rows = (
+            authorized_queryset(Appointment, user=actor, action="read")
+            .filter(schedule_id__in=writable, status__in=("scheduled", "confirmed"), starts_at__gte=dj_timezone.now())
+            .annotate(
+                block_id=Subquery(covering.values("pk")[:1], output_field=UUIDField()),
+                block_starts_at=Subquery(covering.values("starts_at")[:1], output_field=DateTimeField()),
+                block_ends_at=Subquery(covering.values("ends_at")[:1], output_field=DateTimeField()),
+            )
+            .filter(block_id__isnull=False)
+            .order_by("starts_at", "sysid")[:limit]
+        )
+        return tuple(
+            BlockedAppointment(
+                appointment_info(row), row.block_id, as_utc(row.block_starts_at), as_utc(row.block_ends_at)
+            )
+            for row in rows
+        )
+
+    @service_method(read_only=True, since="0.31.0")
+    def open_slot(self, *, actor: Any, date: date) -> OpenSlot | None:
+        """The first free time of the day that somebody on the waitlist wants, with how many do (#460).
+
+        In the schedules the actor books in; the entries fit as in ``waitlist_candidates``. Read once
+        for the whole day, whatever the number of free times. ``None`` when nobody waiting fits any.
+        Autorização: alteração em cada agenda e leitura do consultório.
+        Erros: InvalidInput para data inválida.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+        from django.utils import timezone as dj_timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        day = date
+        if not isinstance(day, type(dj_timezone.localdate())):
+            raise InvalidInput({"date": [gettext("Informe uma data.")]})
+        writable = _writable_schedule_ids(actor)
+        waiting = (
+            list(
+                authorized_queryset(WaitlistEntry, user=actor, action="read")
+                .filter(
+                    Q(latest_date__isnull=True) | Q(latest_date__gte=day),
+                    status=WaitlistEntry.Status.WAITING,
+                    earliest_date__lte=day,
+                )
+                .select_related("appointment_type")[:200]
+            )
+            if writable
+            else []
+        )
+        if not waiting:
+            return None
+        chosen = tuple(sorted(writable, key=str)[:20])
+        timezone = self.practice(actor=actor).timezone
+        free = sorted(
+            (slot for agenda in _agenda_days(actor, day, day, chosen) for slot in agenda.free),
+            key=lambda slot: (slot.starts_at, str(slot.schedule_id)),
+        )
+        for slot in free:
+            minutes = int((slot.ends_at - slot.starts_at).total_seconds() // 60)
+            fits = sum(
+                1
+                for row in waiting
+                if row.schedule_id in (None, slot.schedule_id)
+                and _fits_period(row.preferred_period, slot.starts_at, timezone)
+                and (row.appointment_type is None or row.appointment_type.duration_minutes <= minutes)
+            )
+            if fits:
+                return OpenSlot(slot.schedule_id, slot.starts_at, slot.ends_at, fits)
+        return None
+
+    @service_method(read_only=True, since="0.31.0")
+    def period_counts(self, *, actor: Any, start_date: date, end_date: date) -> PeriodCounts:
+        """How many appointments the days between two local dates have, by what became of them (#460).
+
+        Inclusive, at most 366 days, on the schedules the actor reads: one query, whatever the number.
+        Autorização: leitura de cada agenda.
+        Erros: NotFound sem consultório legível; InvalidInput para datas inválidas, intervalo invertido
+        ou acima de 366 dias.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Count, Q
+        from django.utils import timezone as dj_timezone
+
+        from skeleton.access.policies import authorized_queryset
+
+        kind = type(dj_timezone.localdate())
+        if not isinstance(start_date, kind) or not isinstance(end_date, kind) or end_date < start_date:
+            raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
+        if (end_date - start_date).days >= 366:
+            raise InvalidInput({"end_date": [gettext("Consulte no máximo 366 dias por vez.")]})
+        start, end = _day_window(start_date, end_date, self.practice(actor=actor).timezone)
+        found = (
+            authorized_queryset(Appointment, user=actor, action="read")
+            .filter(starts_at__gte=start, starts_at__lt=end)
+            .aggregate(
+                booked=Count("pk", filter=~Q(status="cancelled")),
+                completed=Count("pk", filter=Q(status="completed")),
+                no_show=Count("pk", filter=Q(status="no_show")),
+                cancelled=Count("pk", filter=Q(status="cancelled")),
+            )
+        )
+        return PeriodCounts(found["booked"], found["completed"], found["no_show"], found["cancelled"])
 
     @service_method(read_only=True, since="0.1.0")
     def day_plan(self, *, actor: Any, schedule_id: UUID, start_date: date, end_date: date) -> tuple[PeriodPlan, ...]:

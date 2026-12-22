@@ -48,6 +48,14 @@ Put a patient on the waitlist of the practice.
 - **Erros:** NotFound (consultório, paciente, tipo ou agenda ilegível); Forbidden se só lê o consultório; InvalidInput para período, prioridade, datas ou observação inválidos; Conflict("patient_inactive", "processing_restricted").
 - **Efeitos:** grava a entrada; a mesma chave do mesmo ator devolve a já criada.
 
+#### `agenda_use(*, actor) -> AgendaUse`
+
+What the agenda is to the actor (#460): whether it attends, books at the desk or manages.
+
+- **Autorização:** vínculo ativo do ator; só as agendas que ele lê.
+- **Erros:** nenhum além do contrato.
+- **Efeitos:** nenhum.
+
 #### `appointment(*, actor, appointment_id) -> AppointmentDetail`
 
 One appointment with its notes, the times of each state and where it was before each reschedule.
@@ -384,6 +392,14 @@ The active professional record linked to the actor, or ``None``.
 - **Erros:** nenhum além do contrato; sem consultório legível, ``None``.
 - **Efeitos:** nenhum.
 
+#### `open_slot(*, actor, date) -> OpenSlot | None`
+
+The first free time of the day that somebody on the waitlist wants, with how many do (#460).
+
+- **Autorização:** alteração em cada agenda e leitura do consultório.
+- **Erros:** InvalidInput para data inválida.
+- **Efeitos:** nenhum.
+
 #### `patient_appointments(*, actor, patient_id) -> tuple[AppointmentInfo, ...]`
 
 The future live appointments of a patient (#439), earliest first, at most 20.
@@ -398,6 +414,14 @@ Most relevant scheduling situation on ``on`` (default: clinic's today) for up to
 
 - **Autorização:** leitura de cada agenda (e do consultório para a lista de espera).
 - **Erros:** InvalidInput para mais de 20 pacientes, identificador inválido ou data inválida.
+- **Efeitos:** nenhum.
+
+#### `period_counts(*, actor, start_date, end_date) -> PeriodCounts`
+
+How many appointments the days between two local dates have, by what became of them (#460).
+
+- **Autorização:** leitura de cada agenda.
+- **Erros:** NotFound sem consultório legível; InvalidInput para datas inválidas, intervalo invertido ou acima de 366 dias.
 - **Efeitos:** nenhum.
 
 #### `plan_conflicts(*, actor, schedule_id, date, windows=None) -> tuple[PlanConflict, ...]`
@@ -680,6 +704,14 @@ Start the care of an arrived patient, with CAS.
 - **Erros:** NotFound; Forbidden; Conflict("stale_revision", "invalid_transition").
 - **Efeitos:** grava a situação e a hora e publica ``med_scheduling.appointment_started``.
 
+#### `to_reschedule(*, actor, limit=200) -> tuple[BlockedAppointment, ...]`
+
+The appointments still to happen that a block of their schedule covers, the nearest first (#460).
+
+- **Autorização:** alteração em cada agenda.
+- **Erros:** InvalidInput para ``limit`` fora de 1 a 200.
+- **Efeitos:** nenhum.
+
 #### `undo_check_in(*, actor, appointment_id, expected_revision) -> AppointmentInfo`
 
 Take back an arrival registered by mistake, with CAS, up to ``CHECK_IN_UNDO_MINUTES`` after it.
@@ -753,6 +785,19 @@ The waiting patients a cancelled time may be offered to (#298), in the order of 
 - **Efeitos:** nenhum.
 
 ## DTOs
+
+### `AgendaUse`
+
+What the agenda is to the actor (#460): who attends, who is at the front desk, who manages.
+
+| Campo | Tipo |
+|---|---|
+| `professional_id` | `UUID | None` |
+| `display_name` | `str` |
+| `own_schedule_ids` | `tuple[UUID, ...]` |
+| `desk_schedule_ids` | `tuple[UUID, ...]` |
+| `front_desk` | `bool` |
+| `manages` | `bool` |
 
 ### `AppointmentAction`
 
@@ -929,6 +974,17 @@ A weekly window: ``weekday`` 0 (Monday) to 6, minutes of the day in the practice
 | `note` | `str` |
 | `revision` | `int` |
 
+### `BlockedAppointment`
+
+An appointment still to happen inside a block of its schedule (#460): the patient needs another time.
+
+| Campo | Tipo |
+|---|---|
+| `appointment` | `AppointmentInfo` |
+| `block_id` | `UUID` |
+| `block_starts_at` | `datetime` |
+| `block_ends_at` | `datetime` |
+
 ### `CalendarEntry`
 
 A calendar of the core the actor reads, as the schedules page lists it.
@@ -1044,6 +1100,17 @@ Where and when an appointment was before one reschedule (#206), and when it was 
 | `from_mode` | `str` |
 | `moved_at` | `datetime` |
 
+### `OpenSlot`
+
+The first free time of a day somebody on the waitlist wants (#460): how many fit it, never who.
+
+| Campo | Tipo |
+|---|---|
+| `schedule_id` | `UUID` |
+| `starts_at` | `datetime` |
+| `ends_at` | `datetime` |
+| `waiting` | `int` |
+
 ### `PatientDayInfo`
 
 Most relevant scheduling situation for one patient on a clinic day (#393).
@@ -1054,6 +1121,17 @@ Most relevant scheduling situation for one patient on a clinic day (#393).
 | `situation` | `str` |
 | `at` | `datetime | None` |
 | `own_schedule` | `bool` |
+
+### `PeriodCounts`
+
+The appointments of a period of local days by what became of them (#460); ``booked`` leaves out the cancelled.
+
+| Campo | Tipo |
+|---|---|
+| `booked` | `int` |
+| `completed` | `int` |
+| `no_show` | `int` |
+| `cancelled` | `int` |
 
 ### `PeriodPlan`
 
@@ -1427,6 +1505,7 @@ A consulta declara um encaixe do núcleo ([encaixes de interface](https://github
 | `med_scheduling.appointment_actions` | `action` | `appointment_id` | 6 | Barra de ações da página da consulta (a primeira habilitada é a ação principal) e linha da consulta no quadro da Recepção, quando ela chegou, está em atendimento ou foi realizada (substitui `register_appointment_action`) |
 | `med_scheduling.appointment_panels` | `panel` | `appointment_id` | 4 | Página da consulta, depois dos dados da marcação (#302): a situação de um lembrete ou de uma confirmação, por exemplo. O núcleo desenha cada painel com o template e o `context` da contribuição, que autoriza pelo serviço da própria app; `visible` o esconde |
 | `med_scheduling.reception_highlights` | `highlight` | `practice_id` | 1 | Recepção do dia, um cartão depois das três contagens da própria agenda (#319): o primeiro destaque da contribuição, com rótulo e valor curtos (um total, nunca um paciente); recusado ou com falha, o cartão some sem derrubar a tela |
+| `med_scheduling.turn_highlights` | `highlight` | `appointment_id`, `patient_id` | 6 | Início de quem atende, no destaque do paciente da vez, só depois da chegada (#460): um destaque `neutral` entra no texto do detalhe, os outros tons viram etiquetas (até 4, com até 40 caracteres). O que vem do prontuário é lido pelo serviço dele, que grava a leitura na trilha |
 
 - **Situação da consulta:** o encaixe não sabe em que situação cada ação cabe. A contribuição diz isso no `visible(*, actor, appointment_id)`, lendo a consulta pelo `SchedulingService` (a agenda precisa estar em `dependencies` da app que contribui): `False`, `NotFound` ou `Forbidden` escondem a ação. É o que fazem "Atender" (`med_records.attend`, 10: chegou e em atendimento) e "Receber" (`med_finance.collect`, 20: chegou, em atendimento e realizada), ambas `POST`, sem porta, para as mesmas pessoas de antes (quem lê a consulta, com as duas apps ativas).
 - **`context`:** opcional, como no núcleo: `None`/`True` habilita e `False` desenha o botão desabilitado; recusado ou com falha, a ação some sem derrubar a tela. A tela só passa o `sysid` e roda o `context` pelo núcleo (`resolve_slot`) apenas quando a contribuição tem um.
@@ -1476,3 +1555,4 @@ As rotas de `/api/v1/o/<org>/apps/med_scheduling/` estão em `docs/spec.md` (se�
 | 0.26.0 | Chegada pelo paciente (#437): `check_in_by_patient`, só em `system_context`, pela consulta ou pelo paciente (a consulta do dia que ainda não terminou), com o número, o evento e o aviso de `check_in`; a consulta que já chegou volta sem mudança e, sem consulta no dia, `None` |
 | 0.29.0 | CNS do profissional (#447): `cns` em `register_professional` (padrão vazio) e em `update_professional`, conferido pelo dígito (`InvalidInput` no campo `cns`); `cns` no fim de `ProfessionalInfo`, com padrão |
 | 0.29.0 | Faturar o convênio (#450): `coverage_id` no fim de `AppointmentNotice`, com padrão: a carteirinha pela qual a consulta foi marcada |
+| 0.31.0 | Início por perfil (#460): `agenda_use` (`AgendaUse`), `to_reschedule` (`BlockedAppointment`), `open_slot` (`OpenSlot`) e `period_counts` (`PeriodCounts`); o encaixe `med_scheduling.turn_highlights` |

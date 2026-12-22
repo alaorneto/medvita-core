@@ -35,7 +35,15 @@ from skeleton.service_api import (
 from skeleton.service_api.dto import DEFAULT_PAGE_SIZE
 
 from . import slots
-from .clock import ClinicTimezone, clinic_page, clinic_timezone, clinic_today
+from .clock import (
+    ClinicTimezone,
+    clinic_greeting,
+    clinic_page,
+    clinic_timezone,
+    clinic_today,
+    day_text,
+    person_greeting,
+)
 from .extension import (
     PORTAL_SCOPES,
     ConsentPurpose,
@@ -113,7 +121,10 @@ __all__ = [
     "UnitInput",
     "clinic_page",
     "clinic_timezone",
+    "clinic_greeting",
     "clinic_today",
+    "day_text",
+    "person_greeting",
     "range_hint",
     "register_clinic_timezone",
     "register_consent_purpose",
