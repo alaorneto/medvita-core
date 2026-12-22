@@ -3,7 +3,7 @@
 from django import template
 from django.utils.translation import gettext_lazy
 
-from ..models import Bill, BillPayment, BillRecurrence, CashMovement, CashSession, Charge, Payment
+from ..models import Bill, BillPayment, BillRecurrence, CashMovement, CashSession, Charge, ChargeWriteOff, Payment
 
 register = template.Library()
 
@@ -12,6 +12,7 @@ CHOICES = {
     "method": Payment.Method,
     "movement": CashMovement.Kind,
     "payment_status": Payment.Status,
+    "write_off_status": ChargeWriteOff.Status,
     "session_status": CashSession.Status,
     "bill_status": Bill.Status,
     "bill_method": BillPayment.Method,
@@ -79,7 +80,10 @@ TONES = {
     ("charge_status", "open"): "warning",
     ("charge_status", "partially_paid"): "warning",
     ("charge_status", "paid"): "success",
+    ("charge_status", "written_off"): "neutral",
     ("charge_status", "cancelled"): "neutral",
+    ("write_off_status", "registered"): "neutral",
+    ("write_off_status", "reversed"): "neutral",
     ("session_status", "open"): "brand",
     ("session_status", "closed"): "neutral",
     ("payment_status", "registered"): "success",
