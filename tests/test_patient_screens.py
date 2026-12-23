@@ -50,9 +50,9 @@ def open_chart(clinic, patient):
         return chart
 
 
-def kept_until():
+def kept_until(entry_day):
     """The first day the registration may be anonymized: 20 years and 5 leap days, and the next one."""
-    return timezone.localdate() + timedelta(days=365 * 20 + 6)
+    return entry_day + timedelta(days=365 * 20 + 6)
 
 
 def book(clinic, patient, hour, key):
@@ -139,7 +139,7 @@ def test_the_holds_say_until_when(ready, subtests):
     with subtests.test("the chart holds for 20 years"):
         (hold,) = holds(ready.a.admin)
         assert "20 anos" in hold.reason and str(hold) == hold.reason
-        assert hold.until == kept_until()
+        assert hold.until == kept_until(timezone.localdate())
         with ready.as_user(ready.a.admin) as admin:
             vetoes = PatientService().anonymization_vetoes(actor=admin, patient_id=patient.sysid)
         assert vetoes == (hold.reason,)
@@ -244,12 +244,16 @@ def test_the_status_has_its_own_page(ready, subtests):
 
 def test_a_held_registration_explains_and_offers_the_restriction(ready, subtests):
     patient = new_patient(ready, ready.a, full_name="Paciente Vetado", cpf="52998224725")
-    open_chart(ready, patient)
+    # At 22:00 in São Paulo it is already tomorrow in UTC. The page uses the clinic's clock.
+    entry = monday_at(22)
+    with mock.patch("django.utils.timezone.now", return_value=entry):
+        open_chart(ready, patient)
+    expected = kept_until(entry.astimezone(ready.zone()).date())
     admin = client_for(ready.a.admin)
     with subtests.test("the privacy page says until when and offers no anonymization"):
         html = admin.get(url(ready, "privacy", patient)).content.decode()
         text = re.sub(r"<[^>]+>", "", html)
-        assert f"não pode ser anonimizado antes de {kept_until():%d/%m/%Y}" in text
+        assert f"não pode ser anonimizado antes de {expected:%d/%m/%Y}" in text
         assert "20 anos" in html and url(ready, "anonymize", patient) not in html
         assert "Restringir o tratamento" in html
     with subtests.test("asked directly, it explains; sent, it erases nothing"):

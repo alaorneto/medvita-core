@@ -37,6 +37,11 @@ STEPS = (
 )
 
 
+def area_tabs(html):
+    """The row of the area "Dados da clínica" (#475), which the assistant opens; empty when it is not there."""
+    return html.partition('<nav class="link-tabs" aria-label="Dados da clínica">')[2].partition("</nav>")[0]
+
+
 def client_for(user):
     client = Client()
     client.force_login(user)
@@ -126,6 +131,7 @@ def test_the_assistant_ends_with_a_clinic_that_books_and_receives(clinic):
     side = clinic.a
     admin = client_for(side.admin)
     assistant = reverse("med_patients:clinic_setup", args=(side.pk,))
+    patients = reverse("med_patients:settings", args=(side.pk,))
     chosen = {
         "med_scheduling:setup-professionals": {"display_name": "Dra. Nina", "member": str(side.doctor.pk)},
         "med_scheduling:setup-schedules": {"start_1": "08:00", "end_1": "12:00"},
@@ -140,6 +146,8 @@ def test_the_assistant_ends_with_a_clinic_that_books_and_receives(clinic):
         html = admin.get(url).content.decode()
         assert f"Passo {number} de {len(STEPS)}" in html, page
         assert '<nav id="org-sidebar" aria-label="Configuração"' in html, page
+        # The way into the settings of the patients, also while a step of another app is pending.
+        assert f'href="{assistant}" aria-current="page"' in area_tabs(html) and patients in area_tabs(html), page
         response = send(admin, url, chosen.get(page))
         assert response.status_code == 302, (page, response.status_code)
         # A step of a list (professionals, types, schedules) stays on its page with "Continuar".
@@ -149,6 +157,7 @@ def test_the_assistant_ends_with_a_clinic_that_books_and_receives(clinic):
     ready = admin.get(assistant)
     html = ready.content.decode()
     assert ready.status_code == 200 and "Clínica pronta para usar" in html
+    assert f'href="{assistant}" aria-current="page"' in area_tabs(html) and patients in area_tabs(html)
     assert reverse("med_scheduling:book", args=(side.pk,)) in html
     assert reverse("med_patients:settings-import-new", args=(side.pk,)) in html
     assert f"Os {len(STEPS)} passos estão feitos" in html and "Ligue quando quiser" not in html

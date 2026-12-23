@@ -203,8 +203,8 @@ def test_every_page_of_the_settings_draws_the_settings_menu(ready):
     for client, address in pages:
         html = in_settings(client.get(address))
         if "/deactivate/" not in address:  # The core's confirmation: the settings menu, no tabs.
-            # The place in the section "Clínica" (#460), whose area has the name of the screen; the doctor
+            # The place in the section "Medvita" (#460, #475), whose area has the name of the screen; the doctor
             # configures only the templates and the catalog, and sees the app alone.
-            place = r"Clínica\b(?! · Prontuário)" if client is admin else "Configuração · Prontuário"
+            place = r"Medvita\b(?! · Prontuário)" if client is admin else "Configuração · Prontuário"
             assert re.search(rf'class="page-eyebrow">\s*{place}', html), address
             assert 'class="link-tabs" aria-label="Configuração do prontuário"' in html, address

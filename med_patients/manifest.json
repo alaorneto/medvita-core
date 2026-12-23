@@ -109,7 +109,7 @@
           "id": "clinic_setup",
           "kind": "custom",
           "label": "Configuração da clínica",
-          "order": 90,
+          "order": 5,
           "organization_admin_only": true,
           "scope": "organization",
           "section_id": "settings",
@@ -138,7 +138,7 @@
       "settings_areas": [
         {
           "description": "Configuração da clínica, cadastro e importação de pacientes.",
-          "icon": "organization",
+          "icon_svg": "icons/clinic.svg",
           "id": "clinic_data",
           "label": "Dados da clínica",
           "order": 10,
@@ -196,7 +196,7 @@
       "settings_sections": [
         {
           "id": "clinic",
-          "label": "Clínica",
+          "label": "Medvita",
           "order": 10
         }
       ]

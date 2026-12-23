@@ -44,8 +44,8 @@ def settings_page(response, tab):
     """A page of Configurações › Pacientes: the settings menu, the header and the tab marked."""
     html = assert_safe(response)
     assert SETTINGS_MENU in html and ROUTINE_MENU not in html
-    # The place in the section "Clínica" (#460) for who administers; the app alone for who only configures it.
-    assert "Clínica · Dados da clínica" in html or "Configuração · Pacientes" in html
+    # The place in the section "Medvita" (#460, #475) for who administers; the app alone for who only configures it.
+    assert "Medvita · Dados da clínica" in html or "Configuração · Pacientes" in html
     assert re.search(rf'<a href="[^"]*/settings/{tab}/"[^>]* aria-current="page">', html), tab
     return html
 
@@ -136,8 +136,12 @@ def test_the_manifest_declares_the_settings_screen():
         "organization",
     )
     assert settings["organization_admin_only"] and settings["section_id"] == "settings"
-    # The registry first, the setup assistant last in the area "Dados da clínica" (#460).
-    assert settings["order"] < screens["clinic_setup"]["order"]
+    # The setup assistant opens the area "Dados da clínica", the first of the section "Medvita" (#475).
+    administration = manifest["runtime"]["administration"]
+    assert screens["clinic_setup"]["order"] < settings["order"]
+    assert [section["label"] for section in administration["settings_sections"]] == ["Medvita"]
+    first = min(administration["settings_areas"], key=lambda area: area["order"])
+    assert first["id"] == "clinic_data" and first["icon_svg"] == "icons/clinic.svg"
 
 
 # --------------------------------------------------------------- the rows of the patient

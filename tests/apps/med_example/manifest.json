@@ -39,8 +39,26 @@
   "runtime": {
     "administration": {
       "configuration_sections": [],
-      "screens": [],
-      "sections": []
+      "screens": [
+        {
+          "id": "settings",
+          "kind": "custom",
+          "label": "Exemplo",
+          "order": 20,
+          "organization_admin_only": true,
+          "scope": "organization",
+          "section_id": "settings",
+          "settings_area": "med_patients.clinic_data",
+          "url_name": "med_example:settings"
+        }
+      ],
+      "sections": [
+        {
+          "id": "settings",
+          "label": "Configuração",
+          "order": 10
+        }
+      ]
     },
     "api_urls": "applications.med_example.api_urls",
     "configuration_fields": [],

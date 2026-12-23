@@ -229,7 +229,7 @@ Configurações › Financeiro (`settings/`):
 
 | Nome | Página |
 |---|---|
-| `settings` | A tela "Caixas e preços" do manifesto em Configurações › Clínica › Financeiro e notas (#239, #460): o núcleo exige `apps.manage` e a rota só leva à primeira aba que a pessoa abre (Caixas para quem gere o acesso, senão Tabela de preços; só `GET`). Cada aba mantém a autorização dela |
+| `settings` | A tela "Caixas e preços" do manifesto em Configurações › Medvita › Financeiro e notas (#239, #460): o núcleo exige `apps.manage` e a rota só leva à primeira aba que a pessoa abre (Caixas para quem gere o acesso, senão Tabela de preços; só `GET`). Cada aba mantém a autorização dela |
 | `settings_desks` | Caixas (#219): os caixas e as tabelas de preços que existem, quem recebe e quem só consulta cada caixa (pelas concessões do registro, com o nome do grupo ou da pessoa), a tabela que ele usa, quem altera os preços, "Renomear" e "Conceder acesso"; só quem tem `access.manage` (`managed_desks`), os outros recebem 404 e não veem a aba; sem caixa, leva a `setup` |
 | `settings_desk_write_offs` | "Ativar a baixa de saldo" de um caixa configurado antes da 0.31.0 (#468), em Caixas: um `POST` de quem gere o acesso e administra o livro |
 | `settings_desk` | "Renomear o caixa" (#239): o nome (`rename_desk`, com a revisão lida ao abrir a página como CAS); salvo, volta a Caixas com "Caixa renomeado."; a revisão vencida volta com "O registro mudou…" e status 400, sem mudar nada. Só quem gere o acesso e altera o caixa; os outros recebem 404 |

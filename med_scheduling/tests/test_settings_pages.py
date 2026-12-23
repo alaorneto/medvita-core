@@ -224,8 +224,8 @@ def test_the_settings_pages_open_in_the_settings_menu(ready, subtests):
         with subtests.test(page=address):
             html = page_of(admin.get(address))
             assert SETTINGS_SIDEBAR in html and ROUTINE_SIDEBAR not in html
-            # The place of the page in the section "Clínica" (#460), whose area has the name of the screen.
-            assert re.search(r'class="page-eyebrow">\s*Clínica\b(?! · Agenda\b)', html)
+            # The place of the page in the section "Medvita" (#460, #475), whose area has the name of the screen.
+            assert re.search(r'class="page-eyebrow">\s*Medvita\b(?! · Agenda\b)', html)
             tabs = re.search(
                 r'<nav class="link-tabs" aria-label="Configuração da agenda médica">(.*?)</nav>', html, re.S
             ).group(1)

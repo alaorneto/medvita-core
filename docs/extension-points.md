@@ -510,15 +510,15 @@ contribute(
 
 ## Configurações
 
-As páginas de configuração das apps aparecem na seção **Clínica** da área de configuração da organização (`/o/<org>/admin/`), um cartão por assunto, enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
+As páginas de configuração das apps aparecem na seção **Medvita** da área de configuração da organização (`/o/<org>/admin/`), um cartão por assunto, enquanto a app está ativa e só para quem tem `apps.manage` ([guia de implantação](deployment-guide.md#2-administrador-da-clínica) para os cartões da suíte; [arquitetura](architecture.md#identidade-das-apps) para o desenho). Um add-on leva as dele do mesmo jeito:
 
 - A seção é `med_patients.clinic` e o manifesto dos pacientes a declara com as áreas dela. Uma tela de add-on entra numa área pelo nome, em `settings_area`, sem declarar nada nem depender da app de pacientes no manifesto; área sem tela não aparece:
 
 | Área (`settings_area`) | Cartão | Ordem das telas na área |
 |---|---|---|
-| `med_patients.clinic_data` | Dados da clínica | Pacientes 10 · Configuração da clínica 90 |
+| `med_patients.clinic_data` | Dados da clínica | Configuração da clínica 5 · Pacientes 10 |
 | `med_patients.agenda` | Agenda | Agenda 10 · Painel e totem da recepção 20 |
-| `med_patients.records` | Prontuário | Prontuário 10 · Pré-consulta 20 · Assinatura digital 30 |
+| `med_patients.records` | Prontuário | Prontuário 10 · Pré-consulta 20 · Assinatura digital 30 · Assistente 40 · Interoperabilidade 50 · Laboratórios 60 |
 | `med_patients.finance` | Financeiro e notas | Caixas e preços 10 · Pagamento online 20 · Notas fiscais 30 · Recibos de saúde 40 |
 | `med_patients.messages` | Mensagens e portal | Lembretes 10 · Pesquisa 20 · Modelos de mensagem 30 · WhatsApp 40 · Portal 50 · Termos 60 · Teleconsulta 70 |
 | `med_patients.nutrition` | Nutrição | Nutrição 10 · Lista do nutricionista 20 · Validação 30 · Alimentos 40 · Quem usa 50 |
@@ -530,7 +530,7 @@ As páginas de configuração das apps aparecem na seção **Clínica** da área
 - Cada página de configuração estende um `settings_page.html` do add-on, que estende `med_patients/templates/med_patients/settings_base.html`: o menu lateral fica o de configuração do começo ao fim. Lista com "Novo …" no cabeçalho, criar e editar em página própria, um formulário por página, e nada de configuração no menu de rotina do add-on ([interface](interface.md)).
 - Um passo do assistente "Configuração da clínica" (#242) vai por `register_setup_step` ([registries de regra](#registries-de-regra)): `order` decide a posição (equipe 5, pacientes 10, agenda 20–26, prontuário 30, caixa 40, preços 42, contas a pagar 45), `is_done(actor=...)` diz se está concluído. Só os passos das quatro apps da suíte contam e bloqueiam; o de um add-on é opcional (#463), aparece em "Ligue quando quiser" com a frase de `description` e abre quando os outros terminam. A página do passo estende `med_patients/templates/med_patients/setup_step.html` (cabeçalho "Passo N de M" ou "Opcional", a lista dos passos ao lado e `_setup_actions.html`), pede `PatientService.setup_flow(actor=..., current=<código>)`, leva ao `pending` quando o fluxo está `blocked`, mostra o que já existe quando o passo está feito e, salvo o formulário, volta a `med_patients:clinic_setup`, que abre o próximo passo pendente.
 
-`tests/test_settings_screens.py` confere as telas da suíte: a seção Clínica para o administrador, nada para quem não tem `apps.manage` nem para outra organização, e as abas abertas aos leitores delas. `tests/test_settings_area.py` confere o menu de configuração em toda rota `settings…`, os menus de rotina sem rota de configuração e o limite de um formulário com campos por página.
+`tests/test_settings_screens.py` confere as telas da suíte: a seção Medvita para o administrador, nada para quem não tem `apps.manage` nem para outra organização, e as abas abertas aos leitores delas. `tests/test_settings_area.py` confere o menu de configuração em toda rota `settings…`, os menus de rotina sem rota de configuração e o limite de um formulário com campos por página.
 
 ## Leitura clínica na trilha do prontuário
 
