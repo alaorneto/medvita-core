@@ -68,11 +68,10 @@ from .models import Consent, ImportBatch, Patient, PatientCoverage, PatientGuard
 from .pickers import PatientChoiceField
 from .policies import (
     REGISTRY_TABLE,
-    ids_allowed,
     readable_patients,
     readable_registries,
     writable_patients,
-    writable_registries,
+    writable_registry_ids,
 )
 
 APP_LABEL = "med_patients"
@@ -905,15 +904,11 @@ def _readable_ref(actor: Any, patient_id: object) -> _PatientRef:
 
 
 def _header(actor: Any, pk: UUID) -> PatientHeader:
-    from django.core.exceptions import PermissionDenied
-
     from .services import needs_guardian
 
     patient = _page_patient(actor, pk)
-    try:
-        writable = writable_patients(actor).filter(pk=patient.pk).exists()
-    except PermissionDenied:
-        writable = False
+    # A patient is changed by who changes its registry: the menu of the same page asks for them too (#464).
+    writable = patient.registry_id in writable_registry_ids(actor)
     return PatientHeader(
         sysid=patient.pk,
         code=patient.code,
@@ -1292,7 +1287,7 @@ class PatientService(ServiceAPI):
         Efeitos: nenhum.
         """
         rows = list(readable_registries(actor))
-        writable = ids_allowed(writable_registries, actor)
+        writable = writable_registry_ids(actor) if rows else ()
         return tuple(registry_info(row, writable=row.pk in writable) for row in rows)
 
     # ------------------------------------------------------------------ reading
