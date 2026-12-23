@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.34.0](https://github.com/alaorneto/medvita-core/compare/v0.33.1...v0.34.0) — 2026-12-23
+
+### Melhorias
+
+- Deixar mais leves as páginas do atendimento e do prontuário ([#482](https://github.com/alaorneto/medvita-core/issues/482)) — PR [#483](https://github.com/alaorneto/medvita-core/pull/483)
+
 ## [0.33.1](https://github.com/alaorneto/medvita-core/compare/v0.33.0...v0.33.1) — 2026-12-23
 
 ### Correções
