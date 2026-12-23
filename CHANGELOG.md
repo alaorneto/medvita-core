@@ -2,6 +2,21 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.33.0](https://github.com/alaorneto/medvita-core/compare/v0.32.0...v0.33.0) — 2026-12-23
+
+### Melhorias
+
+- Reunir as configurações sob Medvita, com a configuração da clínica primeiro e com ícone próprio ([#475](https://github.com/alaorneto/medvita-core/issues/475)) — PR [#476](https://github.com/alaorneto/medvita-core/pull/476)
+
+### Documentação
+
+- Alinhar o DESIGN.md ao Skeleton: ação primária à direita na barra de ações ([#449](https://github.com/alaorneto/medvita-core/issues/449)) — PR [#476](https://github.com/alaorneto/medvita-core/pull/476)
+- Adotar a revisão geral de telas como referência no FigCraft (Core, Business e Nutri) ([#455](https://github.com/alaorneto/medvita-core/issues/455)) — PR [#476](https://github.com/alaorneto/medvita-core/pull/476)
+
+### Manutenção
+
+- Conferir a data da guarda no teste de privacidade pelo relógio da clínica ([#479](https://github.com/alaorneto/medvita-core/issues/479)) — PR [#476](https://github.com/alaorneto/medvita-core/pull/476)
+
 ## [0.32.0](https://github.com/alaorneto/medvita-core/compare/v0.31.1...v0.32.0) — 2026-12-22
 
 ### ⚠ Mudanças incompatíveis
