@@ -2,6 +2,33 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.32.0](https://github.com/alaorneto/medvita-core/compare/v0.31.1...v0.32.0) — 2026-12-22
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** give each profile of the clinic its own menu, home and screens (PR [#478](https://github.com/alaorneto/medvita-core/pull/478)) — `!` em a623d24: move to Skeleton v0.42.0; BREAKING CHANGE em a623d24: Upgrade Skeleton to 0.42.x together with the suite.; `!` em 56955ae: move to Skeleton v0.43.0; BREAKING CHANGE em 56955ae: Upgrade Skeleton to 0.43.x together with these apps.; `!` em título do PR: give each profile of the clinic its own menu, home and screens; label `breaking-change`; A suíte passa a exigir o Skeleton 0.43 e deixa de instalar ao lado do 0.41 e do 0.42; as telas, os menus e o Início mudam por perfil, e a API de serviços e os encaixes só ganham itens.
+
+### Funcionalidades
+
+- Dar a cada perfil da clínica o próprio menu e o próprio Início, e reunir a configuração da clínica ([#460](https://github.com/alaorneto/medvita-core/issues/460)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+
+### Melhorias
+
+- Achar, cadastrar e entender o paciente em menos telas ([#461](https://github.com/alaorneto/medvita-core/issues/461)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+- Receber, remarcar e bloquear na agenda sem perder ninguém ([#462](https://github.com/alaorneto/medvita-core/issues/462)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+- Configurar a clínica em um só caminho, com abas por assunto ([#463](https://github.com/alaorneto/medvita-core/issues/463)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+- Atender, documentar e ver exames sem sair do atendimento ([#464](https://github.com/alaorneto/medvita-core/issues/464)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+- Receber e cobrar na linha, com caixa e recibos na mesma área ([#465](https://github.com/alaorneto/medvita-core/issues/465)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+- Pagar contas e ler o resultado do mês sem abrir cada conta ([#466](https://github.com/alaorneto/medvita-core/issues/466)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+
+### Correções
+
+- Impedir que uma receita seja criada ou emitida pelo editor de texto comum ([#477](https://github.com/alaorneto/medvita-core/issues/477)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+
+### Manutenção
+
+- Subir a suíte para o núcleo com os menus e o Início por perfil ([#459](https://github.com/alaorneto/medvita-core/issues/459)) — PR [#478](https://github.com/alaorneto/medvita-core/pull/478)
+
 ## [0.31.1](https://github.com/alaorneto/medvita-core/compare/v0.31.0...v0.31.1) — 2026-12-22
 
 ### Correções
