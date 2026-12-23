@@ -28,6 +28,17 @@ def writable_registries(user: Any) -> QuerySet[PatientRegistry]:
     return authorized_queryset(PatientRegistry, user=user, action="update")
 
 
+def writable_registry_ids(user: Any) -> frozenset[Any]:
+    """The registries the actor changes, and so whose patients it changes, read once per request (#464)."""
+    from skeleton.service_api import request_memo
+
+    return request_memo(
+        "med_patients.writable_registry_ids",
+        getattr(user, "pk", None),
+        lambda: frozenset(ids_allowed(writable_registries, user)),
+    )
+
+
 def readable_patients(user: Any) -> QuerySet[Patient]:
     return authorized_queryset(Patient, user=user, action="read")
 

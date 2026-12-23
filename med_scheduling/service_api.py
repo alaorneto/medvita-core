@@ -1376,12 +1376,28 @@ def _practice(actor: Any, *, write: bool = False, lock: bool = False) -> Practic
         found = (rows.select_for_update() if lock else rows).first()
         if found is not None:
             return found
-    found = authorized_queryset(Practice, user=actor, action="read").filter(is_default=True).first()
-    if found is None:
+        if authorized_queryset(Practice, user=actor, action="read").filter(is_default=True).exists():
+            raise Forbidden()
         raise NotFound()
-    if write:
-        raise Forbidden()
-    return found
+
+    # Read once per request (#464): the clinic's clock, the kinds of appointment and the practice itself ask
+    # for the same row. The memo keeps its values, never the model, and ends at the first write.
+    names = tuple(item.attname for item in Practice._meta.concrete_fields)
+
+    def load() -> tuple[str, tuple[Any, ...]]:
+        rows = authorized_queryset(Practice, user=actor, action="read").filter(is_default=True)
+        values = rows.values_list(*names).first()
+        if values is None:
+            raise NotFound()
+        return rows.db, tuple(values)
+
+    using, values = request_memo("med_scheduling.practice_row", getattr(actor, "pk", None), load)
+    return Practice.from_db(using, list(names), list(values))
+
+
+def practice_zone(actor: Any) -> str:
+    """The time zone of the default practice, without asking whether the actor changes it (#464)."""
+    return _practice(actor).timezone
 
 
 def _practice_writable(actor: Any, practice: Practice) -> bool:
@@ -1520,6 +1536,129 @@ def _schedule(actor: Any, schedule_id: object, *, write: bool = False, lock: boo
     if write:
         raise Forbidden()
     return found
+
+
+def _kept_rows(name: str, actor: Any, key: Any, model: type, find: Any, fields: tuple[str, ...]) -> list[Any]:
+    """The rows ``find`` reads, kept for the request with only ``fields``: the others are read if asked for.
+
+    For the pages that only show (#480): a write reads its own rows under the lock, never these. The
+    memo keeps values, never the model, is of this actor and organization and ends at the first write.
+    """
+
+    def load() -> tuple[str, tuple[tuple[Any, ...], ...]]:
+        rows = find()
+        return rows.db, tuple(rows.values_list(*fields))
+
+    using, found = request_memo(f"med_scheduling.{name}", (getattr(actor, "pk", None), key), load)
+    return [model.from_db(using, list(fields), list(values)) for values in found]
+
+
+def _fields(model: type, *left_out: str) -> tuple[str, ...]:
+    """The columns of a model in its own order, as ``from_db`` wants them, without the ones named."""
+    return tuple(item.attname for item in model._meta.concrete_fields if item.name not in left_out)
+
+
+def _shown_schedule(actor: Any, schedule_id: object) -> Schedule:
+    """The schedule a page shows, with its practice and professional: one read each per request (#480).
+
+    The groups and people of its access are lists, which the memo does not keep: they are read if asked for.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset
+
+    pk = as_uuid(schedule_id, field="schedule_id")
+    found = _kept_rows(
+        "shown_schedule",
+        actor,
+        pk,
+        Schedule,
+        lambda: authorized_queryset(Schedule, user=actor, action="read").filter(pk=pk),
+        _fields(Schedule, "writer_groups", "reader_groups", "writer_users"),
+    )
+    if not found:
+        raise NotFound()
+    schedule = found[0]
+    # Who does not read the practice or the professional on its own still follows the relation, as before.
+    for name, model in (("practice", Practice), ("professional", Professional)):
+        related = getattr(schedule, f"{name}_id")
+        if related is not None:
+            try:
+                rows = _kept_rows(
+                    f"shown_{name}",
+                    actor,
+                    related,
+                    model,
+                    lambda model=model, related=related: common.readable(actor, model).filter(pk=related),
+                    _fields(model),
+                )
+            except PermissionDenied:
+                rows = []
+            if rows:
+                setattr(schedule, name, rows[0])
+    return schedule
+
+
+def _shown_kind(actor: Any, type_id: object) -> AppointmentType:
+    """A kind of appointment for a page that only shows, read once per request (#480)."""
+    from skeleton.access.policies import authorized_queryset
+
+    pk = as_uuid(type_id, field="appointment_type_id")
+    found = _kept_rows(
+        "shown_kind",
+        actor,
+        pk,
+        AppointmentType,
+        lambda: authorized_queryset(AppointmentType, user=actor, action="read").filter(pk=pk),
+        _fields(AppointmentType),
+    )
+    if not found:
+        raise NotFound()
+    return found[0]
+
+
+def _shown_type_rows(actor: Any, schedule: Schedule) -> dict[UUID, ScheduleAppointmentType]:
+    """``_schedule_type_rows`` for a page that only shows, read once per request (#480)."""
+    rows = _kept_rows(
+        "shown_schedule_types",
+        actor,
+        schedule.pk,
+        ScheduleAppointmentType,
+        lambda: common.readable(actor, ScheduleAppointmentType).filter(schedule=schedule),
+        _fields(ScheduleAppointmentType),
+    )
+    return {row.appointment_type_id: row for row in rows}
+
+
+def _shown_windows(actor: Any, schedule: Schedule) -> list[Any]:
+    """``_schedule_windows`` for a page that only shows, read once per request (#480)."""
+    from .slots import windows_of
+
+    rules = _kept_rows(
+        "shown_rules",
+        actor,
+        schedule.pk,
+        AvailabilityRule,
+        lambda: common.readable(actor, AvailabilityRule).filter(schedule=schedule),
+        _fields(AvailabilityRule),
+    )
+    kinds = request_memo(
+        "med_scheduling.shown_rule_kinds",
+        (getattr(actor, "pk", None), schedule.pk),
+        lambda: tuple((rule_id, tuple(found)) for rule_id, found in _rule_kinds(actor, rules).items()),
+    )
+    return windows_of(rules, dict(kinds))
+
+
+def _shown_blocks(actor: Any, schedule: Schedule, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """``_blocked`` for a page that only shows, read once per request for the same days (#480)."""
+    return list(
+        request_memo(
+            "med_scheduling.shown_blocks",
+            (getattr(actor, "pk", None), schedule.pk, start, end),
+            lambda: tuple(_blocked(actor, schedule, start, end)),
+        )
+    )
 
 
 # The states of an appointment a return may be asked from (#203): the patient came.
@@ -1863,15 +2002,23 @@ def _blocked(actor: Any, schedule: Schedule, start: datetime, end: datetime) -> 
     )
 
 
-def _type_duration(actor: Any, schedule: Schedule, kind: AppointmentType, *, mode: str = "booked") -> int | None:
+def _type_duration(
+    actor: Any,
+    schedule: Schedule,
+    kind: AppointmentType,
+    *,
+    mode: str = "booked",
+    rows: dict[UUID, ScheduleAppointmentType] | None = None,
+) -> int | None:
     """The duration a schedule gives a kind in ``mode``; ``None`` when the schedule does not take the kind.
 
     A kind is taken when it is active and the schedule either has no kinds configured or has this
-    one with the mode allowed.
+    one with the mode allowed. ``rows`` are the kinds of the schedule, when the caller already read them.
     """
     if not kind.is_active:
         return None
-    rows = _schedule_type_rows(actor, schedule)
+    if rows is None:
+        rows = _schedule_type_rows(actor, schedule)
     if not rows:
         return kind.duration_minutes
     row = rows.get(kind.pk)
@@ -1880,28 +2027,43 @@ def _type_duration(actor: Any, schedule: Schedule, kind: AppointmentType, *, mod
     return row.duration_minutes or kind.duration_minutes
 
 
-def _schedule_types(actor: Any, schedule: Schedule) -> tuple[ScheduleTypeInfo, ...]:
+def _practice_kinds(actor: Any, practice_id: UUID) -> tuple[tuple[UUID, int], ...]:
+    """The active kinds of a practice, by name, each with its duration."""
     from skeleton.access.policies import authorized_queryset
 
-    kinds = (
+    return tuple(
         authorized_queryset(AppointmentType, user=actor, action="read")
-        .filter(practice_id=schedule.practice_id, is_active=True)
-        .order_by("name", "sysid")[:MAX_SCHEDULE_TYPES]
+        .filter(practice_id=practice_id, is_active=True)
+        .order_by("name", "sysid")
+        .values_list("pk", "duration_minutes")[:MAX_SCHEDULE_TYPES]
     )
-    rows = _schedule_type_rows(actor, schedule)
+
+
+def _schedule_types(
+    actor: Any, schedule: Schedule, *, rows: dict[UUID, ScheduleAppointmentType] | None = None, shown: bool = False
+) -> tuple[ScheduleTypeInfo, ...]:
+    """The kinds a schedule takes; ``shown``: for a page that only shows, which reads the kinds once (#480)."""
+    practice_id = schedule.practice_id
+    if shown:
+        key = (getattr(actor, "pk", None), practice_id)
+        kinds = request_memo("med_scheduling.shown_kinds", key, lambda: _practice_kinds(actor, practice_id))
+    else:
+        kinds = _practice_kinds(actor, practice_id)
+    if rows is None:
+        rows = _schedule_type_rows(actor, schedule)
     if not rows:
-        return tuple(ScheduleTypeInfo(kind.pk, kind.duration_minutes, None, True, True, False) for kind in kinds)
+        return tuple(ScheduleTypeInfo(pk, minutes, None, True, True, False) for pk, minutes in kinds)
     return tuple(
         ScheduleTypeInfo(
-            kind.pk,
-            rows[kind.pk].duration_minutes or kind.duration_minutes,
-            rows[kind.pk].duration_minutes,
-            rows[kind.pk].allow_booked,
-            rows[kind.pk].allow_walk_in,
+            pk,
+            rows[pk].duration_minutes or minutes,
+            rows[pk].duration_minutes,
+            rows[pk].allow_booked,
+            rows[pk].allow_walk_in,
             True,
         )
-        for kind in kinds
-        if kind.pk in rows
+        for pk, minutes in kinds
+        if pk in rows
     )
 
 
@@ -1938,16 +2100,22 @@ def _check_schedule_types(types: object, schedule: Schedule, actor: Any) -> dict
     return wanted
 
 
-def _taken(actor: Any, schedule: Schedule, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
-    """Blocks, live appointments and busy intervals of the professional that overlap the window."""
+def _taken(
+    actor: Any,
+    schedule: Schedule,
+    start: datetime,
+    end: datetime,
+    *,
+    blocked: list[tuple[datetime, datetime]] | None = None,
+) -> list[tuple[datetime, datetime]]:
+    """Blocks, live appointments and busy intervals of the professional that overlap the window.
+
+    ``blocked`` are the blocks of the window, when the caller already read them.
+    """
 
     from . import calendar_bridge
 
-    taken = list(
-        common.readable(actor, ScheduleBlock)
-        .filter(schedule=schedule, starts_at__lt=end, ends_at__gt=start)
-        .values_list("starts_at", "ends_at")
-    )
+    taken = list(_blocked(actor, schedule, start, end) if blocked is None else blocked)
     taken += _appointments_taken(actor, schedule, start, end)
     user_id = schedule.professional.user_id if schedule.professional_id else None
     # The core does not open people's free/busy in the portal nor to the system (a patient's answer to
@@ -3744,16 +3912,20 @@ class SchedulingService(ServiceAPI):
 
         from skeleton.access.policies import authorized_queryset
 
-        try:
-            row = (
-                authorized_queryset(Professional, user=actor, action="read")
-                .filter(user_id=actor.pk, is_active=True)
-                .order_by("created_at")
-                .first()
-            )
-        except PermissionDenied:
-            return None
-        return professional_info(row) if row is not None else None
+        def load() -> ProfessionalInfo | None:
+            try:
+                row = (
+                    authorized_queryset(Professional, user=actor, action="read")
+                    .filter(user_id=actor.pk, is_active=True)
+                    .order_by("created_at")
+                    .first()
+                )
+            except PermissionDenied:
+                return None
+            return professional_info(row) if row is not None else None
+
+        # Read once per request (#464): the menu, the agenda and the author of a draft ask for it.
+        return request_memo("med_scheduling.my_professional", actor.pk, load)
 
     @service_method(read_only=False, since="0.1.0")
     def register_professional(
@@ -4634,7 +4806,8 @@ class SchedulingService(ServiceAPI):
         Erros: NotFound para agenda inexistente, de outra organização ou ilegível.
         Efeitos: nenhum.
         """
-        return _schedule_types(actor, _schedule(actor, schedule_id))
+        schedule = _shown_schedule(actor, schedule_id)
+        return _schedule_types(actor, schedule, rows=_shown_type_rows(actor, schedule), shown=True)
 
     @service_method(read_only=False, since="0.1.0")
     def set_schedule_types(
@@ -5205,32 +5378,29 @@ class SchedulingService(ServiceAPI):
         """
         from django.utils import timezone as dj_timezone
 
-        from skeleton.access.policies import authorized_queryset
-
         from .slots import typed_slots
 
         if not isinstance(start_date, date) or not isinstance(end_date, date) or end_date < start_date:
             raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
         if (end_date - start_date).days >= MAX_SLOT_DAYS:
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 62 dias por vez.")]})
-        schedule = _schedule(actor, schedule_id)
+        schedule = _shown_schedule(actor, schedule_id)
         practice = schedule.practice
         if duration_minutes is not None and (type(duration_minutes) is not int or not 5 <= duration_minutes <= 480):
             raise InvalidInput({"duration_minutes": [gettext("Use de 5 a 480 minutos.")]})
         duration = schedule.slot_minutes
         if appointment_type_id is not None:
-            kind = common.row(actor, AppointmentType, appointment_type_id, field="appointment_type_id", write=False)
-            own_duration = _type_duration(actor, schedule, kind)
+            kind = _shown_kind(actor, appointment_type_id)
+            own_duration = _type_duration(actor, schedule, kind, rows=_shown_type_rows(actor, schedule))
             if own_duration is None:
                 return ()
             duration = own_duration
         if duration_minutes is not None:
             duration = duration_minutes
-        rules = authorized_queryset(AvailabilityRule, user=actor, action="read").filter(schedule=schedule)
         start, end = _day_window(start_date, end_date, practice.timezone)
         found = typed_slots(
-            windows=_windows(actor, rules),
-            taken=_taken(actor, schedule, start, end),
+            windows=_shown_windows(actor, schedule),
+            taken=_taken(actor, schedule, start, end, blocked=_shown_blocks(actor, schedule, start, end)),
             start_date=start_date,
             end_date=end_date,
             slot_minutes=schedule.slot_minutes,
@@ -6365,11 +6535,11 @@ class SchedulingService(ServiceAPI):
             raise InvalidInput({"end_date": [gettext("O fim precisa ser depois do início.")]})
         if (end_date - start_date).days >= MAX_SLOT_DAYS:
             raise InvalidInput({"end_date": [gettext("Consulte no máximo 62 dias por vez.")]})
-        schedule = _schedule(actor, schedule_id)
+        schedule = _shown_schedule(actor, schedule_id)
         timezone = schedule.practice.timezone
-        windows = _schedule_windows(actor, schedule)
+        windows = _shown_windows(actor, schedule)
         start, end = _day_window(start_date, end_date, timezone)
-        blocked = _blocked(actor, schedule, start, end)
+        blocked = _shown_blocks(actor, schedule, start, end)
         rows = list(
             authorized_queryset(Appointment, user=actor, action="read")
             .filter(schedule=schedule, starts_at__lt=end, ends_at__gt=start, is_fit_in=False)

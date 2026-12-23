@@ -10,21 +10,18 @@ from typing import Any
 
 
 def _use(actor: Any) -> str:
-    from skeleton.service_api import Forbidden, request_memo
+    from skeleton.service_api import request_memo
     from skeleton.service_api.access import AccessService
 
-    from .service_api import PatientService
+    from .policies import ids_allowed, readable_registries, writable_registry_ids
 
     def load() -> str:
         if "access.manage" in AccessService().capabilities(actor=actor):
             return "register"
-        try:
-            registries = PatientService().registries(actor=actor)
-        except Forbidden:
-            return ""
-        if any(item.writable for item in registries):
+        # The menu of every page asks this (#464): who registers needs one query, not two.
+        if writable_registry_ids(actor):
             return "register"
-        return "consult" if registries else ""
+        return "consult" if ids_allowed(readable_registries, actor) else ""
 
     return request_memo("med_patients.menu", actor.pk, load)
 

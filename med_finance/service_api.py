@@ -1945,8 +1945,10 @@ class FinanceService(PayablesService, AccountingService, CollectionService, Serv
 
         def load() -> tuple[DeskInfo, ...]:
             rows = authorized_queryset(CashDesk, user=actor, action="read").order_by("-is_default", "name", "sysid")
-            writable = _writable_ids(actor, CashDesk)
-            return tuple(desk_info(row, writable=row.pk in writable) for row in rows[:100])
+            found = list(rows[:100])
+            # The menu of every page asks this (#464): who reads no desk needs no second query.
+            writable = _writable_ids(actor, CashDesk) if found else ()
+            return tuple(desk_info(row, writable=row.pk in writable) for row in found)
 
         return request_memo("med_finance.desks", actor.pk, load)
 

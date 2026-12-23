@@ -148,17 +148,19 @@ def practice_timezone(*, actor: Any) -> str | None:
     online booking reads the published schedules. The same goes for a job, a consumer and a public
     link, which run with no actor in the organization's context (#473).
     """
-    from skeleton.service_api import Forbidden, NotFound
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.service_api import NotFound
     from skeleton.tenancy.context import current_context
 
     from .models import Practice
-    from .service_api import SchedulingService
+    from .service_api import practice_zone
 
     if actor is None or current_context().external:
         return Practice.objects.filter(is_default=True).values_list("timezone", flat=True).first()
     try:
-        return SchedulingService().practice(actor=actor).timezone
-    except (NotFound, Forbidden):
+        return practice_zone(actor)
+    except (NotFound, PermissionDenied):
         return None
 
 

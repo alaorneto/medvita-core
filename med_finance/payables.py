@@ -810,8 +810,9 @@ class PayablesService:
         if not has_table_permission(PayableWallet, user=actor, action="read"):
             return ()
         rows = authorized_queryset(PayableWallet, user=actor, action="read").order_by("-is_default", "name", "sysid")
-        writable = _writable_ids(actor, PayableWallet)
-        return tuple(wallet_info(row, writable=row.pk in writable) for row in rows[:100])
+        found = list(rows[:100])
+        writable = _writable_ids(actor, PayableWallet) if found else ()
+        return tuple(wallet_info(row, writable=row.pk in writable) for row in found)
 
     @service_method(read_only=True, since="0.6.0")
     def expense_categories(self, *, actor: Any) -> tuple[ExpenseCategory, ...]:

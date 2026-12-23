@@ -73,9 +73,12 @@ def menu_visible(*, actor: Any) -> bool:
     address answers as before.
     """
     from skeleton.service_api import NotFound
+    from skeleton.service_api.access import AccessService
 
-    use = _use(actor)
-    if use.manages or use.professional_id is not None or use.desk_schedule_ids:
+    # The menu of every page asks this (#464): who manages or attends is known without reading the schedules.
+    if "access.manage" in AccessService().capabilities(actor=actor):
+        return True
+    if _service().my_professional(actor=actor) is not None or _use(actor).desk_schedule_ids:
         return True
     try:
         return _service().practice(actor=actor).writable  # The reception before the first schedule.
