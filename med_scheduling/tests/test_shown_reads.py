@@ -10,6 +10,12 @@ from ..service_api import SchedulingService
 from .booking import at, prepare
 
 
+def reads_of(table, captured):
+    """The queries that read a table itself, not the ones that only filter by it in a subquery."""
+    wanted = f'FROM "med_scheduling_{table}"'
+    return [query["sql"] for query in captured.captured_queries if wanted in query["sql"].split(" WHERE ")[0]]
+
+
 @pytest.fixture
 def ready(clinic):
     return prepare(clinic)
@@ -31,15 +37,13 @@ def test_the_page_reads_the_schedule_and_its_grid_once(ready):
         with CaptureQueriesContext(connection) as captured:
             kinds, slots, plan = shown(ready, actor)
         assert kinds and slots and plan
-        read = [query["sql"] for query in captured.captured_queries]
         for table in ("schedule", "practice", "professional", "availabilityrule", "scheduleblock", "appointmenttype"):
             # The kinds of the practice and the one asked for are two reads of the same table.
             most = 2 if table == "appointmenttype" else 1
-            found = [sql for sql in read if f'FROM "med_scheduling_{table}"' in sql.split(" WHERE ")[0]]
-            assert len(found) <= most, (table, len(found))
+            assert len(reads_of(table, captured)) <= most, table
         with CaptureQueriesContext(connection) as again:
             assert shown(ready, actor)[0] == kinds
-        assert not [query for query in again.captured_queries if 'FROM "med_scheduling_schedule"' in query["sql"]]
+        assert not reads_of("schedule", again)
 
 
 def test_a_write_ends_what_was_kept(ready):
