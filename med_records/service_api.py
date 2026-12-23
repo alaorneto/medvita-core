@@ -899,6 +899,26 @@ class DocumentHeader:
     allergy_confirmed: bool = False
 
 
+# What ``document_header`` reads of a row: a list never loads the text of the documents (#464).
+DOCUMENT_HEADER_FIELDS = (
+    "chart_id",
+    "patient_id",
+    "code",
+    "kind",
+    "title",
+    "sealed_at",
+    "issued_at",
+    "author_id",
+    "author_name",
+    "author_council",
+    "encounter_id",
+    "replaces_id",
+    "seal_digest",
+    "revision",
+    "allergy_confirmations",
+)
+
+
 def document_header(row: ClinicalDocument, *, replaced_by_code: str = "") -> DocumentHeader:
     return DocumentHeader(
         row.pk,
@@ -1097,6 +1117,22 @@ class LabResultSetHeader:
     confirmed_at: datetime | None
     seal_digest: str
     revision: int
+
+
+# What ``lab_result_set_header`` reads of a row: a list never loads the photographs (#464).
+LAB_RESULT_SET_HEADER_FIELDS = (
+    "chart_id",
+    "patient_id",
+    "code",
+    "status",
+    "collected_on",
+    "author_id",
+    "order_id",
+    "supersedes_id",
+    "confirmed_at",
+    "seal_digest",
+    "revision",
+)
 
 
 def lab_result_set_header(row: LabResultSet, *, result_count: int, superseded_by_code: str = "") -> LabResultSetHeader:
@@ -1547,6 +1583,11 @@ def _writable_ids(actor: Any, model: type) -> set[UUID]:
     return _clinical_ids(actor, "update")
 
 
+def writes_clinically(actor: Any) -> bool:
+    """Whether some archive of ``archives`` is ``writable``, without reading their names (#464)."""
+    return bool(_clinical_ids(actor) & _clinical_ids(actor, "update"))
+
+
 def _trail_archive_ids(actor: Any) -> set[UUID]:
     """The archives whose read trail the actor reads (#202, ADR-007): its owner's and the ones it manages.
 
@@ -1582,7 +1623,7 @@ def _reading(actor: Any) -> RecordsReading:
     access = AccessService()
     reads = bool(_clinical_ids(actor))
     manages = "access.manage" in access.capabilities(actor=actor)
-    configured = Archive.objects.exists()
+    configured = reads or Archive.objects.exists()  # Who reads an archive has one (#464).
     professional = False
     if not reads:
         mine = {group.sysid for group in access.my_groups(actor=actor)}
@@ -1604,9 +1645,8 @@ def _archive(actor: Any, archive_id: object, *, write: bool = False) -> Archive:
         found = common.authorized(Archive, user=actor, action="update").filter(pk=pk).first()
         if found is not None:
             return found
-    found = common.authorized(Archive, user=actor, action="read").filter(pk=pk).first()
-    if found is None:
-        raise NotFound()
+    # Read once per request (#464): the markers, the panels and the ranges of a page ask for the same archive.
+    found = common.readable_row(actor, Archive, pk, field="archive_id")
     if write:
         raise Forbidden()
     return found
@@ -1691,21 +1731,18 @@ MAX_OWN_DRAFTS = 100
 def _own_drafts(actor: Any, chart: PatientChart | None = None) -> tuple[DraftInfo, ...]:
     """The actor's own drafts, latest change first, up to ``MAX_OWN_DRAFTS``; with ``chart``, that chart's."""
     of_chart = {} if chart is None else {"chart": chart}
-    encounters, documents = (
-        common.authorized(model, user=actor, action="read")
-        .filter(author_id=actor.pk, sealed_at__isnull=True, **of_chart)
-        .order_by("-updated_at", "-sysid")[:MAX_OWN_DRAFTS]
-        for model in (Encounter, ClinicalDocument)
-    )
-    drafts = [
-        DraftInfo(row.pk, "encounter", row.chart_id, row.patient_id, row.code, row.kind, "", as_utc(row.updated_at))
-        for row in encounters
-    ] + [
-        DraftInfo(
-            row.pk, "document", row.chart_id, row.patient_id, row.code, row.kind, row.title, as_utc(row.updated_at)
+    drafts = []
+    # The names of the draft only, never its text: the menu of every page counts them (#464).
+    for model, kind, title in ((Encounter, "encounter", ()), (ClinicalDocument, "document", ("title",))):
+        rows = (
+            common.authorized(model, user=actor, action="read")
+            .filter(author_id=actor.pk, sealed_at__isnull=True, **of_chart)
+            .order_by("-updated_at", "-sysid")
+            .values_list("pk", "chart_id", "patient_id", "code", "kind", "updated_at", *title)
         )
-        for row in documents
-    ]
+        for pk, chart_id, patient_id, code, subtype, updated_at, *named in rows[:MAX_OWN_DRAFTS]:
+            name = named[0] if named else ""
+            drafts.append(DraftInfo(pk, kind, chart_id, patient_id, code, subtype, name, as_utc(updated_at)))
     drafts.sort(key=lambda item: (item.updated_at, str(item.sysid)), reverse=True)
     return tuple(drafts[:MAX_OWN_DRAFTS])
 
@@ -1737,7 +1774,12 @@ def _sections(actor: Any, encounter: Encounter) -> tuple[SectionInfo, ...]:
 
 def _encounter_info(actor: Any, encounter: Encounter) -> EncounterInfo:
 
-    addenda = common.authorized(Encounter, user=actor, action="read").filter(amends=encounter, sealed_at__isnull=False)
+    addenda: list[Encounter] = []
+    if encounter.sealed_at is not None:  # Only a signed encounter is amended: a draft has none to read (#464).
+        found = common.authorized(Encounter, user=actor, action="read").filter(
+            amends=encounter, sealed_at__isnull=False
+        )
+        addenda = list(found.order_by("sealed_at", "sysid"))
     writable = (
         encounter.sealed_at is None
         and encounter.author_id == actor.pk
@@ -1746,7 +1788,7 @@ def _encounter_info(actor: Any, encounter: Encounter) -> EncounterInfo:
     return EncounterInfo(
         encounter_header(encounter),
         _sections(actor, encounter),
-        tuple(encounter_header(row) for row in addenda.order_by("sealed_at", "sysid")),
+        tuple(encounter_header(row) for row in addenda),
         writable,
         consumption=_consumption(actor, encounter),
     )
@@ -2443,11 +2485,14 @@ def _lab_panel_row(actor: Any, panel_id: object) -> ArchiveLabPanel:
 # --------------------------------------------------------------------------- lab orders (#187)
 
 LAB_ORDER_ITEMS = 100
+LAB_RESULT_SETS = 200  # The most sets ``lab_results`` lists.
 INDICATION_LENGTH = 2000
 EXAM_REQUEST = "med_records.exam_request"
 
 
 def _lab_order(actor: Any, order_id: object, *, write: bool = False, lock: bool = False) -> LabOrder:
+    if not write:  # The editor lists the chart's orders, then opens its draft (#464).
+        return common.readable_row(actor, LabOrder, order_id, field="order_id")
     return common.row(actor, LabOrder, order_id, field="order_id", write=write, lock=lock)
 
 
@@ -4248,7 +4293,7 @@ class RecordsService(ServiceAPI):
         chart = _chart(actor, chart_id)
         # One authorized queryset for the page and its addenda (#372): building one costs more than its query.
         readable = common.authorized(Encounter, user=actor, action="read")
-        rows = readable.filter(chart=chart).select_related("chart").order_by("-occurred_at", "-sysid")
+        rows = readable.filter(chart=chart).order_by("-occurred_at", "-sysid")
         page = paginate(
             rows, convert=lambda row: row, cursor=cursor, page_size=page_size, key=("-occurred_at", "-sysid")
         )
@@ -4259,8 +4304,13 @@ class RecordsService(ServiceAPI):
             found = common.authorized(EncounterSection, user=actor, action="read").filter(encounter_id__in=ids)
             for section in found.order_by("position", "section_type", "sysid"):
                 sections.setdefault(section.encounter_id, []).append(section_info(section))
-            later = readable.filter(amends_id__in=ids, sealed_at__isnull=False)
-            for row in later.order_by("sealed_at", "sysid"):
+            if cursor is None and page.next_cursor is None:
+                # The page is the whole chart, and an addendum is of the chart of what it amends (#464).
+                later = [row for row in page.items if row.amends_id and row.sealed_at is not None]
+                later.sort(key=lambda row: (row.sealed_at, str(row.pk)))
+            else:
+                later = list(readable.filter(amends_id__in=ids, sealed_at__isnull=False).order_by("sealed_at", "sysid"))
+            for row in later:
                 addenda.setdefault(row.amends_id, []).append(encounter_header(row))
         writable = chart.archive_id in _writable_ids(actor, Archive)
         record_access(actor, chart, "view_chart")
@@ -5766,6 +5816,7 @@ class RecordsService(ServiceAPI):
         rows = list(
             common.authorized(ClinicalDocument, user=actor, action="read")
             .filter(chart=chart)
+            .only(*DOCUMENT_HEADER_FIELDS)
             .order_by("-created_at", "-sysid")[:200]
         )
         replaced = {row.replaces_id: row.code for row in rows if row.replaces_id and row.sealed_at is not None}
@@ -6074,6 +6125,7 @@ class RecordsService(ServiceAPI):
                 .exclude(status=LabOrder.Status.DISCARDED)
                 .order_by("-requested_at", "-sysid")[:200]
             )
+            common.keep_readable_rows(LabOrder, rows)
             counts: dict[UUID, int] = {}
             if rows:  # #372: without orders there is no item to count, nor an authorized queryset to build.
                 counts = dict(
@@ -6389,7 +6441,11 @@ class RecordsService(ServiceAPI):
 
         chart = _chart(actor, chart_id)
         readable = common.authorized(LabResultSet, user=actor, action="read")
-        rows = list(readable.filter(chart=chart).order_by("-collected_on", "-created_at", "-sysid")[:200])
+        rows = list(
+            readable.filter(chart=chart)
+            .only(*LAB_RESULT_SET_HEADER_FIELDS)
+            .order_by("-collected_on", "-created_at", "-sysid")[:LAB_RESULT_SETS]
+        )
         ids = [row.pk for row in rows]
         counts: dict[UUID, int] = {}
         corrections: dict[UUID, str] = {}
@@ -6401,7 +6457,15 @@ class RecordsService(ServiceAPI):
                 .annotate(total=Count("sysid"))
                 .values_list("result_set_id", "total")
             )
-            corrections = _correction_codes(actor, ids, readable=readable)
+            if len(rows) < LAB_RESULT_SETS:
+                # Every set of the chart is here, and a correction is of the same chart (#464).
+                confirmed = [row for row in rows if row.supersedes_id and row.confirmed_at is not None]
+                confirmed.sort(key=lambda row: row.confirmed_at, reverse=True)
+                corrections = {
+                    row.supersedes_id: row.code for row in confirmed if row.status == LabResultSet.Status.CONFIRMED
+                }
+            else:
+                corrections = _correction_codes(actor, ids, readable=readable)
         return tuple(
             lab_result_set_header(
                 row, result_count=counts.get(row.pk, 0), superseded_by_code=corrections.get(row.pk, "")
@@ -6781,15 +6845,18 @@ class RecordsService(ServiceAPI):
         live = _live_sets(actor, chart)
         if not live:
             return None
-        newest: dict[tuple[str, str], LabResult] = {}
-        for row in common.authorized(LabResult, user=actor, action="read").filter(result_set_id__in=list(live)):
-            key = ("g", row.marker_code) if row.marker_ref.startswith("g:") else ("a", row.marker_ref)
+        # Only what counts (#464): the strip of every page of the patient asks this, over all their results.
+        order = {pk: _set_order(row) for pk, row in live.items()}
+        newest: dict[tuple[str, str], tuple[tuple, str]] = {}
+        rows = common.authorized(LabResult, user=actor, action="read").filter(result_set_id__in=list(live))
+        for set_id, code, ref, flag in rows.values_list("result_set_id", "marker_code", "marker_ref", "flag"):
+            key = ("g", code) if ref.startswith("g:") else ("a", ref)
             current = newest.get(key)
-            if current is None or _set_order(live[row.result_set_id]) > _set_order(live[current.result_set_id]):
-                newest[key] = row
+            if current is None or order[set_id] > current[0]:
+                newest[key] = (order[set_id], flag)
         latest = max(live.values(), key=_set_order)
         record_access(actor, chart, "view_lab_results", chart)
-        out = sum(1 for row in newest.values() if row.flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
+        out = sum(1 for _order, flag in newest.values() if flag in (LabResult.Flag.LOW, LabResult.Flag.HIGH))
         return LabSetSummary(latest.pk, latest.code, latest.collected_on, len(newest), out)
 
     # ------------------------------------------------------------------ exam reports (#357–#362, ADR-009)

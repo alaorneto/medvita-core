@@ -25,8 +25,7 @@
 <section class="card mb-4" aria-labelledby="lists-heading"><h2 id="lists-heading" class="section-heading">{% translate "Alergias e medicamentos" %}</h2><p class="cell-secondary">{% blocktranslate count total=summary.allergies|length %}{{ total }} alergia ativa{% plural %}{{ total }} alergias ativas{% endblocktranslate %} · {% blocktranslate count total=summary.medications|length %}{{ total }} medicamento em uso{% plural %}{{ total }} medicamentos em uso{% endblocktranslate %}</p>
 <ul class="item-list"><li><a href="{% url 'med_records:lists' organization_id chart.sysid %}">{% translate "Ver a lista" %}</a></li>{% if chart.writable %}<li><a href="{% url 'med_records:list_add' organization_id chart.sysid 'allergy' %}?next={{ request.get_full_path|urlencode }}">{% translate "Adicionar alergia" %}</a></li><li><a href="{% url 'med_records:list_add' organization_id chart.sysid 'medication' %}?next={{ request.get_full_path|urlencode }}">{% translate "Adicionar medicamento" %}</a></li>{% endif %}</ul></section>
 <section class="card mb-4" aria-labelledby="attachments-heading"><h2 id="attachments-heading" class="section-heading">{% translate "Anexos do prontuário" %}</h2>
-{% if attachments %}<ul class="item-list">{% for item in attachments %}<li><span><a href="{% url 'med_records:attachment' organization_id item.sysid %}?chart={{ chart.sysid }}">{{ item.filename }}</a><span class="cell-secondary">{{ item.created_at|moment:"date" }}</span></span></li>{% endfor %}</ul>
-{% else %}<p class="helptext">{% translate "Nenhum anexo no prontuário." %}</p>{% endif %}
+{{ attachments_region }}
 {% if chart.writable %}<p class="mt-3"><a class="btn btn-secondary btn-sm" href="{% url 'med_records:chart_attach' organization_id chart.sysid %}">{% med_icon "files" "size-4" %}{% translate "Anexar arquivo" %}</a></p>{% endif %}</section>
 </div>
 </div>

@@ -16,7 +16,7 @@ concept, that every icon has its shapes and that templates name concepts, not ic
 
 from __future__ import annotations
 
-from functools import cache
+from functools import cache, lru_cache
 
 from django import template
 from django.template import Context, Template
@@ -255,5 +255,11 @@ def med_action_icon(action: str, css_class: str = "size-5") -> str:
     if action in MED_ACTION_ICONS:
         return icon_markup(action, css_class)
     if action in CORE_ACTION_ICONS:
-        return mark_safe(_core_action().render(Context({"name": action, "css_class": css_class})).strip())  # noqa: S308
+        return _core_action_markup(action, css_class)
     return ""
+
+
+@lru_cache(maxsize=512)
+def _core_action_markup(action: str, css_class: str) -> str:
+    """The core's drawing of an action, once per process for each class: a list repeats it in every row (#464)."""
+    return mark_safe(_core_action().render(Context({"name": action, "css_class": css_class})).strip())  # noqa: S308

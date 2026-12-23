@@ -62,6 +62,8 @@ urlpatterns = [
     path("charts/<uuid:chart_id>/lists/<slug:kind>/new/", views.list_add, name="list_add"),
     path("charts/<uuid:chart_id>/lists/<slug:kind>/<uuid:item_id>/end/", views.list_end, name="list_end"),
     path("charts/<uuid:chart_id>/attach/", views.chart_attach, name="chart_attach"),
+    # The files beside the timeline (#464): a deferred region.
+    path("charts/<uuid:chart_id>/attachments/", views.chart_attachments, name="chart_attachments"),
     path("charts/<uuid:chart_id>/trail/", views.access_log_view, name="access_log"),
     path("charts/<uuid:chart_id>/lab-markers/<uuid:marker_id>/", views.lab_marker_chart, name="lab_marker_chart"),
     path("attachments/<uuid:attachment_id>/", views.attachment_download, name="attachment"),
@@ -79,6 +81,8 @@ urlpatterns = [
     path("loinc/live/", views.live_loinc, name="live_loinc"),
     # The visit before this one, beside the draft (#464): a deferred region.
     path("encounters/<uuid:encounter_id>/previous/", views.encounter_previous, name="encounter_previous"),
+    # The panels of the lab order of the draft (#464): a deferred region.
+    path("encounters/<uuid:encounter_id>/lab-panels/", views.encounter_lab_panels, name="encounter_lab_panels"),
     path("encounters/<uuid:encounter_id>/sign/", views.encounter_sign, name="encounter_sign"),
     path("encounters/<uuid:encounter_id>/attach/", views.encounter_attach, name="encounter_attach"),
     path("encounters/<uuid:encounter_id>/discard/", views.encounter_discard, name="encounter_discard"),

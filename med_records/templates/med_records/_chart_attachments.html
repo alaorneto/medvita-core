@@ -1,0 +1,2 @@
+{% load i18n skeleton_format %}{% if attachments %}<ul class="item-list">{% for item in attachments %}<li><span><a href="{% url 'med_records:attachment' organization_id item.sysid %}?chart={{ chart.sysid }}">{{ item.filename }}</a><span class="cell-secondary">{{ item.created_at|moment:"date" }}</span></span></li>{% endfor %}</ul>
+{% else %}<p class="helptext">{% translate "Nenhum anexo no prontuário." %}</p>{% endif %}

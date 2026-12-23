@@ -619,7 +619,11 @@ def test_the_order_is_written_in_the_encounter_editor_and_issued_with_the_signat
     encounter_id = encounter.header.sysid
     doctor = client_for(ready.a.doctor)
     editor = doctor.get(url(ready, "encounter_edit", encounter_id)).content.decode()
-    assert 'value="lab_panel:lipid_profile"' in editor and 'name="lab-exams"' in editor
+    panels_url = url(ready, "encounter_lab_panels", encounter_id)
+    assert f'data-deferred-url="{panels_url}"' in editor and 'name="lab-exams"' in editor
+    panels = doctor.get(panels_url, headers={"X-Skeleton-Fragment": "1"}).content.decode()
+    assert 'form="encounter-draft" name="action" value="lab_panel:lipid_profile"' in panels
+    assert 'id="encounter-draft"' in editor  # The button saves the text of the page with the panel.
     assert f'data-combobox-source="{url(ready, "live_exams", chart.sysid)}"' in editor
     assert url(ready, "lab_order_new", chart.sysid) not in editor  # No other page to order from the encounter.
 
