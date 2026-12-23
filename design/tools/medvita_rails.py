@@ -12,6 +12,8 @@ MEDVITA_ORG = (
             ("Pré-consulta", "clipboard-check"),
             ("Nutrição", "book-open"),
             ("Mensagens", "envelope"),
+            ("Assistente", "bolt"),
+            ("Interoperabilidade", "share"),
         ),
     ),
     (
@@ -23,7 +25,10 @@ MEDVITA_ORG = (
             ("Repasse", "user-group"),
         ),
     ),
-    ("Gestão", (("Indicadores", "chart-bar"), ("Estoque", "archive"), ("Equipamentos", "computer"))),
+    (
+        "Gestão",
+        (("Indicadores", "chart-bar"), ("Estoque", "archive"), ("Equipamentos", "computer"), ("Convênios", "shield")),
+    ),
 )
 PHYSICIAN = (
     START,

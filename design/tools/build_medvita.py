@@ -304,7 +304,28 @@ def main() -> None:
         extra=lambda s, lib, icons, pages: domain_page(s, lib, icons, pages, components),
         blocks=medvita_pieces,
     )
-    build_screens.build(core, screens_only=args.screens)
+    # The component gallery needs the same room as a page with a long rail. The default
+    # 900 px clips the last entries of Organização and Configuração before publication.
+    library = core.work / "medvita-library.figcraft"
+    core.work.mkdir(parents=True, exist_ok=True)
+    if not args.screens or not library.exists():
+        build_screens.build_library.apply_theme(theme)
+        build_screens.build_blocks(core, library, core.work / "medvita-keys.json")
+    _, nodes = build_screens.read_nodes(library)
+    rail = next(node for node in nodes.values() if node.get("name") == "Casco/Trilho da área")
+    steps = []
+    for context, groups in core.rails.items():
+        height = build_screens.rail_height(groups)
+        ids = [
+            ref
+            for ref in rail["children"]
+            if nodes[str(ref)]["name"].startswith(f"Contexto={context}, ") and nodes[str(ref)]["height"] < height
+        ]
+        if ids:
+            steps.append({"command": "node.set", "params": {"ids": ids, "props": {"minHeight": height}}})
+    if steps:
+        build_screens.execute(core, "rails", steps, library, source=library)
+    build_screens.build(core, screens_only=True)
     for name in ("business", "nutri"):
         build_screens.build_linked(product(f"medvita-{name}", name), core)
 
