@@ -2,6 +2,12 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.33.1](https://github.com/alaorneto/medvita-core/compare/v0.33.0...v0.33.1) — 2026-12-23
+
+### Correções
+
+- Remarcar consulta passa do limite de 300 ms com as apps do Business ligadas ([#480](https://github.com/alaorneto/medvita-core/issues/480)) — PR [#481](https://github.com/alaorneto/medvita-core/pull/481)
+
 ## [0.33.0](https://github.com/alaorneto/medvita-core/compare/v0.32.0...v0.33.0) — 2026-12-23
 
 ### Melhorias
