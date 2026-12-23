@@ -61,6 +61,7 @@ def protocol(request, organization_id, document_id):
 app_name = "med_example"
 urlpatterns = [
     path("", notes, name="notes_home"),
+    path("settings/", notes, name="settings"),
     path("boards/<uuid:board_id>/", board_view, name="board"),
     path("patients/<uuid:patient_id>/", notes, name="notes"),
     path("appointments/<uuid:appointment_id>/", notes, name="look"),

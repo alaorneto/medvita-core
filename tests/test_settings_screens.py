@@ -14,6 +14,7 @@ from django.urls import reverse
 
 from skeleton.system.administration import tenant_screen_url
 from skeleton.system.app_registry import get_app
+from skeleton.testing.applications import activate_app, open_app
 
 from .journey import set_up
 
@@ -113,6 +114,9 @@ def test_the_administrator_sees_the_menu_and_each_opens_in_the_settings_area(cli
     # The clinic has an icon of its own, not the one of the patients.
     area = next(group for group in page_of_hub.context["settings_navigation"] if group["label"] == "Dados da clínica")
     assert area["icon_svg"] and area["icon_svg"] not in [tab["icon_svg"] for tab in area["items"]]
+    assert [item.get("icon_svg") for group in page_of_hub.context["settings_rail"] for item in group["entries"]].count(
+        area["icon_svg"]
+    ) == 1
     tab = client_for(clinic.a.admin).get(reverse("med_patients:settings-registry", args=(clinic.org_a.pk,)))
     link = tab.content.decode().partition(f'<a href="{area["url"]}">')[2].partition("</a>")[0]
     assert str(area["icon_svg"]) in link
@@ -138,6 +142,27 @@ def test_the_administrator_sees_the_menu_and_each_opens_in_the_settings_area(cli
                 response.redirect_chain,
             )
         assert '<nav id="org-sidebar" aria-label="Configuração"' in response.content.decode(), page
+
+
+def test_an_add_on_joins_the_clinic_tabs_only_for_an_authorized_administrator(clinic):
+    set_up(clinic, clinic.a)
+    open_app("med_example")
+    activate_app("med_example", clinic.org_a.pk)
+    org = clinic.org_a.pk
+    page = hub(clinic.a.admin, org)
+    assert rail_of(page, "Medvita")[0] == ("Dados da clínica", reverse("med_patients:clinic_setup", args=(org,)))
+    area = next(group for group in page.context["settings_navigation"] if group["label"] == "Dados da clínica")
+    url = reverse("med_example:settings", args=(org,))
+    assert [item["url"] for item in area["items"]] == [
+        reverse("med_patients:clinic_setup", args=(org,)),
+        reverse("med_patients:settings", args=(org,)),
+        url,
+    ]
+    admin = client_for(clinic.a.admin)
+    assert admin.get(url).status_code == 200
+    assert f'href="{url}"' in admin.get(reverse("med_patients:settings-registry", args=(org,))).content.decode()
+    assert client_for(clinic.a.reception).get(url).status_code == 403
+    assert client_for(clinic.b.admin).get(url).status_code in (403, 404)
 
 
 def test_a_disabled_app_leaves_the_settings_area_and_its_pages_stay_closed(clinic):
