@@ -25,7 +25,7 @@ from django.utils.formats import number_format
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from applications.med_patients.service_api import PatientService, clinic_page
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
@@ -2193,12 +2193,14 @@ def _lab_page(
 
 
 @never_cache
-@require_GET
+@require_http_methods(["GET", "POST"])
 @clinic_page()
 def encounter_lab_panels(request: HttpRequest, organization_id: UUID, encounter_id: UUID) -> HttpResponse:
     """ "Painéis" of the lab order in the editor, a deferred region (#464): the closed list reads every marker.
 
-    Each button belongs to the draft's form in the page, so the text is saved before the panel enters the order.
+    In the page, each button belongs to the draft's form, so the text is saved before the panel enters the
+    order. Opened by itself (no script), the page has a form of its own, whose POST adds the panel to the
+    order and goes back to the draft (#482).
     """
     from django.urls import reverse
 
@@ -2208,17 +2210,49 @@ def encounter_lab_panels(request: HttpRequest, organization_id: UUID, encounter_
         info = _service().encounter(actor=request.user, encounter_id=encounter_id)
         if not info.writable or info.header.kind == "addendum":
             raise Http404
+        if request.method == "POST":
+            _add_lab_panel(request, info.header, request.POST.get("panel", ""))
+            return redirect("med_records:encounter_edit", organization_id, encounter_id)
         panels = _lab_options(request, info.header.chart_id, set(), "")["panels"]
     except (NotFound, Forbidden):
         raise Http404 from None
     return render_fragment(
         request,
         "med_records/_lab_panels.html",
-        # Opened by itself (no script), the page has no draft to send: only the names.
-        {"lab_panels": panels, "in_editor": is_fragment_request(request)},
+        {"lab_panels": panels, "in_editor": is_fragment_request(request), "idempotency_key": uuid.uuid4().hex},
         title=gettext("Painéis de exames"),
         back_url=reverse("med_records:encounter_edit", args=(organization_id, encounter_id)),
     )
+
+
+def _add_lab_panel(request: HttpRequest, header: Any, code: str) -> None:
+    """Add a panel to the encounter's lab order from the page of the panels (#482), started if there is none."""
+    order = _encounter_lab(request, header).get("order")
+    try:
+        with transaction.atomic():
+            if order is None:
+                order = _service().draft_lab_order(
+                    actor=request.user,
+                    chart_id=header.chart_id,
+                    encounter_id=header.sysid,
+                    idempotency_key=f"{_key(request)}-lab",
+                )
+            _service().add_lab_order_items(
+                actor=request.user,
+                order_id=order.header.sysid,
+                panel_code=code,
+                expected_revision=order.header.revision,
+            )
+    except Forbidden as error:
+        if error.code != "lab_scope":
+            raise
+        messages.error(request, lab_scope_text())
+    except InvalidInput:
+        messages.error(request, gettext("Este painel não está mais disponível."))
+    except Conflict as error:
+        messages.error(request, lab_order_conflict_text(error))
+    else:
+        messages.success(request, gettext("Painel acrescentado ao pedido de exames."))
 
 
 def _exams_field(request: HttpRequest, organization_id: UUID, chart_id: UUID) -> ExamsField:

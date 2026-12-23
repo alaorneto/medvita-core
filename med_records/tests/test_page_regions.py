@@ -1,6 +1,7 @@
 """What the editor and the chart read after the page, in deferred regions, and what they stopped reading twice (#464)."""
 
 import io
+import re
 from pathlib import Path
 
 import pytest
@@ -86,8 +87,9 @@ def test_the_panels_region_belongs_to_the_draft(ready, chart):
     assert "Cansaço" in page, "the text being written is in the page, never in a region"
     html = doctor.get(region, headers=FRAGMENT).content.decode()
     assert 'form="encounter-draft" name="action" value="lab_panel:' in html and "Cansaço" not in html
-    # By itself there is no draft to send: the names only.
-    assert 'name="action"' not in doctor.get(region).content.decode()
+    # By itself (no script) there is no draft to send: the page has a form of its own, which adds the panel.
+    alone = doctor.get(region).content.decode()
+    assert 'name="action"' not in alone and 'name="panel" value="' in alone and "csrfmiddlewaretoken" in alone
     assert client_for(ready.a.reception).get(region, headers=FRAGMENT).status_code == 404
     other = url(ready, "encounter_lab_panels", draft.header.sysid, organization=ready.org_b)
     assert client_for(ready.b.doctor).get(other, headers=FRAGMENT).status_code == 404
@@ -96,6 +98,42 @@ def test_the_panels_region_belongs_to_the_draft(ready, chart):
             actor=actor, encounter_id=draft.header.sysid, expected_revision=draft.header.revision
         )
     assert doctor.get(region, headers=FRAGMENT).status_code == 404  # Signed: nothing enters its order.
+
+
+def test_without_script_the_panel_enters_the_order_from_its_own_page(ready, chart):
+    call_command("load_lab_catalog", str(CATALOG), "--version", "v1", "--confirm")
+    draft = save(ready, start(ready, chart), "med_records.anamnesis", (("chief_complaint", "Cansaço"),))
+    region, editor = (url(ready, name, draft.header.sysid) for name in ("encounter_lab_panels", "encounter_edit"))
+    doctor = client_for(ready.a.doctor)
+
+    def orders():
+        with ready.as_user(ready.a.doctor) as actor:
+            service = RecordsService()
+            found = service.lab_orders(actor=actor, chart_id=chart.sysid)
+            return [service.lab_order(actor=actor, order_id=order.sysid) for order in found]
+
+    codes = re.findall(r'name="panel" value="([^"]+)"', doctor.get(region).content.decode())
+    refused = doctor.post(region, {"panel": "nenhum"})
+    assert refused.status_code == 302 and refused["Location"] == editor and orders() == []
+    assert "Este painel não está mais disponível." in doctor.get(editor).content.decode()
+    added = doctor.post(region, {"panel": codes[0]})
+    assert added.status_code == 302 and added["Location"] == editor
+    (order,) = orders()
+    assert order.header.encounter_id == draft.header.sysid and order.items
+    doctor.post(region, {"panel": codes[1]})
+    (again,) = orders()  # The second panel enters the same draft.
+    assert len(again.items) > len(order.items)
+    page = doctor.get(editor).content.decode()
+    assert "Cansaço" in page and again.items[-1].marker_name in page
+    assert client_for(ready.a.reception).post(region, {"panel": codes[0]}).status_code == 404
+    other = url(ready, "encounter_lab_panels", draft.header.sysid, organization=ready.org_b)
+    assert client_for(ready.b.doctor).post(other, {"panel": codes[0]}).status_code == 404
+    assert Client(enforce_csrf_checks=True).post(region, {"panel": codes[0]}).status_code in (302, 403)
+    with ready.as_user(ready.a.doctor) as actor:
+        RecordsService().sign_encounter(
+            actor=actor, encounter_id=draft.header.sysid, expected_revision=draft.header.revision
+        )
+    assert doctor.post(region, {"panel": codes[0]}).status_code == 404
 
 
 def test_the_menu_and_the_header_share_their_reads(ready, chart):
