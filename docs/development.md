@@ -15,7 +15,7 @@ O núcleo entra no virtualenv como pacote instalado, nunca por cópia de código
 ```bash
 uv venv --python 3.14 .venv
 release=https://github.com/alaorneto/skeleton/releases/download/v0.45.0
-uv pip install --python .venv/Scripts/python.exe "$release/django_skeleton-0.45.0-py3-none-any.whl" "$release/skeleton_protocol-1.1.0-py3-none-any.whl"
+uv pip install --python .venv/Scripts/python.exe "$release/django_skeleton-0.45.0-py3-none-any.whl" "$release/skeleton_protocol-1.0.0-py3-none-any.whl"
 uv pip install --python .venv/Scripts/python.exe pytest==9.2.0 pytest-django==4.14.0 pytest-xdist==3.8.0 ruff==0.17.4
 ```
 
