@@ -517,3 +517,46 @@ def test_the_steps_create_the_practice_the_professionals_the_kinds_and_the_sched
             flow = PatientService().setup_flow(actor=actor, current="med_scheduling.schedules")
         done = {step.code: step.done for step in flow.steps}
         assert all(done[code] for code in done if code.startswith("med_scheduling."))
+
+
+def add_kind(clinic):
+    """The step "Agendas e horários" comes after a kind of appointment."""
+    with clinic.as_user(clinic.a.admin) as actor:
+        SchedulingService().add_appointment_type(actor=actor, name="Consulta", duration_minutes=30, idempotency_key="k")
+
+
+def test_a_schedule_without_hours_leads_the_step_to_them(clinic):
+    """The step's pending row offers the hours, and saving them comes back to the step (#484)."""
+    setup_patients(clinic)
+    setup_practice(clinic)
+    add_kind(clinic)
+    admin = client_for(clinic.a.admin)
+    service = SchedulingService()
+    with clinic.as_user(clinic.a.admin) as actor:
+        doctor = service.register_professional(
+            actor=actor, display_name="Dra. Lia", council="crm", membership_user_id=None, idempotency_key="p"
+        )
+        schedule = service.create_schedule(
+            actor=actor,
+            name="Dra. Lia",
+            professional_id=doctor.sysid,
+            writer_group_ids=(clinic.a.groups["reception"],),
+            idempotency_key="s",
+        )
+    step = url(clinic, "setup-schedules", organization=clinic.org_a)
+    periods = url(clinic, "settings-schedule-periods", schedule.sysid, organization=clinic.org_a)
+    assert f'href="{periods}?next=setup"' in page_of(admin.get(step))
+    html = page_of(admin.get(f"{periods}?next=setup"))
+    assert f'href="{step}"' in html
+    data = {
+        "periods-weekdays": ["0"],
+        "periods-start_1": "08:00",
+        "periods-end_1": "12:00",
+        "periods-mode": "booked",
+        "periods-valid_from": date(2026, 1, 1).isoformat(),
+        "revision": str(schedule.revision),
+    }
+    response = admin.post(f"{periods}?next=setup", data)
+    assert (response.status_code, response["Location"]) == (302, step)
+    html = page_of(admin.get(step))
+    assert "Segunda 08:00–12:00" in html and "Informar horários" not in html

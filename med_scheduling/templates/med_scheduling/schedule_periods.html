@@ -1,5 +1,5 @@
 {% extends "med_scheduling/settings_page.html" %}{% load i18n med_icons %}{% block title %}{% translate "Adicionar períodos" %} · {{ schedule.name }} · {{ site_name }}{% endblock %}
-{% block eyebrow %} · <a href="{% url 'med_scheduling:settings-schedules' organization_id %}">{% translate "Agendas" %}</a> · <a href="{{ back }}">{{ schedule.name }}</a>{% endblock %}
+{% block eyebrow %} · <a href="{% url 'med_scheduling:settings-schedules' organization_id %}">{% translate "Agendas" %}</a> · <a href="{% url 'med_scheduling:settings-schedule' organization_id schedule.sysid %}">{{ schedule.name }}</a>{% endblock %}
 {% block heading %}{% translate "Adicionar períodos" %}{% endblock %}
 {% block description %}<p class="page-description">{% translate "Marque os dias da semana, informe os horários e diga como o período atende: cada horário vira um período em cada dia marcado. Os períodos que já existem continuam como estão." %}</p>{% endblock %}
 {% block body %}<section class="card" aria-labelledby="form-heading"><h2 id="form-heading">{{ schedule.name }}</h2>
