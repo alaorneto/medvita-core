@@ -3101,7 +3101,10 @@ def settings_schedule_periods_view(request: HttpRequest, organization_id: UUID, 
         form=form,
         save=save,
         done=gettext("Períodos incluídos na grade semanal."),
-        back=_schedule_tab_url("grid", organization_id, schedule_id),
+        # From the clinic setup step (#484), back to it; a fixed value, never an address from the request.
+        back=reverse("med_scheduling:setup-schedules", args=(organization_id,))
+        if request.GET.get("next") == "setup"
+        else _schedule_tab_url("grid", organization_id, schedule_id),
         template="med_scheduling/schedule_periods.html",
     )
 
