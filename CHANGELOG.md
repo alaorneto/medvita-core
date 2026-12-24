@@ -2,6 +2,20 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.35.0](https://github.com/alaorneto/medvita-core/compare/v0.34.0...v0.35.0) — 2026-12-24
+
+### ⚠ Mudanças incompatíveis
+
+- **deps:** move to Skeleton v0.44.0 (PR [#487](https://github.com/alaorneto/medvita-core/pull/487)) — `!` em 3e07d6c: move to Skeleton v0.44.0; BREAKING CHANGE em 3e07d6c: Upgrade Skeleton to 0.44.x together with these apps.; `!` em título do PR: move to Skeleton v0.44.0; label `breaking-change`; A suíte passa a exigir o Skeleton 0.44 e deixa de instalar ao lado do 0.43
+
+### Correções
+
+- Dar saída à agenda sem horários no passo "Agendas e horários" ([#484](https://github.com/alaorneto/medvita-core/issues/484)) — PR [#485](https://github.com/alaorneto/medvita-core/pull/485)
+
+### Manutenção
+
+- Subir o núcleo para o Skeleton v0.44.0 ([#486](https://github.com/alaorneto/medvita-core/issues/486)) — PR [#487](https://github.com/alaorneto/medvita-core/pull/487)
+
 ## [0.34.0](https://github.com/alaorneto/medvita-core/compare/v0.33.1...v0.34.0) — 2026-12-23
 
 ### Melhorias
