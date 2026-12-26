@@ -2,6 +2,16 @@
 
 Todas as mudanças publicadas deste projeto. Este arquivo é escrito pela automação de release; não edite as seções de versão à mão.
 
+## [0.37.0](https://github.com/alaorneto/medvita-core/compare/v0.36.0...v0.37.0) — 2026-12-26
+
+### ⚠ Mudanças incompatíveis
+
+- **suite:** declare what the apps need from the instance (PR [#491](https://github.com/alaorneto/medvita-core/pull/491)) — `!` em 97b1bf5: declare what the apps need from the instance; BREAKING CHANGE em 97b1bf5: Upgrade Skeleton to 0.46.x together with the suite.; `!` em título do PR: declare what the apps need from the instance; label `breaking-change`; a suíte passa a exigir o Skeleton >=0.46.0,<0.47.0; o serviço das apps não muda
+
+### Funcionalidades
+
+- Declarar o que as apps exigem da instância e subir para o Skeleton v0.46.0 ([#490](https://github.com/alaorneto/medvita-core/issues/490)) — PR [#491](https://github.com/alaorneto/medvita-core/pull/491)
+
 ## [0.36.0](https://github.com/alaorneto/medvita-core/compare/v0.35.0...v0.36.0) — 2026-12-24
 
 ### ⚠ Mudanças incompatíveis
