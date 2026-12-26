@@ -6,7 +6,7 @@
   "description": "Apresenta o Medvita e leva à contratação do Core ou do Business, com o Nutri como sugestão.",
   "publisher": "katua-tech",
   "compatibility": {
-    "skeleton": ">=0.45.0,<0.46.0"
+    "skeleton": ">=0.46.0,<0.47.0"
   },
   "scopes": ["platform"],
   "fields": [
